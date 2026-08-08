@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Inroad API</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0f1115;
+    --panel: #171a21;
+    --border: #262b36;
+    --text: #e7e9ee;
+    --muted: #939aab;
+    --accent: #6ea8fe;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --err: #f87171;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f7f9; --panel: #fff; --border: #e2e5ea;
+      --text: #14161a; --muted: #616a7d; --accent: #1e5fd6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem 4rem;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  .sub { color: var(--muted); margin: 0 0 1.5rem; font-size: .92rem; }
+  form { display: flex; gap: .5rem; margin-bottom: 1.25rem; }
+  input, button {
+    font: inherit; border-radius: 8px; border: 1px solid var(--border);
+    padding: .6rem .8rem;
+  }
+  input { flex: 1; background: var(--panel); color: var(--text); }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button {
+    background: var(--accent); color: #fff; border-color: transparent;
+    cursor: pointer; font-weight: 600; padding-inline: 1.1rem;
+  }
+  button:disabled { opacity: .55; cursor: progress; }
+  .examples { color: var(--muted); font-size: .85rem; margin: -.75rem 0 1.5rem; }
+  .examples button {
+    background: none; color: var(--accent); border: none; padding: 0 .25rem;
+    font-weight: 500; text-decoration: underline; cursor: pointer; font-size: inherit;
+  }
+  .meta {
+    display: none; gap: 1rem; flex-wrap: wrap; align-items: center;
+    padding: .6rem .85rem; margin-bottom: 1rem; font-size: .85rem;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .meta.show { display: flex; }
+  .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 1rem; min-height: 120px;
+  }
+  .card h2 {
+    font-size: .78rem; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 .7rem; display: flex; justify-content: space-between;
+  }
+  .card ul { margin: .4rem 0 0; padding-left: 1.05rem; }
+  .card li { margin-bottom: .35rem; }
+  .card a { color: var(--accent); }
+  .title { font-weight: 600; margin-bottom: .3rem; }
+  .desc { color: var(--muted); font-size: .9rem; }
+  .pill { font-size: .72rem; padding: .1rem .5rem; border-radius: 99px; border: 1px solid var(--border); }
+  .pill.ok { color: var(--ok); border-color: currentColor; }
+  .pill.warn { color: var(--warn); border-color: currentColor; }
+  .pill.err { color: var(--err); border-color: currentColor; }
+  .fail { color: var(--err); font-size: .9rem; }
+  .skeleton { color: var(--muted); font-size: .9rem; }
+  footer { color: var(--muted); font-size: .82rem; margin-top: 2rem; }
+  code { background: rgba(128,128,128,.16); padding: .1rem .35rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Inroad API</h1>
+  <p class="sub">Homepage, news and hiring signals, fetched concurrently. Total time is the slowest single call, not the sum of three.</p>
+
+  <form id="form">
+    <input id="domain" name="domain" placeholder="stripe.com" autocomplete="off" required />
+    <button id="go" type="submit">Research</button>
+  </form>
+  <p class="examples">
+    Try: <button type="button" data-d="stripe.com">stripe.com</button>·<button type="button" data-d="anthropic.com">anthropic.com</button>·<button type="button" data-d="vercel.com">vercel.com</button>
+  </p>
+
+  <div class="meta" id="meta"></div>
+
+  <div class="grid">
+    <section class="card"><h2>Homepage <span id="s-homepage"></span></h2><div id="homepage" class="skeleton">—</div></section>
+    <section class="card"><h2>Recent news <span id="s-news"></span></h2><div id="news" class="skeleton">—</div></section>
+    <section class="card"><h2>Hiring <span id="s-hiring"></span></h2><div id="hiring" class="skeleton">—</div></section>
+  </div>
+
+  <footer>One tool failing shows up as <code>unavailable</code> in its own card. The other two still render.</footer>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+  document.querySelectorAll(".examples button").forEach(b => {
+    b.addEventListener("click", () => { $("domain").value = b.dataset.d; $("form").requestSubmit(); });
+  });
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const domain = $("domain").value.trim();
+    if (!domain) return;
+
+    $("go").disabled = true;
+    $("meta").className = "meta";
+    for (const k of ["homepage", "news", "hiring"]) {
+      $(k).className = "skeleton";
+      $(k).textContent = "fetching…";
+      $("s-" + k).textContent = "";
+    }
+
+    const t0 = performance.now();
+    try {
+      const res = await fetch(`/api/research?domain=${encodeURIComponent(domain)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      render(data, Math.round(performance.now() - t0));
+    } catch (err) {
+      $("meta").className = "meta show";
+      $("meta").innerHTML = `<span class="pill err">request failed</span><span>${esc(err.message)}</span>`;
+      for (const k of ["homepage", "news", "hiring"]) $(k).textContent = "—";
+    } finally {
+      $("go").disabled = false;
+    }
+  });
+
+  function status(key, data) {
+    const el = $("s-" + key);
+    if (data.errors[key]) { el.className = "pill err"; el.textContent = "unavailable"; }
+    else { el.className = "pill ok"; el.textContent = "ok"; }
+  }
+
+  function fail(key, data) {
+    $(key).className = "fail";
+    $(key).textContent = data.errors[key];
+  }
+
+  function render(data, clientMs) {
+    $("meta").className = "meta show";
+    $("meta").innerHTML = [
+      `<strong>${esc(data.domain)}</strong>`,
+      `<span class="pill ${data.partial ? "warn" : "ok"}">${data.partial ? "partial" : "complete"}</span>`,
+      `<span>server ${data.elapsed_ms} ms</span>`,
+      `<span>round trip ${clientMs} ms</span>`
+    ].join("");
+
+    for (const k of ["homepage", "news", "hiring"]) status(k, data);
+
+    // Homepage
+    if (data.homepage) {
+      const h = data.homepage;
+      $("homepage").className = "";
+      $("homepage").innerHTML = `
+        <div class="title">${esc(h.title || "(no title)")}</div>
+        <div class="desc">${esc(h.description || "No meta description.")}</div>
+        <ul>${h.headings.slice(0, 4).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        <div class="desc" style="margin-top:.5rem">
+          <a href="${esc(h.final_url)}" target="_blank" rel="noopener">${esc(h.final_url)}</a>
+          · ${h.status_code} · ${h.word_count} words
+        </div>`;
+    } else fail("homepage", data);
+
+    // News
+    if (data.news) {
+      $("news").className = "";
+      $("news").innerHTML = data.news.count
+        ? `<ul>${data.news.items.map(i => `
+            <li><a href="${esc(i.link || "#")}" target="_blank" rel="noopener">${esc(i.title)}</a>
+            <div class="desc">${esc(i.source || "")}${i.published ? " · " + esc(i.published) : ""}</div></li>`).join("")}</ul>`
+        : `<div class="desc">No recent headlines for <code>${esc(data.news.query)}</code>.</div>`;
+    } else fail("news", data);
+
+    // Hiring
+    if (data.hiring) {
+      const h = data.hiring;
+      $("hiring").className = "";
+      if (!h.is_hiring) {
+        $("hiring").innerHTML = `<div class="desc">No public hiring signal found.</div>`;
+      } else {
+        $("hiring").innerHTML = `
+          <div class="title">Hiring${h.open_roles != null ? ` · ${h.open_roles} open role${h.open_roles === 1 ? "" : "s"}` : ""}</div>
+          <div class="desc">source: ${esc(h.source)}</div>
+          <ul>${h.sample_roles.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+          ${h.careers_url ? `<div class="desc"><a href="${esc(h.careers_url)}" target="_blank" rel="noopener">careers page</a></div>` : ""}`;
+      }
+    } else fail("hiring", data);
+  }
+</script>
+</body>
+</html>

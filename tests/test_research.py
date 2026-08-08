@@ -1,0 +1,251 @@
+"""Orchestrator tests: the claims in the README, made falsifiable.
+
+These are the tests that actually prove the point of the project:
+
+1. the three lookups run concurrently, so wall time is max(), not sum()
+2. one tool failing leaves the other two intact
+3. one tool hanging is cut off at its own budget, not the caller's patience
+4. nothing a tool does can raise past run_research()
+
+Point 2 and 3 are the ones that break the moment someone "simplifies" the
+error handling in _run_tool: asyncio.TaskGroup cancels every sibling as soon
+as one child raises, so removing that except clause silently turns a partial
+dossier into no dossier at all.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import httpx
+import pytest
+
+from app.core.config import settings
+from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult, NewsResult
+from app.services import research
+
+pytestmark = pytest.mark.asyncio
+
+SLEEP = 0.30  # each fake tool's latency; comfortably above scheduler noise
+
+
+def homepage_stub() -> HomepageResult:
+    return HomepageResult(
+        url="https://acme.com/",
+        final_url="https://acme.com/",
+        status_code=200,
+        title="Acme",
+        word_count=10,
+    )
+
+
+def news_stub() -> NewsResult:
+    return NewsResult(query="Acme", count=0, items=[])
+
+
+def hiring_stub() -> HiringResult:
+    return HiringResult(is_hiring=True, open_roles=3, source="greenhouse")
+
+
+def patch_tools(monkeypatch, *, homepage=None, news=None, hiring=None) -> None:
+    """Swap the three tools for fakes. run_research imports them by name, so
+    patching the attributes on the research module is what the code sees."""
+
+    async def default_homepage(domain, client=None):
+        await asyncio.sleep(SLEEP)
+        return homepage_stub()
+
+    async def default_news(domain, client=None):
+        await asyncio.sleep(SLEEP)
+        return news_stub()
+
+    async def default_hiring(domain, client=None):
+        await asyncio.sleep(SLEEP)
+        return hiring_stub()
+
+    monkeypatch.setattr(research, "fetch_homepage", homepage or default_homepage)
+    monkeypatch.setattr(research, "fetch_news", news or default_news)
+    monkeypatch.setattr(research, "check_hiring", hiring or default_hiring)
+
+
+# --------------------------------------------------------------------------
+# 1. concurrency
+# --------------------------------------------------------------------------
+
+
+async def test_all_three_tools_run_concurrently(monkeypatch):
+    patch_tools(monkeypatch)
+
+    started = time.perf_counter()
+    dossier = await research.run_research("acme.com")
+    elapsed = time.perf_counter() - started
+
+    assert isinstance(dossier, CompanyDossier)
+    assert dossier.partial is False
+    assert dossier.errors == {}
+    assert dossier.homepage and dossier.news and dossier.hiring
+
+    # The whole assertion of the project: 3 x SLEEP of work in ~1 x SLEEP of
+    # wall time. Sequential execution would land near 0.90s here.
+    assert elapsed < SLEEP * 2, f"took {elapsed:.2f}s, tools ran sequentially"
+    assert elapsed >= SLEEP * 0.9
+
+
+async def test_elapsed_ms_is_reported_and_sane(monkeypatch):
+    patch_tools(monkeypatch)
+    dossier = await research.run_research("acme.com")
+    assert SLEEP * 900 <= dossier.elapsed_ms < SLEEP * 2000
+
+
+# --------------------------------------------------------------------------
+# 2. partial failure
+# --------------------------------------------------------------------------
+
+
+async def test_one_failing_tool_does_not_take_down_the_others(monkeypatch):
+    async def broken_news(domain, client=None):
+        await asyncio.sleep(0.01)
+        raise httpx.ConnectError("dns exploded", request=httpx.Request("GET", "https://x"))
+
+    patch_tools(monkeypatch, news=broken_news)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.news is None
+    assert "news" in dossier.errors
+    assert dossier.errors["news"] == "could not connect"
+    assert dossier.partial is True
+
+    # The other two are unharmed - no sibling cancellation.
+    assert dossier.homepage is not None
+    assert dossier.homepage.title == "Acme"
+    assert dossier.hiring is not None
+    assert dossier.hiring.open_roles == 3
+
+
+async def test_all_three_failing_still_returns_a_dossier(monkeypatch):
+    async def boom(domain, client=None):
+        raise RuntimeError("nope")
+
+    patch_tools(monkeypatch, homepage=boom, news=boom, hiring=boom)
+
+    dossier = await research.run_research("acme.com")
+
+    assert (dossier.homepage, dossier.news, dossier.hiring) == (None, None, None)
+    assert set(dossier.errors) == {"homepage", "news", "hiring"}
+    assert all(v.startswith("RuntimeError") for v in dossier.errors.values())
+    assert dossier.partial is True
+
+
+async def test_http_status_error_is_described_not_leaked(monkeypatch):
+    async def not_found(domain, client=None):
+        request = httpx.Request("GET", "https://acme.com/")
+        raise httpx.HTTPStatusError(
+            "404", request=request, response=httpx.Response(404, request=request)
+        )
+
+    patch_tools(monkeypatch, homepage=not_found)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.errors["homepage"] == "upstream returned 404"
+    assert "Traceback" not in dossier.errors["homepage"]
+
+
+# --------------------------------------------------------------------------
+# 3. per-tool timeout
+# --------------------------------------------------------------------------
+
+
+async def test_hanging_tool_is_cut_off_at_its_own_budget(monkeypatch):
+    monkeypatch.setattr(settings, "service_timeout", 0.2)
+
+    async def hangs_forever(domain, client=None):
+        await asyncio.sleep(30)
+        raise AssertionError("should never get here")
+
+    async def quick_homepage(domain, client=None):
+        await asyncio.sleep(0.01)
+        return homepage_stub()
+
+    async def quick_hiring(domain, client=None):
+        await asyncio.sleep(0.01)
+        return hiring_stub()
+
+    patch_tools(
+        monkeypatch, homepage=quick_homepage, news=hangs_forever, hiring=quick_hiring
+    )
+
+    started = time.perf_counter()
+    dossier = await research.run_research("acme.com")
+    elapsed = time.perf_counter() - started
+
+    # We waited for the timeout, not for the hang.
+    assert elapsed < 1.0, f"took {elapsed:.2f}s - the hang was not bounded"
+    assert dossier.news is None
+    assert dossier.errors["news"] == "timed out after 0.2s"
+    assert dossier.homepage is not None
+    assert dossier.hiring is not None
+    assert dossier.partial is True
+
+
+async def test_overall_timeout_backstops_a_tool_that_ignores_its_budget(monkeypatch):
+    """asyncio.timeout only fires at an await point. A tool that blocks without
+    yielding escapes its own budget, so the orchestrator keeps a second one."""
+    monkeypatch.setattr(settings, "service_timeout", 5.0)
+    monkeypatch.setattr(settings, "total_timeout", 0.25)
+
+    async def slow_but_within_service_budget(domain, client=None):
+        await asyncio.sleep(2.0)
+        return news_stub()
+
+    async def quick(domain, client=None):
+        return homepage_stub()
+
+    patch_tools(
+        monkeypatch,
+        homepage=quick,
+        news=slow_but_within_service_budget,
+        hiring=slow_but_within_service_budget,
+    )
+
+    started = time.perf_counter()
+    dossier = await research.run_research("acme.com")
+    elapsed = time.perf_counter() - started
+
+    assert elapsed < 1.0
+    assert dossier.homepage is not None
+    assert dossier.news is None
+    assert dossier.errors["news"] == "cancelled by overall request timeout"
+
+
+# --------------------------------------------------------------------------
+# 4. nothing escapes
+# --------------------------------------------------------------------------
+
+
+async def test_base_exception_subclass_from_a_tool_does_not_escape(monkeypatch):
+    async def weird(domain, client=None):
+        raise ValueError("malformed upstream payload")
+
+    patch_tools(monkeypatch, hiring=weird)
+
+    dossier = await research.run_research("acme.com")  # must not raise
+
+    assert dossier.hiring is None
+    assert "ValueError" in dossier.errors["hiring"]
+
+
+async def test_dossier_is_json_serialisable_when_partial(monkeypatch):
+    async def boom(domain, client=None):
+        raise RuntimeError("nope")
+
+    patch_tools(monkeypatch, news=boom)
+
+    payload = (await research.run_research("acme.com")).model_dump(mode="json")
+
+    assert payload["news"] is None
+    assert payload["partial"] is True
+    assert payload["domain"] == "acme.com"
+    assert isinstance(payload["elapsed_ms"], int)

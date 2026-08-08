@@ -1,0 +1,256 @@
+"""Unit tests per tool: one happy path, one slow case, one failing case each.
+
+Every test drives a real httpx.AsyncClient over a MockTransport, so the
+service code under test is exercised exactly as it runs in production - only
+the socket is fake.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+
+from app.schemas.dossier import HiringResult, HomepageResult, NewsResult
+from app.services.hiring import check_hiring
+from app.services.homepage import fetch_homepage
+from app.services.news import fetch_news
+from app.utils.domain import (
+    company_name,
+    company_slug,
+    is_valid_domain,
+    normalize_domain,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+HOMEPAGE_HTML = """
+<html><head>
+  <title>  Acme Inc — Rockets for everyone  </title>
+  <meta name="description" content="We build rockets.">
+  <script>var tracking = 'ignore me';</script>
+</head><body>
+  <h1>Rockets for everyone</h1>
+  <h2>Built by engineers</h2>
+  <p>One two three four five.</p>
+</body></html>
+"""
+
+NEWS_RSS = """<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <item>
+    <title>Acme raises $50M</title>
+    <link>https://news.example/acme-raise</link>
+    <source url="https://example.com">Example Times</source>
+    <pubDate>Tue, 04 Aug 2026 09:00:00 GMT</pubDate>
+  </item>
+  <item>
+    <title>Acme launches rocket</title>
+    <link>https://news.example/acme-launch</link>
+    <source url="https://example.com">Example Times</source>
+    <pubDate>Mon, 03 Aug 2026 09:00:00 GMT</pubDate>
+  </item>
+</channel></rss>
+"""
+
+
+def client_for(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    )
+
+
+# --------------------------------------------------------------------------
+# domain helpers
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("stripe.com", "stripe.com"),
+        ("https://WWW.Stripe.com/pricing?x=1", "stripe.com"),
+        ("  http://acme.co.uk/  ", "acme.co.uk"),
+    ],
+)
+async def test_normalize_domain(raw, expected):
+    assert normalize_domain(raw) == expected
+
+
+async def test_domain_validation_and_naming():
+    assert is_valid_domain("stripe.com")
+    assert not is_valid_domain("not a domain")
+    assert not is_valid_domain("localhost")
+    assert company_slug("my-startup.co.uk") == "my-startup"
+    assert company_name("my-startup.co.uk") == "My Startup"
+
+
+# --------------------------------------------------------------------------
+# homepage
+# --------------------------------------------------------------------------
+
+
+async def test_fetch_homepage_parses_title_description_and_headings():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://acme.com/"
+        return httpx.Response(200, html=HOMEPAGE_HTML)
+
+    async with client_for(handler) as client:
+        result = await fetch_homepage("acme.com", client)
+
+    assert isinstance(result, HomepageResult)
+    assert result.title == "Acme Inc — Rockets for everyone"
+    assert result.description == "We build rockets."
+    assert result.headings == ["Rockets for everyone", "Built by engineers"]
+    assert result.status_code == 200
+    assert result.word_count > 0
+    # <script> contents must not leak into the text we count or show.
+    assert "tracking" not in " ".join(result.headings)
+
+
+async def test_fetch_homepage_raises_on_server_error():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="down")
+
+    async with client_for(handler) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await fetch_homepage("acme.com", client)
+
+
+async def test_fetch_homepage_slow_site_is_cut_off_by_caller_timeout():
+    """The service itself has no deadline; the caller imposes one."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return httpx.Response(200, html=HOMEPAGE_HTML)
+
+    async with client_for(handler) as client:
+        with pytest.raises((TimeoutError, asyncio.TimeoutError)):
+            async with asyncio.timeout(0.05):
+                await fetch_homepage("slow.com", client)
+
+
+# --------------------------------------------------------------------------
+# news
+# --------------------------------------------------------------------------
+
+
+async def test_fetch_news_parses_rss_items():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert "news.google.com" in str(request.url)
+        assert "Acme" in httpx.URL(str(request.url)).params["q"]
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert isinstance(result, NewsResult)
+    assert result.count == 2
+    assert result.items[0].title == "Acme raises $50M"
+    assert result.items[0].source == "Example Times"
+    assert result.items[0].link == "https://news.example/acme-raise"
+
+
+async def test_fetch_news_respects_max_items(monkeypatch):
+    from app.core.config import settings as live_settings
+
+    monkeypatch.setattr(live_settings, "max_news_items", 1)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert result.count == 1
+
+
+async def test_fetch_news_raises_on_malformed_xml():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<rss><channel><item>truncated")
+
+    async with client_for(handler) as client:
+        with pytest.raises(Exception):
+            await fetch_news("acme.com", client)
+
+
+async def test_fetch_news_connect_failure_propagates():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host", request=request)
+
+    async with client_for(handler) as client:
+        with pytest.raises(httpx.ConnectError):
+            await fetch_news("acme.com", client)
+
+
+# --------------------------------------------------------------------------
+# hiring
+# --------------------------------------------------------------------------
+
+
+async def test_check_hiring_prefers_greenhouse():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        if "greenhouse" in host:
+            return httpx.Response(
+                200,
+                json={"jobs": [{"title": "Staff Engineer"}, {"title": "Designer"}]},
+            )
+        if "lever" in host:
+            return httpx.Response(200, json=[{"text": "Lever role"}])
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert isinstance(result, HiringResult)
+    assert result.is_hiring is True
+    assert result.source == "greenhouse"
+    assert result.open_roles == 2
+    assert result.sample_roles == ["Staff Engineer", "Designer"]
+
+
+async def test_check_hiring_falls_back_to_careers_page():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/careers":
+            return httpx.Response(200, html="<h1>We are hiring, join our team</h1>")
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.is_hiring is True
+    assert result.source == "careers-page"
+    # We found a page but never counted roles, so this must stay None, not 0.
+    assert result.open_roles is None
+
+
+async def test_check_hiring_returns_negative_when_nothing_found():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.is_hiring is False
+    assert result.source is None
+
+
+async def test_check_hiring_survives_one_probe_blowing_up():
+    """A dead ATS must not cancel the sibling probes - that is the gather contract."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "greenhouse" in request.url.host:
+            raise httpx.ConnectError("greenhouse is down", request=request)
+        if "lever" in request.url.host:
+            return httpx.Response(200, json=[{"text": "Backend Engineer"}])
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.is_hiring is True
+    assert result.source == "lever"
+    assert result.sample_roles == ["Backend Engineer"]

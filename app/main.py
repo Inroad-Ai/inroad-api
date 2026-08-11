@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
-from app.routers import health, research
+from app.routers import companies, health, research
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -54,6 +54,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 app.include_router(health.router)
 app.include_router(research.router)
+app.include_router(companies.router)
 
 
 @app.exception_handler(AppError)

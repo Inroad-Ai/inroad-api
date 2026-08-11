@@ -66,6 +66,14 @@ class Settings:
     # Origin allowed through CORS, i.e. where the Next.js frontend runs.
     allowed_origin: str
 
+    # Same Supabase project the frontend points at (NEXT_PUBLIC_SUPABASE_URL /
+    # NEXT_PUBLIC_SUPABASE_ANON_KEY). The anon key is safe to hold here, same
+    # as it's safe in the browser bundle - RLS does the real access control.
+    supabase_url: str
+    supabase_anon_key: str
+    # Supabase issues tokens with this fixed audience for authenticated users.
+    supabase_jwt_audience: str
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -93,6 +101,9 @@ class Settings:
             cache_ttl_seconds=_float_env("CACHE_TTL_SECONDS", 3600.0),
             history_limit=_int_env("HISTORY_LIMIT", 20),
             allowed_origin=os.getenv("ALLOWED_ORIGIN", "http://localhost:3000"),
+            supabase_url=os.getenv("SUPABASE_URL", ""),
+            supabase_anon_key=os.getenv("SUPABASE_ANON_KEY", ""),
+            supabase_jwt_audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
         )
 
 

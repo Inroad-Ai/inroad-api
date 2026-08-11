@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.dossier import CompanyDossier
+
 
 class CompanyStage(str, Enum):
     researched = "researched"
@@ -55,3 +57,57 @@ class CompanyListResponse(BaseModel):
     page: int
     page_size: int
     total: int
+
+
+class ResearchRunSummary(BaseModel):
+    """One research_runs row without its raw_response - for the profile
+    page's run history list, where showing the full dossier per row would be
+    wasteful. The most recent run's full dossier is exposed separately as
+    CompanyDetail.latest_research."""
+
+    id: UUID
+    created_at: datetime
+    partial: bool
+    from_cache: bool
+    elapsed_ms: int
+
+
+class CompanyDetail(CompanyOut):
+    """Full company profile: the row itself, plus its most recent research
+    result and a short history of prior runs."""
+
+    latest_research: Optional[CompanyDossier] = None
+    research_run_count: int = 0
+    recent_research_runs: list[ResearchRunSummary] = Field(default_factory=list)
+
+
+class CreateOrUpdateCompany(BaseModel):
+    """Body for POST /companies: saves a research result the caller already
+    has (typically from a prior POST /companies/research call) into the
+    pipeline. Not used for general edits - see CompanyUpdate - because saving
+    always requires a full dossier and general edits never do; folding both
+    into one model would make every field optional and lose that
+    distinction, the same reasoning that keeps stage transitions out of the
+    general update endpoint."""
+
+    dossier: CompanyDossier
+
+
+class CompanyUpdate(BaseModel):
+    """Body for PATCH /companies/{id}: general field edits. Notes only for
+    now - stage changes go through PATCH /companies/{id}/stage instead,
+    since that's where contacted_at logic lives and it deserves its own
+    explicit path."""
+
+    notes: Optional[str] = None
+
+
+class StageUpdate(BaseModel):
+    stage: CompanyStage
+
+
+class OverviewStats(BaseModel):
+    total_companies: int
+    by_stage: dict[str, int]
+    contacted_window_days: int
+    contacted_within_window: int

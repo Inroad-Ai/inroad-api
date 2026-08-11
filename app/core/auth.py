@@ -8,6 +8,7 @@ already public in the frontend bundle.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Optional
 
@@ -87,3 +88,29 @@ async def require_bearer_token(
     claims = verify_supabase_jwt(token)
     request.state.user_id = claims.get("sub")
     return token
+
+
+@dataclass
+class AuthContext:
+    """A verified caller: the raw bearer token (forwarded to PostgREST so RLS
+    evaluates auth.uid() against it) plus the user id decoded from the same
+    token, for services that filter explicitly rather than relying on RLS
+    alone."""
+
+    token: str
+    user_id: str
+
+
+async def require_auth_context(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+) -> AuthContext:
+    """FastAPI dependency for routes that need both the forwardable token and
+    the caller's user id in one verification pass."""
+    token = _parse_bearer(authorization)
+    claims = verify_supabase_jwt(token)
+    user_id = claims.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Token missing subject claim")
+    request.state.user_id = user_id
+    return AuthContext(token=token, user_id=user_id)

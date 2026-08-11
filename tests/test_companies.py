@@ -144,6 +144,9 @@ def test_search_stage_and_sort_build_the_expected_postgrest_query(monkeypatch):
     assert capture["params"]["stage"] == "eq.contacted"
     assert capture["params"]["order"] == "domain.asc"
     assert capture["headers"]["range"] == "10-19"
+    # Explicit user_id filter, not just the forwarded token - the service
+    # layer scopes queries itself rather than relying solely on RLS.
+    assert capture["params"]["user_id"] == "eq.11111111-1111-1111-1111-111111111111"
 
 
 @pytest.mark.asyncio
@@ -160,6 +163,7 @@ async def test_page_past_the_end_is_an_empty_page_not_an_error(monkeypatch):
 
     rows, total = await companies_db.list_companies(
         token="test-token",
+        user_id="11111111-1111-1111-1111-111111111111",
         search=None,
         stage=None,
         sort=CompanySort.updated_desc,
@@ -182,6 +186,7 @@ async def test_db_layer_reports_total_from_content_range(monkeypatch):
 
     rows, total = await companies_db.list_companies(
         token="test-token",
+        user_id="11111111-1111-1111-1111-111111111111",
         search=None,
         stage=None,
         sort=CompanySort.updated_desc,

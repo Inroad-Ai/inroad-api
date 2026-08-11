@@ -281,10 +281,10 @@ async def list_research_runs(
 async def list_companies_for_overview(
     *, token: str, user_id: str
 ) -> list[dict[str, Any]]:
-    """stage + contacted_at for every one of the caller's companies, in one
-    round trip - the service layer aggregates these in memory rather than
-    issuing a separate count query per stage."""
-    params = {"select": "stage,contacted_at", "user_id": f"eq.{user_id}"}
+    """stage + contacted_at + created_at for every one of the caller's
+    companies, in one round trip - the service layer aggregates these in
+    memory rather than issuing a separate count query per stage/week."""
+    params = {"select": "stage,contacted_at,created_at", "user_id": f"eq.{user_id}"}
     response = await _request("GET", "/rest/v1/companies", token=token, params=params)
     if response.status_code >= 400:
         raise AppError(

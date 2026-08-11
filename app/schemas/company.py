@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Optional
 from uuid import UUID
@@ -106,8 +106,23 @@ class StageUpdate(BaseModel):
     stage: CompanyStage
 
 
+class WeeklyCompanyCount(BaseModel):
+    """One point on the "companies added over time" chart: the Monday that
+    starts the week, and how many companies were created in it."""
+
+    week_start: date
+    count: int
+
+
 class OverviewStats(BaseModel):
     total_companies: int
     by_stage: dict[str, int]
     contacted_window_days: int
     contacted_within_window: int
+    # Same window length, immediately prior - lets the Overview page show a
+    # delta ("+3 vs last 30 days") instead of a bare count.
+    contacted_within_prior_window: int
+    # Trailing weeks up to and including the current one, oldest first,
+    # zero-filled so the chart has no gaps. Capped at WEEKLY_TREND_WEEKS in
+    # the service - a UI display window, not something callers tune.
+    companies_by_week: list[WeeklyCompanyCount]

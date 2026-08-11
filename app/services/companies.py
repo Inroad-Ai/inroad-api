@@ -4,7 +4,7 @@ returns Pydantic response models."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.core.errors import AppError
@@ -17,6 +17,7 @@ from app.schemas.company import (
     CompanyListResponse,
     OverviewStats,
     ResearchRunSummary,
+    WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
 
@@ -24,6 +25,19 @@ from app.schemas.dossier import CompanyDossier
 # list. Not user-configurable: this is a UI display cap, not a query limit
 # users have any reason to tune.
 RECENT_RESEARCH_RUNS_LIMIT = 5
+
+# How many trailing weeks the Overview "companies added over time" chart
+# shows. A UI display cap, not something callers tune.
+WEEKLY_TREND_WEEKS = 12
+
+
+def _parse_timestamp(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _week_start(dt: datetime) -> date:
+    day = dt.date()
+    return day - timedelta(days=day.weekday())
 
 
 async def list_companies(
@@ -167,7 +181,20 @@ async def get_overview_stats(
 
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
-    cutoff = datetime.now(timezone.utc).timestamp() - contacted_window_days * 86400
+    contacted_within_prior_window = 0
+    now = datetime.now(timezone.utc)
+    window_cutoff = now - timedelta(days=contacted_window_days)
+    prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
+
+    # Zero-filled trailing weeks, oldest first, so the chart has no gaps for
+    # weeks with no companies added.
+    current_week_start = _week_start(now)
+    week_starts = [
+        current_week_start - timedelta(weeks=offset)
+        for offset in range(WEEKLY_TREND_WEEKS - 1, -1, -1)
+    ]
+    weekly_counts: dict[date, int] = {week: 0 for week in week_starts}
+    earliest_week = week_starts[0]
 
     for row in rows:
         stage = row.get("stage")
@@ -176,13 +203,26 @@ async def get_overview_stats(
 
         contacted_at = row.get("contacted_at")
         if contacted_at:
-            contacted_ts = datetime.fromisoformat(contacted_at.replace("Z", "+00:00")).timestamp()
-            if contacted_ts >= cutoff:
+            contacted_dt = _parse_timestamp(contacted_at)
+            if contacted_dt >= window_cutoff:
                 contacted_within_window += 1
+            elif contacted_dt >= prior_cutoff:
+                contacted_within_prior_window += 1
+
+        created_at = row.get("created_at")
+        if created_at:
+            week = _week_start(_parse_timestamp(created_at))
+            if week >= earliest_week:
+                weekly_counts[week] += 1
 
     return OverviewStats(
         total_companies=len(rows),
         by_stage=by_stage,
+        contacted_within_prior_window=contacted_within_prior_window,
+        companies_by_week=[
+            WeeklyCompanyCount(week_start=week, count=weekly_counts[week])
+            for week in week_starts
+        ],
         contacted_window_days=contacted_window_days,
         contacted_within_window=contacted_within_window,
     )

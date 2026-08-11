@@ -13,6 +13,8 @@ Three things worth proving here:
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -23,7 +25,7 @@ from app.core.errors import AppError
 from app.schemas.company import CompanyStage
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
 from app.services import companies as companies_service
-from app.services.companies import _should_set_contacted_at
+from app.services.companies import _should_set_contacted_at, _week_start
 
 USER_ID = "11111111-1111-1111-1111-111111111111"
 OTHER_USER_ID = "99999999-9999-9999-9999-999999999999"
@@ -256,3 +258,71 @@ def test_get_company_route_returns_404_for_unowned_company(monkeypatch):
         )
 
     assert response.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# 4. overview aggregation: stage counts, prior-window delta, weekly buckets
+# --------------------------------------------------------------------------
+
+
+def overview_row(**overrides) -> dict:
+    row = {"stage": "researched", "contacted_at": None, "created_at": None}
+    row.update(overrides)
+    return row
+
+
+async def test_overview_stats_splits_contacted_into_current_and_prior_window(monkeypatch):
+    now = datetime.now(timezone.utc)
+
+    def iso(delta_days: float) -> str:
+        return (now - timedelta(days=delta_days)).isoformat()
+
+    rows = [
+        overview_row(stage="contacted", contacted_at=iso(5)),  # in current window
+        overview_row(stage="contacted", contacted_at=iso(20)),  # in prior window
+        overview_row(stage="contacted", contacted_at=iso(90)),  # outside both
+        overview_row(stage="researched", contacted_at=None),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=rows)
+
+    patch_httpx_client(monkeypatch, handler)
+
+    stats = await companies_service.get_overview_stats(
+        token="test-token", user_id=USER_ID, contacted_window_days=14
+    )
+
+    assert stats.total_companies == 4
+    assert stats.by_stage["contacted"] == 3
+    assert stats.by_stage["researched"] == 1
+    assert stats.contacted_within_window == 1
+    assert stats.contacted_within_prior_window == 1
+
+
+async def test_overview_stats_buckets_companies_by_week_created_zero_filled(monkeypatch):
+    now = datetime.now(timezone.utc)
+    this_week = _week_start(now)
+
+    rows = [
+        overview_row(created_at=now.isoformat()),
+        overview_row(created_at=now.isoformat()),
+        overview_row(created_at=(now - timedelta(weeks=1)).isoformat()),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=rows)
+
+    patch_httpx_client(monkeypatch, handler)
+
+    stats = await companies_service.get_overview_stats(
+        token="test-token", user_id=USER_ID, contacted_window_days=30
+    )
+
+    assert len(stats.companies_by_week) == companies_service.WEEKLY_TREND_WEEKS
+    assert stats.companies_by_week[-1].week_start == this_week
+    assert stats.companies_by_week[-1].count == 2
+    assert stats.companies_by_week[-2].count == 1
+    # Weeks with nothing created are present with count 0, not omitted -
+    # the chart needs continuous x-axis points.
+    assert stats.companies_by_week[0].count == 0

@@ -1,10 +1,7 @@
-"""Supabase PostgREST access for the companies and research_runs tables.
+"""PostgREST access for companies and research_runs.
 
-The only layer allowed to touch Postgres. Calls Supabase's REST API over
-httpx rather than a Supabase SDK, forwarding the caller's own bearer token
-as-is so Postgres RLS (auth.uid() = user_id) does the scoping. Every
-function here also adds its own user_id=eq.<id> filter on top of that: RLS
-is the backstop, not the only line of defense, so a query run with a
+Forwards the caller's bearer token so RLS (auth.uid() = user_id) does the
+scoping. Every function also filters on user_id itself, so a query run with a
 service-role key by mistake would still be scoped correctly.
 """
 
@@ -95,10 +92,8 @@ async def list_companies(
         "GET", "/rest/v1/companies", token=token, params=params, headers=headers
     )
 
-    # PostgREST answers a page requested past the end of the result set with
-    # 416 Range Not Satisfiable rather than an empty 200. That's a normal
-    # outcome here (the caller's own total shrank, or they're on a stale
-    # page), not a failure - report it as an empty page, not an error.
+    # PostgREST answers a page past the end of the set with 416, not an empty
+    # 200. Normal here (stale page, shrunken total), so it isn't an error.
     if response.status_code == 416:
         return [], _parse_total(response.headers.get("content-range"), fallback=0)
 
@@ -117,9 +112,8 @@ async def list_companies(
 async def get_company(
     *, token: str, user_id: str, company_id: str
 ) -> Optional[dict[str, Any]]:
-    """A single company row, or None if it doesn't exist or isn't the
-    caller's - the two are indistinguishable on purpose, so a guessed id
-    never confirms another user's data exists."""
+    """None whether the row is missing or just someone else's: a guessed id
+    must not confirm another user's data exists."""
     params = {
         "select": "*",
         "id": f"eq.{company_id}",
@@ -141,11 +135,9 @@ async def get_company(
 async def upsert_company(
     *, token: str, user_id: str, domain: str, fields: dict[str, Any]
 ) -> dict[str, Any]:
-    """Insert a company row, or update the current-state fields on an
-    existing one for this (user_id, domain). `fields` deliberately excludes
-    stage/contacted_at/notes: those are pipeline-management state a research
-    run must never touch, so PostgREST's merge-duplicates upsert only
-    overwrites what's actually present in the payload."""
+    """`fields` excludes stage/contacted_at/notes, and merge-duplicates only
+    overwrites keys present in the payload, so a research run can't reset
+    pipeline state."""
     payload = {"user_id": user_id, "domain": domain, **fields}
     params = {"on_conflict": "user_id,domain"}
     headers = _headers(
@@ -177,9 +169,8 @@ async def upsert_company(
 async def update_company(
     *, token: str, user_id: str, company_id: str, fields: dict[str, Any]
 ) -> Optional[dict[str, Any]]:
-    """PATCHes the given fields on one company row. Returns None if the row
-    doesn't exist or isn't the caller's, rather than raising, so callers can
-    turn that into a 404 with their own message."""
+    """None rather than raising when the row isn't the caller's, so callers
+    can phrase their own 404."""
     params = {"id": f"eq.{company_id}", "user_id": f"eq.{user_id}"}
     headers = _headers(token, prefer="return=representation")
     response = await _request(
@@ -249,9 +240,7 @@ async def insert_research_run(
 async def list_research_runs(
     *, token: str, user_id: str, company_id: str, limit: int
 ) -> tuple[list[dict[str, Any]], int]:
-    """Newest-first research_runs rows for one company, capped at `limit`,
-    plus the total count - one request covers both the "latest research"
-    section (recent_runs[0]) and the run-history count."""
+    """Newest first, capped at `limit`, plus the total count."""
     params = {
         "select": "*",
         "company_id": f"eq.{company_id}",
@@ -281,9 +270,8 @@ async def list_research_runs(
 async def list_companies_for_overview(
     *, token: str, user_id: str
 ) -> list[dict[str, Any]]:
-    """stage + contacted_at + created_at for every one of the caller's
-    companies, in one round trip - the service layer aggregates these in
-    memory rather than issuing a separate count query per stage/week."""
+    """Every row's stage/contacted_at/created_at in one round trip; the
+    service aggregates in memory rather than one count query per bucket."""
     params = {"select": "stage,contacted_at,created_at", "user_id": f"eq.{user_id}"}
     response = await _request("GET", "/rest/v1/companies", token=token, params=params)
     if response.status_code >= 400:

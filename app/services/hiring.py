@@ -1,13 +1,5 @@
-"""Tool 3: is this company hiring?
-
-Three probes, cheapest signal first: the two big ATS boards (Greenhouse,
-Lever) expose public JSON keyed by a company slug, and failing that we look
-for a careers page on the company's own domain.
-
-The probes themselves run concurrently via asyncio.gather - the same trick the
-orchestrator uses one level up, nested here because these three are
-independent too.
-"""
+"""Tool 3: is this company hiring? Greenhouse and Lever expose public JSON
+keyed by a company slug; failing both, look for a careers page on the domain."""
 
 from __future__ import annotations
 
@@ -81,12 +73,10 @@ async def _probe_careers_page(
 async def check_hiring(
     domain: str, client: Optional[httpx.AsyncClient] = None
 ) -> HiringResult:
-    """Return the strongest hiring signal we can find, or an empty negative."""
     client = client or get_client()
     slug = company_slug(domain)
 
-    # return_exceptions keeps one dead probe from cancelling the other two,
-    # exactly as the orchestrator does for the three top-level tools.
+    # return_exceptions so one dead probe can't cancel the other two.
     results = await asyncio.gather(
         _probe_greenhouse(slug, client),
         _probe_lever(slug, client),

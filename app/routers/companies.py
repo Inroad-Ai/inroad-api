@@ -1,9 +1,4 @@
-"""HTTP layer for the companies endpoints.
-
-Parses and validates the request, calls the service, returns the response.
-No business logic and no direct db/ access here - that's
-app.services.companies / app.db.companies.
-"""
+"""HTTP layer for the companies endpoints."""
 
 from __future__ import annotations
 
@@ -77,12 +72,7 @@ async def research_domain(
     ),
     token: str = Depends(require_bearer_token),
 ) -> CompanyDossier:
-    """Runs the Research Fetcher and returns the dossier for preview. Does
-    NOT save anything - saving to the pipeline is a separate, deliberate
-    action the frontend takes by calling POST /companies with the dossier
-    this returns. Auth is required (this sits behind the dashboard), but the
-    token is only used to authenticate the caller here, not to touch the
-    database."""
+    """Preview only. Saving is a separate POST /companies with this dossier."""
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
@@ -94,12 +84,8 @@ async def save_company(
     body: CreateOrUpdateCompany,
     auth: AuthContext = Depends(require_auth_context),
 ) -> CompanyOut:
-    """Explicit save-to-pipeline: persists a dossier the caller already has
-    (from POST /companies/research) rather than re-fetching it. Re-fetching
-    here would double the outbound calls to news/greenhouse/lever for every
-    save and could persist different data than what the user actually saw
-    and clicked "save" on - the dossier the user reviewed is the one that
-    gets saved."""
+    """Persists the dossier the caller already has rather than re-fetching:
+    what the user reviewed is what gets saved."""
     return await companies_service.save_research_result(
         token=auth.token, user_id=auth.user_id, dossier=body.dossier
     )

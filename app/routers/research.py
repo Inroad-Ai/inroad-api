@@ -1,8 +1,4 @@
-"""HTTP layer for the research endpoints.
-
-Parses and validates the request, calls the service, returns the response.
-No business logic and no direct db/ access here - that's app.services.research.
-"""
+"""HTTP layer for the research endpoints."""
 
 from __future__ import annotations
 
@@ -29,8 +25,7 @@ async def research(
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
 
-    # Always 200: a partial dossier is a successful response with nulls in it,
-    # not an error. `partial` and `errors` tell the caller what is missing.
+    # Always 200: a partial dossier is a success with nulls in it, not an error.
     return await run_research(normalized)
 
 

@@ -1,8 +1,5 @@
-"""Response shapes.
-
-Every per-tool result is optional at the dossier level: a tool that failed or
-timed out shows up as null plus an entry in `errors`, never as an exception.
-"""
+"""Response shapes. Every per-tool result is optional: a failed tool is null
+plus an entry in `errors`, never an exception."""
 
 from __future__ import annotations
 
@@ -36,7 +33,7 @@ class NewsResult(BaseModel):
 
 class HiringResult(BaseModel):
     is_hiring: bool = False
-    # None means "we could not count", which is different from 0 ("counted, none open").
+    # None means "could not count", not 0 ("counted, none open").
     open_roles: Optional[int] = None
     source: Optional[str] = Field(
         default=None, description="greenhouse | lever | careers-page"

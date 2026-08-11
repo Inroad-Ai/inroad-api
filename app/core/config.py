@@ -1,7 +1,4 @@
-"""Timeouts, env vars and constants.
-
-Everything tunable lives here so no service module reads os.environ directly.
-"""
+"""Timeouts, env vars and constants. Nothing else reads os.environ directly."""
 
 from __future__ import annotations
 
@@ -11,13 +8,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# inroad-api/.env, resolved from this file rather than the working directory,
-# so it loads the same whether uvicorn is started from inroad-api/ or the repo
-# root. This has to run here, at import time, and not in main.py: `settings` is
-# built at the bottom of this module, so by the time anything else imports it
-# the values are already fixed. Real environment variables win (override=False)
-# - a deployed environment that sets these for real is unaffected by a stray
-# .env sitting next to the code.
+# Resolved from this file, not the working directory, so it loads the same
+# whether uvicorn starts from inroad-api/ or the repo root. Must happen at
+# import time: `settings` is built at the bottom of this module.
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(_ENV_FILE, override=False)
 
@@ -42,23 +35,16 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
-# Deliberately not frozen: tests override a single field with
-# monkeypatch.setattr (shrinking service_timeout to 0.2s, for instance) and
-# every module holds a reference to this same instance, so mutation is how the
-# override reaches them.
+# Not frozen: every module holds a reference to this one instance, and
+# mutating a field is how a test override reaches them.
 @dataclass
 class Settings:
-    # Per-service budget. This is the number that matters: each of the three
-    # lookups gets its own asyncio.timeout() of this length, so the whole
-    # dossier costs roughly one of these, not three.
+    # Per-lookup budget: the three run concurrently, so a dossier costs
+    # roughly one of these, not three.
     service_timeout: float
-
-    # Ceiling on the entire request, a backstop in case something escapes the
-    # per-service budget (a sync call blocking the loop, for instance).
+    # Backstop for the whole request, in case something escapes the above.
     total_timeout: float
-
-    # httpx-level connect timeout, deliberately much shorter than the service
-    # budget so an unroutable host fails fast instead of eating the whole slot.
+    # Much shorter, so an unroutable host fails fast instead of eating a slot.
     connect_timeout: float
 
     user_agent: str
@@ -69,22 +55,14 @@ class Settings:
     lever_api: str
     log_level: str
 
-    # How long a completed dossier stays servable without refetching.
     cache_ttl_seconds: float
-
-    # Hard cap on the in-memory run log, so a long-running process can't grow
-    # without bound.
     history_limit: int
-
-    # Origin allowed through CORS, i.e. where the Next.js frontend runs.
     allowed_origin: str
 
-    # Same Supabase project the frontend points at (NEXT_PUBLIC_SUPABASE_URL /
-    # NEXT_PUBLIC_SUPABASE_ANON_KEY). The anon key is safe to hold here, same
-    # as it's safe in the browser bundle - RLS does the real access control.
+    # Same project the frontend points at. The anon key is safe here for the
+    # same reason it is safe in the browser bundle: RLS does the access control.
     supabase_url: str
     supabase_anon_key: str
-    # Supabase issues tokens with this fixed audience for authenticated users.
     supabase_jwt_audience: str
 
     @classmethod
@@ -122,7 +100,7 @@ class Settings:
 
 settings = Settings.from_env()
 
-# Paths tried on the company's own domain when no ATS board is found.
+# Tried on the company's own domain when no ATS board is found.
 CAREERS_PATHS = ("/careers", "/jobs", "/careers/", "/about/careers", "/company/careers")
 
 # Weak but serviceable signal that a careers page is actually listing roles.

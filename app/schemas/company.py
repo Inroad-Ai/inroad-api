@@ -46,9 +46,7 @@ class CompanyOut(BaseModel):
     contacted_at: Optional[datetime] = None
     notes: Optional[str] = None
     created_at: datetime
-    # Doubles as "last researched": every research run touches the company
-    # row it belongs to, so this tracks the same moment as the newest
-    # research_runs.created_at without a per-row join on the list endpoint.
+    # Doubles as "last researched": every research run touches its company row.
     updated_at: datetime
 
 
@@ -60,10 +58,7 @@ class CompanyListResponse(BaseModel):
 
 
 class ResearchRunSummary(BaseModel):
-    """One research_runs row without its raw_response - for the profile
-    page's run history list, where showing the full dossier per row would be
-    wasteful. The most recent run's full dossier is exposed separately as
-    CompanyDetail.latest_research."""
+    """One research_runs row without its raw_response, for the history list."""
 
     id: UUID
     created_at: datetime
@@ -73,31 +68,17 @@ class ResearchRunSummary(BaseModel):
 
 
 class CompanyDetail(CompanyOut):
-    """Full company profile: the row itself, plus its most recent research
-    result and a short history of prior runs."""
-
     latest_research: Optional[CompanyDossier] = None
     research_run_count: int = 0
     recent_research_runs: list[ResearchRunSummary] = Field(default_factory=list)
 
 
 class CreateOrUpdateCompany(BaseModel):
-    """Body for POST /companies: saves a research result the caller already
-    has (typically from a prior POST /companies/research call) into the
-    pipeline. Not used for general edits - see CompanyUpdate - because saving
-    always requires a full dossier and general edits never do; folding both
-    into one model would make every field optional and lose that
-    distinction, the same reasoning that keeps stage transitions out of the
-    general update endpoint."""
-
     dossier: CompanyDossier
 
 
 class CompanyUpdate(BaseModel):
-    """Body for PATCH /companies/{id}: general field edits. Notes only for
-    now - stage changes go through PATCH /companies/{id}/stage instead,
-    since that's where contacted_at logic lives and it deserves its own
-    explicit path."""
+    """Stage changes go through PATCH /companies/{id}/stage, not here."""
 
     notes: Optional[str] = None
 
@@ -107,9 +88,6 @@ class StageUpdate(BaseModel):
 
 
 class WeeklyCompanyCount(BaseModel):
-    """One point on the "companies added over time" chart: the Monday that
-    starts the week, and how many companies were created in it."""
-
     week_start: date
     count: int
 
@@ -119,10 +97,7 @@ class OverviewStats(BaseModel):
     by_stage: dict[str, int]
     contacted_window_days: int
     contacted_within_window: int
-    # Same window length, immediately prior - lets the Overview page show a
-    # delta ("+3 vs last 30 days") instead of a bare count.
+    # Same length, immediately prior, so the UI can show a delta.
     contacted_within_prior_window: int
-    # Trailing weeks up to and including the current one, oldest first,
-    # zero-filled so the chart has no gaps. Capped at WEEKLY_TREND_WEEKS in
-    # the service - a UI display window, not something callers tune.
+    # Oldest first, zero-filled so the chart has no gaps.
     companies_by_week: list[WeeklyCompanyCount]

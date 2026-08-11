@@ -39,8 +39,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# The bundled UI is same-origin and needs none of this; it's here for a
-# separately-hosted frontend (Next.js on :3000 by default).
+# For the separately-hosted frontend; the bundled UI is same-origin.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.allowed_origin],

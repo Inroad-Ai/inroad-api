@@ -1,6 +1,4 @@
-"""Business logic for companies and their research runs. Doesn't know it's
-running behind FastAPI: takes plain values (plus a bearer token to forward),
-returns Pydantic response models."""
+"""Business logic for companies and their research runs."""
 
 from __future__ import annotations
 
@@ -21,13 +19,9 @@ from app.schemas.company import (
 )
 from app.schemas.dossier import CompanyDossier
 
-# How many prior research_runs rows to surface on the profile page's history
-# list. Not user-configurable: this is a UI display cap, not a query limit
-# users have any reason to tune.
+# Display caps for the profile history list and the Overview trend chart.
+# Not query limits callers tune.
 RECENT_RESEARCH_RUNS_LIMIT = 5
-
-# How many trailing weeks the Overview "companies added over time" chart
-# shows. A UI display cap, not something callers tune.
 WEEKLY_TREND_WEEKS = 12
 
 
@@ -68,9 +62,8 @@ async def list_companies(
 
 
 def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
-    """Current-state fields a research run overwrites. Deliberately excludes
-    stage/contacted_at/notes - those are pipeline state, not research
-    output, and re-researching a company must never reset them."""
+    """Excludes stage/contacted_at/notes: re-researching must not reset
+    pipeline state."""
     homepage = dossier.homepage
     hiring = dossier.hiring
     return {
@@ -88,11 +81,8 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 async def save_research_result(
     *, token: str, user_id: str, dossier: CompanyDossier
 ) -> CompanyOut:
-    """Turns "ran a research fetch" into "saved to pipeline": upserts the
-    company row on (user_id, domain) and inserts the matching research_runs
-    row with the raw dossier. The single place this happens - the explicit
-    save endpoint and any future scheduled run both call this, so the two
-    never drift apart."""
+    """Upserts the company on (user_id, domain) and inserts its research_runs
+    row. The only place that happens."""
     company_row = await companies_db.upsert_company(
         token=token,
         user_id=user_id,
@@ -135,12 +125,9 @@ async def get_company(*, token: str, user_id: str, company_id: str) -> CompanyDe
 
 
 def _should_set_contacted_at(current_contacted_at: Optional[Any], new_stage: str) -> bool:
-    """contacted_at is set once, on the first transition into 'contacted',
-    and never again - later re-entries into 'contacted' (e.g. after moving
-    back to 'researched' and forward again) must not overwrite it. The rule
-    is only ever "was it already set", not "what was the previous stage": a
-    company that skipped straight past 'contacted' once already still keeps
-    its original timestamp."""
+    """Set once and never overwritten, so re-entering 'contacted' later keeps
+    the original timestamp. The test is "was it already set", never "what was
+    the previous stage"."""
     return new_stage == CompanyStage.contacted.value and current_contacted_at is None
 
 
@@ -186,8 +173,7 @@ async def get_overview_stats(
     window_cutoff = now - timedelta(days=contacted_window_days)
     prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
 
-    # Zero-filled trailing weeks, oldest first, so the chart has no gaps for
-    # weeks with no companies added.
+    # Zero-filled so the chart has no gaps for weeks with nothing added.
     current_week_start = _week_start(now)
     week_starts = [
         current_week_start - timedelta(weeks=offset)

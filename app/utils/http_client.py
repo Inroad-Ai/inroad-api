@@ -1,10 +1,4 @@
-"""One shared httpx.AsyncClient for the whole process.
-
-A single client means one connection pool and one place to set timeouts,
-headers and redirect policy. Creating a client per request would throw away
-keep-alive connections and is the most common cause of "why is my async code
-not faster" in this kind of fan-out.
-"""
+"""One shared httpx.AsyncClient, so the whole process reuses one connection pool."""
 
 from __future__ import annotations
 
@@ -18,12 +12,9 @@ _client: Optional[httpx.AsyncClient] = None
 
 
 def create_client() -> httpx.AsyncClient:
-    """Build a configured client. Tests use this to wrap a MockTransport."""
     return httpx.AsyncClient(
         timeout=httpx.Timeout(
-            # Generous read budget: the real deadline is the per-service
-            # asyncio.timeout() in the orchestrator. Connect is kept short so a
-            # dead host fails fast rather than burning the whole slot.
+            # The real deadline is the orchestrator's per-service timeout.
             timeout=settings.service_timeout,
             connect=settings.connect_timeout,
         ),
@@ -38,11 +29,7 @@ def create_client() -> httpx.AsyncClient:
 
 
 def get_client() -> httpx.AsyncClient:
-    """Return the process-wide client, creating it lazily if needed.
-
-    Lazy creation keeps services usable from tests and scripts that never run
-    the FastAPI lifespan.
-    """
+    """Lazy, so services stay usable outside the FastAPI lifespan."""
     global _client
     if _client is None or _client.is_closed:
         _client = create_client()

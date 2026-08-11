@@ -1,9 +1,4 @@
-"""Structured JSON logging.
-
-stdlib `logging`, configured to emit one JSON object per line instead of the
-default text format, plus an ASGI middleware that logs one line per request
-with method, path, status code, duration and (when available) user_id.
-"""
+"""One JSON object per log line, plus a middleware that logs one line per request."""
 
 from __future__ import annotations
 
@@ -36,12 +31,6 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
-    """Point the root logger at a single JSON-lines stream handler.
-
-    Called once, at import time of main.py. Replaces any handlers already on
-    the root logger so every module's `logging.getLogger(__name__)` calls
-    inherit the JSON format instead of print-style text.
-    """
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()
@@ -53,7 +42,6 @@ access_logger = logging.getLogger("app.access")
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
-    """Logs one JSON line per request: method, path, status_code, duration_ms, user_id."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         started = time.perf_counter()
@@ -66,8 +54,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             "status_code": response.status_code,
             "duration_ms": round(duration_ms, 2),
         }
-        # Populated by an auth dependency (see core.auth) once one runs on a
-        # route; absent entirely until then, rather than logged as null.
+        # Set by an auth dependency; omitted entirely rather than logged null.
         user_id = getattr(request.state, "user_id", None)
         if user_id is not None:
             fields["user_id"] = user_id

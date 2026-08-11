@@ -7,6 +7,19 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# inroad-api/.env, resolved from this file rather than the working directory,
+# so it loads the same whether uvicorn is started from inroad-api/ or the repo
+# root. This has to run here, at import time, and not in main.py: `settings` is
+# built at the bottom of this module, so by the time anything else imports it
+# the values are already fixed. Real environment variables win (override=False)
+# - a deployed environment that sets these for real is unaffected by a stray
+# .env sitting next to the code.
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(_ENV_FILE, override=False)
 
 
 def _float_env(name: str, default: float) -> float:

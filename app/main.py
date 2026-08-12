@@ -32,58 +32,62 @@ async def lifespan(app: FastAPI):
     await shutdown_http_client()
 
 
-app = FastAPI(
-    title="Inroad API",
-    description="Concurrent, timeout-safe company research. One domain in, one dossier out.",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-# For the separately-hosted frontend; the bundled UI is same-origin.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.allowed_origin],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["*"],
-)
-app.add_middleware(RequestLoggingMiddleware)
-
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-app.include_router(health.router)
-app.include_router(research.router)
-app.include_router(companies.router)
-
-
-@app.exception_handler(AppError)
-async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=error_body(exc.code, exc.message, exc.details),
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Inroad API",
+        description="Concurrent, timeout-safe company research. One domain in, one dossier out.",
+        version="1.0.0",
+        lifespan=lifespan,
     )
 
-
-@app.exception_handler(StarletteHTTPException)
-async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
-    return JSONResponse(status_code=exc.status_code, content=error_body("http_error", detail))
-
-
-@app.exception_handler(RequestValidationError)
-async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse(
-        status_code=422,
-        content=error_body(
-            "validation_error", "Request validation failed", {"errors": exc.errors()}
-        ),
+    # For the separately-hosted frontend; the bundled UI is same-origin.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.allowed_origin],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH"],
+        allow_headers=["*"],
     )
+    app.add_middleware(RequestLoggingMiddleware)
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    app.include_router(health.router)
+    app.include_router(research.router)
+    app.include_router(companies.router)
+
+    @app.exception_handler(AppError)
+    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error_body(exc.code, exc.message, exc.details),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return JSONResponse(status_code=exc.status_code, content=error_body("http_error", detail))
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content=error_body(
+                "validation_error", "Request validation failed", {"errors": exc.errors()}
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("unhandled exception")
+        return JSONResponse(
+            status_code=500,
+            content=error_body("internal_error", "An unexpected error occurred"),
+        )
+
+    return app
 
 
-@app.exception_handler(Exception)
-async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("unhandled exception")
-    return JSONResponse(
-        status_code=500,
-        content=error_body("internal_error", "An unexpected error occurred"),
-    )
+app = create_app()

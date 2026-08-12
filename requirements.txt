@@ -14,6 +14,11 @@ sqlalchemy[asyncio]>=2.0.35
 asyncpg>=0.29.0
 alembic>=1.13.0
 
+# Native auth (phase 2): email+password on the new Postgres stack, next to
+# the still-working Supabase auth.
+bcrypt>=4.1.0
+pydantic[email]>=2.9.0
+
 # Tests
 pytest>=8.3.0
 pytest-asyncio>=0.24.0

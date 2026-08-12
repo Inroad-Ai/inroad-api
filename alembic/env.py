@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 
 from app.core.settings import settings
+from app.models import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -18,12 +19,14 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# DATABASE_URL from app.core.settings is the source of truth, not
-# alembic.ini's sqlalchemy.url placeholder.
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# DATABASE_URL from app.core.settings is the default. A caller running
+# migrations programmatically (the test suite, against its own database)
+# overrides it via config.attributes["configure_url"] instead of touching
+# .env, so the two never fight over which URL wins.
+db_url = config.attributes.get("configure_url") or settings.database_url
+config.set_main_option("sqlalchemy.url", db_url)
 
-# No models yet (phase 1 is wiring-only). Set once models land in phase 2.
-target_metadata = None
+target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

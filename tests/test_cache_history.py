@@ -8,10 +8,12 @@ prevents work" are different assertions and only the second one passes here.
 from __future__ import annotations
 
 import asyncio
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.core.security import create_access_token
 from app.db.cache import TTLCache, cache
 from app.db.history import RunHistory, history
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult, NewsResult
@@ -97,25 +99,66 @@ async def test_cache_reads_live_setting_when_no_explicit_ttl(monkeypatch):
 
 async def test_history_is_newest_first():
     h = RunHistory(limit=10)
+    user = uuid4()
     for domain in ("first.com", "second.com", "third.com"):
-        h.add(CompanyDossier(domain=domain))
+        h.add(user, CompanyDossier(domain=domain))
 
-    assert [d.domain for d in h.recent()] == ["third.com", "second.com", "first.com"]
+    assert [d.domain for d in h.recent(user)] == [
+        "third.com",
+        "second.com",
+        "first.com",
+    ]
 
 
 async def test_history_is_capped_and_drops_oldest():
     h = RunHistory(limit=3)
+    user = uuid4()
     for i in range(5):
-        h.add(CompanyDossier(domain=f"site{i}.com"))
+        h.add(user, CompanyDossier(domain=f"site{i}.com"))
 
     assert len(h) == 3
-    assert [d.domain for d in h.recent()] == ["site4.com", "site3.com", "site2.com"]
+    assert [d.domain for d in h.recent(user)] == [
+        "site4.com",
+        "site3.com",
+        "site2.com",
+    ]
 
 
 async def test_history_recent_returns_a_copy():
     h = RunHistory(limit=5)
-    h.add(CompanyDossier(domain="acme.com"))
-    h.recent().clear()
+    user = uuid4()
+    h.add(user, CompanyDossier(domain="acme.com"))
+    h.recent(user).clear()
+    assert len(h) == 1
+
+
+async def test_history_caps_each_user_separately():
+    h = RunHistory(limit=2)
+    alice, bob = uuid4(), uuid4()
+    for i in range(2):
+        h.add(alice, CompanyDossier(domain=f"alice{i}.com"))
+        h.add(bob, CompanyDossier(domain=f"bob{i}.com"))
+
+    assert len(h.recent(alice)) == 2
+    assert len(h.recent(bob)) == 2
+
+
+async def test_one_users_runs_are_invisible_to_another():
+    h = RunHistory(limit=10)
+    alice, bob = uuid4(), uuid4()
+    h.add(alice, CompanyDossier(domain="alice.com"))
+    h.add(bob, CompanyDossier(domain="bob.com"))
+
+    assert [d.domain for d in h.recent(alice)] == ["alice.com"]
+    assert [d.domain for d in h.recent(bob)] == ["bob.com"]
+    assert h.recent(uuid4()) == []
+
+
+async def test_unattributed_runs_are_readable_by_no_user():
+    h = RunHistory(limit=10)
+    h.add(None, CompanyDossier(domain="anonymous.com"))
+
+    assert h.recent(uuid4()) == []
     assert len(h) == 1
 
 
@@ -152,7 +195,7 @@ async def test_cache_hit_does_not_corrupt_the_stored_dossier(monkeypatch):
     await research.run_research("acme.com")
 
     assert cache.get("acme.com").from_cache is False
-    assert history.recent()[0].from_cache is False
+    assert history.recent(None)[0].from_cache is False
 
 
 async def test_different_domains_are_cached_separately(monkeypatch):
@@ -205,6 +248,14 @@ async def test_cache_hits_do_not_add_history_entries(monkeypatch):
 # --------------------------------------------------------------------------
 
 
+def auth_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token(uuid4())}"}
+
+
+def run_domain(client: TestClient, domain: str, headers: dict[str, str]) -> None:
+    client.post("/api/v2/companies/research", params={"domain": domain}, headers=headers)
+
+
 def test_history_endpoint_returns_recent_runs_newest_first(monkeypatch):
     """Sync test on purpose: TestClient drives the app's real lifespan."""
     monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
@@ -212,19 +263,97 @@ def test_history_endpoint_returns_recent_runs_newest_first(monkeypatch):
 
     from app.main import app
 
+    headers = auth_headers()
+
     with TestClient(app) as client:
-        assert client.get("/api/research/history").json() == []
+        assert client.get("/api/research/history", headers=headers).json() == []
 
-        client.get("/api/research", params={"domain": "first.com"})
-        client.get("/api/research", params={"domain": "second.com"})
+        run_domain(client, "first.com", headers)
+        run_domain(client, "second.com", headers)
 
-        response = client.get("/api/research/history")
+        response = client.get("/api/research/history", headers=headers)
 
     assert response.status_code == 200
     body = response.json()
     assert [row["domain"] for row in body] == ["second.com", "first.com"]
     assert body[0]["from_cache"] is False
     assert "homepage" in body[0]
+
+
+def test_history_endpoint_rejects_an_unauthenticated_caller(monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    counting_tools(monkeypatch)
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        run_domain(client, "acme.com", auth_headers())
+
+        assert client.get("/api/research/history").status_code == 401
+        assert (
+            client.get(
+                "/api/research/history", headers={"Authorization": "Bearer nonsense"}
+            ).status_code
+            == 401
+        )
+
+
+def test_history_endpoint_never_shows_another_users_runs(monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    counting_tools(monkeypatch)
+
+    from app.main import app
+
+    alice, bob = auth_headers(), auth_headers()
+
+    with TestClient(app) as client:
+        run_domain(client, "alice-only.com", alice)
+        run_domain(client, "bob-only.com", bob)
+
+        alice_body = client.get("/api/research/history", headers=alice).json()
+        bob_body = client.get("/api/research/history", headers=bob).json()
+
+    assert [row["domain"] for row in alice_body] == ["alice-only.com"]
+    assert [row["domain"] for row in bob_body] == ["bob-only.com"]
+
+
+def test_research_endpoint_rejects_an_unauthenticated_caller(monkeypatch):
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    counting_tools(monkeypatch)
+
+    from app.main import app
+
+    with TestClient(app) as client:
+        assert (
+            client.get("/api/research", params={"domain": "acme.com"}).status_code == 401
+        )
+        assert (
+            client.get(
+                "/api/research",
+                params={"domain": "acme.com"},
+                headers={"Authorization": "Bearer nonsense"},
+            ).status_code
+            == 401
+        )
+
+
+def test_a_run_from_the_search_box_lands_in_that_users_history(monkeypatch):
+    """The Research page's own flow: GET /api/research, then read the list."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    counting_tools(monkeypatch)
+
+    from app.main import app
+
+    alice, bob = auth_headers(), auth_headers()
+
+    with TestClient(app) as client:
+        client.get("/api/research", params={"domain": "acme.com"}, headers=alice)
+
+        assert [
+            row["domain"]
+            for row in client.get("/api/research/history", headers=alice).json()
+        ] == ["acme.com"]
+        assert client.get("/api/research/history", headers=bob).json() == []
 
 
 def test_history_endpoint_respects_the_cap(monkeypatch):
@@ -234,10 +363,12 @@ def test_history_endpoint_respects_the_cap(monkeypatch):
 
     from app.main import app
 
+    headers = auth_headers()
+
     with TestClient(app) as client:
         for i in range(4):
-            client.get("/api/research", params={"domain": f"site{i}.com"})
-        body = client.get("/api/research/history").json()
+            run_domain(client, f"site{i}.com", headers)
+        body = client.get("/api/research/history", headers=headers).json()
 
     assert [row["domain"] for row in body] == ["site3.com", "site2.com"]
 
@@ -248,9 +379,15 @@ def test_research_endpoint_reports_from_cache_on_repeat(monkeypatch):
 
     from app.main import app
 
+    headers = auth_headers()
+
     with TestClient(app) as client:
-        first = client.get("/api/research", params={"domain": "acme.com"}).json()
-        second = client.get("/api/research", params={"domain": "acme.com"}).json()
+        first = client.get(
+            "/api/research", params={"domain": "acme.com"}, headers=headers
+        ).json()
+        second = client.get(
+            "/api/research", params={"domain": "acme.com"}, headers=headers
+        ).json()
 
     assert first["from_cache"] is False
     assert second["from_cache"] is True

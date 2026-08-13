@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 from typing import Any, Awaitable, Callable, Optional
+from uuid import UUID
 
 import httpx
 
@@ -64,6 +65,7 @@ async def run_research(
     client: Optional[httpx.AsyncClient] = None,
     *,
     use_cache: bool = True,
+    user_id: Optional[UUID] = None,
 ) -> CompanyDossier:
     started = time.perf_counter()
 
@@ -116,11 +118,12 @@ async def run_research(
     if use_cache:
         cache.set(domain, dossier)
 
-    history.add(dossier)
+    history.add(user_id, dossier)
 
     return dossier
 
 
-def get_recent_history() -> list[CompanyDossier]:
-    """Newest first, in-memory only, so this empties on restart."""
-    return history.recent()
+def get_recent_history(user_id: UUID) -> list[CompanyDossier]:
+    """Newest first, in-memory only, so this empties on restart. Scoped to one
+    user: history is user data and there is no other authorization boundary."""
+    return history.recent(user_id)

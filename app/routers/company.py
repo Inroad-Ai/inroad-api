@@ -78,7 +78,7 @@ async def research_domain(
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    return await run_research(normalized)
+    return await run_research(normalized, user_id=user_id)
 
 
 @router.post("", response_model=CompanyOut, status_code=201)

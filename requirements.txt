@@ -7,15 +7,13 @@ beautifulsoup4>=4.12.0
 PyJWT[crypto]>=2.9.0
 python-dotenv>=1.0.0
 
-# Postgres migration (phase 1): plain Postgres via SQLAlchemy async, not yet
-# wired into the running app.
+# Database
 pydantic-settings>=2.5.0
 sqlalchemy[asyncio]>=2.0.35
 asyncpg>=0.29.0
 alembic>=1.13.0
 
-# Native auth (phase 2): email+password on the new Postgres stack, next to
-# the still-working Supabase auth.
+# Auth: password hashing and email validation
 bcrypt>=4.1.0
 pydantic[email]>=2.9.0
 

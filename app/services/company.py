@@ -1,0 +1,157 @@
+"""Business logic for companies on the app's own Postgres.
+
+Read and update only. Companies are still created by the Supabase-backed
+research write path in services/companies.py, because creation is bound up
+with research_runs, which has not migrated yet.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Optional
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import company as company_db
+from app.models.company import Company
+from app.schemas.company import (
+    CompanyListResponse,
+    CompanyOut,
+    CompanySort,
+    CompanyStage,
+    OverviewStats,
+    WeeklyCompanyCount,
+)
+
+# Display cap for the Overview trend chart, not a query limit callers tune.
+WEEKLY_TREND_WEEKS = 12
+
+_COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+
+
+def _week_start(value: datetime) -> date:
+    day = value.date()
+    return day - timedelta(days=day.weekday())
+
+
+async def list_companies(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    search: Optional[str],
+    stage: Optional[str],
+    sort: CompanySort,
+    page: int,
+    page_size: int,
+) -> CompanyListResponse:
+    rows, total = await company_db.list_companies(
+        db,
+        user_id=user_id,
+        search=search,
+        stage=stage,
+        sort=sort,
+        page=page,
+        page_size=page_size,
+    )
+    return CompanyListResponse(
+        items=[CompanyOut.model_validate(row) for row in rows],
+        page=page,
+        page_size=page_size,
+        total=total,
+    )
+
+
+async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company:
+    """404s for a company that doesn't exist and for one belonging to someone
+    else, identically: a guessed id must not confirm another user's data."""
+    company = await company_db.get_company(db, user_id=user_id, company_id=company_id)
+    if company is None:
+        raise _COMPANY_NOT_FOUND
+    return company
+
+
+def _should_set_contacted_at(
+    current_contacted_at: Optional[datetime], new_stage: str
+) -> bool:
+    """Set once and never overwritten, so re-entering 'contacted' later keeps
+    the original timestamp. The test is "was it already set", never "what was
+    the previous stage"."""
+    return new_stage == CompanyStage.contacted.value and current_contacted_at is None
+
+
+async def update_stage(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, new_stage: CompanyStage
+) -> Company:
+    current = await get_company(db, user_id=user_id, company_id=company_id)
+
+    values: dict[str, Any] = {"stage": new_stage.value}
+    if _should_set_contacted_at(current.contacted_at, new_stage.value):
+        values["contacted_at"] = datetime.now(timezone.utc)
+
+    updated = await company_db.update_company(
+        db, user_id=user_id, company_id=company_id, values=values
+    )
+    if updated is None:
+        raise _COMPANY_NOT_FOUND
+    return updated
+
+
+async def update_notes(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: Optional[str]
+) -> Company:
+    updated = await company_db.update_company(
+        db, user_id=user_id, company_id=company_id, values={"notes": notes}
+    )
+    if updated is None:
+        raise _COMPANY_NOT_FOUND
+    return updated
+
+
+async def get_overview_stats(
+    db: AsyncSession, *, user_id: UUID, contacted_window_days: int
+) -> OverviewStats:
+    rows = await company_db.list_stage_rows_for_overview(db, user_id=user_id)
+
+    by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
+    contacted_within_window = 0
+    contacted_within_prior_window = 0
+    now = datetime.now(timezone.utc)
+    window_cutoff = now - timedelta(days=contacted_window_days)
+    prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
+
+    # Zero-filled so the chart has no gaps for weeks with nothing added.
+    current_week_start = _week_start(now)
+    week_starts = [
+        current_week_start - timedelta(weeks=offset)
+        for offset in range(WEEKLY_TREND_WEEKS - 1, -1, -1)
+    ]
+    weekly_counts: dict[date, int] = {week: 0 for week in week_starts}
+    earliest_week = week_starts[0]
+
+    for stage, contacted_at, created_at in rows:
+        if stage in by_stage:
+            by_stage[stage] += 1
+
+        if contacted_at is not None:
+            if contacted_at >= window_cutoff:
+                contacted_within_window += 1
+            elif contacted_at >= prior_cutoff:
+                contacted_within_prior_window += 1
+
+        week = _week_start(created_at)
+        if week >= earliest_week:
+            weekly_counts[week] += 1
+
+    return OverviewStats(
+        total_companies=len(rows),
+        by_stage=by_stage,
+        contacted_window_days=contacted_window_days,
+        contacted_within_window=contacted_within_window,
+        contacted_within_prior_window=contacted_within_prior_window,
+        companies_by_week=[
+            WeeklyCompanyCount(week_start=week, count=weekly_counts[week])
+            for week in week_starts
+        ],
+    )

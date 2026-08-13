@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier
 
@@ -31,6 +31,11 @@ class CompanySort(str, Enum):
 
 
 class CompanyOut(BaseModel):
+    # from_attributes so the /api/v2 stack can validate a Company ORM row
+    # directly. The Supabase-era path still validates dicts, which keeps
+    # working either way.
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     domain: str
     homepage_url: Optional[str] = None

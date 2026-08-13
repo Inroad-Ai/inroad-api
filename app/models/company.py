@@ -1,0 +1,91 @@
+"""Same column shape as the Supabase-era public.companies table this
+replaces. Moving where the data lives, not redesigning it."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+STAGE_VALUES = (
+    "researched",
+    "contacted",
+    "responded",
+    "interviewing",
+    "closed",
+    "rejected",
+)
+HIRING_SOURCE_VALUES = ("greenhouse", "lever", "careers-page")
+
+
+def _in_list(column: str, values: tuple[str, ...]) -> str:
+    joined = ", ".join(f"'{value}'" for value in values)
+    return f"{column} in ({joined})"
+
+
+class Company(Base):
+    __tablename__ = "companies"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    domain: Mapped[str] = mapped_column(Text, nullable=False)
+    homepage_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    homepage_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    homepage_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_hiring: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    # Null means "could not determine", distinct from 0. Never coerce this.
+    open_roles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    hiring_source: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    careers_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sample_roles: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    stage: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'researched'")
+    )
+    # First transition into 'contacted' only, not updated on later re-entries.
+    # Stamped by services/company.py, the same rule the Supabase-era service
+    # applied. Overview's time-boxed "reached out" card queries this.
+    contacted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
+        CheckConstraint(_in_list("stage", STAGE_VALUES), name="companies_stage_check"),
+        CheckConstraint(
+            f"hiring_source is null or {_in_list('hiring_source', HIRING_SOURCE_VALUES)}",
+            name="companies_hiring_source_check",
+        ),
+        Index("companies_user_stage_idx", "user_id", "stage"),
+        Index("companies_user_contacted_at_idx", "user_id", "contacted_at"),
+        Index("companies_user_created_at_idx", "user_id", "created_at"),
+    )

@@ -14,8 +14,20 @@ from app.models.refresh_token import RefreshToken
 from app.models.user import User
 
 
-async def create_user(db: AsyncSession, *, email: str, hashed_password: str) -> User:
-    user = User(email=email, hashed_password=hashed_password)
+async def create_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    hashed_password: Optional[str] = None,
+    google_sub: Optional[str] = None,
+    email_verified: bool = False,
+) -> User:
+    user = User(
+        email=email,
+        hashed_password=hashed_password,
+        google_sub=google_sub,
+        email_verified_at=datetime.now(timezone.utc) if email_verified else None,
+    )
     db.add(user)
     await db.commit()
     await db.refresh(user)
@@ -30,6 +42,43 @@ async def get_user_by_id(db: AsyncSession, *, user_id: UUID) -> Optional[User]:
 async def get_user_by_email(db: AsyncSession, *, email: str) -> Optional[User]:
     result = await db.execute(select(User).where(User.email == email))
     return result.scalar_one_or_none()
+
+
+async def get_user_by_google_sub(db: AsyncSession, *, google_sub: str) -> Optional[User]:
+    result = await db.execute(select(User).where(User.google_sub == google_sub))
+    return result.scalar_one_or_none()
+
+
+async def set_google_sub(db: AsyncSession, *, user_id: UUID, google_sub: str) -> None:
+    await db.execute(update(User).where(User.id == user_id).values(google_sub=google_sub))
+    await db.commit()
+
+
+async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> None:
+    await db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(email_verified_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+
+
+async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str) -> None:
+    await db.execute(
+        update(User).where(User.id == user_id).values(hashed_password=hashed_password)
+    )
+    await db.commit()
+
+
+async def revoke_all_refresh_tokens(db: AsyncSession, *, user_id: UUID) -> None:
+    """Called on password reset: whoever prompted the reset may already hold
+    a live session, and changing the password has to end it."""
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
 
 
 async def create_refresh_token(

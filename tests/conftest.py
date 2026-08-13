@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.core.settings import settings as pg_settings
 from app.db.cache import cache
 from app.db.history import history
+from app.services import email as email_service
 
 
 @pytest.fixture(autouse=True)
@@ -32,6 +33,19 @@ def reset_state():
     yield
     cache.clear()
     history.clear()
+
+
+@pytest.fixture(autouse=True)
+def sent_emails(monkeypatch) -> list[dict[str, str]]:
+    """Autouse so no test can reach the real Gmail API, and requestable by
+    name by the tests that assert on what was sent."""
+    outbox: list[dict[str, str]] = []
+
+    async def fake_send_email(*, to: str, subject: str, body: str) -> None:
+        outbox.append({"to": to, "subject": subject, "body": body})
+
+    monkeypatch.setattr(email_service, "send_email", fake_send_email)
+    return outbox
 
 
 # --- Real Postgres fixtures for the native auth stack (users, refresh_tokens) ---

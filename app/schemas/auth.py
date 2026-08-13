@@ -5,9 +5,13 @@ import uuid
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 128
+
+
 class SignupRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 
 class LoginRequest(BaseModel):
@@ -34,8 +38,25 @@ class LogoutRequest(BaseModel):
     refresh_token: str
 
 
-class LogoutResponse(BaseModel):
+class MessageResponse(BaseModel):
     detail: str
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
 
 
 class CurrentUser(BaseModel):
@@ -43,3 +64,4 @@ class CurrentUser(BaseModel):
 
     id: uuid.UUID
     email: str
+    email_verified: bool

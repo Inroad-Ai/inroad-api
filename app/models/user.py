@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Optional
 
 from sqlalchemy import DateTime, String, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -17,10 +18,23 @@ class User(Base):
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
     email: Mapped[str] = mapped_column(String, unique=True, nullable=False, index=True)
-    hashed_password: Mapped[str] = mapped_column(String, nullable=False)
+    # Null for an account that only ever signed in with Google: there is no
+    # password to check, and a placeholder hash would be a login path nobody
+    # can use but everybody has to reason about.
+    hashed_password: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    google_sub: Mapped[Optional[str]] = mapped_column(
+        String, unique=True, nullable=True, index=True
+    )
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None

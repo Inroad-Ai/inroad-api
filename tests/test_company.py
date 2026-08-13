@@ -16,16 +16,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.errors import AppError
-from app.core.security import decode_access_token
 from app.models.company import Company
 from app.schemas.company import CompanySort, CompanyStage
 from app.services import auth as auth_service
 from app.services import company as company_service
+from tests.helpers import make_user
 
-
-async def _make_user(db_session, email: str) -> uuid.UUID:
-    tokens = await auth_service.signup(db_session, email=email, password="correcthorsebattery")
-    return uuid.UUID(decode_access_token(tokens.access_token)["sub"])
 
 
 async def _make_company(db_session, user_id: uuid.UUID, domain: str, **overrides) -> Company:
@@ -36,8 +32,8 @@ async def _make_company(db_session, user_id: uuid.UUID, domain: str, **overrides
 
 
 async def test_list_returns_only_the_callers_companies(db_session):
-    owner = await _make_user(db_session, "owner@companies.test")
-    other = await _make_user(db_session, "other@companies.test")
+    owner = await make_user(db_session, "owner@companies.test")
+    other = await make_user(db_session, "other@companies.test")
     await _make_company(db_session, owner, "mine.com")
     await _make_company(db_session, other, "theirs.com")
 
@@ -56,7 +52,7 @@ async def test_list_returns_only_the_callers_companies(db_session):
 
 
 async def test_list_filters_by_stage_and_domain_search(db_session):
-    owner = await _make_user(db_session, "filters@companies.test")
+    owner = await make_user(db_session, "filters@companies.test")
     await _make_company(db_session, owner, "stripe.com", stage="contacted")
     await _make_company(db_session, owner, "stripey.io", stage="researched")
     await _make_company(db_session, owner, "acme.com", stage="contacted")
@@ -85,7 +81,7 @@ async def test_list_filters_by_stage_and_domain_search(db_session):
 
 
 async def test_search_treats_like_wildcards_literally(db_session):
-    owner = await _make_user(db_session, "wildcards@companies.test")
+    owner = await make_user(db_session, "wildcards@companies.test")
     await _make_company(db_session, owner, "a_b.com")
     await _make_company(db_session, owner, "axb.com")
 
@@ -104,7 +100,7 @@ async def test_search_treats_like_wildcards_literally(db_session):
 
 
 async def test_list_paginates_with_a_total_for_the_whole_set(db_session):
-    owner = await _make_user(db_session, "pages@companies.test")
+    owner = await make_user(db_session, "pages@companies.test")
     for index in range(3):
         await _make_company(db_session, owner, f"company{index}.com")
 
@@ -123,7 +119,7 @@ async def test_list_paginates_with_a_total_for_the_whole_set(db_session):
 
 
 async def test_get_by_id_returns_the_callers_company(db_session):
-    owner = await _make_user(db_session, "getter@companies.test")
+    owner = await make_user(db_session, "getter@companies.test")
     company = await _make_company(db_session, owner, "readable.com")
 
     found = await company_service.get_company(db_session, user_id=owner, company_id=company.id)
@@ -133,8 +129,8 @@ async def test_get_by_id_returns_the_callers_company(db_session):
 
 
 async def test_get_by_id_404s_for_another_users_company(db_session):
-    owner = await _make_user(db_session, "owner2@companies.test")
-    other = await _make_user(db_session, "other2@companies.test")
+    owner = await make_user(db_session, "owner2@companies.test")
+    other = await make_user(db_session, "other2@companies.test")
     company = await _make_company(db_session, owner, "private.com")
 
     with pytest.raises(AppError) as exc_info:
@@ -145,7 +141,7 @@ async def test_get_by_id_404s_for_another_users_company(db_session):
 
 
 async def test_get_by_id_404s_for_an_unknown_id(db_session):
-    owner = await _make_user(db_session, "missing@companies.test")
+    owner = await make_user(db_session, "missing@companies.test")
 
     with pytest.raises(AppError) as exc_info:
         await company_service.get_company(db_session, user_id=owner, company_id=uuid.uuid4())
@@ -157,7 +153,7 @@ async def test_get_by_id_404s_for_an_unknown_id(db_session):
 
 
 async def test_update_notes_persists(db_session):
-    owner = await _make_user(db_session, "notes@companies.test")
+    owner = await make_user(db_session, "notes@companies.test")
     company = await _make_company(db_session, owner, "noted.com")
 
     await company_service.update_notes(
@@ -169,8 +165,8 @@ async def test_update_notes_persists(db_session):
 
 
 async def test_update_notes_404s_for_another_users_company(db_session):
-    owner = await _make_user(db_session, "owner3@companies.test")
-    other = await _make_user(db_session, "other3@companies.test")
+    owner = await make_user(db_session, "owner3@companies.test")
+    other = await make_user(db_session, "other3@companies.test")
     company = await _make_company(db_session, owner, "notmine.com", notes="original")
 
     with pytest.raises(AppError) as exc_info:
@@ -184,7 +180,7 @@ async def test_update_notes_404s_for_another_users_company(db_session):
 
 
 async def test_update_stage_persists(db_session):
-    owner = await _make_user(db_session, "stage@companies.test")
+    owner = await make_user(db_session, "stage@companies.test")
     company = await _make_company(db_session, owner, "moving.com")
 
     updated = await company_service.update_stage(
@@ -197,8 +193,8 @@ async def test_update_stage_persists(db_session):
 
 
 async def test_update_stage_404s_for_another_users_company(db_session):
-    owner = await _make_user(db_session, "owner4@companies.test")
-    other = await _make_user(db_session, "other4@companies.test")
+    owner = await make_user(db_session, "owner4@companies.test")
+    other = await make_user(db_session, "other4@companies.test")
     company = await _make_company(db_session, owner, "hands-off.com")
 
     with pytest.raises(AppError) as exc_info:
@@ -212,7 +208,7 @@ async def test_update_stage_404s_for_another_users_company(db_session):
 
 
 async def test_first_move_to_contacted_stamps_contacted_at(db_session):
-    owner = await _make_user(db_session, "stamp@companies.test")
+    owner = await make_user(db_session, "stamp@companies.test")
     company = await _make_company(db_session, owner, "reached.com")
     assert company.contacted_at is None
 
@@ -224,7 +220,7 @@ async def test_first_move_to_contacted_stamps_contacted_at(db_session):
 
 
 async def test_contacted_at_is_never_overwritten_on_re_entry(db_session):
-    owner = await _make_user(db_session, "restamp@companies.test")
+    owner = await make_user(db_session, "restamp@companies.test")
     original = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
     company = await _make_company(
         db_session, owner, "returning.com", stage="responded", contacted_at=original
@@ -239,7 +235,7 @@ async def test_contacted_at_is_never_overwritten_on_re_entry(db_session):
 
 
 async def test_other_stages_never_stamp_contacted_at(db_session):
-    owner = await _make_user(db_session, "nostamp@companies.test")
+    owner = await make_user(db_session, "nostamp@companies.test")
     company = await _make_company(db_session, owner, "skipped.com")
 
     await company_service.update_stage(
@@ -251,8 +247,8 @@ async def test_other_stages_never_stamp_contacted_at(db_session):
 
 
 async def test_overview_stats_count_only_the_callers_companies(db_session):
-    owner = await _make_user(db_session, "overview@companies.test")
-    other = await _make_user(db_session, "overview-other@companies.test")
+    owner = await make_user(db_session, "overview@companies.test")
+    other = await make_user(db_session, "overview-other@companies.test")
     now = datetime.now(timezone.utc)
 
     await _make_company(db_session, owner, "recent.com", stage="contacted", contacted_at=now)

@@ -15,12 +15,8 @@ from app.db import profiles as profiles_db
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.services import auth as auth_service
 from app.services import profile as profile_service
-from app.core.security import decode_access_token
+from tests.helpers import make_user
 
-
-async def _make_user(db_session, email: str) -> uuid.UUID:
-    tokens = await auth_service.signup(db_session, email=email, password="correcthorsebattery")
-    return uuid.UUID(decode_access_token(tokens.access_token)["sub"])
 
 
 def _submission(**overrides) -> ProfileUpsert:
@@ -37,7 +33,7 @@ def _submission(**overrides) -> ProfileUpsert:
 
 
 async def test_get_profile_before_one_exists(db_session):
-    user_id = await _make_user(db_session, "noprofile@example.com")
+    user_id = await make_user(db_session, "noprofile@example.com")
 
     with pytest.raises(AppError) as exc_info:
         await profile_service.get_profile(db_session, user_id=user_id)
@@ -47,7 +43,7 @@ async def test_get_profile_before_one_exists(db_session):
 
 
 async def test_save_then_get_profile(db_session):
-    user_id = await _make_user(db_session, "saver@example.com")
+    user_id = await make_user(db_session, "saver@example.com")
 
     saved = await profile_service.save_profile(db_session, user_id=user_id, data=_submission())
     assert saved.user_id == user_id
@@ -63,7 +59,7 @@ async def test_save_then_get_profile(db_session):
 
 
 async def test_save_profile_twice_updates_in_place(db_session):
-    user_id = await _make_user(db_session, "editor@example.com")
+    user_id = await make_user(db_session, "editor@example.com")
 
     first = await profile_service.save_profile(db_session, user_id=user_id, data=_submission())
     second = await profile_service.save_profile(
@@ -78,8 +74,8 @@ async def test_save_profile_twice_updates_in_place(db_session):
 
 
 async def test_profile_reads_are_scoped_to_the_owner(db_session):
-    owner = await _make_user(db_session, "owner@example.com")
-    other = await _make_user(db_session, "other@example.com")
+    owner = await make_user(db_session, "owner@example.com")
+    other = await make_user(db_session, "other@example.com")
 
     await profile_service.save_profile(db_session, user_id=owner, data=_submission())
 
@@ -87,8 +83,8 @@ async def test_profile_reads_are_scoped_to_the_owner(db_session):
 
 
 async def test_profile_writes_cannot_cross_users(db_session):
-    owner = await _make_user(db_session, "owner2@example.com")
-    other = await _make_user(db_session, "other2@example.com")
+    owner = await make_user(db_session, "owner2@example.com")
+    other = await make_user(db_session, "other2@example.com")
 
     await profile_service.save_profile(db_session, user_id=owner, data=_submission())
     await profile_service.save_profile(
@@ -100,7 +96,7 @@ async def test_profile_writes_cannot_cross_users(db_session):
 
 
 async def test_get_user_returns_id_and_email(db_session):
-    user_id = await _make_user(db_session, "me@example.com")
+    user_id = await make_user(db_session, "me@example.com")
 
     user = await auth_service.get_user(db_session, user_id=user_id)
 

@@ -20,6 +20,10 @@ from app.core.settings import settings
 
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
 REFRESH_TOKEN_TTL = timedelta(days=7)
+EMAIL_VERIFICATION_TTL = timedelta(hours=24)
+# Short on purpose: a reset link sits in an inbox, which is exactly where a
+# stale one is most likely to be found by someone else later.
+PASSWORD_RESET_TTL = timedelta(hours=1)
 
 # bcrypt only looks at the first 72 bytes of its input; longer passwords are
 # truncated up front so hash and verify agree on what was actually checked.
@@ -53,16 +57,16 @@ def decode_access_token(token: str) -> dict[str, Any]:
     return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
 
 
-def generate_refresh_token() -> str:
-    """Opaque random string, not a JWT. The refresh_tokens table is already
-    the source of truth for validity (that's what makes logout able to
-    revoke it), so there's nothing for a signature to add, and an opaque
-    token can't be introspected or replayed after its row is revoked."""
+def generate_opaque_token() -> str:
+    """Opaque random string, not a JWT. The table backing each of these
+    (refresh_tokens, auth_tokens) is already the source of truth for
+    validity, which is what makes revoking one possible at all, so a
+    signature adds nothing and an opaque token can't be introspected."""
     return secrets.token_urlsafe(48)
 
 
-def hash_refresh_token(token: str) -> str:
-    """SHA-256, not bcrypt: refresh tokens are already high-entropy random
-    strings, not human-chosen passwords, so a slow salted KDF buys nothing
-    here, just a stable lookup key that doesn't store the usable token."""
+def hash_opaque_token(token: str) -> str:
+    """SHA-256, not bcrypt: these are already high-entropy random strings,
+    not human-chosen passwords, so a slow salted KDF buys nothing here, just
+    a stable lookup key that doesn't store the usable token."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()

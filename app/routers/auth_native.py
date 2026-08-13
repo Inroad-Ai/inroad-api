@@ -1,42 +1,120 @@
-"""HTTP layer for the new native auth stack (email+password, JWT HS256).
-
-Namespaced under /api/v2/auth so nothing collides with the Supabase-backed
-auth flow the frontend still uses (core/auth.py, GoTrue). Not wired into
-the frontend this phase.
-"""
+"""HTTP layer for the auth stack: email+password with confirmation, password
+reset, Google sign-in, and session refresh."""
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_native import require_user_id
+from app.core.errors import AppError
+from app.core.settings import settings
 from app.db.session import get_db
 from app.schemas.auth import (
     CurrentUser,
+    ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,
-    LogoutResponse,
+    MessageResponse,
     RefreshRequest,
     RefreshResponse,
+    ResendVerificationRequest,
+    ResetPasswordRequest,
     SignupRequest,
     TokenPair,
+    VerifyEmailRequest,
 )
 from app.services import auth as auth_service
+from app.services import google_oauth
 
-router = APIRouter(prefix="/api/v2/auth", tags=["auth-native"])
+router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
+
+_CHECK_YOUR_INBOX = "If that address has an account, a link is on its way."
 
 
-@router.post("/signup", response_model=TokenPair, status_code=201)
-async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
-    return await auth_service.signup(db, email=body.email, password=body.password)
+@router.post("/signup", response_model=MessageResponse, status_code=201)
+async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
+    """No session comes back: the account isn't usable until the emailed
+    link is clicked."""
+    await auth_service.signup(db, email=body.email, password=body.password)
+    return MessageResponse(detail="Check your email for a confirmation link.")
+
+
+@router.post("/verify-email", response_model=TokenPair)
+async def verify_email(body: VerifyEmailRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    return await auth_service.verify_email(db, token=body.token)
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(
+    body: ResendVerificationRequest, db: AsyncSession = Depends(get_db)
+) -> MessageResponse:
+    await auth_service.resend_verification(db, email=body.email)
+    return MessageResponse(detail=_CHECK_YOUR_INBOX)
 
 
 @router.post("/login", response_model=TokenPair)
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
     return await auth_service.login(db, email=body.email, password=body.password)
+
+
+@router.post("/forgot-password", response_model=MessageResponse)
+async def forgot_password(
+    body: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)
+) -> MessageResponse:
+    await auth_service.forgot_password(db, email=body.email)
+    return MessageResponse(detail=_CHECK_YOUR_INBOX)
+
+
+@router.post("/reset-password", response_model=MessageResponse)
+async def reset_password(
+    body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)
+) -> MessageResponse:
+    await auth_service.reset_password(db, token=body.token, password=body.password)
+    return MessageResponse(detail="Your password has been reset. Sign in with it.")
+
+
+@router.get("/google/start")
+async def google_start() -> RedirectResponse:
+    if not google_oauth.is_configured():
+        raise AppError(
+            "google_oauth_unavailable", "Google sign-in isn't configured", status_code=503
+        )
+    return RedirectResponse(google_oauth.authorize_url(google_oauth.create_state()))
+
+
+@router.get("/google/callback")
+async def google_callback(
+    db: AsyncSession = Depends(get_db),
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    """Hands the session to the frontend in the URL fragment, not the query
+    string: a fragment is never sent to a server, so the tokens stay out of
+    access logs and Referer headers on the way through."""
+    frontend_callback = f"{settings.app_url.rstrip('/')}/auth/callback"
+
+    if error or not code or not state:
+        return RedirectResponse(f"{frontend_callback}#{urlencode({'error': error or 'cancelled'})}")
+
+    try:
+        google_oauth.verify_state(state)
+        identity = await google_oauth.exchange_code(code)
+        tokens = await auth_service.sign_in_with_google(
+            db, google_sub=identity.sub, email=identity.email
+        )
+    except AppError as exc:
+        return RedirectResponse(f"{frontend_callback}#{urlencode({'error': exc.code})}")
+
+    fragment = urlencode(
+        {"access_token": tokens.access_token, "refresh_token": tokens.refresh_token}
+    )
+    return RedirectResponse(f"{frontend_callback}#{fragment}")
 
 
 @router.get("/me", response_model=CurrentUser)
@@ -54,7 +132,7 @@ async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_db)) -> R
     return RefreshResponse(access_token=access_token)
 
 
-@router.post("/logout", response_model=LogoutResponse)
-async def logout(body: LogoutRequest, db: AsyncSession = Depends(get_db)) -> LogoutResponse:
+@router.post("/logout", response_model=MessageResponse)
+async def logout(body: LogoutRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
     await auth_service.logout(db, refresh_token=body.refresh_token)
-    return LogoutResponse(detail="Logged out")
+    return MessageResponse(detail="Logged out")

@@ -17,7 +17,6 @@ import pytest
 from sqlalchemy import update
 
 from app.core.errors import AppError
-from app.core.security import decode_access_token
 from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.models.research_run import ResearchRun
@@ -25,11 +24,8 @@ from app.schemas.company import CompanyStage
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
 from app.services import auth as auth_service
 from app.services import company as company_service
+from tests.helpers import make_user
 
-
-async def _make_user(db_session, email: str) -> uuid.UUID:
-    tokens = await auth_service.signup(db_session, email=email, password="correcthorsebattery")
-    return uuid.UUID(decode_access_token(tokens.access_token)["sub"])
 
 
 def _dossier(domain: str = "acme.com", **overrides) -> CompanyDossier:
@@ -71,7 +67,7 @@ async def _backdate_runs(db_session, company_id: uuid.UUID) -> None:
 
 
 async def test_save_creates_a_company_and_a_research_run(db_session):
-    owner = await _make_user(db_session, "save@runs.test")
+    owner = await make_user(db_session, "save@runs.test")
 
     company = await company_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier()
@@ -101,7 +97,7 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
 
 
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):
-    owner = await _make_user(db_session, "resave@runs.test")
+    owner = await make_user(db_session, "resave@runs.test")
 
     first = await company_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier()
@@ -143,7 +139,7 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
 
 
 async def test_re_researching_does_not_reset_pipeline_state(db_session):
-    owner = await _make_user(db_session, "pipeline@runs.test")
+    owner = await make_user(db_session, "pipeline@runs.test")
     company = await company_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("stripe.com")
     )
@@ -167,8 +163,8 @@ async def test_re_researching_does_not_reset_pipeline_state(db_session):
 async def test_two_users_can_each_save_the_same_domain(db_session):
     """(user_id, domain) is unique, not domain alone: one user researching a
     company must not collide with another user who already has it."""
-    owner = await _make_user(db_session, "shared-a@runs.test")
-    other = await _make_user(db_session, "shared-b@runs.test")
+    owner = await make_user(db_session, "shared-a@runs.test")
+    other = await make_user(db_session, "shared-b@runs.test")
 
     mine = await company_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("shared.com")
@@ -181,8 +177,8 @@ async def test_two_users_can_each_save_the_same_domain(db_session):
 
 
 async def test_research_history_is_scoped_to_the_owner(db_session):
-    owner = await _make_user(db_session, "owner@runs.test")
-    other = await _make_user(db_session, "other@runs.test")
+    owner = await make_user(db_session, "owner@runs.test")
+    other = await make_user(db_session, "other@runs.test")
     company = await company_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("private.com")
     )
@@ -200,8 +196,8 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
     """The run's own user_id is filtered too, not just the company's. A row
     mislabelled at write time must not leak through a company the caller does
     own."""
-    owner = await _make_user(db_session, "leak-owner@runs.test")
-    other = await _make_user(db_session, "leak-other@runs.test")
+    owner = await make_user(db_session, "leak-owner@runs.test")
+    other = await make_user(db_session, "leak-other@runs.test")
 
     company = Company(user_id=owner, domain="crossed.com")
     db_session.add(company)
@@ -227,7 +223,7 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
 
 
 async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_session):
-    owner = await _make_user(db_session, "norun@runs.test")
+    owner = await make_user(db_session, "norun@runs.test")
     company = Company(user_id=owner, domain="unresearched.com")
     db_session.add(company)
     await db_session.flush()
@@ -241,7 +237,7 @@ async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_ses
 
 
 async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
-    owner = await _make_user(db_session, "capped@runs.test")
+    owner = await make_user(db_session, "capped@runs.test")
     company = None
     for _ in range(company_service.RECENT_RESEARCH_RUNS_LIMIT + 2):
         company = await company_service.save_research_result(
@@ -259,7 +255,7 @@ async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
 async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
     """A dead site is a partial dossier, not a failure: it still saves, and the
     reasons stay in raw_response for debugging."""
-    owner = await _make_user(db_session, "partial@runs.test")
+    owner = await make_user(db_session, "partial@runs.test")
 
     company = await company_service.save_research_result(
         db_session,

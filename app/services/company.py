@@ -1,9 +1,5 @@
-"""Business logic for companies on the app's own Postgres.
-
-Read and update only. Companies are still created by the Supabase-backed
-research write path in services/companies.py, because creation is bound up
-with research_runs, which has not migrated yet.
-"""
+"""Business logic for companies and their research runs on the app's own
+Postgres."""
 
 from __future__ import annotations
 
@@ -15,17 +11,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import company as company_db
+from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.schemas.company import (
+    CompanyDetail,
     CompanyListResponse,
     CompanyOut,
     CompanySort,
     CompanyStage,
     OverviewStats,
+    ResearchRunSummary,
     WeeklyCompanyCount,
 )
+from app.schemas.dossier import CompanyDossier
 
-# Display cap for the Overview trend chart, not a query limit callers tune.
+# Display caps for the profile history list and the Overview trend chart.
+# Not query limits callers tune.
+RECENT_RESEARCH_RUNS_LIMIT = 5
 WEEKLY_TREND_WEEKS = 12
 
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
@@ -69,6 +71,66 @@ async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> C
     company = await company_db.get_company(db, user_id=user_id, company_id=company_id)
     if company is None:
         raise _COMPANY_NOT_FOUND
+    return company
+
+
+async def get_company_detail(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID
+) -> CompanyDetail:
+    """The saved row plus its research trail, for the profile page."""
+    company = await get_company(db, user_id=user_id, company_id=company_id)
+    runs, run_count = await research_run_db.list_research_runs(
+        db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
+    )
+
+    return CompanyDetail(
+        **CompanyOut.model_validate(company).model_dump(),
+        latest_research=(
+            CompanyDossier.model_validate(runs[0].raw_response) if runs else None
+        ),
+        research_run_count=run_count,
+        recent_research_runs=[ResearchRunSummary.model_validate(run) for run in runs],
+    )
+
+
+def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
+    """Excludes stage/contacted_at/notes: re-researching must not reset
+    pipeline state."""
+    homepage = dossier.homepage
+    hiring = dossier.hiring
+    return {
+        "homepage_url": homepage.final_url if homepage else None,
+        "homepage_title": homepage.title if homepage else None,
+        "homepage_description": homepage.description if homepage else None,
+        "is_hiring": hiring.is_hiring if hiring else None,
+        "open_roles": hiring.open_roles if hiring else None,
+        "hiring_source": hiring.source if hiring else None,
+        "careers_url": hiring.careers_url if hiring else None,
+        "sample_roles": hiring.sample_roles if hiring else [],
+    }
+
+
+async def save_research_result(
+    db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
+) -> Company:
+    """Upserts the company on (user_id, domain) and appends its research_runs
+    row, in one transaction. The only place a company is created."""
+    company = await company_db.upsert_company(
+        db,
+        user_id=user_id,
+        domain=dossier.domain,
+        values=_company_fields_from_dossier(dossier),
+    )
+    await research_run_db.insert_research_run(
+        db,
+        user_id=user_id,
+        company_id=company.id,
+        raw_response=dossier.model_dump(mode="json"),
+        partial=dossier.partial,
+        from_cache=dossier.from_cache,
+        elapsed_ms=dossier.elapsed_ms,
+    )
+    await db.commit()
     return company
 
 

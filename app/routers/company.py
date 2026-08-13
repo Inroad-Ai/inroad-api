@@ -1,30 +1,30 @@
-"""HTTP layer for the /api/v2 companies endpoints.
-
-Reads and updates only. There is no POST here: companies are still created
-by the Supabase-backed research write path in routers/companies.py, since
-creation writes a research_runs row and research_runs has not migrated yet.
-"""
+"""HTTP layer for the /api/v2 companies endpoints."""
 
 from __future__ import annotations
 
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_native import require_user_id
 from app.db.session import get_db
 from app.schemas.company import (
+    CompanyDetail,
     CompanyListResponse,
     CompanyOut,
     CompanySort,
     CompanyStage,
     CompanyUpdate,
+    CreateOrUpdateCompany,
     OverviewStats,
     StageUpdate,
 )
+from app.schemas.dossier import CompanyDossier
 from app.services import company as company_service
+from app.services.research import run_research
+from app.utils.domain import is_valid_domain, normalize_domain
 
 router = APIRouter(prefix="/api/v2/companies", tags=["companies-v2"])
 
@@ -63,16 +63,47 @@ async def get_overview(
     )
 
 
-@router.get("/{company_id}", response_model=CompanyOut)
+@router.post("/research", response_model=CompanyDossier)
+async def research_domain(
+    domain: str = Query(
+        ...,
+        min_length=3,
+        max_length=253,
+        description="Company domain, e.g. stripe.com. URLs are accepted and normalized.",
+        examples=["stripe.com"],
+    ),
+    user_id: UUID = Depends(require_user_id),
+) -> CompanyDossier:
+    """Preview only. Saving is a separate POST with the dossier this returns."""
+    normalized = normalize_domain(domain)
+    if not is_valid_domain(normalized):
+        raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
+    return await run_research(normalized)
+
+
+@router.post("", response_model=CompanyOut, status_code=201)
+async def save_company(
+    body: CreateOrUpdateCompany,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyOut:
+    """Persists the dossier the caller already has rather than re-fetching:
+    what the user reviewed is what gets saved."""
+    company = await company_service.save_research_result(
+        db, user_id=user_id, dossier=body.dossier
+    )
+    return CompanyOut.model_validate(company)
+
+
+@router.get("/{company_id}", response_model=CompanyDetail)
 async def get_company(
     company_id: UUID,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-) -> CompanyOut:
-    """The saved row only. The research trail the Supabase-era detail endpoint
-    also returned comes from research_runs, which migrates separately."""
-    company = await company_service.get_company(db, user_id=user_id, company_id=company_id)
-    return CompanyOut.model_validate(company)
+) -> CompanyDetail:
+    return await company_service.get_company_detail(
+        db, user_id=user_id, company_id=company_id
+    )
 
 
 @router.patch("/{company_id}/stage", response_model=CompanyOut)

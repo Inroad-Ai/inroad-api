@@ -2,7 +2,7 @@
 explicitly. That filter is the authorization boundary, not a convenience.
 
 db/companies.py is the Supabase/PostgREST version this replaces; it stays
-until research_runs migrates, since the research write path still uses it.
+until the Supabase-era routes are removed.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
@@ -78,6 +79,34 @@ async def get_company(
         select(Company).where(Company.id == company_id, Company.user_id == user_id)
     )
     return result.scalar_one_or_none()
+
+
+async def upsert_company(
+    db: AsyncSession, *, user_id: UUID, domain: str, values: dict[str, Any]
+) -> Company:
+    """`values` excludes stage/contacted_at/notes, and the DO UPDATE arm only
+    writes the keys it's given, so re-researching can't reset pipeline state.
+
+    Does not commit: the caller pairs this with a research_runs insert and
+    commits both together, so a company is never saved without its run.
+    """
+    # ON CONFLICT targets (user_id, domain), which is also what scopes the
+    # update - a caller can only ever land on their own row.
+    # updated_at is set by hand because onupdate=now() never fires on the DO
+    # UPDATE arm of an upsert.
+    statement = (
+        insert(Company)
+        .values(user_id=user_id, domain=domain, **values)
+        .on_conflict_do_update(
+            index_elements=[Company.user_id, Company.domain],
+            set_={**values, "updated_at": func.now()},
+        )
+        .returning(Company)
+    )
+    # Without populate_existing, RETURNING hands back the identity map's
+    # pre-update instance and the change appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    return result.scalar_one()
 
 
 async def update_company(

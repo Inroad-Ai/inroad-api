@@ -65,6 +65,8 @@ class CompanyListResponse(BaseModel):
 class ResearchRunSummary(BaseModel):
     """One research_runs row without its raw_response, for the history list."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     created_at: datetime
     partial: bool

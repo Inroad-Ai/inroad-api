@@ -1,6 +1,3 @@
-"""Same column shape as the Supabase-era public.companies table this
-replaces. Moving where the data lives, not redesigning it."""
-
 from __future__ import annotations
 
 import uuid
@@ -65,8 +62,7 @@ class Company(Base):
         Text, nullable=False, server_default=text("'researched'")
     )
     # First transition into 'contacted' only, not updated on later re-entries.
-    # Stamped by services/company.py, the same rule the Supabase-era service
-    # applied. Overview's time-boxed "reached out" card queries this.
+    # Overview's time-boxed "reached out" card queries this.
     contacted_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

@@ -1,18 +1,24 @@
-"""Business logic for companies and their research runs."""
+"""Business logic for companies and their research runs on the app's own
+Postgres."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import companies as companies_db
+from app.db import research_run as research_run_db
+from app.models.company import Company
 from app.schemas.company import (
     CompanyDetail,
+    CompanyListResponse,
     CompanyOut,
     CompanySort,
     CompanyStage,
-    CompanyListResponse,
     OverviewStats,
     ResearchRunSummary,
     WeeklyCompanyCount,
@@ -24,20 +30,18 @@ from app.schemas.dossier import CompanyDossier
 RECENT_RESEARCH_RUNS_LIMIT = 5
 WEEKLY_TREND_WEEKS = 12
 
-
-def _parse_timestamp(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+_COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
 
 
-def _week_start(dt: datetime) -> date:
-    day = dt.date()
+def _week_start(value: datetime) -> date:
+    day = value.date()
     return day - timedelta(days=day.weekday())
 
 
 async def list_companies(
+    db: AsyncSession,
     *,
-    token: str,
-    user_id: str,
+    user_id: UUID,
     search: Optional[str],
     stage: Optional[str],
     sort: CompanySort,
@@ -45,7 +49,7 @@ async def list_companies(
     page_size: int,
 ) -> CompanyListResponse:
     rows, total = await companies_db.list_companies(
-        token=token,
+        db,
         user_id=user_id,
         search=search,
         stage=stage,
@@ -58,6 +62,34 @@ async def list_companies(
         page=page,
         page_size=page_size,
         total=total,
+    )
+
+
+async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company:
+    """404s for a company that doesn't exist and for one belonging to someone
+    else, identically: a guessed id must not confirm another user's data."""
+    company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+    if company is None:
+        raise _COMPANY_NOT_FOUND
+    return company
+
+
+async def get_company_detail(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID
+) -> CompanyDetail:
+    """The saved row plus its research trail, for the profile page."""
+    company = await get_company(db, user_id=user_id, company_id=company_id)
+    runs, run_count = await research_run_db.list_research_runs(
+        db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
+    )
+
+    return CompanyDetail(
+        **CompanyOut.model_validate(company).model_dump(),
+        latest_research=(
+            CompanyDossier.model_validate(runs[0].raw_response) if runs else None
+        ),
+        research_run_count=run_count,
+        recent_research_runs=[ResearchRunSummary.model_validate(run) for run in runs],
     )
 
 
@@ -79,52 +111,32 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 
 
 async def save_research_result(
-    *, token: str, user_id: str, dossier: CompanyDossier
-) -> CompanyOut:
-    """Upserts the company on (user_id, domain) and inserts its research_runs
-    row. The only place that happens."""
-    company_row = await companies_db.upsert_company(
-        token=token,
+    db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
+) -> Company:
+    """Upserts the company on (user_id, domain) and appends its research_runs
+    row, in one transaction. The only place a company is created."""
+    company = await companies_db.upsert_company(
+        db,
         user_id=user_id,
         domain=dossier.domain,
-        fields=_company_fields_from_dossier(dossier),
+        values=_company_fields_from_dossier(dossier),
     )
-    await companies_db.insert_research_run(
-        token=token,
+    await research_run_db.insert_research_run(
+        db,
         user_id=user_id,
-        company_id=company_row["id"],
+        company_id=company.id,
         raw_response=dossier.model_dump(mode="json"),
         partial=dossier.partial,
         from_cache=dossier.from_cache,
         elapsed_ms=dossier.elapsed_ms,
     )
-    return CompanyOut.model_validate(company_row)
+    await db.commit()
+    return company
 
 
-async def get_company(*, token: str, user_id: str, company_id: str) -> CompanyDetail:
-    company_row = await companies_db.get_company(
-        token=token, user_id=user_id, company_id=company_id
-    )
-    if company_row is None:
-        raise AppError("company_not_found", "Company not found", status_code=404)
-
-    runs, run_count = await companies_db.list_research_runs(
-        token=token,
-        user_id=user_id,
-        company_id=company_id,
-        limit=RECENT_RESEARCH_RUNS_LIMIT,
-    )
-    latest_research = CompanyDossier.model_validate(runs[0]["raw_response"]) if runs else None
-
-    return CompanyDetail(
-        **CompanyOut.model_validate(company_row).model_dump(),
-        latest_research=latest_research,
-        research_run_count=run_count,
-        recent_research_runs=[ResearchRunSummary.model_validate(run) for run in runs],
-    )
-
-
-def _should_set_contacted_at(current_contacted_at: Optional[Any], new_stage: str) -> bool:
+def _should_set_contacted_at(
+    current_contacted_at: Optional[datetime], new_stage: str
+) -> bool:
     """Set once and never overwritten, so re-entering 'contacted' later keeps
     the original timestamp. The test is "was it already set", never "what was
     the previous stage"."""
@@ -132,39 +144,37 @@ def _should_set_contacted_at(current_contacted_at: Optional[Any], new_stage: str
 
 
 async def update_stage(
-    *, token: str, user_id: str, company_id: str, new_stage: CompanyStage
-) -> CompanyOut:
-    current = await companies_db.get_company(token=token, user_id=user_id, company_id=company_id)
-    if current is None:
-        raise AppError("company_not_found", "Company not found", status_code=404)
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, new_stage: CompanyStage
+) -> Company:
+    current = await get_company(db, user_id=user_id, company_id=company_id)
 
-    fields: dict[str, Any] = {"stage": new_stage.value}
-    if _should_set_contacted_at(current.get("contacted_at"), new_stage.value):
-        fields["contacted_at"] = datetime.now(timezone.utc).isoformat()
+    values: dict[str, Any] = {"stage": new_stage.value}
+    if _should_set_contacted_at(current.contacted_at, new_stage.value):
+        values["contacted_at"] = datetime.now(timezone.utc)
 
     updated = await companies_db.update_company(
-        token=token, user_id=user_id, company_id=company_id, fields=fields
+        db, user_id=user_id, company_id=company_id, values=values
     )
     if updated is None:
-        raise AppError("company_not_found", "Company not found", status_code=404)
-    return CompanyOut.model_validate(updated)
+        raise _COMPANY_NOT_FOUND
+    return updated
 
 
-async def update_company(
-    *, token: str, user_id: str, company_id: str, notes: Optional[str]
-) -> CompanyOut:
+async def update_notes(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: Optional[str]
+) -> Company:
     updated = await companies_db.update_company(
-        token=token, user_id=user_id, company_id=company_id, fields={"notes": notes}
+        db, user_id=user_id, company_id=company_id, values={"notes": notes}
     )
     if updated is None:
-        raise AppError("company_not_found", "Company not found", status_code=404)
-    return CompanyOut.model_validate(updated)
+        raise _COMPANY_NOT_FOUND
+    return updated
 
 
 async def get_overview_stats(
-    *, token: str, user_id: str, contacted_window_days: int
+    db: AsyncSession, *, user_id: UUID, contacted_window_days: int
 ) -> OverviewStats:
-    rows = await companies_db.list_companies_for_overview(token=token, user_id=user_id)
+    rows = await companies_db.list_stage_rows_for_overview(db, user_id=user_id)
 
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
@@ -182,33 +192,28 @@ async def get_overview_stats(
     weekly_counts: dict[date, int] = {week: 0 for week in week_starts}
     earliest_week = week_starts[0]
 
-    for row in rows:
-        stage = row.get("stage")
+    for stage, contacted_at, created_at in rows:
         if stage in by_stage:
             by_stage[stage] += 1
 
-        contacted_at = row.get("contacted_at")
-        if contacted_at:
-            contacted_dt = _parse_timestamp(contacted_at)
-            if contacted_dt >= window_cutoff:
+        if contacted_at is not None:
+            if contacted_at >= window_cutoff:
                 contacted_within_window += 1
-            elif contacted_dt >= prior_cutoff:
+            elif contacted_at >= prior_cutoff:
                 contacted_within_prior_window += 1
 
-        created_at = row.get("created_at")
-        if created_at:
-            week = _week_start(_parse_timestamp(created_at))
-            if week >= earliest_week:
-                weekly_counts[week] += 1
+        week = _week_start(created_at)
+        if week >= earliest_week:
+            weekly_counts[week] += 1
 
     return OverviewStats(
         total_companies=len(rows),
         by_stage=by_stage,
+        contacted_window_days=contacted_window_days,
+        contacted_within_window=contacted_within_window,
         contacted_within_prior_window=contacted_within_prior_window,
         companies_by_week=[
             WeeklyCompanyCount(week_start=week, count=weekly_counts[week])
             for week in week_starts
         ],
-        contacted_window_days=contacted_window_days,
-        contacted_within_window=contacted_within_window,
     )

@@ -1,192 +1,45 @@
-"""Companies list endpoint tests.
+"""Tests for the company service and its db layer, against the real Postgres
+test database (see conftest.py's db_session fixture), each test in its own
+rolled-back transaction. Same reasoning as test_profile.py: this stack talks
+to Postgres directly through SQLAlchemy, so there's no HTTP boundary to mock.
 
-Two things worth proving: the route actually enforces auth (no bearer token,
-no data), and the query params it accepts turn into the right PostgREST
-request (search -> ilike, stage -> eq, sort -> order, page -> Range).
+Companies are inserted directly here rather than through a service call:
+creation goes through the research writer, which test_research_runs.py
+covers.
 """
 
 from __future__ import annotations
 
-import httpx
+import uuid
+from datetime import datetime, timedelta, timezone
+
 import pytest
-from fastapi.testclient import TestClient
 
-from app.core import auth as auth_module
-from app.core.config import settings
-from app.db import companies as companies_db
-
-# No module-level asyncio mark: this file mixes async tests with sync
-# TestClient ones, and pytest.ini's asyncio_mode=auto handles the async ones.
-
-
-def fake_claims() -> dict:
-    return {"sub": "11111111-1111-1111-1111-111111111111", "aud": "authenticated"}
+from app.core.errors import AppError
+from app.models.company import Company
+from app.schemas.company import CompanySort, CompanyStage
+from app.services import auth as auth_service
+from app.services import companies as companies_service
+from tests.helpers import make_user
 
 
-@pytest.fixture(autouse=True)
-def bypass_jwt_verification(monkeypatch):
-    """No real JWKS network call in tests: any bearer token verifies fine,
-    a missing/absent one is rejected by require_bearer_token itself."""
-    monkeypatch.setattr(auth_module, "verify_supabase_jwt", lambda token: fake_claims())
-    monkeypatch.setattr(settings, "supabase_url", "https://example.supabase.co")
-    monkeypatch.setattr(settings, "supabase_anon_key", "test-anon-key")
+
+async def _make_company(db_session, user_id: uuid.UUID, domain: str, **overrides) -> Company:
+    company = Company(user_id=user_id, domain=domain, **overrides)
+    db_session.add(company)
+    await db_session.flush()
+    return company
 
 
-def company_row(**overrides) -> dict:
-    row = {
-        "id": "22222222-2222-2222-2222-222222222222",
-        "domain": "acme.com",
-        "homepage_url": "https://acme.com",
-        "homepage_title": "Acme",
-        "homepage_description": None,
-        "is_hiring": True,
-        "open_roles": 3,
-        "hiring_source": "greenhouse",
-        "careers_url": "https://acme.com/careers",
-        "sample_roles": ["Backend Engineer"],
-        "stage": "researched",
-        "contacted_at": None,
-        "notes": None,
-        "created_at": "2026-08-01T00:00:00+00:00",
-        "updated_at": "2026-08-10T00:00:00+00:00",
-    }
-    row.update(overrides)
-    return row
+async def test_list_returns_only_the_callers_companies(db_session):
+    owner = await make_user(db_session, "owner@companies.test")
+    other = await make_user(db_session, "other@companies.test")
+    await _make_company(db_session, owner, "mine.com")
+    await _make_company(db_session, other, "theirs.com")
 
-
-def mock_transport(rows: list[dict], total: int, capture: dict):
-    def handler(request: httpx.Request) -> httpx.Response:
-        capture["params"] = dict(request.url.params)
-        capture["headers"] = dict(request.headers)
-        return httpx.Response(
-            200,
-            json=rows,
-            headers={"content-range": f"0-{max(len(rows) - 1, 0)}/{total}"},
-        )
-
-    return httpx.MockTransport(handler)
-
-
-def patch_httpx_client(monkeypatch, transport: httpx.MockTransport):
-    original_init = httpx.AsyncClient.__init__
-
-    def patched_init(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
-
-
-def test_missing_bearer_token_is_rejected():
-    from app.main import app
-
-    with TestClient(app) as client:
-        response = client.get("/api/companies")
-
-    assert response.status_code == 401
-
-
-def test_list_companies_returns_mapped_rows(monkeypatch):
-    capture: dict = {}
-    patch_httpx_client(monkeypatch, mock_transport([company_row()], total=1, capture=capture))
-
-    from app.main import app
-
-    with TestClient(app) as client:
-        response = client.get(
-            "/api/companies", headers={"Authorization": "Bearer test-token"}
-        )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["total"] == 1
-    assert body["items"][0]["domain"] == "acme.com"
-    assert body["items"][0]["open_roles"] == 3
-    assert capture["headers"]["authorization"] == "Bearer test-token"
-    assert capture["headers"]["apikey"]
-
-
-def test_open_roles_null_is_preserved_not_coerced_to_zero(monkeypatch):
-    capture: dict = {}
-    row = company_row(is_hiring=None, open_roles=None, hiring_source=None)
-    patch_httpx_client(monkeypatch, mock_transport([row], total=1, capture=capture))
-
-    from app.main import app
-
-    with TestClient(app) as client:
-        response = client.get(
-            "/api/companies", headers={"Authorization": "Bearer test-token"}
-        )
-
-    assert response.json()["items"][0]["open_roles"] is None
-
-
-def test_search_stage_and_sort_build_the_expected_postgrest_query(monkeypatch):
-    capture: dict = {}
-    patch_httpx_client(monkeypatch, mock_transport([], total=0, capture=capture))
-
-    from app.main import app
-
-    with TestClient(app) as client:
-        client.get(
-            "/api/companies",
-            params={
-                "search": "acme",
-                "stage": "contacted",
-                "sort": "domain_asc",
-                "page": 2,
-                "page_size": 10,
-            },
-            headers={"Authorization": "Bearer test-token"},
-        )
-
-    assert capture["params"]["domain"] == "ilike.*acme*"
-    assert capture["params"]["stage"] == "eq.contacted"
-    assert capture["params"]["order"] == "domain.asc"
-    assert capture["headers"]["range"] == "10-19"
-    # Explicit user_id filter, not just the forwarded token - the service
-    # layer scopes queries itself rather than relying solely on RLS.
-    assert capture["params"]["user_id"] == "eq.11111111-1111-1111-1111-111111111111"
-
-
-@pytest.mark.asyncio
-async def test_page_past_the_end_is_an_empty_page_not_an_error(monkeypatch):
-    """PostgREST answers a page requested past the end of the result set with
-    416, not an empty 200. That must surface as an empty page, not a 502."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(416, json={}, headers={"content-range": "*/3"})
-
-    patch_httpx_client(monkeypatch, httpx.MockTransport(handler))
-
-    from app.schemas.company import CompanySort
-
-    rows, total = await companies_db.list_companies(
-        token="test-token",
-        user_id="11111111-1111-1111-1111-111111111111",
-        search=None,
-        stage=None,
-        sort=CompanySort.updated_desc,
-        page=99,
-        page_size=25,
-    )
-
-    assert rows == []
-    assert total == 3
-
-
-@pytest.mark.asyncio
-async def test_db_layer_reports_total_from_content_range(monkeypatch):
-    capture: dict = {}
-    patch_httpx_client(
-        monkeypatch, mock_transport([company_row(), company_row()], total=57, capture=capture)
-    )
-
-    from app.schemas.company import CompanySort
-
-    rows, total = await companies_db.list_companies(
-        token="test-token",
-        user_id="11111111-1111-1111-1111-111111111111",
+    listed = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
         search=None,
         stage=None,
         sort=CompanySort.updated_desc,
@@ -194,5 +47,229 @@ async def test_db_layer_reports_total_from_content_range(monkeypatch):
         page_size=25,
     )
 
-    assert len(rows) == 2
-    assert total == 57
+    assert listed.total == 1
+    assert [item.domain for item in listed.items] == ["mine.com"]
+
+
+async def test_list_filters_by_stage_and_domain_search(db_session):
+    owner = await make_user(db_session, "filters@companies.test")
+    await _make_company(db_session, owner, "stripe.com", stage="contacted")
+    await _make_company(db_session, owner, "stripey.io", stage="researched")
+    await _make_company(db_session, owner, "acme.com", stage="contacted")
+
+    by_stage = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
+        search=None,
+        stage=CompanyStage.contacted.value,
+        sort=CompanySort.domain_asc,
+        page=1,
+        page_size=25,
+    )
+    assert [item.domain for item in by_stage.items] == ["acme.com", "stripe.com"]
+
+    by_search = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
+        search="stripe",
+        stage=None,
+        sort=CompanySort.domain_asc,
+        page=1,
+        page_size=25,
+    )
+    assert [item.domain for item in by_search.items] == ["stripe.com", "stripey.io"]
+
+
+async def test_search_treats_like_wildcards_literally(db_session):
+    owner = await make_user(db_session, "wildcards@companies.test")
+    await _make_company(db_session, owner, "a_b.com")
+    await _make_company(db_session, owner, "axb.com")
+
+    listed = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
+        search="a_b",
+        stage=None,
+        sort=CompanySort.domain_asc,
+        page=1,
+        page_size=25,
+    )
+
+    # Unescaped, "_" is LIKE's any-character wildcard and axb.com matches too.
+    assert [item.domain for item in listed.items] == ["a_b.com"]
+
+
+async def test_list_paginates_with_a_total_for_the_whole_set(db_session):
+    owner = await make_user(db_session, "pages@companies.test")
+    for index in range(3):
+        await _make_company(db_session, owner, f"company{index}.com")
+
+    page_two = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
+        search=None,
+        stage=None,
+        sort=CompanySort.domain_asc,
+        page=2,
+        page_size=2,
+    )
+
+    assert page_two.total == 3
+    assert [item.domain for item in page_two.items] == ["company2.com"]
+
+
+async def test_get_by_id_returns_the_callers_company(db_session):
+    owner = await make_user(db_session, "getter@companies.test")
+    company = await _make_company(db_session, owner, "readable.com")
+
+    found = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+
+    assert found.id == company.id
+    assert found.domain == "readable.com"
+
+
+async def test_get_by_id_404s_for_another_users_company(db_session):
+    owner = await make_user(db_session, "owner2@companies.test")
+    other = await make_user(db_session, "other2@companies.test")
+    company = await _make_company(db_session, owner, "private.com")
+
+    with pytest.raises(AppError) as exc_info:
+        await companies_service.get_company(db_session, user_id=other, company_id=company.id)
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.code == "company_not_found"
+
+
+async def test_get_by_id_404s_for_an_unknown_id(db_session):
+    owner = await make_user(db_session, "missing@companies.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await companies_service.get_company(db_session, user_id=owner, company_id=uuid.uuid4())
+
+    # Same code and status as someone else's company, so the two are
+    # indistinguishable from outside.
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.code == "company_not_found"
+
+
+async def test_update_notes_persists(db_session):
+    owner = await make_user(db_session, "notes@companies.test")
+    company = await _make_company(db_session, owner, "noted.com")
+
+    await companies_service.update_notes(
+        db_session, user_id=owner, company_id=company.id, notes="Spoke to their head of eng."
+    )
+
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.notes == "Spoke to their head of eng."
+
+
+async def test_update_notes_404s_for_another_users_company(db_session):
+    owner = await make_user(db_session, "owner3@companies.test")
+    other = await make_user(db_session, "other3@companies.test")
+    company = await _make_company(db_session, owner, "notmine.com", notes="original")
+
+    with pytest.raises(AppError) as exc_info:
+        await companies_service.update_notes(
+            db_session, user_id=other, company_id=company.id, notes="overwritten"
+        )
+    assert exc_info.value.status_code == 404
+
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.notes == "original"
+
+
+async def test_update_stage_persists(db_session):
+    owner = await make_user(db_session, "stage@companies.test")
+    company = await _make_company(db_session, owner, "moving.com")
+
+    updated = await companies_service.update_stage(
+        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.interviewing
+    )
+
+    assert updated.stage == "interviewing"
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.stage == "interviewing"
+
+
+async def test_update_stage_404s_for_another_users_company(db_session):
+    owner = await make_user(db_session, "owner4@companies.test")
+    other = await make_user(db_session, "other4@companies.test")
+    company = await _make_company(db_session, owner, "hands-off.com")
+
+    with pytest.raises(AppError) as exc_info:
+        await companies_service.update_stage(
+            db_session, user_id=other, company_id=company.id, new_stage=CompanyStage.closed
+        )
+    assert exc_info.value.status_code == 404
+
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.stage == "researched"
+
+
+async def test_first_move_to_contacted_stamps_contacted_at(db_session):
+    owner = await make_user(db_session, "stamp@companies.test")
+    company = await _make_company(db_session, owner, "reached.com")
+    assert company.contacted_at is None
+
+    updated = await companies_service.update_stage(
+        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
+    )
+
+    assert updated.contacted_at is not None
+
+
+async def test_contacted_at_is_never_overwritten_on_re_entry(db_session):
+    owner = await make_user(db_session, "restamp@companies.test")
+    original = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    company = await _make_company(
+        db_session, owner, "returning.com", stage="responded", contacted_at=original
+    )
+
+    await companies_service.update_stage(
+        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
+    )
+
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.contacted_at == original
+
+
+async def test_other_stages_never_stamp_contacted_at(db_session):
+    owner = await make_user(db_session, "nostamp@companies.test")
+    company = await _make_company(db_session, owner, "skipped.com")
+
+    await companies_service.update_stage(
+        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.rejected
+    )
+
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    assert reread.contacted_at is None
+
+
+async def test_overview_stats_count_only_the_callers_companies(db_session):
+    owner = await make_user(db_session, "overview@companies.test")
+    other = await make_user(db_session, "overview-other@companies.test")
+    now = datetime.now(timezone.utc)
+
+    await _make_company(db_session, owner, "recent.com", stage="contacted", contacted_at=now)
+    await _make_company(
+        db_session,
+        owner,
+        "older.com",
+        stage="contacted",
+        contacted_at=now - timedelta(days=20),
+    )
+    await _make_company(db_session, owner, "fresh.com", stage="researched")
+    await _make_company(db_session, other, "somebody-elses.com", stage="contacted", contacted_at=now)
+
+    stats = await companies_service.get_overview_stats(
+        db_session, user_id=owner, contacted_window_days=14
+    )
+
+    assert stats.total_companies == 3
+    assert stats.by_stage["contacted"] == 2
+    assert stats.by_stage["researched"] == 1
+    assert stats.contacted_within_window == 1
+    assert stats.contacted_within_prior_window == 1
+    assert len(stats.companies_by_week) == companies_service.WEEKLY_TREND_WEEKS
+    assert sum(point.count for point in stats.companies_by_week) == 3

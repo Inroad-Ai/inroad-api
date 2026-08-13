@@ -242,7 +242,7 @@ async def test_reset_password_revokes_existing_sessions(db_session, sent_emails)
     )
     await auth_service.forgot_password(db_session, email="revoke@example.com")
 
-    await auth_service.reset_password(
+    fresh = await auth_service.reset_password(
         db_session, token=token_from_email(sent_emails[-1]["body"]), password="a-brand-new-one"
     )
 
@@ -250,6 +250,8 @@ async def test_reset_password_revokes_existing_sessions(db_session, sent_emails)
         await auth_service.refresh(db_session, refresh_token=tokens.refresh_token)
 
     assert exc_info.value.code == "invalid_refresh_token"
+    # The pair handed back by the reset itself must survive that sweep.
+    assert await auth_service.refresh(db_session, refresh_token=fresh.refresh_token)
 
 
 async def test_reset_also_confirms_an_unverified_address(db_session, sent_emails):

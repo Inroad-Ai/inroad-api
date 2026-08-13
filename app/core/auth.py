@@ -1,86 +1,45 @@
-"""Supabase JWT verification, against the project JWKS rather than a shared secret."""
+"""Auth dependency for every authenticated route: verifies our own HS256
+access tokens against JWT_SECRET."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Any, Optional
+from typing import Optional
+from uuid import UUID
 
 import jwt
-from fastapi import Header, HTTPException, Request
+from fastapi import Header, Request
 
-from app.core.config import settings
+from app.core.errors import AppError
+from app.core.security import decode_access_token
 
-
-@lru_cache(maxsize=1)
-def _jwks_client() -> jwt.PyJWKClient:
-    return jwt.PyJWKClient(f"{settings.supabase_url}/auth/v1/.well-known/jwks.json")
-
-
-def verify_supabase_jwt(token: str) -> dict[str, Any]:
-    try:
-        signing_key = _jwks_client().get_signing_key_from_jwt(token)
-        return jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=["ES256", "RS256"],
-            audience=settings.supabase_jwt_audience,
-        )
-    except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
+_INVALID_TOKEN = AppError(
+    "invalid_token", "Access token is invalid or expired", status_code=401
+)
 
 
-def _parse_bearer(authorization: Optional[str]) -> str:
+async def require_user_id(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+) -> UUID:
     if authorization is None:
-        raise HTTPException(status_code=401, detail="Missing Authorization header")
+        raise AppError("missing_token", "Missing Authorization header", status_code=401)
 
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
-        raise HTTPException(status_code=401, detail="Invalid Authorization header")
+        raise AppError("invalid_token", "Invalid Authorization header", status_code=401)
 
-    return token
+    try:
+        claims = decode_access_token(token)
+    except jwt.PyJWTError as exc:
+        raise _INVALID_TOKEN from exc
 
+    if claims.get("type") != "access":
+        raise _INVALID_TOKEN
 
-async def get_current_user_id(
-    request: Request,
-    authorization: Optional[str] = Header(default=None),
-) -> Optional[str]:
-    """None when unauthenticated, so optional-auth routes can use it too."""
-    if authorization is None:
-        return None
+    try:
+        user_id = UUID(claims["sub"])
+    except (KeyError, ValueError) as exc:
+        raise _INVALID_TOKEN from exc
 
-    claims = verify_supabase_jwt(_parse_bearer(authorization))
-    user_id = claims.get("sub")
-    request.state.user_id = user_id
+    request.state.user_id = str(user_id)
     return user_id
-
-
-async def require_bearer_token(
-    request: Request,
-    authorization: Optional[str] = Header(default=None),
-) -> str:
-    """Returns the raw token, not the claims: db/ forwards it to PostgREST,
-    which is what RLS evaluates auth.uid() against."""
-    token = _parse_bearer(authorization)
-    claims = verify_supabase_jwt(token)
-    request.state.user_id = claims.get("sub")
-    return token
-
-
-@dataclass
-class AuthContext:
-    token: str
-    user_id: str
-
-
-async def require_auth_context(
-    request: Request,
-    authorization: Optional[str] = Header(default=None),
-) -> AuthContext:
-    token = _parse_bearer(authorization)
-    claims = verify_supabase_jwt(token)
-    user_id = claims.get("sub")
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Token missing subject claim")
-    request.state.user_id = user_id
-    return AuthContext(token=token, user_id=user_id)

@@ -1,6 +1,3 @@
-"""Same column shape as the Supabase-era public.research_runs table this
-replaces. Moving where the data lives, not redesigning it."""
-
 from __future__ import annotations
 
 import uuid

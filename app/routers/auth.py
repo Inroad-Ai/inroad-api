@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_native import require_user_id
+from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.session import get_db
@@ -31,7 +31,7 @@ from app.schemas.auth import (
 from app.services import auth as auth_service
 from app.services import google_oauth
 
-router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 _CHECK_YOUR_INBOX = "If that address has an account, a link is on its way."
 
@@ -70,12 +70,11 @@ async def forgot_password(
     return MessageResponse(detail=_CHECK_YOUR_INBOX)
 
 
-@router.post("/reset-password", response_model=MessageResponse)
+@router.post("/reset-password", response_model=TokenPair)
 async def reset_password(
     body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)
-) -> MessageResponse:
-    await auth_service.reset_password(db, token=body.token, password=body.password)
-    return MessageResponse(detail="Your password has been reset. Sign in with it.")
+) -> TokenPair:
+    return await auth_service.reset_password(db, token=body.token, password=body.password)
 
 
 @router.get("/google/start")

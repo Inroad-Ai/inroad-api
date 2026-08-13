@@ -49,9 +49,10 @@ async def test_save_then_get_profile(db_session):
     assert saved.user_id == user_id
     assert saved.work_preference == ["remote", "hybrid"]
     assert saved.target_roles == ["Backend Engineer", "Platform Engineer"]
-    # Storage is still Supabase-backed and unreachable from a native session,
-    # so a profile has to be savable without a resume.
-    assert saved.resume_storage_path is None
+    # Parsed resume and career-arc data is written by the parsing flow, not
+    # by a profile save, so it stays null through an upsert.
+    assert saved.resume_parsed_json is None
+    assert saved.career_arc_parsed_json is None
 
     fetched = await profile_service.get_profile(db_session, user_id=user_id)
     assert fetched.id == saved.id

@@ -8,12 +8,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth_native import require_user_id
+from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.schemas.profile import ProfileOut, ProfileUpsert
 from app.services import profile as profile_service
 
-router = APIRouter(prefix="/api/v2/profile", tags=["profile"])
+router = APIRouter(prefix="/api/profile", tags=["profile"])
 
 
 @router.get("", response_model=ProfileOut)

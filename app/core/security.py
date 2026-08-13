@@ -1,9 +1,5 @@
-"""Password hashing and token issuance for the new native auth stack.
-
-Independent of core/auth.py, which only verifies Supabase-issued JWTs
-against Supabase's JWKS. This module signs and verifies our own HS256
-tokens against JWT_SECRET.
-"""
+"""Password hashing and token issuance. Signs and verifies HS256 tokens
+against JWT_SECRET; core/auth.py is the request-time verifier."""
 
 from __future__ import annotations
 

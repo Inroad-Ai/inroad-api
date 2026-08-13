@@ -1,292 +1,138 @@
-"""PostgREST access for companies and research_runs.
-
-Forwards the caller's bearer token so RLS (auth.uid() = user_id) does the
-scoping. Every function also filters on user_id itself, so a query run with a
-service-role key by mistake would still be scoped correctly.
-"""
+"""No RLS backstop on this database, so every query here filters by user_id
+explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Optional
+from uuid import UUID
 
-import httpx
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
-from app.core.errors import AppError
+from app.models.company import Company
 from app.schemas.company import CompanySort
 
-_SORT_TO_ORDER = {
-    CompanySort.updated_desc: "updated_at.desc",
-    CompanySort.updated_asc: "updated_at.asc",
-    CompanySort.created_desc: "created_at.desc",
-    CompanySort.created_asc: "created_at.asc",
-    CompanySort.domain_asc: "domain.asc",
-    CompanySort.domain_desc: "domain.desc",
+_SORT_TO_COLUMN = {
+    CompanySort.updated_desc: Company.updated_at.desc(),
+    CompanySort.updated_asc: Company.updated_at.asc(),
+    CompanySort.created_desc: Company.created_at.desc(),
+    CompanySort.created_asc: Company.created_at.asc(),
+    CompanySort.domain_asc: Company.domain.asc(),
+    CompanySort.domain_desc: Company.domain.desc(),
 }
 
-
-def _headers(token: str, *, prefer: Optional[str] = None) -> dict[str, str]:
-    headers = {
-        "apikey": settings.supabase_anon_key,
-        "Authorization": f"Bearer {token}",
-    }
-    if prefer:
-        headers["Prefer"] = prefer
-    return headers
+# Backslash-escape LIKE's own wildcards so a domain containing "_" matches
+# literally rather than as "any character".
+_LIKE_ESCAPE = "\\"
 
 
-async def _request(
-    method: str,
-    path: str,
-    *,
-    token: str,
-    params: Optional[dict[str, str]] = None,
-    json: Optional[dict[str, Any]] = None,
-    headers: Optional[dict[str, str]] = None,
-    error_code: str = "companies_fetch_failed",
-    error_message: str = "Could not reach the database",
-) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=settings.service_timeout) as client:
-        try:
-            return await client.request(
-                method,
-                f"{settings.supabase_url}{path}",
-                params=params,
-                json=json,
-                headers=headers or _headers(token),
-            )
-        except httpx.HTTPError as exc:
-            raise AppError(error_code, error_message, status_code=502) from exc
+def _like_pattern(search: str) -> str:
+    escaped = (
+        search.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", f"{_LIKE_ESCAPE}%")
+        .replace("_", f"{_LIKE_ESCAPE}_")
+    )
+    return f"%{escaped}%"
 
 
 async def list_companies(
+    db: AsyncSession,
     *,
-    token: str,
-    user_id: str,
+    user_id: UUID,
     search: Optional[str],
     stage: Optional[str],
     sort: CompanySort,
     page: int,
     page_size: int,
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[Company], int]:
     """Returns (rows, total_count) for one page of the caller's companies."""
-    offset = (page - 1) * page_size
-    params: dict[str, str] = {
-        "select": "*",
-        "order": _SORT_TO_ORDER[sort],
-        "user_id": f"eq.{user_id}",
-    }
+    filters = [Company.user_id == user_id]
     if search:
-        # ilike pattern; escape PostgREST's own operator syntax so a caller
-        # typing "*" or "," searches for it literally, not as an operator.
-        escaped = search.replace("\\", "\\\\").replace("*", r"\*").replace(",", r"\,")
-        params["domain"] = f"ilike.*{escaped}*"
+        filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
     if stage:
-        params["stage"] = f"eq.{stage}"
+        filters.append(Company.stage == stage)
 
-    headers = _headers(token, prefer="count=exact")
-    headers["Range-Unit"] = "items"
-    headers["Range"] = f"{offset}-{offset + page_size - 1}"
+    total = await db.scalar(select(func.count()).select_from(Company).where(*filters))
 
-    response = await _request(
-        "GET", "/rest/v1/companies", token=token, params=params, headers=headers
+    result = await db.execute(
+        select(Company)
+        .where(*filters)
+        .order_by(_SORT_TO_COLUMN[sort])
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
-
-    # PostgREST answers a page past the end of the set with 416, not an empty
-    # 200. Normal here (stale page, shrunken total), so it isn't an error.
-    if response.status_code == 416:
-        return [], _parse_total(response.headers.get("content-range"), fallback=0)
-
-    if response.status_code >= 400:
-        raise AppError(
-            "companies_fetch_failed",
-            "Could not load companies",
-            status_code=502,
-            details={"supabase_status": response.status_code},
-        )
-
-    rows = response.json()
-    return rows, _parse_total(response.headers.get("content-range"), fallback=len(rows))
+    return list(result.scalars().all()), total or 0
 
 
 async def get_company(
-    *, token: str, user_id: str, company_id: str
-) -> Optional[dict[str, Any]]:
+    db: AsyncSession, *, user_id: UUID, company_id: UUID
+) -> Optional[Company]:
     """None whether the row is missing or just someone else's: a guessed id
     must not confirm another user's data exists."""
-    params = {
-        "select": "*",
-        "id": f"eq.{company_id}",
-        "user_id": f"eq.{user_id}",
-        "limit": "1",
-    }
-    response = await _request("GET", "/rest/v1/companies", token=token, params=params)
-    if response.status_code >= 400:
-        raise AppError(
-            "companies_fetch_failed",
-            "Could not load company",
-            status_code=502,
-            details={"supabase_status": response.status_code},
-        )
-    rows = response.json()
-    return rows[0] if rows else None
+    result = await db.execute(
+        select(Company).where(Company.id == company_id, Company.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
 
 
 async def upsert_company(
-    *, token: str, user_id: str, domain: str, fields: dict[str, Any]
-) -> dict[str, Any]:
-    """`fields` excludes stage/contacted_at/notes, and merge-duplicates only
-    overwrites keys present in the payload, so a research run can't reset
-    pipeline state."""
-    payload = {"user_id": user_id, "domain": domain, **fields}
-    params = {"on_conflict": "user_id,domain"}
-    headers = _headers(
-        token, prefer="resolution=merge-duplicates,return=representation"
-    )
-    response = await _request(
-        "POST",
-        "/rest/v1/companies",
-        token=token,
-        params=params,
-        json=payload,
-        headers=headers,
-        error_code="company_save_failed",
-        error_message="Could not save company",
-    )
-    if response.status_code >= 400:
-        raise AppError(
-            "company_save_failed",
-            "Could not save company",
-            status_code=502,
-            details={"supabase_status": response.status_code},
+    db: AsyncSession, *, user_id: UUID, domain: str, values: dict[str, Any]
+) -> Company:
+    """`values` excludes stage/contacted_at/notes, and the DO UPDATE arm only
+    writes the keys it's given, so re-researching can't reset pipeline state.
+
+    Does not commit: the caller pairs this with a research_runs insert and
+    commits both together, so a company is never saved without its run.
+    """
+    # ON CONFLICT targets (user_id, domain), which is also what scopes the
+    # update - a caller can only ever land on their own row.
+    # updated_at is set by hand because onupdate=now() never fires on the DO
+    # UPDATE arm of an upsert.
+    statement = (
+        insert(Company)
+        .values(user_id=user_id, domain=domain, **values)
+        .on_conflict_do_update(
+            index_elements=[Company.user_id, Company.domain],
+            set_={**values, "updated_at": func.now()},
         )
-    rows = response.json()
-    if not rows:
-        raise AppError("company_save_failed", "Save did not return a row", status_code=502)
-    return rows[0]
+        .returning(Company)
+    )
+    # Without populate_existing, RETURNING hands back the identity map's
+    # pre-update instance and the change appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    return result.scalar_one()
 
 
 async def update_company(
-    *, token: str, user_id: str, company_id: str, fields: dict[str, Any]
-) -> Optional[dict[str, Any]]:
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, values: dict[str, Any]
+) -> Optional[Company]:
     """None rather than raising when the row isn't the caller's, so callers
-    can phrase their own 404."""
-    params = {"id": f"eq.{company_id}", "user_id": f"eq.{user_id}"}
-    headers = _headers(token, prefer="return=representation")
-    response = await _request(
-        "PATCH",
-        "/rest/v1/companies",
-        token=token,
-        params=params,
-        json=fields,
-        headers=headers,
-        error_code="company_update_failed",
-        error_message="Could not update company",
+    can phrase their own 404. user_id is in the WHERE clause, not just checked
+    beforehand, so the write itself can't cross accounts."""
+    statement = (
+        update(Company)
+        .where(Company.id == company_id, Company.user_id == user_id)
+        .values(**values, updated_at=func.now())
+        .returning(Company)
     )
-    if response.status_code >= 400:
-        raise AppError(
-            "company_update_failed",
-            "Could not update company",
-            status_code=502,
-            details={"supabase_status": response.status_code},
-        )
-    rows = response.json()
-    return rows[0] if rows else None
+    # Without populate_existing, RETURNING hands back the identity map's
+    # pre-update instance and the change appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    company = result.scalar_one_or_none()
+    await db.commit()
+    return company
 
 
-async def insert_research_run(
-    *,
-    token: str,
-    user_id: str,
-    company_id: str,
-    raw_response: dict[str, Any],
-    partial: bool,
-    from_cache: bool,
-    elapsed_ms: int,
-) -> dict[str, Any]:
-    payload = {
-        "user_id": user_id,
-        "company_id": company_id,
-        "raw_response": raw_response,
-        "partial": partial,
-        "from_cache": from_cache,
-        "elapsed_ms": elapsed_ms,
-    }
-    headers = _headers(token, prefer="return=representation")
-    response = await _request(
-        "POST",
-        "/rest/v1/research_runs",
-        token=token,
-        json=payload,
-        headers=headers,
-        error_code="research_run_save_failed",
-        error_message="Could not save research run",
-    )
-    if response.status_code >= 400:
-        raise AppError(
-            "research_run_save_failed",
-            "Could not save research run",
-            status_code=502,
-            details={"supabase_status": response.status_code},
-        )
-    rows = response.json()
-    if not rows:
-        raise AppError(
-            "research_run_save_failed", "Save did not return a row", status_code=502
-        )
-    return rows[0]
-
-
-async def list_research_runs(
-    *, token: str, user_id: str, company_id: str, limit: int
-) -> tuple[list[dict[str, Any]], int]:
-    """Newest first, capped at `limit`, plus the total count."""
-    params = {
-        "select": "*",
-        "company_id": f"eq.{company_id}",
-        "user_id": f"eq.{user_id}",
-        "order": "created_at.desc",
-    }
-    headers = _headers(token, prefer="count=exact")
-    headers["Range-Unit"] = "items"
-    headers["Range"] = f"0-{max(limit - 1, 0)}"
-
-    response = await _request(
-        "GET", "/rest/v1/research_runs", token=token, params=params, headers=headers
-    )
-    if response.status_code == 416:
-        return [], _parse_total(response.headers.get("content-range"), fallback=0)
-    if response.status_code >= 400:
-        raise AppError(
-            "research_runs_fetch_failed",
-            "Could not load research history",
-            status_code=502,
-            details={"supabase_status": response.status_code},
-        )
-    rows = response.json()
-    return rows, _parse_total(response.headers.get("content-range"), fallback=len(rows))
-
-
-async def list_companies_for_overview(
-    *, token: str, user_id: str
-) -> list[dict[str, Any]]:
+async def list_stage_rows_for_overview(
+    db: AsyncSession, *, user_id: UUID
+) -> list[tuple[str, Optional[datetime], datetime]]:
     """Every row's stage/contacted_at/created_at in one round trip; the
     service aggregates in memory rather than one count query per bucket."""
-    params = {"select": "stage,contacted_at,created_at", "user_id": f"eq.{user_id}"}
-    response = await _request("GET", "/rest/v1/companies", token=token, params=params)
-    if response.status_code >= 400:
-        raise AppError(
-            "companies_fetch_failed",
-            "Could not load overview stats",
-            status_code=502,
-            details={"supabase_status": response.status_code},
+    result = await db.execute(
+        select(Company.stage, Company.contacted_at, Company.created_at).where(
+            Company.user_id == user_id
         )
-    return response.json()
-
-
-def _parse_total(content_range: Optional[str], *, fallback: int) -> int:
-    # Shape is "{start}-{end}/{total}", or "*/0" when the result is empty.
-    if not content_range or "/" not in content_range:
-        return fallback
-    _, _, total = content_range.rpartition("/")
-    return int(total) if total.isdigit() else fallback
+    )
+    return [tuple(row) for row in result.all()]

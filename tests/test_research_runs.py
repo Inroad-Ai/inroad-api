@@ -23,7 +23,7 @@ from app.models.research_run import ResearchRun
 from app.schemas.company import CompanyStage
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
 from app.services import auth as auth_service
-from app.services import company as company_service
+from app.services import companies as companies_service
 from tests.helpers import make_user
 
 
@@ -69,7 +69,7 @@ async def _backdate_runs(db_session, company_id: uuid.UUID) -> None:
 async def test_save_creates_a_company_and_a_research_run(db_session):
     owner = await make_user(db_session, "save@runs.test")
 
-    company = await company_service.save_research_result(
+    company = await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier()
     )
 
@@ -82,7 +82,7 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
     # A brand new company starts in the first pipeline stage, not contacted.
     assert company.stage == CompanyStage.researched.value
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=company.id
     )
     assert detail.research_run_count == 1
@@ -99,11 +99,11 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):
     owner = await make_user(db_session, "resave@runs.test")
 
-    first = await company_service.save_research_result(
+    first = await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier()
     )
     await _backdate_runs(db_session, first.id)
-    second = await company_service.save_research_result(
+    second = await companies_service.save_research_result(
         db_session,
         user_id=owner,
         dossier=_dossier(
@@ -116,18 +116,18 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
     assert second.open_roles == 7
     assert second.hiring_source == "lever"
 
-    listed = await company_service.list_companies(
+    listed = await companies_service.list_companies(
         db_session,
         user_id=owner,
         search=None,
         stage=None,
-        sort=company_service.CompanySort.domain_asc,
+        sort=companies_service.CompanySort.domain_asc,
         page=1,
         page_size=25,
     )
     assert listed.total == 1
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=first.id
     )
     assert detail.research_run_count == 2
@@ -140,21 +140,21 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
 
 async def test_re_researching_does_not_reset_pipeline_state(db_session):
     owner = await make_user(db_session, "pipeline@runs.test")
-    company = await company_service.save_research_result(
+    company = await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("stripe.com")
     )
-    await company_service.update_stage(
+    await companies_service.update_stage(
         db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
     )
-    await company_service.update_notes(
+    await companies_service.update_notes(
         db_session, user_id=owner, company_id=company.id, notes="Emailed their head of eng."
     )
 
-    await company_service.save_research_result(
+    await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("stripe.com")
     )
 
-    reread = await company_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
     assert reread.stage == CompanyStage.contacted.value
     assert reread.contacted_at is not None
     assert reread.notes == "Emailed their head of eng."
@@ -166,10 +166,10 @@ async def test_two_users_can_each_save_the_same_domain(db_session):
     owner = await make_user(db_session, "shared-a@runs.test")
     other = await make_user(db_session, "shared-b@runs.test")
 
-    mine = await company_service.save_research_result(
+    mine = await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("shared.com")
     )
-    theirs = await company_service.save_research_result(
+    theirs = await companies_service.save_research_result(
         db_session, user_id=other, dossier=_dossier("shared.com")
     )
 
@@ -179,12 +179,12 @@ async def test_two_users_can_each_save_the_same_domain(db_session):
 async def test_research_history_is_scoped_to_the_owner(db_session):
     owner = await make_user(db_session, "owner@runs.test")
     other = await make_user(db_session, "other@runs.test")
-    company = await company_service.save_research_result(
+    company = await companies_service.save_research_result(
         db_session, user_id=owner, dossier=_dossier("private.com")
     )
 
     with pytest.raises(AppError) as exc_info:
-        await company_service.get_company_detail(
+        await companies_service.get_company_detail(
             db_session, user_id=other, company_id=company.id
         )
 
@@ -213,7 +213,7 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
         elapsed_ms=99,
     )
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=company.id
     )
 
@@ -228,7 +228,7 @@ async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_ses
     db_session.add(company)
     await db_session.flush()
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=company.id
     )
 
@@ -239,17 +239,17 @@ async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_ses
 async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
     owner = await make_user(db_session, "capped@runs.test")
     company = None
-    for _ in range(company_service.RECENT_RESEARCH_RUNS_LIMIT + 2):
-        company = await company_service.save_research_result(
+    for _ in range(companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2):
+        company = await companies_service.save_research_result(
             db_session, user_id=owner, dossier=_dossier("busy.com")
         )
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=company.id
     )
 
-    assert detail.research_run_count == company_service.RECENT_RESEARCH_RUNS_LIMIT + 2
-    assert len(detail.recent_research_runs) == company_service.RECENT_RESEARCH_RUNS_LIMIT
+    assert detail.research_run_count == companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2
+    assert len(detail.recent_research_runs) == companies_service.RECENT_RESEARCH_RUNS_LIMIT
 
 
 async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
@@ -257,7 +257,7 @@ async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
     reasons stay in raw_response for debugging."""
     owner = await make_user(db_session, "partial@runs.test")
 
-    company = await company_service.save_research_result(
+    company = await companies_service.save_research_result(
         db_session,
         user_id=owner,
         dossier=_dossier(
@@ -273,7 +273,7 @@ async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
     assert company.open_roles is None
     assert company.sample_roles == []
 
-    detail = await company_service.get_company_detail(
+    detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=company.id
     )
     assert detail.recent_research_runs[0].partial is True

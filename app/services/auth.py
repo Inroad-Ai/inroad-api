@@ -177,7 +177,9 @@ async def forgot_password(db: AsyncSession, *, email: str) -> None:
     await auth_email.send_password_reset_email(to=user.email, token=token)
 
 
-async def reset_password(db: AsyncSession, *, token: str, password: str) -> None:
+async def reset_password(db: AsyncSession, *, token: str, password: str) -> TokenPair:
+    """Signs the user in afterward, for the same reason verify_email does:
+    reaching the link proved they own the inbox."""
     row = await _consume_email_token(
         db,
         token=token,
@@ -195,7 +197,10 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> None
     # verification checks - an unverified account shouldn't stay locked out
     # after proving it twice.
     await users_db.mark_email_verified(db, user_id=row.user_id)
+    # Revoked before the new pair is issued, so the session handed back here
+    # isn't caught by the sweep it triggers.
     await users_db.revoke_all_refresh_tokens(db, user_id=row.user_id)
+    return await _issue_tokens(db, user_id=row.user_id)
 
 
 async def sign_in_with_google(

@@ -253,7 +253,7 @@ def auth_headers() -> dict[str, str]:
 
 
 def run_domain(client: TestClient, domain: str, headers: dict[str, str]) -> None:
-    client.post("/api/v2/companies/research", params={"domain": domain}, headers=headers)
+    client.post("/api/companies/research", params={"domain": domain}, headers=headers)
 
 
 def test_history_endpoint_returns_recent_runs_newest_first(monkeypatch):

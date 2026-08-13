@@ -1,10 +1,5 @@
-"""pydantic-settings config for the new Postgres/SQLAlchemy stack.
-
-Separate from core/config.py on purpose: that module backs the existing
-Supabase-era code path and isn't touched during this migration. This one
-backs the new path being built up alongside it. The two get merged once the
-migration is complete and core/config.py is retired.
-"""
+"""pydantic-settings config for the database, auth, and outbound Google
+integrations. core/config.py holds the research pipeline's own settings."""
 
 from __future__ import annotations
 
@@ -32,7 +27,7 @@ class Settings(BaseSettings):
     # Must match a redirect URI registered on the Google client exactly.
     # Points at the backend, not the frontend: the code-for-token exchange
     # needs the client secret, which never goes to a browser.
-    google_redirect_uri: str = "http://127.0.0.1:8000/api/v2/auth/google/callback"
+    google_redirect_uri: str = "http://127.0.0.1:8000/api/auth/google/callback"
 
     # A dedicated sender account (e.g. no-reply@), authorized once offline
     # for gmail.send. Unrelated to a user's own Gmail connection for

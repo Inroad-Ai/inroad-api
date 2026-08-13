@@ -1,6 +1,3 @@
-"""Same column shape as the Supabase-era public.profiles table this replaces.
-Moving where the data lives, not redesigning it."""
-
 from __future__ import annotations
 
 import uuid
@@ -37,9 +34,10 @@ class Profile(Base):
     last_name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str] = mapped_column(Text, nullable=False)
-    resume_storage_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The uploaded files are parsed in process and discarded; only these
+    # validated structures are persisted. See project-overview.md.
     resume_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    career_arc_storage_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    career_arc_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     work_preference: Mapped[list[str]] = mapped_column(
         ARRAY(work_preference_option), nullable=False, server_default=text("'{}'")
     )

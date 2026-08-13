@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.auth_native import require_user_id
+from app.core.auth import require_user_id
 from app.schemas.dossier import CompanyDossier
 from app.services.research import get_recent_history, run_research
 from app.utils.domain import is_valid_domain, normalize_domain

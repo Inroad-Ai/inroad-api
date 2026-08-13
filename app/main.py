@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
-from app.routers import auth_native, companies, health, research
+from app.routers import auth_native, companies, health, profile, research
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=[settings.allowed_origin],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH", "PUT"],
         allow_headers=["*"],
     )
     app.add_middleware(RequestLoggingMiddleware)
@@ -56,6 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(research.router)
     app.include_router(companies.router)
     app.include_router(auth_native.router)
+    app.include_router(profile.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

@@ -1,0 +1,54 @@
+"""Same column shape as the Supabase-era public.profiles table this replaces.
+Moving where the data lives, not redesigning it."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Optional
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+WORK_PREFERENCE_VALUES = ("remote", "hybrid", "onsite", "relocation")
+
+# Reused by the migration so the type name can't drift between the two.
+work_preference_option = ENUM(
+    *WORK_PREFERENCE_VALUES, name="work_preference_option", create_type=False
+)
+
+
+class Profile(Base):
+    __tablename__ = "profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    first_name: Mapped[str] = mapped_column(Text, nullable=False)
+    last_name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    phone: Mapped[str] = mapped_column(Text, nullable=False)
+    resume_storage_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resume_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    career_arc_storage_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    work_preference: Mapped[list[str]] = mapped_column(
+        ARRAY(work_preference_option), nullable=False, server_default=text("'{}'")
+    )
+    target_roles: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, server_default=text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

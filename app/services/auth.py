@@ -19,6 +19,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db import users as users_db
+from app.models.user import User
 from app.schemas.auth import TokenPair
 
 _INVALID_CREDENTIALS = AppError(
@@ -70,6 +71,15 @@ async def login(db: AsyncSession, *, email: str, password: str) -> TokenPair:
         raise _INVALID_CREDENTIALS
 
     return await _issue_tokens(db, user_id=user.id)
+
+
+async def get_user(db: AsyncSession, *, user_id: UUID) -> User:
+    """Missing row means the account was deleted while a valid token was in
+    flight. That's a 401, not a 404: the token identifies nobody now."""
+    user = await users_db.get_user_by_id(db, user_id=user_id)
+    if user is None:
+        raise AppError("invalid_token", "Account no longer exists", status_code=401)
+    return user
 
 
 async def refresh(db: AsyncSession, *, refresh_token: str) -> str:

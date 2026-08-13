@@ -7,11 +7,15 @@ the frontend this phase.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth_native import require_user_id
 from app.db.session import get_db
 from app.schemas.auth import (
+    CurrentUser,
     LoginRequest,
     LogoutRequest,
     LogoutResponse,
@@ -33,6 +37,15 @@ async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> Tok
 @router.post("/login", response_model=TokenPair)
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
     return await auth_service.login(db, email=body.email, password=body.password)
+
+
+@router.get("/me", response_model=CurrentUser)
+async def me(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CurrentUser:
+    user = await auth_service.get_user(db, user_id=user_id)
+    return CurrentUser.model_validate(user)
 
 
 @router.post("/refresh", response_model=RefreshResponse)

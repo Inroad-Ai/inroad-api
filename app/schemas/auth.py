@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, EmailStr, Field
+import uuid
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class SignupRequest(BaseModel):
@@ -34,3 +36,10 @@ class LogoutRequest(BaseModel):
 
 class LogoutResponse(BaseModel):
     detail: str
+
+
+class CurrentUser(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str

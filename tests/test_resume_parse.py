@@ -19,7 +19,13 @@ import pytest
 from docx import Document
 from pydantic import BaseModel
 
-from app.core.llm.base import BaseLLMProvider, LLMError, SchemaT
+from app.core.llm.base import (
+    BaseLLMProvider,
+    LLMError,
+    LLMIncompleteResponseError,
+    LLMInvalidResponseError,
+    SchemaT,
+)
 from app.schemas.resume import ResumeParseResult
 from app.services.resume_parse import parse_resume
 from app.utils.resume_text import (
@@ -86,6 +92,14 @@ RESUME_LINES = [
     "ada@example.com",
     "Berlin, Germany",
     "Backend engineer, 9 years",
+]
+
+# Long enough to clear the service's minimum for the empty-extraction check.
+LONG_RESUME_LINES = RESUME_LINES + [
+    "Senior Backend Engineer, Analytical Engines Ltd, 2019 to present",
+    "Built the note-taking pipeline that turned mechanical notation into output",
+    "Python, PostgreSQL, Redis, FastAPI, SQLAlchemy, Docker, Kubernetes",
+    "Previously: Staff Engineer, Difference Engine Co, 2015 to 2019",
 ]
 
 PARSED = ResumeParseResult(
@@ -221,3 +235,39 @@ async def test_a_resume_missing_everything_optional_still_parses():
     assert result.full_name is None
     assert result.skills == []
     assert result.work_history == []
+
+
+async def test_a_resume_with_no_education_still_parses():
+    """The completeness check is not allowed to require a section. Plenty of
+    resumes list none."""
+    provider = FakeProvider(
+        ResumeParseResult(full_name="Ada Lovelace", skills=["Python"], education=[])
+    )
+
+    result = await parse_resume(
+        data=build_pdf(LONG_RESUME_LINES), content_type=PDF_CONTENT_TYPE, provider=provider
+    )
+
+    assert result.education == []
+
+
+async def test_an_empty_extraction_from_a_full_resume_fails():
+    provider = FakeProvider(ResumeParseResult())
+
+    with pytest.raises(LLMInvalidResponseError):
+        await parse_resume(
+            data=build_pdf(LONG_RESUME_LINES),
+            content_type=PDF_CONTENT_TYPE,
+            provider=provider,
+        )
+
+
+async def test_a_truncation_never_reaches_the_caller():
+    """The provider raises before the service sees anything, so nothing
+    partial is ever returned for persistence."""
+    provider = FakeProvider(LLMIncompleteResponseError("hit the output limit"))
+
+    with pytest.raises(LLMIncompleteResponseError):
+        await parse_resume(
+            data=build_pdf(RESUME_LINES), content_type=PDF_CONTENT_TYPE, provider=provider
+        )

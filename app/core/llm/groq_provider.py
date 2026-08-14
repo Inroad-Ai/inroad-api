@@ -16,7 +16,12 @@ from tenacity import (
     wait_exponential,
 )
 
-from app.core.llm.base import BaseLLMProvider, LLMError, SchemaT
+from app.core.llm.base import (
+    BaseLLMProvider,
+    LLMError,
+    LLMIncompleteResponseError,
+    SchemaT,
+)
 from app.core.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -49,6 +54,8 @@ class GroqProvider(BaseLLMProvider):
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
         try:
             return await self._complete_and_validate(prompt, schema)
+        except LLMError:
+            raise
         except RetryError as exc:
             logger.error(
                 "groq structured generation failed after %s attempts for %s",
@@ -83,9 +90,24 @@ class GroqProvider(BaseLLMProvider):
             # every Groq-hosted model and rejects the optional fields this
             # project's extraction schemas rely on.
             response_format={"type": "json_object"},
+            max_tokens=settings.llm_max_output_tokens,
         )
 
-        if not completion.choices or not completion.choices[0].message.content:
+        if not completion.choices:
+            raise _MalformedResponse("no choices")
+
+        choice = completion.choices[0]
+        # Checked before parsing: a truncated object is often still valid JSON,
+        # and every field on the extraction schemas is optional, so neither
+        # json.loads nor Pydantic would notice the missing half.
+        if choice.finish_reason == "length":
+            raise LLMIncompleteResponseError(
+                f"Model hit the {settings.llm_max_output_tokens} token output limit "
+                f"before finishing the {schema.__name__} object",
+                details={"max_output_tokens": settings.llm_max_output_tokens},
+            )
+
+        if not choice.message.content:
             raise _MalformedResponse("empty completion")
 
-        return schema.model_validate_json(completion.choices[0].message.content)
+        return schema.model_validate_json(choice.message.content)

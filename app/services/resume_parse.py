@@ -3,7 +3,7 @@ and lives in utils; this is the orchestration around the model call."""
 
 from __future__ import annotations
 
-from app.core.llm.base import BaseLLMProvider
+from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError
 from app.schemas.resume import ResumeParseResult
 from app.utils.resume_text import extract_text
 
@@ -19,12 +19,35 @@ _PROMPT = (
     "Resume:\n{text}"
 )
 
+# Below this, a resume is too sparse for an empty extraction to be evidence of
+# anything. Above it, extracting nothing at all means the model failed, not
+# that the resume said nothing.
+_MIN_TEXT_FOR_EMPTINESS_CHECK = 200
+
 
 async def parse_resume(
     *, data: bytes, content_type: str, provider: BaseLLMProvider
 ) -> ResumeParseResult:
-    """Raises the extraction errors from utils.resume_text, or LLMError if the
-    model never returns output matching the schema. The file is never written
-    anywhere: the text is extracted, used, and dropped with this call."""
+    """Raises the extraction errors from utils.resume_text, or an LLMError if
+    the model fails, truncates, or returns an unusable extraction. The file is
+    never written anywhere: the text is extracted, used, and dropped with this
+    call."""
     text = extract_text(data, content_type)
-    return await provider.generate_structured(_PROMPT.format(text=text), ResumeParseResult)
+    result = await provider.generate_structured(_PROMPT.format(text=text), ResumeParseResult)
+    _reject_empty_extraction(result, text)
+    return result
+
+
+def _reject_empty_extraction(result: ResumeParseResult, text: str) -> None:
+    """The one completeness rule that holds for every resume. Section-level
+    rules do not: a resume can legitimately omit education, work history, or
+    anything else, and failing those parses would be worse than the bug this
+    guards against."""
+    if len(text.strip()) < _MIN_TEXT_FOR_EMPTINESS_CHECK:
+        return
+    if result.model_dump(exclude_defaults=True):
+        return
+    raise LLMInvalidResponseError(
+        "Model extracted nothing from a resume that has text in it",
+        details={"resume_text_length": len(text.strip())},
+    )

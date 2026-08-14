@@ -15,9 +15,10 @@ from app.models import Base
 config = context.config
 
 # Interpret the config file for Python logging.
-# This line sets up loggers basically.
+# disable_existing_loggers stays off: fileConfig defaults to true, which
+# silences every app logger already created when migrations run in process.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # DATABASE_URL from app.core.settings is the default. A caller running
 # migrations programmatically (the test suite, against its own database)

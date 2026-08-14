@@ -35,6 +35,24 @@ class Settings(BaseSettings):
     gmail_sender_email: str = ""
     gmail_refresh_token: str = ""
 
+    # modelscope | groq
+    llm_provider: str = "modelscope"
+
+    # Every completion sets this explicitly. Relying on a provider default is
+    # how a resume comes back truncated but still valid JSON.
+    llm_max_output_tokens: int = 8192
+    llm_timeout_seconds: float = 120.0
+
+    modelscope_api_key: str = ""
+    modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
+    # Qwen3.7-Flash is not served by ModelScope API-Inference; Plus is the
+    # Qwen3.7 tier that is. See project-overview.md phase 11.
+    modelscope_model: str = "Qwen-Ambassador/Qwen3.7-Plus"
+    # Extraction has nothing to reason about, and reasoning tokens come out of
+    # the same budget as the JSON, which is what makes a long resume truncate.
+    # Set false if the gateway ever rejects the parameter outright.
+    modelscope_disable_thinking: bool = True
+
     groq_api_key: str = ""
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.

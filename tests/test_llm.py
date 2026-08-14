@@ -14,8 +14,9 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.core.llm.base import LLMError
+from app.core.llm.base import LLMError, LLMIncompleteResponseError
 from app.core.llm.groq_provider import MAX_ATTEMPTS, GroqProvider
+from app.core.settings import settings
 
 pytestmark = pytest.mark.asyncio
 
@@ -44,12 +45,16 @@ class FakeCompletions:
         response = self._responses.pop(0)
         if isinstance(response, Exception):
             raise response
+        if isinstance(response, SimpleNamespace):
+            return response
         return _completion(response)
 
 
-def _completion(content: str | None) -> SimpleNamespace:
+def _completion(content: str | None, *, finish_reason: str = "stop") -> SimpleNamespace:
     message = SimpleNamespace(content=content)
-    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)]
+    )
 
 
 def provider_for(responses: list[object]) -> tuple[GroqProvider, FakeCompletions]:
@@ -118,6 +123,26 @@ async def test_persistent_api_error_raises_llm_error():
         await provider.generate_structured("parse this resume", Extraction)
 
     assert len(completions.calls) == MAX_ATTEMPTS
+
+
+async def test_truncated_response_fails_and_is_not_retried():
+    """Valid JSON that validates cleanly, cut short by the output limit. The
+    only signal that it is incomplete is finish_reason."""
+    provider, completions = provider_for([_completion(VALID_JSON, finish_reason="length")])
+
+    with pytest.raises(LLMIncompleteResponseError) as exc_info:
+        await provider.generate_structured("parse this resume", Extraction)
+
+    assert exc_info.value.code == "llm_incomplete_response"
+    assert len(completions.calls) == 1
+
+
+async def test_every_call_sets_an_explicit_output_limit():
+    provider, completions = provider_for([VALID_JSON])
+
+    await provider.generate_structured("parse this resume", Extraction)
+
+    assert completions.calls[0]["max_tokens"] == settings.llm_max_output_tokens
 
 
 async def test_missing_api_key_raises_llm_error(monkeypatch):

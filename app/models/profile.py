@@ -34,6 +34,10 @@ class Profile(Base):
     last_name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str] = mapped_column(Text, nullable=False)
+    location: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    linkedin_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    github_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    portfolio_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # The uploaded files are parsed in process and discarded; only these
     # validated structures are persisted. See project-overview.md.
     resume_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)

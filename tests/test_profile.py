@@ -12,7 +12,8 @@ import pytest
 
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
-from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
+from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
+from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
 from app.services import auth as auth_service
 from app.services import profile as profile_service
 from tests.helpers import make_user
@@ -94,6 +95,129 @@ async def test_profile_writes_cannot_cross_users(db_session):
 
     owner_profile = await profile_service.get_profile(db_session, user_id=owner)
     assert owner_profile.first_name == "Ada"
+
+
+async def test_save_persists_the_confirmed_parse(db_session):
+    """The write half of the resume flow: the parse route returns a result,
+    the user edits it, and it lands here like any other profile change."""
+    user_id = await make_user(db_session, "parsed@example.com")
+
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(
+            location="Berlin, Germany",
+            linkedin_url="https://linkedin.com/in/ada",
+            github_url="https://github.com/ada",
+            portfolio_url="https://ada.dev",
+            skills=["Python", "PostgreSQL"],
+            work_history=[WorkHistoryEntry(company="Acme", title="Backend Engineer")],
+            education=[EducationEntry(institution="Cambridge", degree="BSc")],
+        ),
+    )
+
+    assert saved.location == "Berlin, Germany"
+    assert saved.github_url == "https://github.com/ada"
+    assert saved.resume_parsed_json["skills"] == ["Python", "PostgreSQL"]
+    assert saved.resume_parsed_json["work_history"][0]["company"] == "Acme"
+    assert saved.resume_parsed_json["education"][0]["institution"] == "Cambridge"
+
+    out = ProfileOut.from_profile(
+        await profile_service.get_profile(db_session, user_id=user_id)
+    )
+    assert out.skills == ["Python", "PostgreSQL"]
+    assert out.work_history[0].title == "Backend Engineer"
+    assert out.education[0].degree == "BSc"
+
+
+async def test_save_persists_projects_and_summary(db_session):
+    user_id = await make_user(db_session, "projects@example.com")
+
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(
+            summary="Backend engineer, nine years on data pipelines.",
+            projects=[
+                ProjectEntry(
+                    name="Notation",
+                    description="A parser for mechanical notation.",
+                    url="https://github.com/ada/notation",
+                )
+            ],
+        ),
+    )
+
+    assert saved.resume_parsed_json["summary"].startswith("Backend engineer")
+    assert saved.resume_parsed_json["projects"][0]["name"] == "Notation"
+
+    out = ProfileOut.from_profile(
+        await profile_service.get_profile(db_session, user_id=user_id)
+    )
+    assert out.summary == "Backend engineer, nine years on data pipelines."
+    assert out.projects[0].url == "https://github.com/ada/notation"
+
+
+async def test_a_profile_with_no_projects_or_summary_reads_back_empty(db_session):
+    """An older parse, written before these fields existed, has neither key in
+    its stored JSON. Reading it must not blow up."""
+    user_id = await make_user(db_session, "legacy@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=["Python"])
+    )
+    profile = await profile_service.get_profile(db_session, user_id=user_id)
+    profile.resume_parsed_json = {"skills": ["Python"]}
+
+    out = ProfileOut.from_profile(profile)
+
+    assert out.summary is None
+    assert out.projects == []
+    assert out.skills == ["Python"]
+
+
+async def test_a_save_without_resume_fields_leaves_an_existing_parse_alone(db_session):
+    """The one that matters: the settings form doesn't carry resume data, and
+    saving it must not blank out a parse the user already confirmed."""
+    user_id = await make_user(db_session, "keeper@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=["Python"])
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(first_name="Grace")
+    )
+
+    assert saved.first_name == "Grace"
+    assert saved.resume_parsed_json["skills"] == ["Python"]
+
+
+async def test_an_empty_list_clears_the_parse(db_session):
+    user_id = await make_user(db_session, "clearer@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=["Python"])
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=[])
+    )
+
+    assert saved.resume_parsed_json["skills"] == []
+
+
+async def test_parsed_resume_writes_cannot_cross_users(db_session):
+    owner = await make_user(db_session, "owner3@example.com")
+    other = await make_user(db_session, "other3@example.com")
+
+    await profile_service.save_profile(
+        db_session, user_id=owner, data=_submission(skills=["Python"], location="Berlin")
+    )
+    await profile_service.save_profile(
+        db_session, user_id=other, data=_submission(skills=["Rust"], location="Lisbon")
+    )
+
+    owner_profile = await profile_service.get_profile(db_session, user_id=owner)
+    assert owner_profile.resume_parsed_json["skills"] == ["Python"]
+    assert owner_profile.location == "Berlin"
 
 
 async def test_get_user_returns_id_and_email(db_session):

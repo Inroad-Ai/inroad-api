@@ -27,6 +27,14 @@ class EducationEntry(BaseModel):
     end_date: Optional[str] = None
 
 
+class ProjectEntry(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    # Side projects are usually the one part of a resume with something
+    # linkable attached, and outreach has a use for it.
+    url: Optional[str] = None
+
+
 class ResumeParseResult(BaseModel):
     full_name: Optional[str] = None
     # str, not EmailStr: a typo in the resume should not fail the whole parse
@@ -37,6 +45,10 @@ class ResumeParseResult(BaseModel):
     linkedin_url: Optional[str] = None
     github_url: Optional[str] = None
     portfolio_url: Optional[str] = None
+    # The resume's own summary or profile section, copied, not written. A
+    # resume without one leaves this absent rather than getting one generated.
+    summary: Optional[str] = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
     education: list[EducationEntry] = Field(default_factory=list)
+    projects: list[ProjectEntry] = Field(default_factory=list)

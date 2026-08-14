@@ -1,0 +1,27 @@
+"""Parses an uploaded resume and returns the result. Writes nothing: the user
+reviews and edits the parse, and whatever they confirm is saved through
+PUT /api/profile like any other profile change."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, UploadFile
+
+from app.core.auth import require_user_id
+from app.core.llm.base import BaseLLMProvider
+from app.core.llm.provider import get_llm_provider
+from app.schemas.resume import ResumeParseResult
+from app.services import resume_parse as resume_parse_service
+
+router = APIRouter(prefix="/api/resume", tags=["resume"])
+
+
+@router.post("/parse", response_model=ResumeParseResult, dependencies=[Depends(require_user_id)])
+async def parse_resume(
+    file: UploadFile = File(...),
+    provider: BaseLLMProvider = Depends(get_llm_provider),
+) -> ResumeParseResult:
+    return await resume_parse_service.parse_resume(
+        data=await file.read(),
+        content_type=file.content_type or "",
+        provider=provider,
+    )

@@ -60,9 +60,16 @@ class ModelScopeProvider(BaseLLMProvider):
         model: str | None = None,
         client: AsyncOpenAI | None = None,
         max_output_tokens: int | None = None,
+        disable_thinking: bool | None = None,
     ) -> None:
         self._model = model or settings.modelscope_model
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
+        if disable_thinking is None:
+            disable_thinking = settings.modelscope_disable_thinking
+        # Omitted entirely rather than sent as true: a gateway that rejects
+        # unknown fields would then fail every call, and BadRequestError is
+        # deliberately not retryable.
+        self._extra_body = {"enable_thinking": False} if disable_thinking else None
         self._client = client or self._build_client()
 
     @staticmethod
@@ -102,6 +109,7 @@ class ModelScopeProvider(BaseLLMProvider):
                 {"role": "user", "content": prompt},
             ],
             max_tokens=self._max_output_tokens,
+            extra_body=self._extra_body,
         )
         latency_ms = (time.perf_counter() - started) * 1000
 
@@ -143,6 +151,7 @@ class ModelScopeProvider(BaseLLMProvider):
             "finish_reason": finish_reason,
             "latency_ms": round(latency_ms, 2),
             "max_output_tokens": self._max_output_tokens,
+            "thinking_disabled": self._extra_body is not None,
         }
         fields.update(_usage_fields(completion))
         usage_logger.info("llm call", extra={"extra_fields": fields})

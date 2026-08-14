@@ -81,11 +81,16 @@ def completion(
     )
 
 
-def provider_for(responses: list[object]) -> tuple[ModelScopeProvider, FakeCompletions]:
+def provider_for(
+    responses: list[object], *, disable_thinking: bool = True
+) -> tuple[ModelScopeProvider, FakeCompletions]:
     completions = FakeCompletions(responses)
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     provider = ModelScopeProvider(
-        model="Qwen-Ambassador/Qwen3.7-Plus", client=client, max_output_tokens=4096
+        model="Qwen-Ambassador/Qwen3.7-Plus",
+        client=client,
+        max_output_tokens=4096,
+        disable_thinking=disable_thinking,
     )
     return provider, completions
 
@@ -132,6 +137,24 @@ async def test_every_call_sets_an_explicit_output_limit():
     await provider.generate_structured("parse this resume", Extraction)
 
     assert completions.calls[0]["max_tokens"] == 4096
+
+
+async def test_thinking_is_turned_off_by_default():
+    provider, completions = provider_for([completion(VALID_JSON)])
+
+    await provider.generate_structured("parse this resume", Extraction)
+
+    assert completions.calls[0]["extra_body"] == {"enable_thinking": False}
+
+
+async def test_the_parameter_is_omitted_rather_than_sent_as_true():
+    """A gateway that rejects unknown fields must see no unknown field at all
+    when thinking is left on."""
+    provider, completions = provider_for([completion(VALID_JSON)], disable_thinking=False)
+
+    await provider.generate_structured("parse this resume", Extraction)
+
+    assert completions.calls[0]["extra_body"] is None
 
 
 # --- truncation ---

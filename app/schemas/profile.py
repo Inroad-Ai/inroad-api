@@ -12,6 +12,14 @@ if TYPE_CHECKING:
     from app.models.profile import Profile
 
 
+_OMIT_VS_EMPTY = (
+    "Stored inside resume_parsed_json. Omit the field to leave the saved "
+    "resume data untouched; send an empty list to clear it. A form that does "
+    "not carry resume data must omit these rather than send empty lists, or "
+    "it will wipe the user's parsed resume."
+)
+
+
 class WorkPreferenceOption(str, Enum):
     remote = "remote"
     hybrid = "hybrid"
@@ -31,12 +39,12 @@ class ProfileUpsert(BaseModel):
     work_preference: list[WorkPreferenceOption] = Field(default_factory=list)
     target_roles: list[str] = Field(default_factory=list)
     # None and [] mean different things here, which is why these don't default
-    # to empty lists like the two above: None leaves resume_parsed_json
-    # untouched, so the Settings form saving without them can't wipe a parse,
-    # while [] is a caller deliberately clearing one.
-    skills: Optional[list[str]] = None
-    work_history: Optional[list[WorkHistoryEntry]] = None
-    education: Optional[list[EducationEntry]] = None
+    # to empty lists like the two above.
+    skills: Optional[list[str]] = Field(default=None, description=_OMIT_VS_EMPTY)
+    work_history: Optional[list[WorkHistoryEntry]] = Field(
+        default=None, description=_OMIT_VS_EMPTY
+    )
+    education: Optional[list[EducationEntry]] = Field(default=None, description=_OMIT_VS_EMPTY)
 
 
 class ProfileOut(BaseModel):

@@ -109,6 +109,12 @@ class ModelScopeProvider(BaseLLMProvider):
                 {"role": "user", "content": prompt},
             ],
             max_tokens=self._max_output_tokens,
+            # json_object, not json_schema. ModelScope accepts both, but strict
+            # json_schema measurably degrades extraction on this model: on a
+            # real two-page resume it returned 292 output tokens against
+            # json_object's 1550, dropping skills, education and projects
+            # entirely. See project-overview.md phase 13.
+            response_format={"type": "json_object"},
             extra_body=self._extra_body,
         )
         latency_ms = (time.perf_counter() - started) * 1000

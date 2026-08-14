@@ -139,6 +139,14 @@ async def test_every_call_sets_an_explicit_output_limit():
     assert completions.calls[0]["max_tokens"] == 4096
 
 
+async def test_json_object_mode_is_requested():
+    provider, completions = provider_for([completion(VALID_JSON)])
+
+    await provider.generate_structured("parse this resume", Extraction)
+
+    assert completions.calls[0]["response_format"] == {"type": "json_object"}
+
+
 async def test_thinking_is_turned_off_by_default():
     provider, completions = provider_for([completion(VALID_JSON)])
 

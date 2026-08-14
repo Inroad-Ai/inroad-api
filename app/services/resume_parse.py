@@ -15,7 +15,13 @@ _PROMPT = (
     "- Omit any field the resume does not give you.\n"
     "- Keep dates in the wording the resume uses.\n"
     "- skills is the individual technologies and disciplines listed, not "
-    "whole sentences.\n\n"
+    "whole sentences.\n"
+    "- summary is the resume's own summary, profile, or objective section, "
+    "copied as written. If the resume has no such section, omit it. Do not "
+    "write one from the rest of the resume.\n"
+    "- projects is personal, academic, or side projects the resume lists "
+    "under their own heading. Work done for an employer belongs in "
+    "work_history, not here.\n\n"
     "Resume:\n{text}"
 )
 

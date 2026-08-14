@@ -13,7 +13,7 @@ import pytest
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
 from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
-from app.schemas.resume import EducationEntry, WorkHistoryEntry
+from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
 from app.services import auth as auth_service
 from app.services import profile as profile_service
 from tests.helpers import make_user
@@ -128,6 +128,51 @@ async def test_save_persists_the_confirmed_parse(db_session):
     assert out.skills == ["Python", "PostgreSQL"]
     assert out.work_history[0].title == "Backend Engineer"
     assert out.education[0].degree == "BSc"
+
+
+async def test_save_persists_projects_and_summary(db_session):
+    user_id = await make_user(db_session, "projects@example.com")
+
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(
+            summary="Backend engineer, nine years on data pipelines.",
+            projects=[
+                ProjectEntry(
+                    name="Notation",
+                    description="A parser for mechanical notation.",
+                    url="https://github.com/ada/notation",
+                )
+            ],
+        ),
+    )
+
+    assert saved.resume_parsed_json["summary"].startswith("Backend engineer")
+    assert saved.resume_parsed_json["projects"][0]["name"] == "Notation"
+
+    out = ProfileOut.from_profile(
+        await profile_service.get_profile(db_session, user_id=user_id)
+    )
+    assert out.summary == "Backend engineer, nine years on data pipelines."
+    assert out.projects[0].url == "https://github.com/ada/notation"
+
+
+async def test_a_profile_with_no_projects_or_summary_reads_back_empty(db_session):
+    """An older parse, written before these fields existed, has neither key in
+    its stored JSON. Reading it must not blow up."""
+    user_id = await make_user(db_session, "legacy@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=["Python"])
+    )
+    profile = await profile_service.get_profile(db_session, user_id=user_id)
+    profile.resume_parsed_json = {"skills": ["Python"]}
+
+    out = ProfileOut.from_profile(profile)
+
+    assert out.summary is None
+    assert out.projects == []
+    assert out.skills == ["Python"]
 
 
 async def test_a_save_without_resume_fields_leaves_an_existing_parse_alone(db_session):

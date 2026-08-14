@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.schemas.resume import EducationEntry, WorkHistoryEntry
+from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
 
 if TYPE_CHECKING:
     from app.models.profile import Profile
@@ -45,6 +45,10 @@ class ProfileUpsert(BaseModel):
         default=None, description=_OMIT_VS_EMPTY
     )
     education: Optional[list[EducationEntry]] = Field(default=None, description=_OMIT_VS_EMPTY)
+    projects: Optional[list[ProjectEntry]] = Field(default=None, description=_OMIT_VS_EMPTY)
+    # Same omit-vs-empty rule, with "" as the empty: omit to leave the stored
+    # summary alone, send "" to clear it.
+    summary: Optional[str] = Field(default=None, max_length=5000, description=_OMIT_VS_EMPTY)
 
 
 class ProfileOut(BaseModel):
@@ -64,13 +68,15 @@ class ProfileOut(BaseModel):
     career_arc_parsed_json: Optional[dict[str, Any]]
     work_preference: list[WorkPreferenceOption]
     target_roles: list[str]
+    summary: Optional[str] = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
     education: list[EducationEntry] = Field(default_factory=list)
+    projects: list[ProjectEntry] = Field(default_factory=list)
 
     @classmethod
     def from_profile(cls, profile: "Profile") -> "ProfileOut":
-        """The three resume lists live inside resume_parsed_json but read back
+        """The resume fields live inside resume_parsed_json but read back
         flat, so what a caller sends to PUT is what it gets from GET.
         resume_parsed_json stays on the response too: it is the existing
         contract, and "is there a parse at all" is what the settings page
@@ -78,6 +84,7 @@ class ProfileOut(BaseModel):
         parsed = profile.resume_parsed_json or {}
         return cls.model_validate(profile).model_copy(
             update={
+                "summary": parsed.get("summary") or None,
                 "skills": parsed.get("skills") or [],
                 "work_history": [
                     WorkHistoryEntry.model_validate(entry)
@@ -86,6 +93,10 @@ class ProfileOut(BaseModel):
                 "education": [
                     EducationEntry.model_validate(entry)
                     for entry in parsed.get("education") or []
+                ],
+                "projects": [
+                    ProjectEntry.model_validate(entry)
+                    for entry in parsed.get("projects") or []
                 ],
             }
         )

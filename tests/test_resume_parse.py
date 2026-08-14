@@ -1,0 +1,223 @@
+"""Resume extraction and parsing.
+
+The fixtures are real files, not fake bytes: python-docx writes the DOCX, and
+the PDFs are assembled here from the PDF spec's own object structure. That is
+deliberate over pulling in reportlab as a test-only dependency - the builder
+below is thirty lines, and building the file by hand is also the only way to
+produce the case that matters most, a structurally valid PDF whose pages
+carry no text at all, which is what a scanned resume looks like to pdfplumber.
+
+The provider is mocked at the BaseLLMProvider interface, same as the Groq
+provider tests mock the Groq client: the boundary, not a socket.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from docx import Document
+from pydantic import BaseModel
+
+from app.core.llm.base import BaseLLMProvider, LLMError, SchemaT
+from app.schemas.resume import ResumeParseResult
+from app.services.resume_parse import parse_resume
+from app.utils.resume_text import (
+    DOCX_CONTENT_TYPE,
+    MAX_RESUME_BYTES,
+    PDF_CONTENT_TYPE,
+    EmptyResumeText,
+    ResumeTooLarge,
+    UnreadableResume,
+    UnsupportedResumeType,
+    extract_text,
+)
+
+# No module-level asyncio mark: this file mixes sync extraction tests with
+# async service ones, and pytest.ini's asyncio_mode=auto covers the latter.
+
+
+# --- fixtures: real files, built in memory ---
+
+
+def build_pdf(lines: list[str]) -> bytes:
+    """A one-page PDF. An empty `lines` gives a valid page with no text
+    operators, i.e. what a scanned resume looks like to a text extractor."""
+    drawn = "\n".join(f"({line}) Tj 0 -16 Td" for line in lines)
+    stream = f"BT /F1 12 Tf 72 720 Td\n{drawn}\nET" if lines else ""
+
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1")
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode("latin-1")
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_at}\n%%EOF\n"
+    ).encode("latin-1")
+    return bytes(out)
+
+
+def build_docx(lines: list[str]) -> bytes:
+    document = Document()
+    for line in lines:
+        document.add_paragraph(line)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+RESUME_LINES = [
+    "Ada Lovelace",
+    "ada@example.com",
+    "Berlin, Germany",
+    "Backend engineer, 9 years",
+]
+
+PARSED = ResumeParseResult(
+    full_name="Ada Lovelace",
+    email="ada@example.com",
+    location="Berlin, Germany",
+    skills=["Python", "PostgreSQL"],
+)
+
+
+class FakeProvider(BaseLLMProvider):
+    def __init__(self, result: BaseModel | Exception) -> None:
+        self._result = result
+        self.prompts: list[str] = []
+
+    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        self.prompts.append(prompt)
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+# --- extraction ---
+
+
+def test_pdf_text_is_extracted():
+    text = extract_text(build_pdf(RESUME_LINES), PDF_CONTENT_TYPE)
+
+    assert "Ada Lovelace" in text
+    assert "ada@example.com" in text
+
+
+def test_docx_text_is_extracted():
+    text = extract_text(build_docx(RESUME_LINES), DOCX_CONTENT_TYPE)
+
+    assert "Ada Lovelace" in text
+    assert "Backend engineer, 9 years" in text
+
+
+def test_content_type_parameters_are_ignored():
+    text = extract_text(build_pdf(RESUME_LINES), "application/pdf; charset=binary")
+
+    assert "Ada Lovelace" in text
+
+
+def test_unsupported_type_is_rejected():
+    with pytest.raises(UnsupportedResumeType) as exc_info:
+        extract_text(b"plain text resume", "text/plain")
+
+    assert exc_info.value.code == "unsupported_resume_type"
+    assert exc_info.value.details["content_type"] == "text/plain"
+
+
+def test_pdf_with_no_text_layer_is_rejected():
+    with pytest.raises(EmptyResumeText) as exc_info:
+        extract_text(build_pdf([]), PDF_CONTENT_TYPE)
+
+    assert exc_info.value.code == "empty_resume_text"
+
+
+def test_corrupt_file_is_rejected():
+    with pytest.raises(UnreadableResume):
+        extract_text(b"not a pdf at all", PDF_CONTENT_TYPE)
+
+
+def test_oversized_file_is_rejected():
+    with pytest.raises(ResumeTooLarge):
+        extract_text(b"x" * (MAX_RESUME_BYTES + 1), PDF_CONTENT_TYPE)
+
+
+# --- the service ---
+
+
+async def test_parse_returns_the_validated_result():
+    provider = FakeProvider(PARSED)
+
+    result = await parse_resume(
+        data=build_pdf(RESUME_LINES), content_type=PDF_CONTENT_TYPE, provider=provider
+    )
+
+    assert result == PARSED
+    assert "Ada Lovelace" in provider.prompts[0]
+
+
+async def test_parse_reads_docx_too():
+    provider = FakeProvider(PARSED)
+
+    result = await parse_resume(
+        data=build_docx(RESUME_LINES), content_type=DOCX_CONTENT_TYPE, provider=provider
+    )
+
+    assert result.full_name == "Ada Lovelace"
+
+
+async def test_parse_rejects_an_unsupported_type_before_calling_the_model():
+    provider = FakeProvider(PARSED)
+
+    with pytest.raises(UnsupportedResumeType):
+        await parse_resume(data=b"resume", content_type="text/plain", provider=provider)
+
+    assert provider.prompts == []
+
+
+async def test_parse_rejects_empty_text_before_calling_the_model():
+    provider = FakeProvider(PARSED)
+
+    with pytest.raises(EmptyResumeText):
+        await parse_resume(
+            data=build_pdf([]), content_type=PDF_CONTENT_TYPE, provider=provider
+        )
+
+    assert provider.prompts == []
+
+
+async def test_parse_propagates_a_provider_failure():
+    provider = FakeProvider(LLMError("Model did not return valid output"))
+
+    with pytest.raises(LLMError):
+        await parse_resume(
+            data=build_pdf(RESUME_LINES),
+            content_type=PDF_CONTENT_TYPE,
+            provider=provider,
+        )
+
+
+async def test_a_resume_missing_everything_optional_still_parses():
+    provider = FakeProvider(ResumeParseResult())
+
+    result = await parse_resume(
+        data=build_pdf(RESUME_LINES), content_type=PDF_CONTENT_TYPE, provider=provider
+    )
+
+    assert result.full_name is None
+    assert result.skills == []
+    assert result.work_history == []

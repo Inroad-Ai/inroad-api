@@ -35,5 +35,10 @@ class Settings(BaseSettings):
     gmail_sender_email: str = ""
     gmail_refresh_token: str = ""
 
+    groq_api_key: str = ""
+    # Small and fast on purpose: this interface does structured extraction,
+    # not open-ended reasoning.
+    groq_model: str = "openai/gpt-oss-20b"
+
 
 settings = Settings()

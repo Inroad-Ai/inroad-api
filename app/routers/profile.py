@@ -22,7 +22,7 @@ async def get_profile(
     db: AsyncSession = Depends(get_db),
 ) -> ProfileOut:
     profile = await profile_service.get_profile(db, user_id=user_id)
-    return ProfileOut.model_validate(profile)
+    return ProfileOut.from_profile(profile)
 
 
 @router.put("", response_model=ProfileOut)
@@ -32,4 +32,4 @@ async def put_profile(
     db: AsyncSession = Depends(get_db),
 ) -> ProfileOut:
     profile = await profile_service.save_profile(db, user_id=user_id, data=body)
-    return ProfileOut.model_validate(profile)
+    return ProfileOut.from_profile(profile)

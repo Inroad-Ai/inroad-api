@@ -24,6 +24,8 @@ tenacity>=9.0.0
 # Resume text extraction, in process. The file is never written to storage.
 pdfplumber>=0.11.0
 python-docx>=1.1.0
+# Required by FastAPI to accept the multipart upload the parse route takes.
+python-multipart>=0.0.9
 
 # Tests
 pytest>=8.3.0

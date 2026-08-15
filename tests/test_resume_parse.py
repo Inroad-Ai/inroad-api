@@ -17,6 +17,8 @@ import io
 
 import pytest
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.oxml.ns import qn
 from pydantic import BaseModel
 
 from app.core.llm.base import (
@@ -87,6 +89,60 @@ def build_docx(lines: list[str]) -> bytes:
     return buffer.getvalue()
 
 
+def build_pdf_with_link(lines: list[str], uri: str, anchor_text: str) -> bytes:
+    """A one-page PDF like build_pdf, plus a link annotation whose visible
+    text is `anchor_text` rather than the URI itself, the "LinkedIn" case."""
+    drawn = "\n".join(f"({line}) Tj 0 -16 Td" for line in [*lines, anchor_text])
+    stream = f"BT /F1 12 Tf 72 720 Td\n{drawn}\nET"
+
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Annot /Subtype /Link /Rect [72 700 200 720] "
+        f"/A << /S /URI /URI ({uri}) >> >>",
+    ]
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1")
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode("latin-1")
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_at}\n%%EOF\n"
+    ).encode("latin-1")
+    return bytes(out)
+
+
+def build_docx_with_hyperlink(lines: list[str], uri: str, anchor_text: str) -> bytes:
+    """A DOCX like build_docx, plus one paragraph whose only text is a
+    hyperlink run, the case paragraph.text silently drops."""
+    document = Document()
+    for line in lines:
+        document.add_paragraph(line)
+
+    paragraph = document.add_paragraph()
+    r_id = paragraph.part.relate_to(uri, RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+    hyperlink = paragraph._p.makeelement(qn("w:hyperlink"), {qn("r:id"): r_id})
+    run = paragraph.add_run(anchor_text)
+    run._r.getparent().remove(run._r)
+    hyperlink.append(run._r)
+    paragraph._p.append(hyperlink)
+
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
 RESUME_LINES = [
     "Ada Lovelace",
     "ada@example.com",
@@ -137,6 +193,33 @@ def test_docx_text_is_extracted():
 
     assert "Ada Lovelace" in text
     assert "Backend engineer, 9 years" in text
+
+
+def test_pdf_hyperlink_uri_is_appended_when_anchor_text_hides_it():
+    data = build_pdf_with_link(RESUME_LINES, "https://linkedin.com/in/ada", "LinkedIn")
+
+    text = extract_text(data, PDF_CONTENT_TYPE)
+
+    assert "LinkedIn" in text
+    assert "https://linkedin.com/in/ada" in text
+
+
+def test_docx_hyperlink_uri_is_appended_when_anchor_text_hides_it():
+    data = build_docx_with_hyperlink(RESUME_LINES, "https://linkedin.com/in/ada", "LinkedIn")
+
+    text = extract_text(data, DOCX_CONTENT_TYPE)
+
+    assert "LinkedIn" in text
+    assert "https://linkedin.com/in/ada" in text
+
+
+def test_link_already_visible_in_text_is_not_duplicated():
+    uri = "https://linkedin.com/in/ada"
+    data = build_pdf_with_link([*RESUME_LINES, uri], uri, "")
+
+    text = extract_text(data, PDF_CONTENT_TYPE)
+
+    assert text.count(uri) == 1
 
 
 def test_content_type_parameters_are_ignored():

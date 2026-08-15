@@ -87,10 +87,11 @@ def _pdf_text(data: bytes) -> str:
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             pages = [page.extract_text() or "" for page in pdf.pages]
+            uris = [link["uri"] for page in pdf.pages for link in page.hyperlinks]
     # pdfplumber wraps every pdfminer failure in this one type.
     except PdfminerException as exc:
         raise UnreadableResume() from exc
-    return "\n".join(pages)
+    return _with_links("\n".join(pages), uris)
 
 
 def _docx_text(data: bytes) -> str:
@@ -106,4 +107,20 @@ def _docx_text(data: bytes) -> str:
         for row in table.rows
         for cell in row.cells
     ]
-    return "\n".join([p.text for p in document.paragraphs] + cells)
+    paragraphs = list(document.paragraphs) + [
+        p for table in document.tables for row in table.rows for cell in row.cells for p in cell.paragraphs
+    ]
+    # paragraph.text skips w:hyperlink runs entirely, so a link whose visible
+    # text is "LinkedIn" rather than the URL itself is otherwise lost.
+    uris = [link.address for p in paragraphs for link in p.hyperlinks if link.address]
+    return _with_links("\n".join([p.text for p in document.paragraphs] + cells), uris)
+
+
+def _with_links(text: str, uris: list[str]) -> str:
+    """Append any hyperlink URIs the visible text doesn't already contain.
+    A link whose anchor text is a label like "LinkedIn" has no URL in the
+    extracted text at all, matching it to a field is left to the LLM."""
+    missing = [uri for uri in dict.fromkeys(uris) if uri not in text]
+    if not missing:
+        return text
+    return text + "\n\nLinks found in this document:\n" + "\n".join(missing)

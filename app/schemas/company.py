@@ -81,10 +81,6 @@ class CompanyDetail(CompanyOut):
     recent_research_runs: list[ResearchRunSummary] = Field(default_factory=list)
 
 
-class CreateOrUpdateCompany(BaseModel):
-    dossier: CompanyDossier
-
-
 class CompanyUpdate(BaseModel):
     """Stage changes go through PATCH /companies/{id}/stage, not here."""
 

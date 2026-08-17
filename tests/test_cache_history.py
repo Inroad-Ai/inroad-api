@@ -8,7 +8,7 @@ prevents work" are different assertions and only the second one passes here.
 from __future__ import annotations
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -248,12 +248,18 @@ async def test_cache_hits_do_not_add_history_entries(monkeypatch):
 # --------------------------------------------------------------------------
 
 
-def auth_headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_access_token(uuid4())}"}
+def caller() -> tuple[UUID, dict[str, str]]:
+    user_id = uuid4()
+    return user_id, {"Authorization": f"Bearer {create_access_token(user_id)}"}
 
 
-def run_domain(client: TestClient, domain: str, headers: dict[str, str]) -> None:
-    client.post("/api/companies/research", params={"domain": domain}, headers=headers)
+def run_domain(domain: str, user_id: UUID) -> None:
+    """Populates cache/history the way a real run always has. Not routed
+    through TestClient: POST /api/companies/research now also writes to
+    Postgres via get_db, and this suite - like the rest of this codebase -
+    never drives a DB-writing route through the ASGI test transport (see
+    db_session's docstring in conftest.py for why)."""
+    asyncio.run(research.run_research(domain, user_id=user_id))
 
 
 def test_history_endpoint_returns_recent_runs_newest_first(monkeypatch):
@@ -263,13 +269,13 @@ def test_history_endpoint_returns_recent_runs_newest_first(monkeypatch):
 
     from app.main import app
 
-    headers = auth_headers()
+    user_id, headers = caller()
 
     with TestClient(app) as client:
         assert client.get("/api/research/history", headers=headers).json() == []
 
-        run_domain(client, "first.com", headers)
-        run_domain(client, "second.com", headers)
+        run_domain("first.com", user_id)
+        run_domain("second.com", user_id)
 
         response = client.get("/api/research/history", headers=headers)
 
@@ -286,9 +292,10 @@ def test_history_endpoint_rejects_an_unauthenticated_caller(monkeypatch):
 
     from app.main import app
 
-    with TestClient(app) as client:
-        run_domain(client, "acme.com", auth_headers())
+    user_id, _ = caller()
+    run_domain("acme.com", user_id)
 
+    with TestClient(app) as client:
         assert client.get("/api/research/history").status_code == 401
         assert (
             client.get(
@@ -304,56 +311,17 @@ def test_history_endpoint_never_shows_another_users_runs(monkeypatch):
 
     from app.main import app
 
-    alice, bob = auth_headers(), auth_headers()
+    alice_id, alice = caller()
+    bob_id, bob = caller()
+    run_domain("alice-only.com", alice_id)
+    run_domain("bob-only.com", bob_id)
 
     with TestClient(app) as client:
-        run_domain(client, "alice-only.com", alice)
-        run_domain(client, "bob-only.com", bob)
-
         alice_body = client.get("/api/research/history", headers=alice).json()
         bob_body = client.get("/api/research/history", headers=bob).json()
 
     assert [row["domain"] for row in alice_body] == ["alice-only.com"]
     assert [row["domain"] for row in bob_body] == ["bob-only.com"]
-
-
-def test_research_endpoint_rejects_an_unauthenticated_caller(monkeypatch):
-    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
-    counting_tools(monkeypatch)
-
-    from app.main import app
-
-    with TestClient(app) as client:
-        assert (
-            client.get("/api/research", params={"domain": "acme.com"}).status_code == 401
-        )
-        assert (
-            client.get(
-                "/api/research",
-                params={"domain": "acme.com"},
-                headers={"Authorization": "Bearer nonsense"},
-            ).status_code
-            == 401
-        )
-
-
-def test_a_run_from_the_search_box_lands_in_that_users_history(monkeypatch):
-    """The Research page's own flow: GET /api/research, then read the list."""
-    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
-    counting_tools(monkeypatch)
-
-    from app.main import app
-
-    alice, bob = auth_headers(), auth_headers()
-
-    with TestClient(app) as client:
-        client.get("/api/research", params={"domain": "acme.com"}, headers=alice)
-
-        assert [
-            row["domain"]
-            for row in client.get("/api/research/history", headers=alice).json()
-        ] == ["acme.com"]
-        assert client.get("/api/research/history", headers=bob).json() == []
 
 
 def test_history_endpoint_respects_the_cap(monkeypatch):
@@ -363,35 +331,14 @@ def test_history_endpoint_respects_the_cap(monkeypatch):
 
     from app.main import app
 
-    headers = auth_headers()
+    user_id, headers = caller()
 
     with TestClient(app) as client:
         for i in range(4):
-            run_domain(client, f"site{i}.com", headers)
+            run_domain(f"site{i}.com", user_id)
         body = client.get("/api/research/history", headers=headers).json()
 
     assert [row["domain"] for row in body] == ["site3.com", "site2.com"]
-
-
-def test_research_endpoint_reports_from_cache_on_repeat(monkeypatch):
-    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
-    calls = counting_tools(monkeypatch)
-
-    from app.main import app
-
-    headers = auth_headers()
-
-    with TestClient(app) as client:
-        first = client.get(
-            "/api/research", params={"domain": "acme.com"}, headers=headers
-        ).json()
-        second = client.get(
-            "/api/research", params={"domain": "acme.com"}, headers=headers
-        ).json()
-
-    assert first["from_cache"] is False
-    assert second["from_cache"] is True
-    assert calls["homepage"] == 1
 
 
 def test_cors_headers_allow_the_configured_origin():

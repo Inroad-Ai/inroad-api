@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.core.llm.base import BaseLLMProvider
+from app.core.llm.provider import get_llm_provider
 from app.db.session import get_db
 from app.schemas.company import (
     CompanyDetail,
@@ -17,11 +19,9 @@ from app.schemas.company import (
     CompanySort,
     CompanyStage,
     CompanyUpdate,
-    CreateOrUpdateCompany,
     OverviewStats,
     StageUpdate,
 )
-from app.schemas.dossier import CompanyDossier
 from app.services import companies as companies_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -63,7 +63,7 @@ async def get_overview(
     )
 
 
-@router.post("/research", response_model=CompanyDossier)
+@router.post("/research", response_model=CompanyOut, status_code=201)
 async def research_domain(
     domain: str = Query(
         ...,
@@ -73,24 +73,17 @@ async def research_domain(
         examples=["stripe.com"],
     ),
     user_id: UUID = Depends(require_user_id),
-) -> CompanyDossier:
-    """Preview only. Saving is a separate POST with the dossier this returns."""
+    db: AsyncSession = Depends(get_db),
+    provider: BaseLLMProvider = Depends(get_llm_provider),
+) -> CompanyOut:
+    """Researches the domain and saves it in one call - there is no preview
+    step, entering a domain is what puts it in the caller's companies list."""
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    return await run_research(normalized, user_id=user_id)
-
-
-@router.post("", response_model=CompanyOut, status_code=201)
-async def save_company(
-    body: CreateOrUpdateCompany,
-    user_id: UUID = Depends(require_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> CompanyOut:
-    """Persists the dossier the caller already has rather than re-fetching:
-    what the user reviewed is what gets saved."""
+    dossier = await run_research(normalized, user_id=user_id, provider=provider)
     company = await companies_service.save_research_result(
-        db, user_id=user_id, dossier=body.dossier
+        db, user_id=user_id, dossier=dossier
     )
     return CompanyOut.model_validate(company)
 

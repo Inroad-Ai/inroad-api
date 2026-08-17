@@ -19,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
+from app.models.base import Base, in_list
 
 STAGE_VALUES = (
     "researched",
@@ -30,11 +30,6 @@ STAGE_VALUES = (
     "rejected",
 )
 HIRING_SOURCE_VALUES = ("greenhouse", "lever", "careers-page")
-
-
-def _in_list(column: str, values: tuple[str, ...]) -> str:
-    joined = ", ".join(f"'{value}'" for value in values)
-    return f"{column} in ({joined})"
 
 
 class Company(Base):
@@ -62,6 +57,12 @@ class Company(Base):
     # tech stack, size, funding). Nothing here needs per-field querying yet,
     # same reasoning as profiles.resume_parsed_json.
     profile_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    # Set only when this company came from a company-match run, not manual
+    # domain research - null on every company researched by URL. This alone
+    # is what distinguishes "you found this" from "the platform found this."
+    matched_role_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    matched_role_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    matched_posted_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     stage: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'researched'")
     )
@@ -80,9 +81,9 @@ class Company(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
-        CheckConstraint(_in_list("stage", STAGE_VALUES), name="companies_stage_check"),
+        CheckConstraint(in_list("stage", STAGE_VALUES), name="companies_stage_check"),
         CheckConstraint(
-            f"hiring_source is null or {_in_list('hiring_source', HIRING_SOURCE_VALUES)}",
+            f"hiring_source is null or {in_list('hiring_source', HIRING_SOURCE_VALUES)}",
             name="companies_hiring_source_check",
         ),
         Index("companies_user_stage_idx", "user_id", "stage"),

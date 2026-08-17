@@ -1,0 +1,150 @@
+"""Node: runs the search queries build_search_queries produced, extracts
+distinct company/role postings from the raw hits, resolves each company
+name to an actual domain, and drops anything the user already has saved.
+
+The part most likely to need tuning once real match runs are seen - see
+project-overview.md phase 16."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from app.core.config import settings
+from app.db import companies as companies_db
+from app.pipelines.state import CompanyMatchState, MatchCandidate
+from app.pipelines.step_logging import logged_step
+from app.schemas.match import ExtractedPostings
+from app.services.olostep_client import OlostepError, SearchHit, search
+from app.utils.domain import is_valid_domain, normalize_domain
+
+# Search results on these are never the company's own site - skip them when
+# resolving "{company_name} official website" so a job board or social
+# profile never gets treated as the company's homepage.
+_NON_COMPANY_HOSTS = (
+    "indeed.com",
+    "linkedin.com",
+    "glassdoor.com",
+    "ziprecruiter.com",
+    "monster.com",
+    "wellfound.com",
+    "workatastartup.com",
+    "facebook.com",
+    "twitter.com",
+    "x.com",
+    "instagram.com",
+    "google.com",
+    "crunchbase.com",
+    "wikipedia.org",
+)
+
+_EXTRACT_PROMPT = (
+    "The candidate below is looking for one of these roles: {target_roles} "
+    "(skills: {skills}; work preference: {work_preference}; location: "
+    "{location}).\n\n"
+    "Extract distinct job postings from the search results below that "
+    "plausibly match this candidate's roles, seniority, and stated "
+    "preferences. For each one, give the hiring company's name, the role "
+    "title if stated, how recent the posting appears to be (copy whatever "
+    "phrasing the result gives, e.g. \"2 days ago\" - do not invent a date "
+    "if none is given), and the source URL.\n\n"
+    "Rules:\n"
+    "- One entry per distinct company. If the same company appears in "
+    "multiple results, keep the most specific/recent one.\n"
+    "- Skip a result that is not a real, identifiable company (aggregator "
+    "pages, generic listings with no named employer).\n"
+    "- Skip anything that clearly does not match the stated roles or "
+    "seniority, even if it superficially mentions a similar title.\n\n"
+    "Search results:\n{hits}"
+)
+
+
+async def _search_one(query: str) -> list[SearchHit]:
+    try:
+        return await search(query)
+    except OlostepError:
+        return []
+
+
+async def _collect_hits(queries: list[str]) -> list[SearchHit]:
+    results = await asyncio.gather(*(_search_one(query) for query in queries))
+    hits = [hit for batch in results for hit in batch]
+    return hits[: settings.match_max_search_hits]
+
+
+def _format_hits(hits: list[SearchHit]) -> str:
+    lines = []
+    for hit in hits:
+        parts = [hit.title or hit.url]
+        if hit.description:
+            parts.append(hit.description)
+        parts.append(hit.url)
+        lines.append(" - ".join(parts))
+    return "\n".join(lines)
+
+
+def _is_company_site(url: str) -> bool:
+    host = url.split("//", 1)[-1].split("/", 1)[0].lower()
+    return not any(blocked in host for blocked in _NON_COMPANY_HOSTS)
+
+
+async def _resolve_domain(company_name: str) -> str | None:
+    try:
+        hits = await search(f'"{company_name}" official website')
+    except OlostepError:
+        return None
+    for hit in hits:
+        if not _is_company_site(hit.url):
+            continue
+        domain = normalize_domain(hit.url)
+        if is_valid_domain(domain):
+            return domain
+    return None
+
+
+@logged_step("discover_candidates")
+async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
+    hits = await _collect_hits(state.search_queries)
+    if not hits:
+        return {"candidates": []}
+
+    extracted = await state.provider.generate_structured(
+        _EXTRACT_PROMPT.format(
+            target_roles=", ".join(state.profile.target_roles) or "not given",
+            skills=", ".join(state.profile.skills) or "not given",
+            work_preference=", ".join(state.profile.work_preference) or "not given",
+            location=state.profile.location or "not given",
+            hits=_format_hits(hits),
+        ),
+        ExtractedPostings,
+    )
+
+    # Resolved concurrently, not one-at-a-time in a loop - a fresh Olostep
+    # call per posting with no concurrency is the N+1 pattern code-standards
+    # §12 rules out. Bounded above the target count since some will fail to
+    # resolve or dedupe away.
+    attempted = extracted.postings[: settings.match_default_company_count * 3]
+    resolved_domains = await asyncio.gather(
+        *(_resolve_domain(posting.company_name) for posting in attempted)
+    )
+
+    existing_domains = await companies_db.list_domains(state.db, user_id=state.user_id)
+    seen_this_run: set[str] = set()
+    candidates: list[MatchCandidate] = []
+
+    for posting, domain in zip(attempted, resolved_domains):
+        if len(candidates) >= settings.match_default_company_count:
+            break
+        if domain is None or domain in existing_domains or domain in seen_this_run:
+            continue
+        seen_this_run.add(domain)
+        candidates.append(
+            MatchCandidate(
+                domain=domain,
+                matched_role_title=posting.role_title,
+                matched_role_url=posting.source_url,
+                matched_posted_text=posting.posted_text,
+            )
+        )
+
+    return {"candidates": candidates}

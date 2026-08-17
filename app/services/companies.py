@@ -182,6 +182,34 @@ async def update_notes(
     return updated
 
 
+async def set_matched_role(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    company_id: UUID,
+    matched_role_title: Optional[str],
+    matched_role_url: Optional[str],
+    matched_posted_text: Optional[str],
+) -> Company:
+    """Stamps the three fields that distinguish a company the company-match
+    pipeline found from one manually researched by URL. Called once, right
+    after the company itself is saved - not part of save_research_result,
+    since a manual domain research save has no matched role to record."""
+    updated = await companies_db.update_company(
+        db,
+        user_id=user_id,
+        company_id=company_id,
+        values={
+            "matched_role_title": matched_role_title,
+            "matched_role_url": matched_role_url,
+            "matched_posted_text": matched_posted_text,
+        },
+    )
+    if updated is None:
+        raise _COMPANY_NOT_FOUND
+    return updated
+
+
 async def get_overview_stats(
     db: AsyncSession, *, user_id: UUID, contacted_window_days: int
 ) -> OverviewStats:

@@ -62,6 +62,13 @@ class Settings:
     history_limit: int
     allowed_origin: str
 
+    olostep_api_key: str
+    olostep_base_url: str
+    # Separate, longer tier from service_timeout: Olostep is a remote
+    # rendering service, not a raw socket, and runs noticeably slower than
+    # the plain-HTTP tools.
+    olostep_timeout: float
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -90,6 +97,9 @@ class Settings:
             cache_ttl_seconds=_float_env("CACHE_TTL_SECONDS", 3600.0),
             history_limit=_int_env("HISTORY_LIMIT", 20),
             allowed_origin=os.getenv("ALLOWED_ORIGIN", "http://localhost:3000"),
+            olostep_api_key=os.getenv("OLOSTEP_API_KEY", ""),
+            olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
+            olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
         )
 
 

@@ -52,7 +52,9 @@ async def test_search_parses_the_json_encoded_result_string():
             json={
                 "result": {
                     "json_content": (
-                        '{"links": [{"url": "https://indeed.com/cmp/Acme"}, '
+                        '{"links": ['
+                        '{"url": "https://indeed.com/cmp/Acme", "title": "Acme Careers", '
+                        '"description": "Acme is hiring"}, '
                         '{"url": "https://other.example"}]}'
                     )
                 }
@@ -60,9 +62,12 @@ async def test_search_parses_the_json_encoded_result_string():
         )
 
     async with client_for(handler) as client:
-        urls = await search("Acme jobs site:indeed.com", client)
+        hits = await search("Acme jobs site:indeed.com", client)
 
-    assert urls == ["https://indeed.com/cmp/Acme", "https://other.example"]
+    assert [hit.url for hit in hits] == ["https://indeed.com/cmp/Acme", "https://other.example"]
+    assert hits[0].title == "Acme Careers"
+    assert hits[0].description == "Acme is hiring"
+    assert hits[1].title is None
 
 
 async def test_search_raises_on_malformed_json_content():

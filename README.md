@@ -198,6 +198,12 @@ doesn't need it.
 
 ## Running locally
 
+> **This section predates Postgres, auth, the LLM pipeline, and the
+> background job queue** and describes an earlier, in-memory version of this
+> API. It's kept as-is rather than silently rewritten; treat the rest of
+> this README with that in mind. The one thing that *is* current, because
+> it's the thing that bites people, is below.
+
 Requires **Python 3.11 or newer**. `asyncio.TaskGroup` and `asyncio.timeout`
 were both added in 3.11, and they are the two primitives the entire project is
 built on. macOS system Python (3.9) will not work.
@@ -210,6 +216,28 @@ pip install -r requirements.txt
 
 cp .env.example .env               # optional, all values have defaults
 uvicorn app.main:app --reload --port 8000
+```
+
+### The arq worker is a second process - it's easy to forget it
+
+Company matching ("Job Run") doesn't run inline: `POST /api/companies/match`
+creates a `pipeline_runs` row, drops a job on Redis, and returns immediately.
+A **separate process**, the arq worker, is what actually watches that queue
+and runs the graph. Without it, the job just sits in Redis forever - not
+stuck, not slow, never started - and the frontend polls a run that
+structurally cannot ever complete.
+
+```bash
+# needs Postgres + Redis running: docker compose up -d postgres redis (from the repo root)
+source .venv/bin/activate
+arq app.jobs.worker.WorkerSettings
+```
+
+Or run everything - Postgres, Redis, uvicorn, and the worker - with one
+command:
+
+```bash
+./scripts/dev.sh
 ```
 
 Then open <http://127.0.0.1:8000> for the UI, or hit the API directly:

@@ -20,7 +20,7 @@ from app.core.errors import AppError
 from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.models.research_run import ResearchRun
-from app.schemas.company import CompanyStage
+from app.schemas.company import CompanyOut, CompanyStage
 from app.schemas.dossier import CompanyDossier, CompanyProfile, HiringResult, HomepageResult
 from app.services import auth as auth_service
 from app.services import companies as companies_service
@@ -123,6 +123,31 @@ async def test_detail_carries_the_synthesized_profile_through_to_the_company_out
     assert detail.profile is not None
     assert detail.profile.what_it_does == "Builds rockets."
     assert detail.profile.tech_stack == ["Python"]
+
+
+async def test_matched_role_fields_round_trip_through_company_out(db_session):
+    """Regression test: set_matched_role wrote the three columns correctly
+    from day one, but CompanyOut never declared them, so every API response
+    silently showed null regardless of what was in Postgres. Caught by hand
+    against a real company-match run before this test existed."""
+    owner = await make_user(db_session, "matched-role@runs.test")
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier()
+    )
+
+    updated = await companies_service.set_matched_role(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        matched_role_title="Remote Backend Engineer",
+        matched_role_url="https://acme.com/jobs/backend",
+        matched_posted_text="2 days ago",
+    )
+
+    out = CompanyOut.model_validate(updated)
+    assert out.matched_role_title == "Remote Backend Engineer"
+    assert out.matched_role_url == "https://acme.com/jobs/backend"
+    assert out.matched_posted_text == "2 days ago"
 
 
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):

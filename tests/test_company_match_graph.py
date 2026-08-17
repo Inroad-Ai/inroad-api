@@ -6,6 +6,7 @@ logging, not any of the tools those nodes call."""
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import pytest
@@ -40,6 +41,19 @@ async def _steps_for(db_session, run_id: UUID) -> list[PipelineStep]:
         select(PipelineStep).where(PipelineStep.pipeline_run_id == run_id)
     )
     return list(result.scalars().all())
+
+
+def _patch_research_candidate_session(monkeypatch, db_session) -> None:
+    """research_candidate opens its own session (each Send branch runs
+    concurrently, so it can't share the graph's one AsyncSession) - point
+    that at the test's own session so its writes land in the same rolled-
+    back transaction instead of leaking to the real database."""
+
+    @asynccontextmanager
+    async def fake_factory():
+        yield db_session
+
+    monkeypatch.setattr(research_candidate_module, "async_session_factory", fake_factory)
 
 
 async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypatch):
@@ -81,6 +95,7 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
         return CompanyDossier(domain=domain, partial=False, elapsed_ms=1)
 
     monkeypatch.setattr(research_candidate_module, "run_research", fake_run_research)
+    _patch_research_candidate_session(monkeypatch, db_session)
 
     graph = build_company_match_graph()
     state = CompanyMatchState(

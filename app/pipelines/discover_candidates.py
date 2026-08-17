@@ -14,13 +14,17 @@ from app.core.config import settings
 from app.db import companies as companies_db
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
-from app.schemas.match import ExtractedPostings
+from app.schemas.match import ExtractedPosting, ExtractedPostings
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.utils.domain import is_valid_domain, normalize_domain
 
-# Search results on these are never the company's own site - skip them when
-# resolving "{company_name} official website" so a job board or social
-# profile never gets treated as the company's homepage.
+# Search results on these are never the company's own site - skip them both
+# when resolving "{company_name} official website" and when deciding
+# whether a posting's own source_url already points at the company's site.
+# Includes job boards/social platforms and white-labeled ATS platforms
+# (Workable, Greenhouse, Lever, etc.) - a posting hosted at
+# apply.workable.com/{company}/... is not the company's own domain even
+# though it's not a generic job board either.
 _NON_COMPANY_HOSTS = (
     "indeed.com",
     "linkedin.com",
@@ -36,6 +40,23 @@ _NON_COMPANY_HOSTS = (
     "google.com",
     "crunchbase.com",
     "wikipedia.org",
+    "workable.com",
+    "works-hub.com",
+    "greenhouse.io",
+    "lever.co",
+    "bamboohr.com",
+    "breezy.hr",
+    "smartrecruiters.com",
+    "jobvite.com",
+    "ashbyhq.com",
+    "myworkdayjobs.com",
+    "icims.com",
+    "taleo.net",
+    "recruitee.com",
+    "teamtailor.com",
+    "personio.de",
+    "personio.com",
+    "bebee.com",
 )
 
 _EXTRACT_PROMPT = (
@@ -88,9 +109,20 @@ def _is_company_site(url: str) -> bool:
     return not any(blocked in host for blocked in _NON_COMPANY_HOSTS)
 
 
-async def _resolve_domain(company_name: str) -> str | None:
+async def _resolve_domain(posting: ExtractedPosting) -> str | None:
+    """The posting's own source URL, if it's already on the company's own
+    site, beats a name search - a short, common company name can collide
+    with an unrelated company of the same name (seen in practice: "Turing"
+    resolved to a Japanese self-driving startup instead of the actual
+    poster, a remote-hiring platform, when the posting's own URL - already
+    on the right domain - was ignored in favor of a name search)."""
+    if posting.source_url and _is_company_site(posting.source_url):
+        domain = normalize_domain(posting.source_url)
+        if is_valid_domain(domain):
+            return domain
+
     try:
-        hits = await search(f'"{company_name}" official website')
+        hits = await search(f'"{posting.company_name}" official website')
     except OlostepError:
         return None
     for hit in hits:
@@ -124,9 +156,7 @@ async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
     # §12 rules out. Bounded above the target count since some will fail to
     # resolve or dedupe away.
     attempted = extracted.postings[: settings.match_default_company_count * 3]
-    resolved_domains = await asyncio.gather(
-        *(_resolve_domain(posting.company_name) for posting in attempted)
-    )
+    resolved_domains = await asyncio.gather(*(_resolve_domain(posting) for posting in attempted))
 
     existing_domains = await companies_db.list_domains(state.db, user_id=state.user_id)
     seen_this_run: set[str] = set()

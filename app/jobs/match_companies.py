@@ -4,6 +4,7 @@ rest - business logic lives one layer down, in the graph and its nodes."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,8 @@ from app.db.session import async_session_factory
 from app.pipelines.company_match_graph import build_company_match_graph
 from app.pipelines.state import CompanyMatchState, ProfileSnapshot
 from app.services.profile import get_profile
+
+logger = logging.getLogger(__name__)
 
 
 def _profile_snapshot(profile: Any) -> ProfileSnapshot:
@@ -52,9 +55,20 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> Non
             )
             await graph.ainvoke(state)
         except Exception as exc:  # noqa: BLE001 - recorded on the run, then re-raised
-            await pipeline_run_db.mark_finished(
-                db, run_id=UUID(run_id), status="failed", error=f"{type(exc).__name__}: {exc}"
-            )
+            logger.exception("match_companies failed for run %s", run_id)
+            # A node's own failed flush can leave this session's transaction
+            # unusable - writing the failure status through it directly can
+            # raise PendingRollbackError and mask the real error, leaving
+            # the run stuck in "running" forever. A fresh session
+            # guarantees a clean connection to record the failure instead
+            # of depending on the poisoned one recovering.
+            async with async_session_factory() as failure_db:
+                await pipeline_run_db.mark_finished(
+                    failure_db,
+                    run_id=UUID(run_id),
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
             raise
         else:
             await pipeline_run_db.mark_finished(db, run_id=UUID(run_id), status="completed")

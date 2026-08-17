@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db.session import async_session_factory
 from app.pipelines.state import ResearchCandidateInput, ResearchedCandidate
 from app.pipelines.step_logging import logged_step
 from app.services.research import run_research
@@ -20,5 +21,12 @@ async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
 async def research_candidate(raw: dict[str, Any]) -> dict[str, Any]:
     """LangGraph entrypoint for the Send fan-out: raw arrives as a plain
     dict, not validated against a schema by LangGraph itself in this
-    version, so it's validated here before anything else runs."""
-    return await _research_candidate(ResearchCandidateInput.model_validate(raw))
+    version, so it's validated here before anything else runs.
+
+    Opens its own db session rather than reusing the one on the graph's
+    main state: Send runs every candidate's branch concurrently, and a
+    single AsyncSession is not safe for concurrent use across coroutines -
+    each branch needs its own connection for the step-logging writes."""
+    async with async_session_factory() as db:
+        state = ResearchCandidateInput.model_validate({**raw, "db": db})
+        return await _research_candidate(state)

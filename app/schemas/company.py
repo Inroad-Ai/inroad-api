@@ -48,6 +48,11 @@ class CompanyOut(BaseModel):
     # Reads from the ORM column profile_json, which stores it as a plain
     # dict; Pydantic validates that dict into CompanyProfile on the way out.
     profile: Optional[CompanyProfile] = Field(default=None, validation_alias="profile_json")
+    # Set only when this company came from a company-match run, not manual
+    # domain research - null on everything researched by URL.
+    matched_role_title: Optional[str] = None
+    matched_role_url: Optional[str] = None
+    matched_posted_text: Optional[str] = None
     stage: CompanyStage
     contacted_at: Optional[datetime] = None
     notes: Optional[str] = None

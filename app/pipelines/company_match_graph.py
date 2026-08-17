@@ -20,11 +20,13 @@ def _fan_out_to_candidates(state: CompanyMatchState) -> list[Send] | str:
     handles an empty researched list by saving nothing."""
     if not state.candidates:
         return "save_matches"
+    # No db in the payload: research_candidate opens its own session, since
+    # Send runs every branch concurrently and one AsyncSession can't be
+    # shared across them.
     return [
         Send(
             "research_candidate",
             {
-                "db": state.db,
                 "provider": state.provider,
                 "pipeline_run_id": state.pipeline_run_id,
                 "candidate": candidate,

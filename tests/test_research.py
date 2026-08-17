@@ -22,7 +22,15 @@ import httpx
 import pytest
 
 from app.core.config import settings
-from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult, NewsResult
+from app.core.llm.base import BaseLLMProvider, SchemaT
+from app.schemas.dossier import (
+    CompanyDossier,
+    CompanyProfile,
+    HiringResult,
+    HomepageResult,
+    LinkedInCompanyResult,
+    NewsResult,
+)
 from app.services import research
 
 pytestmark = pytest.mark.asyncio
@@ -249,3 +257,110 @@ async def test_dossier_is_json_serialisable_when_partial(monkeypatch):
     assert payload["partial"] is True
     assert payload["domain"] == "acme.com"
     assert isinstance(payload["elapsed_ms"], int)
+
+
+# --------------------------------------------------------------------------
+# 5. Stage 2: LinkedIn follow-up and profile synthesis
+# --------------------------------------------------------------------------
+
+
+class FakeProvider(BaseLLMProvider):
+    def __init__(self, result):
+        self._result = result
+
+    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+PROFILE = CompanyProfile(what_it_does="Builds rockets.")
+
+
+def homepage_with_linkedin() -> HomepageResult:
+    result = homepage_stub()
+    return result.model_copy(update={"linkedin_url": "https://linkedin.com/company/acme"})
+
+
+async def test_linkedin_is_fetched_when_homepage_finds_a_url(monkeypatch):
+    async def homepage_with_linkedin_url(domain, client=None):
+        return homepage_with_linkedin()
+
+    patch_tools(monkeypatch, homepage=homepage_with_linkedin_url)
+
+    async def fake_fetch_linkedin(url):
+        assert url == "https://linkedin.com/company/acme"
+        return LinkedInCompanyResult(url=url, raw_text="Acme Inc, 200 employees")
+
+    monkeypatch.setattr(research, "fetch_linkedin_company", fake_fetch_linkedin)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.linkedin is not None
+    assert dossier.linkedin.raw_text == "Acme Inc, 200 employees"
+
+
+async def test_linkedin_is_skipped_without_a_url(monkeypatch):
+    patch_tools(monkeypatch)  # default homepage_stub has no linkedin_url
+
+    called = False
+
+    async def fake_fetch_linkedin(url):
+        nonlocal called
+        called = True
+        return LinkedInCompanyResult(url=url, raw_text="should not be called")
+
+    monkeypatch.setattr(research, "fetch_linkedin_company", fake_fetch_linkedin)
+
+    dossier = await research.run_research("acme.com")
+
+    assert called is False
+    assert dossier.linkedin is None
+    assert "linkedin" not in dossier.errors
+
+
+async def test_synthesis_is_skipped_without_a_provider(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def unreachable(**kwargs):
+        raise AssertionError("synthesize_profile should not run without a provider")
+
+    monkeypatch.setattr(research, "synthesize_profile", unreachable)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.profile is None
+    assert "profile" not in dossier.errors
+
+
+async def test_synthesis_populates_profile_when_provider_given(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def fake_synthesize(**kwargs):
+        assert kwargs["hiring"] is not None
+        return PROFILE
+
+    monkeypatch.setattr(research, "synthesize_profile", fake_synthesize)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.profile == PROFILE
+    assert dossier.partial is False
+
+
+async def test_synthesis_failure_is_recorded_not_raised(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def broken_synthesize(**kwargs):
+        raise RuntimeError("model exploded")
+
+    monkeypatch.setattr(research, "synthesize_profile", broken_synthesize)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.profile is None
+    assert "profile" in dossier.errors
+    assert dossier.partial is True
+    # The mechanical fields are untouched by a synthesis failure.
+    assert dossier.homepage is not None
+    assert dossier.hiring is not None

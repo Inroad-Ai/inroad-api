@@ -1,5 +1,7 @@
-"""Three independent lookups, run concurrently under their own deadlines.
-Total wall time is the slowest call, not the sum."""
+"""Stage 1: independent lookups, run concurrently under their own deadlines,
+wall time is the slowest call, not the sum. Stage 2: one LLM synthesis call
+over whatever Stage 1 produced, forced sequential since it needs that output
+as input."""
 
 from __future__ import annotations
 
@@ -12,12 +14,15 @@ from uuid import UUID
 import httpx
 
 from app.core.config import settings
+from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.hiring import check_hiring
 from app.services.homepage import fetch_homepage
+from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
+from app.services.synthesis import synthesize_profile
 
 logger = logging.getLogger(__name__)
 
@@ -41,15 +46,18 @@ async def _run_tool(
     call: Callable[[], Awaitable[Any]],
     results: dict[str, Any],
     errors: dict[str, str],
+    *,
+    timeout: Optional[float] = None,
 ) -> None:
     """Never raises: TaskGroup cancels every sibling the moment one child
     does, so a failure is recorded and the dossier comes back partial."""
+    budget = timeout if timeout is not None else settings.service_timeout
     started = time.perf_counter()
     try:
-        async with asyncio.timeout(settings.service_timeout):
+        async with asyncio.timeout(budget):
             results[name] = await call()
     except (TimeoutError, asyncio.TimeoutError):
-        errors[name] = f"timed out after {settings.service_timeout:g}s"
+        errors[name] = f"timed out after {budget:g}s"
         logger.warning("tool %s timed out", name)
     except asyncio.CancelledError:
         raise
@@ -66,7 +74,11 @@ async def run_research(
     *,
     use_cache: bool = True,
     user_id: Optional[UUID] = None,
+    provider: Optional[BaseLLMProvider] = None,
 ) -> CompanyDossier:
+    """`provider` is optional so tests that don't care about synthesis don't
+    need one; every real caller supplies it via get_llm_provider. With none
+    given, Stage 2 is skipped and profile stays null."""
     started = time.perf_counter()
 
     if use_cache:
@@ -85,28 +97,65 @@ async def run_research(
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
-    tools: dict[str, Callable[[], Awaitable[Any]]] = {
-        "homepage": lambda: fetch_homepage(domain, client),
-        "news": lambda: fetch_news(domain, client),
-        "hiring": lambda: check_hiring(domain, client),
+    # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
+    # internally, so it needs Olostep's longer timeout tier, not the plain-
+    # HTTP one homepage/news run under.
+    tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
+        "homepage": (lambda: fetch_homepage(domain, client), None),
+        "news": (lambda: fetch_news(domain, client), None),
+        "hiring": (lambda: check_hiring(domain, client), settings.olostep_timeout),
     }
 
     try:
         async with asyncio.timeout(settings.total_timeout):
             async with asyncio.TaskGroup() as tg:
-                for name, call in tools.items():
-                    tg.create_task(_run_tool(name, call, results, errors), name=name)
+                for name, (call, timeout) in tools.items():
+                    tg.create_task(
+                        _run_tool(name, call, results, errors, timeout=timeout), name=name
+                    )
     except (TimeoutError, asyncio.TimeoutError):
         for name in tools:
             if name not in results:
                 errors.setdefault(name, "cancelled by overall request timeout")
         logger.error("overall research timeout for %s", domain)
 
+    # LinkedIn depends on the URL homepage found, so it can't join the group
+    # above - it runs after, under its own Olostep budget, and is skipped
+    # entirely (not an error) when homepage failed or found no LinkedIn link.
+    homepage_result = results.get("homepage")
+    linkedin_url = homepage_result.linkedin_url if homepage_result else None
+    if linkedin_url:
+        await _run_tool(
+            "linkedin",
+            lambda: fetch_linkedin_company(linkedin_url),
+            results,
+            errors,
+            timeout=settings.olostep_timeout,
+        )
+
+    profile = None
+    if provider is not None:
+        try:
+            profile = await synthesize_profile(
+                homepage=results.get("homepage"),
+                linkedin=results.get("linkedin"),
+                hiring=results.get("hiring"),
+                news=results.get("news"),
+                provider=provider,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a bad profile must not fail the dossier
+            errors["profile"] = _describe(exc)
+            logger.warning("profile synthesis failed for %s: %s", domain, exc)
+
     dossier = CompanyDossier(
         domain=domain,
         homepage=results.get("homepage"),
         news=results.get("news"),
         hiring=results.get("hiring"),
+        linkedin=results.get("linkedin"),
+        profile=profile,
         errors=errors,
         partial=bool(errors),
         from_cache=False,

@@ -73,7 +73,10 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             service_timeout=_float_env("SERVICE_TIMEOUT", 5.0),
-            total_timeout=_float_env("TOTAL_TIMEOUT", 12.0),
+            # Raised from 12.0: hiring now also runs Olostep probes under
+            # OLOSTEP_TIMEOUT_SECONDS (15s default), and this has to stay
+            # comfortably above that or it cuts them off before they finish.
+            total_timeout=_float_env("TOTAL_TIMEOUT", 20.0),
             connect_timeout=_float_env("CONNECT_TIMEOUT", 3.0),
             user_agent=os.getenv(
                 "USER_AGENT",

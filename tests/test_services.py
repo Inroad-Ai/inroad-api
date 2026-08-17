@@ -8,6 +8,7 @@ the socket is fake.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -254,3 +255,49 @@ async def test_check_hiring_survives_one_probe_blowing_up():
     assert result.is_hiring is True
     assert result.source == "lever"
     assert result.sample_roles == ["Backend Engineer"]
+
+
+def _olostep_search_response(urls: list[str]) -> httpx.Response:
+    # result.json_content is a JSON-encoded string, matching Olostep's real
+    # response shape (confirmed against the live API).
+    return httpx.Response(
+        200, json={"result": {"json_content": json.dumps({"links": [{"url": u} for u in urls]})}}
+    )
+
+
+async def test_check_hiring_adds_olostep_platforms_alongside_a_primary_source():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "greenhouse" in request.url.host:
+            return httpx.Response(200, json={"jobs": [{"title": "Staff Engineer"}]})
+        if request.url.host == "api.olostep.com":
+            query = json.loads(request.content)["query"]
+            if "indeed.com" in query:
+                return _olostep_search_response(["https://www.indeed.com/cmp/Acme"])
+            return _olostep_search_response(["https://example.com/unrelated"])
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.source == "greenhouse"
+    assert result.additional_sources == ["indeed"]
+
+
+async def test_check_hiring_signal_from_olostep_platform_alone():
+    """No Greenhouse/Lever/careers-page hit, but Indeed confirms a listing:
+    still a hiring signal, just with no role-title source."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.olostep.com":
+            query = json.loads(request.content)["query"]
+            if "indeed.com" in query:
+                return _olostep_search_response(["https://www.indeed.com/cmp/Acme"])
+            return _olostep_search_response([])
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.is_hiring is True
+    assert result.source is None
+    assert result.additional_sources == ["indeed"]

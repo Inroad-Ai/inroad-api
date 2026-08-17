@@ -22,6 +22,11 @@ class HomepageResult(BaseModel):
     linkedin_url: Optional[str] = Field(
         default=None, description="Company LinkedIn page, if linked from the footer/nav"
     )
+    # Best-effort brand fingerprints found in the page source (script src,
+    # meta generator). Client-facing tooling only - a homepage can never
+    # reveal backend language or infra, so this is a signal for the
+    # synthesis prompt, not a real dependency scan.
+    detected_technologies: list[str] = Field(default_factory=list)
 
 
 class NewsItem(BaseModel):
@@ -70,6 +75,9 @@ class CompanyProfile(BaseModel):
     tech_stack: list[str] = Field(default_factory=list)
     company_size: Optional[str] = None
     funding: Optional[str] = None
+    biggest_challenge: Optional[str] = None
+    # The outreach hook: why this company is worth contacting right now.
+    why_reach_out_now: Optional[str] = None
 
 
 class CompanyDossier(BaseModel):

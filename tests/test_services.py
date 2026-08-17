@@ -111,6 +111,51 @@ async def test_fetch_homepage_parses_title_description_and_headings():
     assert "tracking" not in " ".join(result.headings)
 
 
+async def test_fetch_homepage_dedupes_repeated_headings():
+    html = """
+    <html><head><title>Acme</title></head><body>
+      <nav><h2>Bank on your terms</h2></nav>
+      <main><h1>Bank on your terms</h1><h2>All you need, in one app</h2></main>
+      <footer><h2>Bank on your terms</h2></footer>
+    </body></html>
+    """
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, html=html)
+
+    async with client_for(handler) as client:
+        result = await fetch_homepage("acme.com", client)
+
+    assert result.headings == ["Bank on your terms", "All you need, in one app"]
+
+
+async def test_fetch_homepage_detects_known_technology_signatures():
+    html = """
+    <html><head><title>Acme</title>
+      <script src="https://acme.com/_next/static/chunks/main.js"></script>
+      <script src="https://js.stripe.com/v3/"></script>
+    </head><body><h1>Acme</h1></body></html>
+    """
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, html=html)
+
+    async with client_for(handler) as client:
+        result = await fetch_homepage("acme.com", client)
+
+    assert set(result.detected_technologies) == {"Next.js", "Stripe"}
+
+
+async def test_fetch_homepage_reports_no_technologies_when_none_match():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, html=HOMEPAGE_HTML)
+
+    async with client_for(handler) as client:
+        result = await fetch_homepage("acme.com", client)
+
+    assert result.detected_technologies == []
+
+
 async def test_fetch_homepage_raises_on_server_error():
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="down")

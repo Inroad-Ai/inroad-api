@@ -24,10 +24,26 @@ _PROMPT = (
     "language.\n"
     "- introduction: two or three sentences of newcomer-friendly context "
     "(what kind of company, what stage, what industry).\n"
-    "- tech_stack: only technologies explicitly named in the input. Do not "
-    "guess a stack from the company's category.\n"
+    "- tech_stack: technologies, frameworks, or platforms the company is "
+    "itself built on or runs its product with. Draw primarily from "
+    "'Detected technology signals' if given, plus anything explicitly "
+    "stated elsewhere (e.g. 'built on AWS', 'powered by Kubernetes'). Never "
+    "list a payment method or integration offered to the company's own "
+    "customers (Apple Pay, Google Pay, Visa, PayPal are not tech stack, "
+    "even when they appear on the page). Do not guess a stack from the "
+    "company's category.\n"
     "- company_size and funding: only if explicitly stated somewhere in "
     "the input. Omit otherwise, do not estimate.\n"
+    "- biggest_challenge: a concrete, specific challenge or priority the "
+    "company appears to be facing right now, only if the input actually "
+    "supports it - rapid hiring in one area signals scaling pressure, "
+    "funding news states what it's earmarked for, a pivot is announced. Do "
+    "not invent a generic challenge like 'competition' with nothing behind "
+    "it - omit rather than guess.\n"
+    "- why_reach_out_now: one sentence on why this company is worth "
+    "contacting right now specifically - the hook an outreach message "
+    "would open with (a funding round, a hiring push, a launch, expansion "
+    "news). Omit if nothing in the input gives a real reason for 'now'.\n"
     "- Omit any field the input gives you no basis for.\n\n"
     "{sections}"
 )
@@ -54,6 +70,10 @@ def _build_sections(
             filter(None, [homepage.title, homepage.description, homepage.body_text])
         )
         sections += _section("Homepage", homepage_text)
+        if homepage.detected_technologies:
+            sections += _section(
+                "Detected technology signals", ", ".join(homepage.detected_technologies)
+            )
     if linkedin:
         sections += _section("LinkedIn company page", linkedin.raw_text)
     if hiring and (hiring.is_hiring or hiring.sample_roles):

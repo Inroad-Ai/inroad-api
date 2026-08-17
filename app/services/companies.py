@@ -83,13 +83,21 @@ async def get_company_detail(
         db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
     )
 
-    return CompanyDetail(
-        **CompanyOut.model_validate(company).model_dump(),
-        latest_research=(
-            CompanyDossier.model_validate(runs[0].raw_response) if runs else None
-        ),
-        research_run_count=run_count,
-        recent_research_runs=[ResearchRunSummary.model_validate(run) for run in runs],
+    # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
+    # model_dump() keys by field name ("profile"), but that field reads via
+    # validation_alias="profile_json", so re-validating that dict through
+    # CompanyDetail(**...) silently drops it back to the default (None) - the
+    # alias only matches the ORM attribute, not the dumped dict's key.
+    return CompanyDetail.model_validate(company).model_copy(
+        update={
+            "latest_research": (
+                CompanyDossier.model_validate(runs[0].raw_response) if runs else None
+            ),
+            "research_run_count": run_count,
+            "recent_research_runs": [
+                ResearchRunSummary.model_validate(run) for run in runs
+            ],
+        }
     )
 
 

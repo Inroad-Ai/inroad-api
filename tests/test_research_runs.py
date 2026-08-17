@@ -21,7 +21,7 @@ from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.models.research_run import ResearchRun
 from app.schemas.company import CompanyStage
-from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
+from app.schemas.dossier import CompanyDossier, CompanyProfile, HiringResult, HomepageResult
 from app.services import auth as auth_service
 from app.services import companies as companies_service
 from tests.helpers import make_user
@@ -94,6 +94,35 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
     assert detail.latest_research is not None
     assert detail.latest_research.domain == "acme.com"
     assert detail.latest_research.news is None
+
+
+async def test_detail_carries_the_synthesized_profile_through_to_the_company_out_field(
+    db_session,
+):
+    """Regression test: get_company_detail used to rebuild CompanyDetail from
+    CompanyOut(...).model_dump(), which keys the dict by field name
+    ("profile") - but that field reads via validation_alias="profile_json",
+    so re-validating the dict through CompanyDetail(**...) silently dropped
+    it back to None. Caught by hand against a real saved dossier before this
+    test existed."""
+    owner = await make_user(db_session, "profile-roundtrip@runs.test")
+    profile = CompanyProfile(
+        what_it_does="Builds rockets.",
+        tech_stack=["Python"],
+    )
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(profile=profile)
+    )
+
+    assert company.profile_json is not None
+
+    detail = await companies_service.get_company_detail(
+        db_session, user_id=owner, company_id=company.id
+    )
+    assert detail.profile is not None
+    assert detail.profile.what_it_does == "Builds rockets."
+    assert detail.profile.tech_stack == ["Python"]
 
 
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):

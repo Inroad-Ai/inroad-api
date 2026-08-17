@@ -23,6 +23,10 @@ openai>=1.60.0
 groq>=1.6.0
 tenacity>=9.0.0
 
+# Background jobs (arq) and the company-match pipeline graph (LangGraph).
+arq>=0.26.0
+langgraph>=0.2.0
+
 # Resume text extraction, in process. The file is never written to storage.
 pdfplumber>=0.11.0
 python-docx>=1.1.0

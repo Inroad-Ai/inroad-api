@@ -69,6 +69,16 @@ class Settings:
     # the plain-HTTP tools.
     olostep_timeout: float
 
+    # How many of the profile's target_roles feed build_search_queries, and
+    # how many companies one match run saves. Bounded so a profile with a
+    # long target_roles list can't balloon a single run's Olostep/LLM cost.
+    match_max_target_roles: int
+    match_default_company_count: int
+    # Raw hits collected across all search queries before extraction runs -
+    # a second bound independent of role count, since one query can return
+    # many hits on its own.
+    match_max_search_hits: int
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -103,6 +113,9 @@ class Settings:
             olostep_api_key=os.getenv("OLOSTEP_API_KEY", ""),
             olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
+            match_max_target_roles=_int_env("MATCH_MAX_TARGET_ROLES", 5),
+            match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
+            match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
         )
 
 

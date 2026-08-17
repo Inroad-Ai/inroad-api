@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_step import PipelineStep
@@ -28,6 +28,23 @@ async def start_step(
     await db.commit()
     await db.refresh(step)
     return step
+
+
+async def get_latest_step(
+    db: AsyncSession, *, pipeline_run_id: UUID, step_name: str
+) -> Optional[PipelineStep]:
+    """Most recent row for this step name - there's only ever one in the
+    current graph, but "latest" is the correct read either way."""
+    result = await db.execute(
+        select(PipelineStep)
+        .where(
+            PipelineStep.pipeline_run_id == pipeline_run_id,
+            PipelineStep.step_name == step_name,
+        )
+        .order_by(PipelineStep.started_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
 
 
 async def finish_step(

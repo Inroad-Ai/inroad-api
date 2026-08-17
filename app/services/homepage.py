@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 import httpx
@@ -11,6 +12,10 @@ from app.core.config import settings
 from app.schemas.dossier import HomepageResult
 from app.utils.domain import homepage_url
 from app.utils.http_client import get_client
+
+_LINKEDIN_COMPANY_URL = re.compile(
+    r"https?://(?:[\w-]+\.)?linkedin\.com/company/[\w-]+/?", re.IGNORECASE
+)
 
 
 def _meta_description(soup: BeautifulSoup) -> Optional[str]:
@@ -22,6 +27,17 @@ def _meta_description(soup: BeautifulSoup) -> Optional[str]:
         tag = soup.find("meta", attrs=attrs)
         if tag and tag.get("content"):
             return tag["content"].strip()[:500]
+    return None
+
+
+def _linkedin_company_url(soup: BeautifulSoup) -> Optional[str]:
+    """First linkedin.com/company/... link anywhere on the page, usually a
+    footer/nav social link. No search fallback: a company that doesn't link
+    its own LinkedIn just doesn't get that source this run."""
+    for anchor in soup.find_all("a", href=True):
+        match = _LINKEDIN_COMPANY_URL.match(anchor["href"].strip())
+        if match:
+            return match.group(0)
     return None
 
 
@@ -49,6 +65,8 @@ def parse_homepage(url: str, response: httpx.Response) -> HomepageResult:
         description=_meta_description(soup),
         headings=headings,
         word_count=len(text.split()),
+        body_text=text[: settings.max_body_text_chars] or None,
+        linkedin_url=_linkedin_company_url(soup),
     )
 
 

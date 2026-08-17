@@ -16,6 +16,12 @@ class HomepageResult(BaseModel):
     description: Optional[str] = None
     headings: list[str] = Field(default_factory=list)
     word_count: int = 0
+    # Capped excerpt of visible body text, synthesis input only - not rendered
+    # directly anywhere, so there is no reason to keep the whole page.
+    body_text: Optional[str] = None
+    linkedin_url: Optional[str] = Field(
+        default=None, description="Company LinkedIn page, if linked from the footer/nav"
+    )
 
 
 class NewsItem(BaseModel):
@@ -40,6 +46,30 @@ class HiringResult(BaseModel):
     )
     careers_url: Optional[str] = None
     sample_roles: list[str] = Field(default_factory=list)
+    # Platforms beyond `source` that also confirmed hiring (indeed,
+    # glassdoor, linkedin-jobs). Presence/URL only, no role titles: `source`
+    # stays the one place role titles come from, since Greenhouse/Lever hand
+    # them back as clean structured JSON and these don't.
+    additional_sources: list[str] = Field(default_factory=list)
+
+
+class LinkedInCompanyResult(BaseModel):
+    url: str
+    raw_text: str
+
+
+class CompanyProfile(BaseModel):
+    """LLM-synthesized narrative fields, over the raw scraped/mechanical
+    results above. Every field optional: a company with too little scraped
+    content to say something is a normal result, not a failed parse (same
+    rule as ResumeParseResult)."""
+
+    what_it_does: Optional[str] = None
+    problem_solved: Optional[str] = None
+    introduction: Optional[str] = None
+    tech_stack: list[str] = Field(default_factory=list)
+    company_size: Optional[str] = None
+    funding: Optional[str] = None
 
 
 class CompanyDossier(BaseModel):
@@ -47,6 +77,8 @@ class CompanyDossier(BaseModel):
     homepage: Optional[HomepageResult] = None
     news: Optional[NewsResult] = None
     hiring: Optional[HiringResult] = None
+    linkedin: Optional[LinkedInCompanyResult] = None
+    profile: Optional[CompanyProfile] = None
     errors: dict[str, str] = Field(
         default_factory=dict,
         description="tool name -> reason, present only for tools that failed",

@@ -50,6 +50,9 @@ class Settings:
     user_agent: str
     max_news_items: int
     max_homepage_bytes: int
+    # Capped excerpt of homepage body text handed to the synthesis LLM call.
+    # Not the whole page: it's context for a prompt, not a document to keep.
+    max_body_text_chars: int
     news_rss_template: str
     greenhouse_api: str
     lever_api: str
@@ -71,6 +74,7 @@ class Settings:
             ),
             max_news_items=_int_env("MAX_NEWS_ITEMS", 6),
             max_homepage_bytes=_int_env("MAX_HOMEPAGE_BYTES", 2_000_000),
+            max_body_text_chars=_int_env("MAX_BODY_TEXT_CHARS", 3000),
             news_rss_template=os.getenv(
                 "NEWS_RSS_TEMPLATE",
                 "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",

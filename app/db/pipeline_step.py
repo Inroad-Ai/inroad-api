@@ -1,0 +1,46 @@
+"""Steps belong to a run the caller already holds a user_id-scoped
+reference to (see db/pipeline_run.py), so these take a bare pipeline_run_id
+rather than re-checking ownership on every write."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+from uuid import UUID
+
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.pipeline_step import PipelineStep
+
+
+async def start_step(
+    db: AsyncSession,
+    *,
+    pipeline_run_id: UUID,
+    step_name: str,
+    input: Optional[dict[str, Any]] = None,
+) -> PipelineStep:
+    step = PipelineStep(
+        pipeline_run_id=pipeline_run_id, step_name=step_name, status="started", input=input
+    )
+    db.add(step)
+    await db.commit()
+    await db.refresh(step)
+    return step
+
+
+async def finish_step(
+    db: AsyncSession,
+    *,
+    step_id: UUID,
+    status: str,
+    output: Optional[dict[str, Any]] = None,
+    error: Optional[str] = None,
+) -> None:
+    await db.execute(
+        update(PipelineStep)
+        .where(PipelineStep.id == step_id)
+        .values(status=status, output=output, error=error, finished_at=datetime.now(timezone.utc))
+    )
+    await db.commit()

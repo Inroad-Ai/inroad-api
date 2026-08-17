@@ -107,6 +107,9 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
         "hiring_source": hiring.source if hiring else None,
         "careers_url": hiring.careers_url if hiring else None,
         "sample_roles": hiring.sample_roles if hiring else [],
+        "profile_json": (
+            dossier.profile.model_dump(mode="json") if dossier.profile else None
+        ),
     }
 
 

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.dossier import CompanyDossier
+from app.schemas.dossier import CompanyDossier, CompanyProfile
 
 
 class CompanyStage(str, Enum):
@@ -45,6 +45,9 @@ class CompanyOut(BaseModel):
     hiring_source: Optional[str] = None
     careers_url: Optional[str] = None
     sample_roles: list[str] = Field(default_factory=list)
+    # Reads from the ORM column profile_json, which stores it as a plain
+    # dict; Pydantic validates that dict into CompanyProfile on the way out.
+    profile: Optional[CompanyProfile] = Field(default=None, validation_alias="profile_json")
     stage: CompanyStage
     contacted_at: Optional[datetime] = None
     notes: Optional[str] = None

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -16,7 +16,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -58,6 +58,10 @@ class Company(Base):
     sample_roles: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default=text("'{}'")
     )
+    # Synthesized CompanyProfile fields (what they do, problem solved, intro,
+    # tech stack, size, funding). Nothing here needs per-field querying yet,
+    # same reasoning as profiles.resume_parsed_json.
+    profile_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     stage: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'researched'")
     )

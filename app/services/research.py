@@ -19,7 +19,7 @@ from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.hiring import check_hiring, enrich_careers_page_roles
-from app.services.homepage import fetch_homepage
+from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
 from app.services.synthesis import synthesize_profile
@@ -122,10 +122,27 @@ async def run_research(
                 errors.setdefault(name, "cancelled by overall request timeout")
         logger.error("overall research timeout for %s", domain)
 
+    # Own-language homepages (a site that serves Arabic/CJK/etc. regardless
+    # of our Accept-Language header, usually by IP geolocation) get their
+    # title/description/headings translated before anything downstream - the
+    # profile page and the job board both display these fields raw. Skipped
+    # entirely for the common English-site case: needs_translation is a
+    # script check, no LLM call spent finding out there's nothing to do.
+    homepage_result = results.get("homepage")
+    if provider is not None and homepage_result is not None and needs_translation(homepage_result):
+        await _run_tool(
+            "homepage-translation",
+            lambda: translate_homepage_to_english(homepage_result, provider),
+            results,
+            errors,
+            timeout=settings.olostep_timeout,
+            result_key="homepage",
+        )
+        homepage_result = results.get("homepage")
+
     # LinkedIn depends on the URL homepage found, so it can't join the group
     # above - it runs after, under its own Olostep budget, and is skipped
     # entirely (not an error) when homepage failed or found no LinkedIn link.
-    homepage_result = results.get("homepage")
     linkedin_url = homepage_result.linkedin_url if homepage_result else None
     if linkedin_url:
         await _run_tool(

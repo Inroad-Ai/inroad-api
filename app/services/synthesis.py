@@ -17,7 +17,10 @@ from app.schemas.dossier import (
 
 _PROMPT = (
     "Write a company profile from the research below. Use only what is "
-    "given here - do not infer, guess, or invent anything not stated.\n\n"
+    "given here - do not infer, guess, or invent anything not stated. "
+    "Always write every field in English, even when the source material "
+    "below is in another language - translate, do not transliterate or "
+    "leave untranslated.\n\n"
     "Rules:\n"
     "- what_it_does and problem_solved: one or two plain sentences each, "
     "reflecting the company's own framing rather than generic marketing "

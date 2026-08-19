@@ -154,7 +154,10 @@ _ROLE_EXTRACTION_PROMPT = (
     "that literally appear in it as open positions. Do not invent, infer, "
     "or generalize a title that isn't there. Skip navigation links, "
     "department names, office locations, and anything that is not itself a "
-    "role title. Return an empty list if no roles are listed.\n\n{page}"
+    "role title. If the page is not in English, translate each extracted "
+    "title to English rather than leaving it untranslated - the platform "
+    "displays these directly. Return an empty list if no roles are "
+    "listed.\n\n{page}"
 )
 
 

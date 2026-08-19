@@ -8,8 +8,10 @@ from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.llm.base import BaseLLMProvider
 from app.schemas.dossier import HomepageResult
 from app.utils.domain import homepage_url
 from app.utils.http_client import get_client
@@ -144,3 +146,65 @@ async def fetch_homepage(
     response = await client.get(url)
     response.raise_for_status()
     return parse_homepage(url, response)
+
+
+# Arabic, Hebrew, Devanagari, CJK, Hangul, Cyrillic - the scripts most likely
+# to show up on a company's own-language homepage regardless of the
+# Accept-Language header we send (many sites pick a locale by IP geolocation,
+# not by request headers). A Latin-script non-English language (French,
+# Spanish...) is a known gap: telling those apart from English needs real
+# language ID, not a script check, and nothing has asked for that yet.
+_NON_LATIN_SCRIPT = re.compile(
+    "["
+    "֐-ࣿ"  # Hebrew, Arabic, Arabic Supplement/Extended-A
+    "ऀ-ॿ"  # Devanagari
+    "぀-ヿ"  # Hiragana, Katakana
+    "一-鿿"  # CJK Unified Ideographs
+    "가-힣"  # Hangul syllables
+    "Ѐ-ӿ"  # Cyrillic
+    "]"
+)
+
+
+def needs_translation(result: HomepageResult) -> bool:
+    """Checked against title/description only - cheap, no LLM call, and the
+    common English-site case never reaches translate_homepage_to_english."""
+    sample = " ".join(filter(None, [result.title, result.description]))
+    return bool(_NON_LATIN_SCRIPT.search(sample))
+
+
+class _EnglishHomepageText(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    headings: list[str] = Field(default_factory=list)
+
+
+_TRANSLATION_PROMPT = (
+    "Translate the fields below to English. Preserve meaning and tone, do "
+    "not summarize, do not add anything not present in the source. Return a "
+    "field unchanged if it's already in English.\n\n"
+    "Title: {title}\nDescription: {description}\nHeadings:\n{headings}"
+)
+
+
+async def translate_homepage_to_english(
+    result: HomepageResult, provider: BaseLLMProvider
+) -> HomepageResult:
+    """Only title/description/headings change - word_count, body_text (the
+    synthesis input, where the model is told to answer in English regardless
+    of source language) and every other field pass through untouched."""
+    translated = await provider.generate_structured(
+        _TRANSLATION_PROMPT.format(
+            title=result.title or "(none)",
+            description=result.description or "(none)",
+            headings="\n".join(result.headings) or "(none)",
+        ),
+        _EnglishHomepageText,
+    )
+    return result.model_copy(
+        update={
+            "title": translated.title or result.title,
+            "description": translated.description or result.description,
+            "headings": translated.headings or result.headings,
+        }
+    )

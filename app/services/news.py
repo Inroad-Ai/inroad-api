@@ -11,7 +11,7 @@ import httpx
 from app.core.config import settings
 from app.schemas.dossier import NewsItem, NewsResult
 from app.utils.domain import company_name
-from app.utils.http_client import get_client
+from app.utils.http_client import get_client, retry_on_transient_connection_error
 
 
 def _text(node: Optional[ElementTree.Element]) -> Optional[str]:
@@ -43,6 +43,7 @@ def parse_rss(query: str, xml: str) -> NewsResult:
     return NewsResult(query=query, count=len(items), items=items)
 
 
+@retry_on_transient_connection_error
 async def fetch_news(
     domain: str, client: Optional[httpx.AsyncClient] = None
 ) -> NewsResult:

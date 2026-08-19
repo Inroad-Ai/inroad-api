@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.llm.base import BaseLLMProvider
 from app.schemas.dossier import HomepageResult
 from app.utils.domain import homepage_url
-from app.utils.http_client import get_client
+from app.utils.http_client import get_client, retry_on_transient_connection_error
 
 _LINKEDIN_COMPANY_URL = re.compile(
     r"https?://(?:[\w-]+\.)?linkedin\.com/company/[\w-]+/?", re.IGNORECASE
@@ -133,6 +133,7 @@ def parse_homepage(url: str, response: httpx.Response) -> HomepageResult:
     )
 
 
+@retry_on_transient_connection_error
 async def fetch_homepage(
     domain: str, client: Optional[httpx.AsyncClient] = None
 ) -> HomepageResult:

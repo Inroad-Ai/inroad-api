@@ -84,43 +84,55 @@ async def run_research(
     given, Stage 2 is skipped and profile stays null."""
     started = time.perf_counter()
 
-    if use_cache:
-        cached = cache.get(domain)
-        if cached is not None:
-            logger.info("cache hit for %s", domain)
-            # Copy, not mutate: the cached object is shared with every future
-            # hit and with the history log.
-            return cached.model_copy(
-                update={
-                    "from_cache": True,
-                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
-                }
-            )
+    cached = cache.get(domain) if use_cache else None
+    if cached is not None and not cached.partial:
+        logger.info("cache hit for %s", domain)
+        # Copy, not mutate: the cached object is shared with every future
+        # hit and with the history log.
+        return cached.model_copy(
+            update={
+                "from_cache": True,
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+        )
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
+    # A previous run that came back partial still has its succeeded sources
+    # seeded here, so only what actually failed gets attempted again below -
+    # retrying a source that already has a good answer wastes an Olostep call
+    # for hiring/linkedin and just re-does work for nothing on homepage/news.
+    # A clean cache miss (cached is None) seeds nothing, so every source
+    # below runs, same as before this existed.
+    if cached is not None:
+        for key in ("homepage", "news", "hiring"):
+            if key not in cached.errors and getattr(cached, key) is not None:
+                results[key] = getattr(cached, key)
+
     # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
     # internally, so it needs Olostep's longer timeout tier, not the plain-
     # HTTP one homepage/news run under.
-    tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
+    all_tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
         "homepage": (lambda: fetch_homepage(domain, client), None),
         "news": (lambda: fetch_news(domain, client), None),
         "hiring": (lambda: check_hiring(domain, client), settings.olostep_timeout),
     }
+    tools = {name: tool for name, tool in all_tools.items() if name not in results}
 
-    try:
-        async with asyncio.timeout(settings.total_timeout):
-            async with asyncio.TaskGroup() as tg:
-                for name, (call, timeout) in tools.items():
-                    tg.create_task(
-                        _run_tool(name, call, results, errors, timeout=timeout), name=name
-                    )
-    except (TimeoutError, asyncio.TimeoutError):
-        for name in tools:
-            if name not in results:
-                errors.setdefault(name, "cancelled by overall request timeout")
-        logger.error("overall research timeout for %s", domain)
+    if tools:
+        try:
+            async with asyncio.timeout(settings.total_timeout):
+                async with asyncio.TaskGroup() as tg:
+                    for name, (call, timeout) in tools.items():
+                        tg.create_task(
+                            _run_tool(name, call, results, errors, timeout=timeout), name=name
+                        )
+        except (TimeoutError, asyncio.TimeoutError):
+            for name in tools:
+                if name not in results:
+                    errors.setdefault(name, "cancelled by overall request timeout")
+            logger.error("overall research timeout for %s", domain)
 
     # Own-language homepages (a site that serves Arabic/CJK/etc. regardless
     # of our Accept-Language header, usually by IP geolocation) get their

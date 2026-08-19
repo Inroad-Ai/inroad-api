@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import CAREERS_PATHS, HIRING_KEYWORDS, settings
 from app.core.llm.base import BaseLLMProvider
-from app.schemas.dossier import HiringResult
+from app.schemas.dossier import HiringResult, RolePosting
 from app.services.olostep_client import scrape, search
 from app.utils.domain import company_name, company_slug
 from app.utils.http_client import get_client
@@ -43,6 +43,11 @@ async def _probe_greenhouse(
         source="greenhouse",
         careers_url=f"https://boards.greenhouse.io/{slug}",
         sample_roles=[j.get("title", "") for j in jobs[:5] if j.get("title")],
+        role_postings=[
+            RolePosting(title=j["title"], url=j.get("absolute_url"))
+            for j in jobs[:5]
+            if j.get("title")
+        ],
     )
 
 
@@ -59,6 +64,11 @@ async def _probe_lever(slug: str, client: httpx.AsyncClient) -> Optional[HiringR
         source="lever",
         careers_url=f"https://jobs.lever.co/{slug}",
         sample_roles=[p.get("text", "") for p in postings[:5] if p.get("text")],
+        role_postings=[
+            RolePosting(title=p["text"], url=p.get("hostedUrl"))
+            for p in postings[:5]
+            if p.get("text")
+        ],
     )
 
 
@@ -75,6 +85,11 @@ async def _probe_ashby(slug: str, client: httpx.AsyncClient) -> Optional[HiringR
         source="ashby",
         careers_url=f"https://jobs.ashbyhq.com/{slug}",
         sample_roles=[j.get("title", "") for j in jobs[:5] if j.get("title")],
+        role_postings=[
+            RolePosting(title=j["title"], url=j.get("jobUrl"))
+            for j in jobs[:5]
+            if j.get("title")
+        ],
     )
 
 
@@ -179,8 +194,13 @@ async def enrich_careers_page_roles(
     titles = _dedup_titles(extraction.titles)
     if not titles:
         return result
+    capped = titles[:_MAX_EXTRACTED_ROLES]
     return result.model_copy(
-        update={"sample_roles": titles[:_MAX_EXTRACTED_ROLES], "open_roles": len(titles)}
+        update={
+            "sample_roles": capped,
+            "open_roles": len(titles),
+            "role_postings": [RolePosting(title=title) for title in capped],
+        }
     )
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import companies as companies_db
+from app.db import jobs as jobs_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.schemas.company import (
@@ -24,6 +25,7 @@ from app.schemas.company import (
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
+from app.utils.domain import company_name as guess_company_name
 
 # Display caps for the profile history list and the Overview trend chart.
 # Not query limits callers tune.
@@ -133,6 +135,18 @@ async def save_research_result(
         domain=dossier.domain,
         values=_company_fields_from_dossier(dossier),
     )
+    if dossier.hiring and dossier.hiring.role_postings:
+        # Deliberately not dossier.homepage.title: that's whatever the page's
+        # <title> tag says, which is marketing copy - possibly in the site's
+        # own language - not a company name. The domain-derived guess is the
+        # one thing here guaranteed to actually be a name.
+        await jobs_db.upsert_jobs(
+            db,
+            domain=dossier.domain,
+            company_name=guess_company_name(dossier.domain),
+            source=dossier.hiring.source,
+            postings=dossier.hiring.role_postings,
+        )
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,

@@ -46,6 +46,15 @@ class NewsResult(BaseModel):
     items: list[NewsItem] = Field(default_factory=list)
 
 
+class RolePosting(BaseModel):
+    """One open role with its own application link, when the source hands
+    one back. careers-page extraction only sees titles in scraped markdown,
+    so url stays None there - callers fall back to careers_url instead."""
+
+    title: str
+    url: Optional[str] = None
+
+
 class HiringResult(BaseModel):
     is_hiring: bool = False
     # None means "could not count", not 0 ("counted, none open").
@@ -55,6 +64,10 @@ class HiringResult(BaseModel):
     )
     careers_url: Optional[str] = None
     sample_roles: list[str] = Field(default_factory=list)
+    # Same roles as sample_roles, paired with a per-posting URL where the
+    # source provides one. Separate field rather than changing sample_roles'
+    # shape, since CompanyOut/the frontend already depend on it being titles.
+    role_postings: list[RolePosting] = Field(default_factory=list)
     # Platforms beyond `source` that also confirmed hiring (indeed,
     # glassdoor, linkedin-jobs). Presence/URL only, no role titles: `source`
     # stays the one place role titles come from, since Greenhouse/Lever hand

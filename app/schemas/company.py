@@ -39,6 +39,7 @@ class CompanyOut(BaseModel):
     homepage_url: Optional[str] = None
     homepage_title: Optional[str] = None
     homepage_description: Optional[str] = None
+    logo_url: Optional[str] = None
     is_hiring: Optional[bool] = None
     # None means "could not determine", distinct from 0. Never coerce.
     open_roles: Optional[int] = None

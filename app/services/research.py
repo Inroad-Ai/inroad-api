@@ -18,7 +18,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
-from app.services.hiring import check_hiring
+from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
@@ -48,14 +48,17 @@ async def _run_tool(
     errors: dict[str, str],
     *,
     timeout: Optional[float] = None,
+    result_key: Optional[str] = None,
 ) -> None:
     """Never raises: TaskGroup cancels every sibling the moment one child
-    does, so a failure is recorded and the dossier comes back partial."""
+    does, so a failure is recorded and the dossier comes back partial.
+    `result_key` lets a follow-up step (e.g. enriching an already-collected
+    result) write back under that result's key instead of its own name."""
     budget = timeout if timeout is not None else settings.service_timeout
     started = time.perf_counter()
     try:
         async with asyncio.timeout(budget):
-            results[name] = await call()
+            results[result_key or name] = await call()
     except (TimeoutError, asyncio.TimeoutError):
         errors[name] = f"timed out after {budget:g}s"
         logger.warning("tool %s timed out", name)
@@ -131,6 +134,25 @@ async def run_research(
             results,
             errors,
             timeout=settings.olostep_timeout,
+        )
+
+    # A careers-page hiring source only confirmed a keyword hit, no role
+    # titles - same dependency shape as LinkedIn above, it needs what an
+    # earlier step found (the careers_url) and a provider to extract with.
+    hiring_result = results.get("hiring")
+    if (
+        provider is not None
+        and hiring_result is not None
+        and hiring_result.source == "careers-page"
+        and hiring_result.careers_url
+    ):
+        await _run_tool(
+            "careers-roles",
+            lambda: enrich_careers_page_roles(hiring_result, provider),
+            results,
+            errors,
+            timeout=settings.olostep_timeout,
+            result_key="hiring",
         )
 
     profile = None

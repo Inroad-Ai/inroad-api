@@ -29,7 +29,7 @@ STAGE_VALUES = (
     "closed",
     "rejected",
 )
-HIRING_SOURCE_VALUES = ("greenhouse", "lever", "careers-page")
+HIRING_SOURCE_VALUES = ("greenhouse", "lever", "ashby", "careers-page")
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:
@@ -50,6 +50,7 @@ class Company(Base):
     homepage_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     homepage_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     homepage_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    logo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_hiring: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     # Null means "could not determine", distinct from 0. Never coerce this.
     open_roles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

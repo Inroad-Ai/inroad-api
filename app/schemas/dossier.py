@@ -22,6 +22,10 @@ class HomepageResult(BaseModel):
     linkedin_url: Optional[str] = Field(
         default=None, description="Company LinkedIn page, if linked from the footer/nav"
     )
+    logo_url: Optional[str] = Field(
+        default=None,
+        description="apple-touch-icon / favicon / og:image, in that preference order",
+    )
     # Best-effort brand fingerprints found in the page source (script src,
     # meta generator). Client-facing tooling only - a homepage can never
     # reveal backend language or infra, so this is a signal for the

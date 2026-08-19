@@ -110,6 +110,7 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
         "homepage_url": homepage.final_url if homepage else None,
         "homepage_title": homepage.title if homepage else None,
         "homepage_description": homepage.description if homepage else None,
+        "logo_url": homepage.logo_url if homepage else None,
         "is_hiring": hiring.is_hiring if hiring else None,
         "open_roles": hiring.open_roles if hiring else None,
         "hiring_source": hiring.source if hiring else None,

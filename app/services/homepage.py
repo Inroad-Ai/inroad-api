@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Optional
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -16,6 +17,12 @@ from app.utils.http_client import get_client
 _LINKEDIN_COMPANY_URL = re.compile(
     r"https?://(?:[\w-]+\.)?linkedin\.com/company/[\w-]+/?", re.IGNORECASE
 )
+
+# Preference order: a dedicated apple-touch-icon is almost always a clean
+# square logo; a generic favicon is usually the same mark at a worse
+# resolution; og:image is a last resort - often a full marketing banner,
+# not a logo, but better than nothing.
+_ICON_RELS = ("apple-touch-icon", "icon", "shortcut icon")
 
 # label -> a substring found in script src / meta tags / markup that page
 # actually uses. Best-effort brand fingerprints, not a dependency scan - a
@@ -56,6 +63,25 @@ def _meta_description(soup: BeautifulSoup) -> Optional[str]:
         if tag and tag.get("content"):
             return tag["content"].strip()[:500]
     return None
+
+
+def _logo_url(soup: BeautifulSoup, base_url: str) -> Optional[str]:
+    icons: dict[str, str] = {}
+    for link in soup.find_all("link", href=True):
+        rel = link.get("rel") or []
+        rel_text = " ".join(rel) if isinstance(rel, list) else str(rel)
+        rel_text = rel_text.lower()
+        for candidate in _ICON_RELS:
+            if candidate in rel_text:
+                icons.setdefault(candidate, link["href"].strip())
+                break
+
+    href = next((icons[rel] for rel in _ICON_RELS if rel in icons), None)
+    if not href:
+        og_image = soup.find("meta", attrs={"property": "og:image"})
+        if og_image and og_image.get("content"):
+            href = og_image["content"].strip()
+    return urljoin(base_url, href) if href else None
 
 
 def _linkedin_company_url(soup: BeautifulSoup) -> Optional[str]:
@@ -100,6 +126,7 @@ def parse_homepage(url: str, response: httpx.Response) -> HomepageResult:
         word_count=len(body_text.split()),
         body_text=body_text[: settings.max_body_text_chars] or None,
         linkedin_url=_linkedin_company_url(soup),
+        logo_url=_logo_url(soup, str(response.url)),
         detected_technologies=_detected_technologies(html),
     )
 

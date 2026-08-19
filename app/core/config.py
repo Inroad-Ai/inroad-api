@@ -56,6 +56,7 @@ class Settings:
     news_rss_template: str
     greenhouse_api: str
     lever_api: str
+    ashby_api: str
     log_level: str
 
     cache_ttl_seconds: float
@@ -95,6 +96,9 @@ class Settings:
             ),
             lever_api=os.getenv(
                 "LEVER_API", "https://api.lever.co/v0/postings/{slug}?mode=json"
+            ),
+            ashby_api=os.getenv(
+                "ASHBY_API", "https://api.ashbyhq.com/posting-api/job-board/{slug}"
             ),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             cache_ttl_seconds=_float_env("CACHE_TTL_SECONDS", 3600.0),

@@ -13,8 +13,9 @@ import json
 import httpx
 import pytest
 
+from app.core.llm.base import BaseLLMProvider, SchemaT
 from app.schemas.dossier import HiringResult, HomepageResult, NewsResult
-from app.services.hiring import check_hiring
+from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage
 from app.services.news import fetch_news
 from app.utils.domain import (
@@ -346,3 +347,152 @@ async def test_check_hiring_signal_from_olostep_platform_alone():
     assert result.is_hiring is True
     assert result.source is None
     assert result.additional_sources == ["indeed"]
+
+
+async def test_check_hiring_probes_ashby():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "ashbyhq" in request.url.host:
+            return httpx.Response(
+                200, json={"jobs": [{"title": "Support Engineer"}, {"title": "Recruiter"}]}
+            )
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.source == "ashby"
+    assert result.open_roles == 2
+    assert result.sample_roles == ["Support Engineer", "Recruiter"]
+
+
+async def test_check_hiring_prefers_a_real_ats_link_over_the_domain_slug_guess():
+    """maze.co shape: the domain-guessed slug ('maze') hits nothing on any
+    ATS, but the careers page links jobs.ashbyhq.com/mazedesign - the real
+    slug, which should be tried and win."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "ashbyhq" in request.url.host:
+            slug = request.url.path.rsplit("/", 1)[-1]
+            if slug == "mazedesign":
+                return httpx.Response(200, json={"jobs": [{"title": "Product Engineer"}]})
+            return httpx.Response(404, json={})
+        if request.url.path == "/careers":
+            return httpx.Response(
+                200,
+                html='<a href="https://jobs.ashbyhq.com/mazedesign">Open roles</a>',
+            )
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("maze.co", client)
+
+    assert result.source == "ashby"
+    assert result.careers_url == "https://jobs.ashbyhq.com/mazedesign"
+    assert result.sample_roles == ["Product Engineer"]
+
+
+async def test_check_hiring_falls_back_to_keyword_hit_when_discovered_ats_has_no_jobs():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "ashbyhq" in request.url.host:
+            return httpx.Response(404, json={})  # discovered slug turns up nothing
+        if request.url.path == "/careers":
+            return httpx.Response(
+                200,
+                html=(
+                    "<h1>We are hiring, join our team</h1>"
+                    '<a href="https://jobs.ashbyhq.com/mazedesign">Open roles</a>'
+                ),
+            )
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("maze.co", client)
+
+    assert result.source == "careers-page"
+    assert result.careers_url is not None
+
+
+async def test_check_hiring_does_not_retry_a_discovered_link_matching_the_primary_source():
+    """No point re-probing Greenhouse under the discovered slug when the
+    domain-guessed slug already found it there."""
+    calls = {"greenhouse": 0}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "greenhouse" in request.url.host:
+            calls["greenhouse"] += 1
+            return httpx.Response(200, json={"jobs": [{"title": "Engineer"}]})
+        if request.url.path == "/careers":
+            return httpx.Response(
+                200, html='<a href="https://boards.greenhouse.io/acme">Careers</a>'
+            )
+        return httpx.Response(404, json={})
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.source == "greenhouse"
+    assert calls["greenhouse"] == 1  # not called twice for the same slug
+
+
+# --------------------------------------------------------------------------
+# careers-page role extraction
+# --------------------------------------------------------------------------
+
+
+class FakeProvider(BaseLLMProvider):
+    def __init__(self, result):
+        self._result = result
+        self.prompts: list[str] = []
+
+    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        self.prompts.append(prompt)
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+CAREERS_PAGE_RESULT = HiringResult(
+    is_hiring=True, open_roles=None, source="careers-page", careers_url="https://acme.com/careers"
+)
+
+
+async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
+    from app.services import hiring
+
+    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
+    provider = FakeProvider(hiring._RoleTitles(titles=["Staff Engineer", "Designer"]))
+
+    result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
+
+    assert result.sample_roles == ["Staff Engineer", "Designer"]
+    assert result.open_roles == 2
+    assert result.source == "careers-page"
+    assert "Staff Engineer" in provider.prompts[0]  # scraped page content reaches the prompt
+
+
+async def test_enrich_careers_page_roles_dedupes_and_caps(monkeypatch):
+    from app.services import hiring
+
+    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("page"))
+    titles = [f"Engineer {i}" for i in range(20)] + ["engineer 0"]  # case-insensitive dupe
+    provider = FakeProvider(hiring._RoleTitles(titles=titles))
+
+    result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
+
+    assert len(result.sample_roles) == 15
+    assert result.open_roles == 20  # true count, independent of the display cap
+
+
+async def test_enrich_careers_page_roles_leaves_result_unchanged_when_nothing_found(monkeypatch):
+    from app.services import hiring
+
+    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("no roles here"))
+    provider = FakeProvider(hiring._RoleTitles(titles=[]))
+
+    result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
+
+    assert result == CAREERS_PAGE_RESULT
+
+
+async def _async_return(value):
+    return value

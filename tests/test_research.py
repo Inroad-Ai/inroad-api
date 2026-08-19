@@ -348,6 +348,92 @@ async def test_synthesis_populates_profile_when_provider_given(monkeypatch):
     assert dossier.partial is False
 
 
+def careers_page_hiring_stub() -> HiringResult:
+    return HiringResult(
+        is_hiring=True,
+        open_roles=None,
+        source="careers-page",
+        careers_url="https://acme.com/careers",
+    )
+
+
+async def test_careers_page_roles_are_extracted_when_source_is_careers_page(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    async def fake_enrich(result, provider):
+        assert result.careers_url == "https://acme.com/careers"
+        return result.model_copy(update={"sample_roles": ["Staff Engineer"], "open_roles": 1})
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.hiring.sample_roles == ["Staff Engineer"]
+    assert dossier.hiring.open_roles == 1
+
+
+async def test_careers_page_roles_skipped_without_a_provider(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    called = False
+
+    async def fake_enrich(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com")
+
+    assert called is False
+    assert dossier.hiring.source == "careers-page"
+
+
+async def test_careers_page_roles_skipped_when_source_is_not_careers_page(monkeypatch):
+    patch_tools(monkeypatch)  # default hiring_stub has source="greenhouse"
+
+    called = False
+
+    async def fake_enrich(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert called is False
+    assert dossier.hiring.source == "greenhouse"
+
+
+async def test_careers_page_roles_extraction_failure_is_recorded_not_raised(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    async def broken_enrich(result, provider):
+        raise RuntimeError("scrape exploded")
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", broken_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.hiring is not None
+    assert dossier.hiring.source == "careers-page"
+    assert dossier.hiring.sample_roles == []
+    assert "careers-roles" in dossier.errors
+    assert dossier.partial is True
+
+
 async def test_synthesis_failure_is_recorded_not_raised(monkeypatch):
     patch_tools(monkeypatch)
 

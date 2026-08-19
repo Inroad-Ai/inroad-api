@@ -69,6 +69,11 @@ class Settings:
     # rendering service, not a raw socket, and runs noticeably slower than
     # the plain-HTTP tools.
     olostep_timeout: float
+    # careers-roles is a scrape *and then* an LLM extraction call, not one
+    # network hop like LinkedIn or hiring's probes, so it needs more room
+    # than olostep_timeout gives everything else - was the most common
+    # source of a false "timed out" on an otherwise fully successful run.
+    careers_roles_timeout: float
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -107,6 +112,7 @@ class Settings:
             olostep_api_key=os.getenv("OLOSTEP_API_KEY", ""),
             olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
+            careers_roles_timeout=_float_env("CAREERS_ROLES_TIMEOUT_SECONDS", 25.0),
         )
 
 

@@ -180,7 +180,7 @@ async def run_research(
             lambda: enrich_careers_page_roles(hiring_result, provider),
             results,
             errors,
-            timeout=settings.olostep_timeout,
+            timeout=settings.careers_roles_timeout,
             result_key="hiring",
         )
 

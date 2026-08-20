@@ -108,8 +108,22 @@ async def check_hiring(
         if isinstance(result, str)
     ]
 
+    # Fields are resolved one at a time rather than by taking every field
+    # from whichever source won. A careers page found on the company's own
+    # domain is the only apply target we have actually fetched, so it is kept
+    # even when an ATS board supplies the roles - previously the whole
+    # careers-page result was dropped the moment any ATS answered.
+    company_careers_url = careers_result.careers_url if careers_result else None
+
+    merged = {
+        "additional_sources": additional_sources,
+        "company_careers_url": company_careers_url,
+    }
+
     if primary is not None:
-        return primary.model_copy(update={"additional_sources": additional_sources})
+        return primary.model_copy(update=merged)
+    # careers_result is one of the primary candidates, so reaching here means
+    # no source answered at all and company_careers_url is necessarily None.
     if additional_sources:
         return HiringResult(is_hiring=True, additional_sources=additional_sources)
     return HiringResult(is_hiring=False, open_roles=None, source=None)

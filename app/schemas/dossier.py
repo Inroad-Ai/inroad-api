@@ -63,6 +63,13 @@ class HiringResult(BaseModel):
         default=None, description="greenhouse | lever | careers-page"
     )
     careers_url: Optional[str] = None
+    # The company's own careers page, kept even when an ATS board is the
+    # winning source. The two are different things: careers_url may be an
+    # ATS board root, which is only reachable if the org actually serves a
+    # hosted board, while this is a page on the company's own domain that we
+    # fetched and got a 200 from. Whichever apply target is used, this is the
+    # one that has been seen to exist.
+    company_careers_url: Optional[str] = None
     sample_roles: list[str] = Field(default_factory=list)
     # Same roles as sample_roles, paired with a per-posting URL where the
     # source provides one. Separate field rather than changing sample_roles'

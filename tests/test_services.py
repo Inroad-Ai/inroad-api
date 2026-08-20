@@ -259,6 +259,40 @@ async def test_check_hiring_prefers_greenhouse():
     assert result.sample_roles == ["Staff Engineer", "Designer"]
 
 
+async def test_check_hiring_keeps_the_company_careers_page_when_an_ats_wins():
+    """The roles come from Ashby, but Ashby's careers_url is a board root
+    that only resolves if the org serves a hosted board. The page on the
+    company's own domain was fetched and answered, so it is kept alongside."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        if "ashby" in host:
+            return httpx.Response(200, json={"jobs": [{"title": "Backend Engineer"}]})
+        if host == "acme.com" and request.url.path == "/careers":
+            return httpx.Response(200, html="<h1>We are hiring, join our team</h1>")
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.source == "ashby"
+    assert result.careers_url == "https://jobs.ashbyhq.com/acme"
+    assert result.company_careers_url == "https://acme.com/careers"
+
+
+async def test_check_hiring_leaves_company_careers_url_unset_without_a_careers_page():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "ashby" in request.url.host:
+            return httpx.Response(200, json={"jobs": [{"title": "Backend Engineer"}]})
+        return httpx.Response(404)
+
+    async with client_for(handler) as client:
+        result = await check_hiring("acme.com", client)
+
+    assert result.source == "ashby"
+    assert result.company_careers_url is None
+
+
 async def test_check_hiring_falls_back_to_careers_page():
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/careers":
@@ -457,10 +491,10 @@ CAREERS_PAGE_RESULT = HiringResult(
 
 
 async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
-    provider = FakeProvider(hiring._RoleTitles(titles=["Staff Engineer", "Designer"]))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
+    provider = FakeProvider(careers_page._RoleTitles(titles=["Staff Engineer", "Designer"]))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 
@@ -471,11 +505,11 @@ async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
 
 
 async def test_enrich_careers_page_roles_dedupes_and_caps(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("page"))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("page"))
     titles = [f"Engineer {i}" for i in range(20)] + ["engineer 0"]  # case-insensitive dupe
-    provider = FakeProvider(hiring._RoleTitles(titles=titles))
+    provider = FakeProvider(careers_page._RoleTitles(titles=titles))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 
@@ -484,10 +518,10 @@ async def test_enrich_careers_page_roles_dedupes_and_caps(monkeypatch):
 
 
 async def test_enrich_careers_page_roles_leaves_result_unchanged_when_nothing_found(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("no roles here"))
-    provider = FakeProvider(hiring._RoleTitles(titles=[]))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("no roles here"))
+    provider = FakeProvider(careers_page._RoleTitles(titles=[]))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 

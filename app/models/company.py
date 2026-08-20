@@ -29,7 +29,6 @@ STAGE_VALUES = (
     "closed",
     "rejected",
 )
-HIRING_SOURCE_VALUES = ("greenhouse", "lever", "ashby", "careers-page")
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:
@@ -82,10 +81,6 @@ class Company(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="companies_stage_check"),
-        CheckConstraint(
-            f"hiring_source is null or {_in_list('hiring_source', HIRING_SOURCE_VALUES)}",
-            name="companies_hiring_source_check",
-        ),
         Index("companies_user_stage_idx", "user_id", "stage"),
         Index("companies_user_contacted_at_idx", "user_id", "contacted_at"),
         Index("companies_user_created_at_idx", "user_id", "created_at"),

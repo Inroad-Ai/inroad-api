@@ -155,7 +155,12 @@ async def save_research_result(
         await jobs_db.upsert_jobs(
             db,
             domain=dossier.domain,
-            company_name=guess_company_name(dossier.domain),
+            # The source's own name where it publishes one. The domain guess
+            # is the fallback, and it stays the fallback deliberately: the
+            # homepage <title> is marketing copy, possibly in the site's own
+            # language, not a company name.
+            company_name=dossier.hiring.company_name
+            or guess_company_name(dossier.domain),
             source=dossier.hiring.source,
             postings=_postings_with_apply_url(dossier.hiring),
         )

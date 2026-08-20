@@ -2,10 +2,10 @@
 conftest.py's db_session fixture), each test in its own rolled-back
 transaction.
 
-The two things worth proving: upsert_jobs dedupes on (domain, title) instead
-of duplicating, and saving a research result persists jobs alongside the
-company row so the board is populated as a side effect of research, not a
-separate step.
+The two things worth proving: upsert_jobs dedupes on (domain,
+external_id) instead of duplicating, and saving a research result persists
+jobs alongside the company row so the board is populated as a side effect of
+research, not a separate step.
 """
 
 from __future__ import annotations
@@ -166,3 +166,72 @@ async def test_a_posting_with_its_own_url_keeps_it(db_session):
         await db_session.execute(select(Job).where(Job.domain == "atsco.test"))
     ).scalar_one()
     assert row.url == "https://atsco.test/jobs/9"
+
+
+async def test_same_title_in_two_locations_stays_two_rows(db_session):
+    """One Greenhouse board lists the same title in several countries. Keyed
+    on title alone they collapsed into one row and five roles vanished."""
+    await jobs_db.upsert_jobs(
+        db_session,
+        domain="acme.com",
+        company_name="Acme",
+        source="greenhouse",
+        postings=[
+            RolePosting(title="Account Executive", external_id="1", location="Berlin, Germany"),
+            RolePosting(title="Account Executive", external_id="2", location="Remote, Italy"),
+        ],
+    )
+
+    rows = (await db_session.execute(select(Job).where(Job.domain == "acme.com"))).scalars().all()
+    assert len(rows) == 2
+    assert sorted(r.location for r in rows) == ["Berlin, Germany", "Remote, Italy"]
+
+
+async def test_upsert_persists_the_role_detail(db_session):
+    from datetime import datetime, timezone
+
+    posted = datetime(2026, 8, 17, tzinfo=timezone.utc)
+    await jobs_db.upsert_jobs(
+        db_session,
+        domain="acme.com",
+        company_name="Acme",
+        source="ashby",
+        postings=[
+            RolePosting(
+                title="Backend Engineer",
+                external_id="abc",
+                location="Remote (EMEA)",
+                remote=True,
+                department="Engineering",
+                employment_type="FullTime",
+                posted_at=posted,
+            )
+        ],
+    )
+
+    row = (await db_session.execute(select(Job))).scalars().one()
+    assert row.external_id == "abc"
+    assert row.location == "Remote (EMEA)"
+    assert row.remote is True
+    assert row.department == "Engineering"
+    assert row.employment_type == "FullTime"
+    assert row.posted_at == posted
+    assert row.apply_url_state == "unverified"
+    assert row.closed_at is None
+
+
+async def test_a_posting_without_its_own_id_falls_back_to_a_stable_hash(db_session):
+    """A careers page publishes no ids, so the title is the identity. Two
+    runs over the same page must not stack up duplicate rows."""
+    for _ in range(2):
+        await jobs_db.upsert_jobs(
+            db_session,
+            domain="acme.com",
+            company_name="Acme",
+            source="careers-page",
+            postings=[RolePosting(title="Backend Engineer")],
+        )
+
+    rows = (await db_session.execute(select(Job))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].external_id

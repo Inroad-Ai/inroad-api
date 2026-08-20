@@ -107,3 +107,62 @@ async def test_two_users_researching_the_same_company_do_not_duplicate_the_job(d
     board = await jobs_service.list_jobs(db_session, search=None, page=1, page_size=25)
     matches = [item for item in board.items if item.title == "Data Scientist"]
     assert len(matches) == 1
+
+
+async def test_careers_page_roles_fall_back_to_the_careers_url(db_session):
+    """careers-page extraction yields titles with no per-role link. Without a
+    url the board has nothing to apply to and hides the row."""
+    owner = await make_user(db_session, "careers@jobs.test")
+
+    await companies_service.save_research_result(
+        db_session,
+        user_id=owner,
+        dossier=_dossier(
+            domain="pangolin.test",
+            hiring=HiringResult(
+                is_hiring=True,
+                open_roles=2,
+                source="careers-page",
+                careers_url="https://pangolin.test/careers",
+                sample_roles=["Founding Engineer", "Sales and Growth"],
+                role_postings=[
+                    RolePosting(title="Founding Engineer"),
+                    RolePosting(title="Sales and Growth"),
+                ],
+            ),
+        ),
+    )
+
+    rows = (
+        (await db_session.execute(select(Job).where(Job.domain == "pangolin.test")))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2
+    assert {row.url for row in rows} == {"https://pangolin.test/careers"}
+
+
+async def test_a_posting_with_its_own_url_keeps_it(db_session):
+    owner = await make_user(db_session, "ats@jobs.test")
+
+    await companies_service.save_research_result(
+        db_session,
+        user_id=owner,
+        dossier=_dossier(
+            domain="atsco.test",
+            hiring=HiringResult(
+                is_hiring=True,
+                open_roles=1,
+                source="greenhouse",
+                careers_url="https://atsco.test/careers",
+                role_postings=[
+                    RolePosting(title="Backend Engineer", url="https://atsco.test/jobs/9")
+                ],
+            ),
+        ),
+    )
+
+    row = (
+        await db_session.execute(select(Job).where(Job.domain == "atsco.test"))
+    ).scalar_one()
+    assert row.url == "https://atsco.test/jobs/9"

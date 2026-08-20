@@ -19,10 +19,13 @@ from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.hiring import check_hiring, enrich_careers_page_roles
+from app.services.sources.registry import capabilities_for_source
+from app.services.sources.verify import verify_apply_urls
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
 from app.services.synthesis import synthesize_profile
+from app.utils.http_client import get_client
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +186,22 @@ async def run_research(
             timeout=settings.careers_roles_timeout,
             result_key="hiring",
         )
+
+    # Last, so it sees whatever hiring finally settled on - including the
+    # careers-page enrichment above, which replaces role_postings wholesale.
+    # Records a verdict per posting and changes no url: acting on the verdict
+    # is a separate step, so it can be measured against real boards first.
+    hiring_result = results.get("hiring")
+    if hiring_result is not None and hiring_result.role_postings:
+        capabilities = capabilities_for_source(hiring_result.source)
+        if capabilities is not None:
+            await _run_tool(
+                "apply-url-check",
+                lambda: verify_apply_urls(hiring_result, capabilities, client or get_client()),
+                results,
+                errors,
+                result_key="hiring",
+            )
 
     profile = None
     if provider is not None:

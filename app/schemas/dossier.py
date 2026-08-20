@@ -4,9 +4,27 @@ plus an entry in `errors`, never an exception."""
 from __future__ import annotations
 
 from datetime import datetime
+from enum import Enum
 from typing import Optional
 
 from pydantic import BaseModel, Field
+
+
+class ApplyUrlState(str, Enum):
+    """How far a posting's apply link has been shown to work.
+
+    `board` is the common good case: the posting's board was sampled and
+    served a real posting, so its links are taken at their word.
+    `verified` is this exact url having been fetched. `fallback` means no
+    per-role link can be trusted and the company careers page is the
+    honest target. `unverified` is a check that could not be made, which
+    is not the same as one that failed.
+    """
+
+    verified = "verified"
+    board = "board"
+    fallback = "fallback"
+    unverified = "unverified"
 
 
 class HomepageResult(BaseModel):
@@ -70,6 +88,7 @@ class RolePosting(BaseModel):
     # last-updated timestamp some platforms also return: that moves on any
     # edit, so it reports every role as days old regardless of age.
     posted_at: Optional[datetime] = None
+    apply_url_state: ApplyUrlState = ApplyUrlState.unverified
 
 
 class HiringResult(BaseModel):

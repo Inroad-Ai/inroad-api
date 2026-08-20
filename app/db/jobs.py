@@ -54,6 +54,7 @@ async def upsert_jobs(
             "department": posting.department,
             "employment_type": posting.employment_type,
             "posted_at": posting.posted_at,
+            "apply_url_state": posting.apply_url_state.value,
         }
         for posting in postings
     ]
@@ -70,6 +71,7 @@ async def upsert_jobs(
             "department": statement.excluded.department,
             "employment_type": statement.excluded.employment_type,
             "posted_at": statement.excluded.posted_at,
+            "apply_url_state": statement.excluded.apply_url_state,
             "last_seen_at": func.now(),
             # A role reappearing in its feed is open again, whatever a
             # previous run concluded.

@@ -210,7 +210,6 @@ async def enrich_careers_page_roles(
 _OLOSTEP_HIRING_PLATFORMS = (
     # (source name, host filter on the returned URL, search query template)
     ("indeed", "indeed.com", "{name} jobs site:indeed.com"),
-    ("glassdoor", "glassdoor.com", "{name} reviews site:glassdoor.com"),
     ("linkedin-jobs", "linkedin.com/jobs", "{name} jobs site:linkedin.com/jobs"),
 )
 

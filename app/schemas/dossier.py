@@ -69,7 +69,7 @@ class HiringResult(BaseModel):
     # shape, since CompanyOut/the frontend already depend on it being titles.
     role_postings: list[RolePosting] = Field(default_factory=list)
     # Platforms beyond `source` that also confirmed hiring (indeed,
-    # glassdoor, linkedin-jobs). Presence/URL only, no role titles: `source`
+    # linkedin-jobs). Presence/URL only, no role titles: `source`
     # stays the one place role titles come from, since Greenhouse/Lever hand
     # them back as clean structured JSON and these don't.
     additional_sources: list[str] = Field(default_factory=list)

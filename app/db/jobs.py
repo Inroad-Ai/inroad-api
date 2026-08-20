@@ -1,6 +1,6 @@
 """The one table in this codebase intentionally not user_id-scoped: jobs
 holds a shared pool of public postings, deduped across every user's research
-on (domain, title), not owned data behind the per-user authorization
+on (domain, external_id), not owned data behind the per-user authorization
 boundary the rest of db/ enforces."""
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job
 from app.schemas.dossier import RolePosting
+from app.utils.ids import synthetic_external_id
 
 _LIKE_ESCAPE = "\\"
 
@@ -34,14 +35,16 @@ async def upsert_jobs(
     source: Optional[str],
     postings: list[RolePosting],
 ) -> None:
-    """Bulk upsert on (domain, title). Does not commit: the caller pairs this
-    with the rest of the research-save transaction and commits once."""
+    """Bulk upsert on (domain, external_id). Does not commit: the caller
+    pairs this with the rest of the research-save transaction and commits
+    once."""
     if not postings:
         return
     rows = [
         {
             "domain": domain,
             "company_name": company_name,
+            "external_id": synthetic_external_id(domain, posting.title),
             "title": posting.title,
             "url": posting.url,
             "source": source,
@@ -50,12 +53,16 @@ async def upsert_jobs(
     ]
     statement = insert(Job).values(rows)
     statement = statement.on_conflict_do_update(
-        index_elements=[Job.domain, Job.title],
+        index_elements=[Job.domain, Job.external_id],
         set_={
             "company_name": statement.excluded.company_name,
+            "title": statement.excluded.title,
             "url": statement.excluded.url,
             "source": statement.excluded.source,
             "last_seen_at": func.now(),
+            # A role reappearing in its feed is open again, whatever a
+            # previous run concluded.
+            "closed_at": None,
         },
     )
     await db.execute(statement)

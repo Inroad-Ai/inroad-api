@@ -457,10 +457,10 @@ CAREERS_PAGE_RESULT = HiringResult(
 
 
 async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
-    provider = FakeProvider(hiring._RoleTitles(titles=["Staff Engineer", "Designer"]))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
+    provider = FakeProvider(careers_page._RoleTitles(titles=["Staff Engineer", "Designer"]))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 
@@ -471,11 +471,11 @@ async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
 
 
 async def test_enrich_careers_page_roles_dedupes_and_caps(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("page"))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("page"))
     titles = [f"Engineer {i}" for i in range(20)] + ["engineer 0"]  # case-insensitive dupe
-    provider = FakeProvider(hiring._RoleTitles(titles=titles))
+    provider = FakeProvider(careers_page._RoleTitles(titles=titles))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 
@@ -484,10 +484,10 @@ async def test_enrich_careers_page_roles_dedupes_and_caps(monkeypatch):
 
 
 async def test_enrich_careers_page_roles_leaves_result_unchanged_when_nothing_found(monkeypatch):
-    from app.services import hiring
+    from app.services.sources import careers_page
 
-    monkeypatch.setattr(hiring, "scrape", lambda url: _async_return("no roles here"))
-    provider = FakeProvider(hiring._RoleTitles(titles=[]))
+    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("no roles here"))
+    provider = FakeProvider(careers_page._RoleTitles(titles=[]))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)
 

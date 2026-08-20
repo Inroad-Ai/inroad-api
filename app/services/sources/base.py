@@ -79,13 +79,12 @@ class JobSource(Protocol):
     async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]: ...
 
 
-# A large org runs hundreds of open roles and all of them belong on the
-# board, but upsert_jobs builds one statement out of whatever it is handed,
-# so there has to be a ceiling somewhere.
+# A large org runs hundreds of open roles; role_postings on the dossier
+# holds all of them, so there has to be a ceiling somewhere.
 MAX_POSTINGS = 500
 
 # What the company card shows and the synthesis prompt is given. Far smaller
-# than MAX_POSTINGS on purpose: this is a summary, not the board.
+# than MAX_POSTINGS on purpose: this is a summary, not the full list.
 SAMPLE_ROLES_LIMIT = 15
 
 

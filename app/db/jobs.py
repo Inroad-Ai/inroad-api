@@ -1,0 +1,84 @@
+"""The one table in this codebase intentionally not user_id-scoped: jobs
+holds a shared pool of public postings, deduped across every user's research
+on (domain, title), not owned data behind the per-user authorization
+boundary the rest of db/ enforces."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.job import Job
+from app.schemas.dossier import RolePosting
+
+_LIKE_ESCAPE = "\\"
+
+
+def _like_pattern(search: str) -> str:
+    escaped = (
+        search.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", f"{_LIKE_ESCAPE}%")
+        .replace("_", f"{_LIKE_ESCAPE}_")
+    )
+    return f"%{escaped}%"
+
+
+async def upsert_jobs(
+    db: AsyncSession,
+    *,
+    domain: str,
+    company_name: str,
+    source: Optional[str],
+    postings: list[RolePosting],
+) -> None:
+    """Bulk upsert on (domain, title). Does not commit: the caller pairs this
+    with the rest of the research-save transaction and commits once."""
+    if not postings:
+        return
+    rows = [
+        {
+            "domain": domain,
+            "company_name": company_name,
+            "title": posting.title,
+            "url": posting.url,
+            "source": source,
+        }
+        for posting in postings
+    ]
+    statement = insert(Job).values(rows)
+    statement = statement.on_conflict_do_update(
+        index_elements=[Job.domain, Job.title],
+        set_={
+            "company_name": statement.excluded.company_name,
+            "url": statement.excluded.url,
+            "source": statement.excluded.source,
+            "last_seen_at": func.now(),
+        },
+    )
+    await db.execute(statement)
+
+
+async def list_jobs(
+    db: AsyncSession, *, search: Optional[str], page: int, page_size: int
+) -> tuple[list[Job], int]:
+    filters = []
+    if search:
+        pattern = _like_pattern(search)
+        filters.append(
+            Job.title.ilike(pattern, escape=_LIKE_ESCAPE)
+            | Job.company_name.ilike(pattern, escape=_LIKE_ESCAPE)
+        )
+
+    total = await db.scalar(select(func.count()).select_from(Job).where(*filters))
+
+    result = await db.execute(
+        select(Job)
+        .where(*filters)
+        .order_by(Job.last_seen_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return list(result.scalars().all()), total or 0

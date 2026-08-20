@@ -19,7 +19,7 @@ from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.hiring import check_hiring, enrich_careers_page_roles
-from app.services.homepage import fetch_homepage
+from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
 from app.services.synthesis import synthesize_profile
@@ -84,48 +84,77 @@ async def run_research(
     given, Stage 2 is skipped and profile stays null."""
     started = time.perf_counter()
 
-    if use_cache:
-        cached = cache.get(domain)
-        if cached is not None:
-            logger.info("cache hit for %s", domain)
-            # Copy, not mutate: the cached object is shared with every future
-            # hit and with the history log.
-            return cached.model_copy(
-                update={
-                    "from_cache": True,
-                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
-                }
-            )
+    cached = cache.get(domain) if use_cache else None
+    if cached is not None and not cached.partial:
+        logger.info("cache hit for %s", domain)
+        # Copy, not mutate: the cached object is shared with every future
+        # hit and with the history log.
+        return cached.model_copy(
+            update={
+                "from_cache": True,
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+        )
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
+    # A previous run that came back partial still has its succeeded sources
+    # seeded here, so only what actually failed gets attempted again below -
+    # retrying a source that already has a good answer wastes an Olostep call
+    # for hiring/linkedin and just re-does work for nothing on homepage/news.
+    # A clean cache miss (cached is None) seeds nothing, so every source
+    # below runs, same as before this existed.
+    if cached is not None:
+        for key in ("homepage", "news", "hiring"):
+            if key not in cached.errors and getattr(cached, key) is not None:
+                results[key] = getattr(cached, key)
+
     # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
     # internally, so it needs Olostep's longer timeout tier, not the plain-
     # HTTP one homepage/news run under.
-    tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
+    all_tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
         "homepage": (lambda: fetch_homepage(domain, client), None),
         "news": (lambda: fetch_news(domain, client), None),
         "hiring": (lambda: check_hiring(domain, client), settings.olostep_timeout),
     }
+    tools = {name: tool for name, tool in all_tools.items() if name not in results}
 
-    try:
-        async with asyncio.timeout(settings.total_timeout):
-            async with asyncio.TaskGroup() as tg:
-                for name, (call, timeout) in tools.items():
-                    tg.create_task(
-                        _run_tool(name, call, results, errors, timeout=timeout), name=name
-                    )
-    except (TimeoutError, asyncio.TimeoutError):
-        for name in tools:
-            if name not in results:
-                errors.setdefault(name, "cancelled by overall request timeout")
-        logger.error("overall research timeout for %s", domain)
+    if tools:
+        try:
+            async with asyncio.timeout(settings.total_timeout):
+                async with asyncio.TaskGroup() as tg:
+                    for name, (call, timeout) in tools.items():
+                        tg.create_task(
+                            _run_tool(name, call, results, errors, timeout=timeout), name=name
+                        )
+        except (TimeoutError, asyncio.TimeoutError):
+            for name in tools:
+                if name not in results:
+                    errors.setdefault(name, "cancelled by overall request timeout")
+            logger.error("overall research timeout for %s", domain)
+
+    # Own-language homepages (a site that serves Arabic/CJK/etc. regardless
+    # of our Accept-Language header, usually by IP geolocation) get their
+    # title/description/headings translated before anything downstream - the
+    # profile page and the job board both display these fields raw. Skipped
+    # entirely for the common English-site case: needs_translation is a
+    # script check, no LLM call spent finding out there's nothing to do.
+    homepage_result = results.get("homepage")
+    if provider is not None and homepage_result is not None and needs_translation(homepage_result):
+        await _run_tool(
+            "homepage-translation",
+            lambda: translate_homepage_to_english(homepage_result, provider),
+            results,
+            errors,
+            timeout=settings.olostep_timeout,
+            result_key="homepage",
+        )
+        homepage_result = results.get("homepage")
 
     # LinkedIn depends on the URL homepage found, so it can't join the group
     # above - it runs after, under its own Olostep budget, and is skipped
     # entirely (not an error) when homepage failed or found no LinkedIn link.
-    homepage_result = results.get("homepage")
     linkedin_url = homepage_result.linkedin_url if homepage_result else None
     if linkedin_url:
         await _run_tool(
@@ -151,7 +180,7 @@ async def run_research(
             lambda: enrich_careers_page_roles(hiring_result, provider),
             results,
             errors,
-            timeout=settings.olostep_timeout,
+            timeout=settings.careers_roles_timeout,
             result_key="hiring",
         )
 

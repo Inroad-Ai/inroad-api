@@ -348,6 +348,86 @@ async def test_synthesis_populates_profile_when_provider_given(monkeypatch):
     assert dossier.partial is False
 
 
+def arabic_homepage_stub() -> HomepageResult:
+    result = homepage_stub()
+    return result.model_copy(update={"title": "حساب بنكي متكامل"})
+
+
+async def test_homepage_translation_runs_when_content_is_non_english(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    async def fake_translate(result, provider):
+        assert result.title == "حساب بنكي متكامل"
+        return result.model_copy(update={"title": "Integrated bank account"})
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.homepage.title == "Integrated bank account"
+
+
+async def test_homepage_translation_skipped_for_english_content(monkeypatch):
+    patch_tools(monkeypatch)  # default homepage_stub's title is "Acme"
+
+    called = False
+
+    async def fake_translate(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert called is False
+    assert dossier.homepage.title == "Acme"
+
+
+async def test_homepage_translation_skipped_without_a_provider(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    called = False
+
+    async def fake_translate(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com")
+
+    assert called is False
+    assert dossier.homepage.title == "حساب بنكي متكامل"
+
+
+async def test_homepage_translation_failure_is_recorded_not_raised(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    async def broken_translate(result, provider):
+        raise RuntimeError("translation exploded")
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", broken_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.homepage is not None
+    assert dossier.homepage.title == "حساب بنكي متكامل"
+    assert "homepage-translation" in dossier.errors
+    assert dossier.partial is True
+
+
 def careers_page_hiring_stub() -> HiringResult:
     return HiringResult(
         is_hiring=True,

@@ -9,12 +9,13 @@ the orchestrator.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Protocol
 
 import httpx
 
-from app.schemas.dossier import HiringResult
+from app.schemas.dossier import HiringResult, RolePosting
 
 
 class SourceTier(str, Enum):
@@ -76,3 +77,44 @@ class JobSource(Protocol):
     capabilities: SourceCapabilities
 
     async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]: ...
+
+
+# A large org runs hundreds of open roles and all of them belong on the
+# board, but upsert_jobs builds one statement out of whatever it is handed,
+# so there has to be a ceiling somewhere.
+MAX_POSTINGS = 500
+
+# What the company card shows and the synthesis prompt is given. Far smaller
+# than MAX_POSTINGS on purpose: this is a summary, not the board.
+SAMPLE_ROLES_LIMIT = 15
+
+
+def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+    """None for anything unparseable: a posting with an unreadable date is
+    still a posting, it just has no date."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def parse_epoch_millis(value: Optional[int]) -> Optional[datetime]:
+    if not isinstance(value, int):
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def most_recent_first(postings: list[RolePosting]) -> list[RolePosting]:
+    """Undated postings sort last rather than being dropped - a source that
+    publishes no date still lists real roles."""
+    return sorted(
+        postings,
+        key=lambda p: (p.posted_at is not None, p.posted_at or datetime.min.replace(tzinfo=timezone.utc)),
+        reverse=True,
+    )

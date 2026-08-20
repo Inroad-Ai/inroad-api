@@ -44,10 +44,16 @@ async def upsert_jobs(
         {
             "domain": domain,
             "company_name": company_name,
-            "external_id": synthetic_external_id(domain, posting.title),
+            "external_id": posting.external_id
+            or synthetic_external_id(domain, posting.title),
             "title": posting.title,
             "url": posting.url,
             "source": source,
+            "location": posting.location,
+            "remote": posting.remote,
+            "department": posting.department,
+            "employment_type": posting.employment_type,
+            "posted_at": posting.posted_at,
         }
         for posting in postings
     ]
@@ -59,6 +65,11 @@ async def upsert_jobs(
             "title": statement.excluded.title,
             "url": statement.excluded.url,
             "source": statement.excluded.source,
+            "location": statement.excluded.location,
+            "remote": statement.excluded.remote,
+            "department": statement.excluded.department,
+            "employment_type": statement.excluded.employment_type,
+            "posted_at": statement.excluded.posted_at,
             "last_seen_at": func.now(),
             # A role reappearing in its feed is open again, whatever a
             # previous run concluded.

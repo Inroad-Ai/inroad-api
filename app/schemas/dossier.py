@@ -3,6 +3,7 @@ plus an entry in `errors`, never an exception."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -49,14 +50,34 @@ class NewsResult(BaseModel):
 class RolePosting(BaseModel):
     """One open role with its own application link, when the source hands
     one back. careers-page extraction only sees titles in scraped markdown,
-    so url stays None there - callers fall back to careers_url instead."""
+    so url stays None there - callers fall back to careers_url instead.
+
+    Every field below title is optional because sources differ in what they
+    publish: an ATS returns structured detail, a scraped careers page returns
+    a line of text.
+    """
 
     title: str
     url: Optional[str] = None
+    # The source's own posting id. None for sources that publish none, where
+    # the persistence layer hashes domain and title instead.
+    external_id: Optional[str] = None
+    location: Optional[str] = None
+    remote: Optional[bool] = None
+    department: Optional[str] = None
+    employment_type: Optional[str] = None
+    # When the source says the role was first published. Deliberately not the
+    # last-updated timestamp some platforms also return: that moves on any
+    # edit, so it reports every role as days old regardless of age.
+    posted_at: Optional[datetime] = None
 
 
 class HiringResult(BaseModel):
     is_hiring: bool = False
+    # The company name as the source states it, where it states one. Worth
+    # more than the name guessed from the domain, and it is what a slug
+    # guessed from the domain gets checked against.
+    company_name: Optional[str] = None
     # None means "could not count", not 0 ("counted, none open").
     open_roles: Optional[int] = None
     source: Optional[str] = Field(

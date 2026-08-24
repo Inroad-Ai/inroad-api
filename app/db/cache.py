@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Optional
+from typing import Any
 
 from app.core.config import settings
 
 
 class TTLCache:
-    def __init__(self, ttl_seconds: Optional[float] = None) -> None:
+    def __init__(self, ttl_seconds: float | None = None) -> None:
         # None means "read the live setting on each access", so a
         # monkeypatched settings.cache_ttl_seconds takes effect immediately.
         self._ttl = ttl_seconds
@@ -23,7 +23,7 @@ class TTLCache:
         # monotonic, not time.time(): immune to the wall clock jumping.
         self._entries[key] = (time.monotonic(), value)
 
-    def get(self, key: str) -> Optional[Any]:
+    def get(self, key: str) -> Any | None:
         entry = self._entries.get(key)
         if entry is None:
             return None

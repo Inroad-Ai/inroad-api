@@ -442,8 +442,6 @@ def test_cors_headers_allow_the_configured_origin():
     from app.main import app
 
     with TestClient(app) as client:
-        response = client.get(
-            "/api/research/history", headers={"Origin": settings.allowed_origin}
-        )
+        response = client.get("/api/research/history", headers={"Origin": settings.allowed_origin})
 
     assert response.headers["access-control-allow-origin"] == settings.allowed_origin

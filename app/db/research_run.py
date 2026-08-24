@@ -46,9 +46,6 @@ async def list_research_runs(
     total = await db.scalar(select(func.count()).select_from(ResearchRun).where(*filters))
 
     result = await db.execute(
-        select(ResearchRun)
-        .where(*filters)
-        .order_by(ResearchRun.created_at.desc())
-        .limit(limit)
+        select(ResearchRun).where(*filters).order_by(ResearchRun.created_at.desc()).limit(limit)
     )
     return list(result.scalars().all()), total or 0

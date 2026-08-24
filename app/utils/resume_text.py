@@ -101,14 +101,13 @@ def _docx_text(data: bytes) -> str:
         raise UnreadableResume() from exc
     # Tables too, not just paragraphs: plenty of resume templates lay the
     # whole document out in a table, and paragraphs alone come back empty.
-    cells = [
-        cell.text
+    cells = [cell.text for table in document.tables for row in table.rows for cell in row.cells]
+    paragraphs = list(document.paragraphs) + [
+        p
         for table in document.tables
         for row in table.rows
         for cell in row.cells
-    ]
-    paragraphs = list(document.paragraphs) + [
-        p for table in document.tables for row in table.rows for cell in row.cells for p in cell.paragraphs
+        for p in cell.paragraphs
     ]
     # paragraph.text skips w:hyperlink runs entirely, so a link whose visible
     # text is "LinkedIn" rather than the URL itself is otherwise lost.

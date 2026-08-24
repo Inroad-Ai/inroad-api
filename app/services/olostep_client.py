@@ -5,7 +5,6 @@ research pipeline needs - nothing else here yet."""
 from __future__ import annotations
 
 import json
-from typing import Optional
 
 import httpx
 
@@ -23,7 +22,7 @@ def _auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {settings.olostep_api_key}"}
 
 
-async def scrape(url: str, client: Optional[httpx.AsyncClient] = None) -> str:
+async def scrape(url: str, client: httpx.AsyncClient | None = None) -> str:
     """Rendered markdown content of `url`. Raises OlostepError on failure."""
     client = client or get_client()
     response = await client.post(
@@ -39,7 +38,7 @@ async def scrape(url: str, client: Optional[httpx.AsyncClient] = None) -> str:
     return markdown
 
 
-async def search(query: str, client: Optional[httpx.AsyncClient] = None) -> list[str]:
+async def search(query: str, client: httpx.AsyncClient | None = None) -> list[str]:
     """Result URLs for `query`, in the order Olostep returned them."""
     client = client or get_client()
     response = await client.post(

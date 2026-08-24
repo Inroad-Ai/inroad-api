@@ -11,17 +11,15 @@ covers.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.core.errors import AppError
 from app.models.company import Company
 from app.schemas.company import CompanySort, CompanyStage
-from app.services import auth as auth_service
 from app.services import companies as companies_service
 from tests.helpers import make_user
-
 
 
 async def _make_company(db_session, user_id: uuid.UUID, domain: str, **overrides) -> Company:
@@ -221,7 +219,7 @@ async def test_first_move_to_contacted_stamps_contacted_at(db_session):
 
 async def test_contacted_at_is_never_overwritten_on_re_entry(db_session):
     owner = await make_user(db_session, "restamp@companies.test")
-    original = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    original = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     company = await _make_company(
         db_session, owner, "returning.com", stage="responded", contacted_at=original
     )
@@ -249,7 +247,7 @@ async def test_other_stages_never_stamp_contacted_at(db_session):
 async def test_overview_stats_count_only_the_callers_companies(db_session):
     owner = await make_user(db_session, "overview@companies.test")
     other = await make_user(db_session, "overview-other@companies.test")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     await _make_company(db_session, owner, "recent.com", stage="contacted", contacted_at=now)
     await _make_company(
@@ -260,7 +258,9 @@ async def test_overview_stats_count_only_the_callers_companies(db_session):
         contacted_at=now - timedelta(days=20),
     )
     await _make_company(db_session, owner, "fresh.com", stage="researched")
-    await _make_company(db_session, other, "somebody-elses.com", stage="contacted", contacted_at=now)
+    await _make_company(
+        db_session, other, "somebody-elses.com", stage="contacted", contacted_at=now
+    )
 
     stats = await companies_service.get_overview_stats(
         db_session, user_id=owner, contacted_window_days=14

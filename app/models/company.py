@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -46,31 +46,27 @@ class Company(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     domain: Mapped[str] = mapped_column(Text, nullable=False)
-    homepage_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    homepage_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    homepage_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    logo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    is_hiring: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    homepage_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    homepage_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    homepage_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_hiring: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Null means "could not determine", distinct from 0. Never coerce this.
-    open_roles: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    hiring_source: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    careers_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    open_roles: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hiring_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    careers_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     sample_roles: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default=text("'{}'")
     )
     # Synthesized CompanyProfile fields (what they do, problem solved, intro,
     # tech stack, size, funding). Nothing here needs per-field querying yet,
     # same reasoning as profiles.resume_parsed_json.
-    profile_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    stage: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=text("'researched'")
-    )
+    profile_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'researched'"))
     # First transition into 'contacted' only, not updated on later re-entries.
     # Overview's time-boxed "reached out" card queries this.
-    contacted_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

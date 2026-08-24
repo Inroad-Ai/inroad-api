@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.core.config import settings
 from app.schemas.dossier import HiringResult, RolePosting
@@ -36,7 +36,7 @@ class Ashby:
     # org serves a hosted board, so these links need checking before use.
     capabilities = SourceCapabilities(per_role_url=PerRoleUrl.templated)
 
-    async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]:
+    async def fetch(self, ctx: SourceContext) -> HiringResult | None:
         response = await ctx.client.get(settings.ashby_api.format(slug=ctx.slug))
         if response.status_code != 200:
             return None

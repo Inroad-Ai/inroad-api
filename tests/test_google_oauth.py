@@ -8,7 +8,7 @@ of this flow.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import jwt
@@ -48,7 +48,7 @@ def patch_jwks(monkeypatch, signing_key):
 
 
 def _id_token(signing_key, **overrides) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     claims = {
         "iss": "https://accounts.google.com",
         "aud": _CLIENT_ID,
@@ -97,8 +97,9 @@ def test_state_signed_with_another_secret_is_rejected(monkeypatch):
 def test_an_access_token_is_not_a_valid_state():
     """Same secret and algorithm, different purpose - the type claim is what
     keeps one from being spent as the other."""
-    from app.core.security import create_access_token
     from uuid import uuid4
+
+    from app.core.security import create_access_token
 
     with pytest.raises(AppError):
         google_oauth.verify_state(create_access_token(uuid4()))
@@ -137,9 +138,7 @@ async def test_exchange_code_rejects_an_unverified_google_email(monkeypatch, sig
 
 
 async def test_exchange_code_rejects_a_token_for_another_client(monkeypatch, signing_key):
-    _patch_token_endpoint(
-        monkeypatch, _token_response(_id_token(signing_key, aud="someone-else"))
-    )
+    _patch_token_endpoint(monkeypatch, _token_response(_id_token(signing_key, aud="someone-else")))
 
     with pytest.raises(AppError) as exc_info:
         await google_oauth.exchange_code("the-code")
@@ -157,7 +156,7 @@ async def test_exchange_code_rejects_a_token_from_another_issuer(monkeypatch, si
 
 
 async def test_exchange_code_rejects_an_expired_token(monkeypatch, signing_key):
-    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    past = datetime.now(UTC) - timedelta(hours=2)
     _patch_token_endpoint(
         monkeypatch,
         _token_response(_id_token(signing_key, iat=past, exp=past + timedelta(minutes=5))),

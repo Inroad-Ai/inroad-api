@@ -3,7 +3,7 @@ login, password reset, refresh, logout. Routers stay thin and call these."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -33,9 +33,7 @@ _PASSWORD_RESET = "password_reset"
 _INVALID_CREDENTIALS = AppError(
     "invalid_credentials", "Incorrect email or password", status_code=401
 )
-_EMAIL_TAKEN = AppError(
-    "email_taken", "An account with this email already exists", status_code=409
-)
+_EMAIL_TAKEN = AppError("email_taken", "An account with this email already exists", status_code=409)
 _INVALID_REFRESH_TOKEN = AppError(
     "invalid_refresh_token", "Refresh token is invalid or expired", status_code=401
 )
@@ -58,7 +56,7 @@ async def _issue_tokens(db: AsyncSession, *, user_id: UUID) -> TokenPair:
         db,
         user_id=user_id,
         token_hash=hash_opaque_token(refresh_token),
-        expires_at=datetime.now(timezone.utc) + REFRESH_TOKEN_TTL,
+        expires_at=datetime.now(UTC) + REFRESH_TOKEN_TTL,
     )
     return TokenPair(
         access_token=create_access_token(user_id),
@@ -76,7 +74,7 @@ async def _issue_email_token(
         user_id=user_id,
         purpose=purpose,
         token_hash=hash_opaque_token(token),
-        expires_at=datetime.now(timezone.utc) + ttl,
+        expires_at=datetime.now(UTC) + ttl,
     )
     return token
 
@@ -87,7 +85,7 @@ async def _consume_email_token(
     row = await auth_tokens_db.get_token_by_hash(
         db, token_hash=hash_opaque_token(token), purpose=purpose
     )
-    if row is None or row.used_at is not None or row.expires_at < datetime.now(timezone.utc):
+    if row is None or row.used_at is not None or row.expires_at < datetime.now(UTC):
         raise error
     await auth_tokens_db.mark_used(db, token_id=row.id)
     return row
@@ -190,9 +188,7 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> Toke
             status_code=400,
         ),
     )
-    await users_db.set_password(
-        db, user_id=row.user_id, hashed_password=hash_password(password)
-    )
+    await users_db.set_password(db, user_id=row.user_id, hashed_password=hash_password(password))
     # Reaching the link proves control of the inbox, which is the same thing
     # verification checks - an unverified account shouldn't stay locked out
     # after proving it twice.
@@ -203,9 +199,7 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> Toke
     return await _issue_tokens(db, user_id=row.user_id)
 
 
-async def sign_in_with_google(
-    db: AsyncSession, *, google_sub: str, email: str
-) -> TokenPair:
+async def sign_in_with_google(db: AsyncSession, *, google_sub: str, email: str) -> TokenPair:
     """Links to an existing account by email rather than creating a second
     one: someone who signed up with a password and later clicks "continue
     with Google" means the same person, and Google has already verified the
@@ -238,14 +232,8 @@ async def get_user(db: AsyncSession, *, user_id: UUID) -> User:
 
 
 async def refresh(db: AsyncSession, *, refresh_token: str) -> str:
-    row = await users_db.get_refresh_token_by_hash(
-        db, token_hash=hash_opaque_token(refresh_token)
-    )
-    if (
-        row is None
-        or row.revoked_at is not None
-        or row.expires_at < datetime.now(timezone.utc)
-    ):
+    row = await users_db.get_refresh_token_by_hash(db, token_hash=hash_opaque_token(refresh_token))
+    if row is None or row.revoked_at is not None or row.expires_at < datetime.now(UTC):
         raise _INVALID_REFRESH_TOKEN
 
     return create_access_token(row.user_id)

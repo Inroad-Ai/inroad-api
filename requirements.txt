@@ -32,3 +32,6 @@ python-multipart>=0.0.9
 # Tests
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
+
+# Lint/format. Config in pyproject.toml.
+ruff>=0.16.0

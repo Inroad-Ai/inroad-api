@@ -9,16 +9,16 @@ the orchestrator.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from enum import Enum
-from typing import Optional, Protocol
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Protocol
 
 import httpx
 
 from app.schemas.dossier import HiringResult, RolePosting
 
 
-class SourceTier(str, Enum):
+class SourceTier(StrEnum):
     """What a source costs and how far it can be trusted.
 
     `ats` is a company's own applicant tracking system: free public JSON, and
@@ -33,7 +33,7 @@ class SourceTier(str, Enum):
     aggregator = "aggregator"
 
 
-class PerRoleUrl(str, Enum):
+class PerRoleUrl(StrEnum):
     """Where a source's per-role link comes from, which decides whether it
     can be trusted without checking.
 
@@ -76,7 +76,7 @@ class JobSource(Protocol):
     tier: SourceTier
     capabilities: SourceCapabilities
 
-    async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]: ...
+    async def fetch(self, ctx: SourceContext) -> HiringResult | None: ...
 
 
 # A large org runs hundreds of open roles; role_postings on the dossier
@@ -88,7 +88,7 @@ MAX_POSTINGS = 500
 SAMPLE_ROLES_LIMIT = 15
 
 
-def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+def parse_iso_datetime(value: str | None) -> datetime | None:
     """None for anything unparseable: a posting with an unreadable date is
     still a posting, it just has no date."""
     if not value:
@@ -97,14 +97,14 @@ def parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def parse_epoch_millis(value: Optional[int]) -> Optional[datetime]:
+def parse_epoch_millis(value: int | None) -> datetime | None:
     if not isinstance(value, int):
         return None
     try:
-        return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+        return datetime.fromtimestamp(value / 1000, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -114,6 +114,6 @@ def most_recent_first(postings: list[RolePosting]) -> list[RolePosting]:
     publishes no date still lists real roles."""
     return sorted(
         postings,
-        key=lambda p: (p.posted_at is not None, p.posted_at or datetime.min.replace(tzinfo=timezone.utc)),
+        key=lambda p: (p.posted_at is not None, p.posted_at or datetime.min.replace(tzinfo=UTC)),
         reverse=True,
     )

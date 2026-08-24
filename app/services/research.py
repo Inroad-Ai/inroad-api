@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -19,11 +20,11 @@ from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.hiring import check_hiring, enrich_careers_page_roles
-from app.services.sources.registry import capabilities_for_source
-from app.services.sources.verify import verify_apply_urls
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
+from app.services.sources.registry import capabilities_for_source
+from app.services.sources.verify import verify_apply_urls
 from app.services.synthesis import synthesize_profile
 from app.utils.http_client import get_client
 
@@ -50,8 +51,8 @@ async def _run_tool(
     results: dict[str, Any],
     errors: dict[str, str],
     *,
-    timeout: Optional[float] = None,
-    result_key: Optional[str] = None,
+    timeout: float | None = None,
+    result_key: str | None = None,
 ) -> None:
     """Never raises: TaskGroup cancels every sibling the moment one child
     does, so a failure is recorded and the dossier comes back partial.
@@ -62,7 +63,7 @@ async def _run_tool(
     try:
         async with asyncio.timeout(budget):
             results[result_key or name] = await call()
-    except (TimeoutError, asyncio.TimeoutError):
+    except TimeoutError:
         errors[name] = f"timed out after {budget:g}s"
         logger.warning("tool %s timed out", name)
     except asyncio.CancelledError:
@@ -76,11 +77,11 @@ async def _run_tool(
 
 async def run_research(
     domain: str,
-    client: Optional[httpx.AsyncClient] = None,
+    client: httpx.AsyncClient | None = None,
     *,
     use_cache: bool = True,
-    user_id: Optional[UUID] = None,
-    provider: Optional[BaseLLMProvider] = None,
+    user_id: UUID | None = None,
+    provider: BaseLLMProvider | None = None,
 ) -> CompanyDossier:
     """`provider` is optional so tests that don't care about synthesis don't
     need one; every real caller supplies it via get_llm_provider. With none
@@ -116,7 +117,7 @@ async def run_research(
     # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
     # internally, so it needs Olostep's longer timeout tier, not the plain-
     # HTTP one homepage/news run under.
-    all_tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
+    all_tools: dict[str, tuple[Callable[[], Awaitable[Any]], float | None]] = {
         "homepage": (lambda: fetch_homepage(domain, client), None),
         "news": (lambda: fetch_news(domain, client), None),
         "hiring": (lambda: check_hiring(domain, client), settings.olostep_timeout),
@@ -131,7 +132,7 @@ async def run_research(
                         tg.create_task(
                             _run_tool(name, call, results, errors, timeout=timeout), name=name
                         )
-        except (TimeoutError, asyncio.TimeoutError):
+        except TimeoutError:
             for name in tools:
                 if name not in results:
                     errors.setdefault(name, "cancelled by overall request timeout")

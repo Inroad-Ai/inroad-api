@@ -11,7 +11,7 @@ but their owner.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import update
@@ -22,10 +22,8 @@ from app.models.company import Company
 from app.models.research_run import ResearchRun
 from app.schemas.company import CompanyStage
 from app.schemas.dossier import CompanyDossier, CompanyProfile, HiringResult, HomepageResult
-from app.services import auth as auth_service
 from app.services import companies as companies_service
 from tests.helpers import make_user
-
 
 
 def _dossier(domain: str = "acme.com", **overrides) -> CompanyDossier:
@@ -62,7 +60,7 @@ async def _backdate_runs(db_session, company_id: uuid.UUID) -> None:
     await db_session.execute(
         update(ResearchRun)
         .where(ResearchRun.company_id == company_id)
-        .values(created_at=datetime.now(timezone.utc) - timedelta(hours=1))
+        .values(created_at=datetime.now(UTC) - timedelta(hours=1))
     )
 
 
@@ -213,9 +211,7 @@ async def test_research_history_is_scoped_to_the_owner(db_session):
     )
 
     with pytest.raises(AppError) as exc_info:
-        await companies_service.get_company_detail(
-            db_session, user_id=other, company_id=company.id
-        )
+        await companies_service.get_company_detail(db_session, user_id=other, company_id=company.id)
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.code == "company_not_found"

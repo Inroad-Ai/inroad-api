@@ -5,7 +5,6 @@ and the place an org publishes which ATS it actually uses.
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 import httpx
 from pydantic import BaseModel, Field
@@ -24,14 +23,14 @@ from app.services.sources.base import (
 # A careers page commonly links straight to the ATS it actually uses, under
 # the org's real platform slug - not a guess, ground truth published by the
 # company itself.
-_ATS_LINK_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+_ATS_LINK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("greenhouse", re.compile(r"(?:boards|job-boards)\.greenhouse\.io/([\w-]+)", re.IGNORECASE)),
     ("lever", re.compile(r"jobs\.lever\.co/([\w-]+)", re.IGNORECASE)),
     ("ashby", re.compile(r"jobs\.ashbyhq\.com/([\w-]+)", re.IGNORECASE)),
 )
 
 
-def discover_ats_link(html: str) -> Optional[tuple[str, str]]:
+def discover_ats_link(html: str) -> tuple[str, str] | None:
     for platform, pattern in _ATS_LINK_PATTERNS:
         match = pattern.search(html)
         if match:
@@ -46,9 +45,7 @@ class CareersPage:
     # per role.
     capabilities = SourceCapabilities(per_role_url=PerRoleUrl.none)
 
-    async def scan(
-        self, ctx: SourceContext
-    ) -> tuple[Optional[HiringResult], Optional[tuple[str, str]]]:
+    async def scan(self, ctx: SourceContext) -> tuple[HiringResult | None, tuple[str, str] | None]:
         """(keyword-hit result, discovered ATS link), from the first careers
         path that yields either. Same "found a page, didn't verify deeply"
         rigor as the keyword hit; the ATS link, when present, is what lets
@@ -75,7 +72,7 @@ class CareersPage:
                 return careers_result, ats_link
         return None, None
 
-    async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]:
+    async def fetch(self, ctx: SourceContext) -> HiringResult | None:
         result, _ = await self.scan(ctx)
         return result
 

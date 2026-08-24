@@ -181,9 +181,7 @@ async def test_hanging_tool_is_cut_off_at_its_own_budget(monkeypatch):
         await asyncio.sleep(0.01)
         return hiring_stub()
 
-    patch_tools(
-        monkeypatch, homepage=quick_homepage, news=hangs_forever, hiring=quick_hiring
-    )
+    patch_tools(monkeypatch, homepage=quick_homepage, news=hangs_forever, hiring=quick_hiring)
 
     started = time.perf_counter()
     dossier = await research.run_research("acme.com")

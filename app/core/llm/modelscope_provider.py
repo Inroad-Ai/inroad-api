@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Optional
+from typing import Any
 
 import openai
 from openai import AsyncOpenAI
@@ -191,7 +191,7 @@ def _finish_reason(completion: ChatCompletion) -> str | None:
     return completion.choices[0].finish_reason
 
 
-def _content(completion: ChatCompletion) -> Optional[str]:
+def _content(completion: ChatCompletion) -> str | None:
     if not completion.choices:
         return None
     content = completion.choices[0].message.content

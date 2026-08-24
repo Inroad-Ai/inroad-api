@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 from urllib.parse import urljoin
 
 import httpx
@@ -55,7 +54,7 @@ def _detected_technologies(html: str) -> list[str]:
     return [label for label, marker in _TECH_SIGNATURES if marker.lower() in lowered]
 
 
-def _meta_description(soup: BeautifulSoup) -> Optional[str]:
+def _meta_description(soup: BeautifulSoup) -> str | None:
     for attrs in (
         {"name": "description"},
         {"property": "og:description"},
@@ -67,7 +66,7 @@ def _meta_description(soup: BeautifulSoup) -> Optional[str]:
     return None
 
 
-def _logo_url(soup: BeautifulSoup, base_url: str) -> Optional[str]:
+def _logo_url(soup: BeautifulSoup, base_url: str) -> str | None:
     icons: dict[str, str] = {}
     for link in soup.find_all("link", href=True):
         rel = link.get("rel") or []
@@ -86,7 +85,7 @@ def _logo_url(soup: BeautifulSoup, base_url: str) -> Optional[str]:
     return urljoin(base_url, href) if href else None
 
 
-def _linkedin_company_url(soup: BeautifulSoup) -> Optional[str]:
+def _linkedin_company_url(soup: BeautifulSoup) -> str | None:
     """First linkedin.com/company/... link anywhere on the page, usually a
     footer/nav social link. No search fallback: a company that doesn't link
     its own LinkedIn just doesn't get that source this run."""
@@ -134,9 +133,7 @@ def parse_homepage(url: str, response: httpx.Response) -> HomepageResult:
 
 
 @retry_on_transient_connection_error
-async def fetch_homepage(
-    domain: str, client: Optional[httpx.AsyncClient] = None
-) -> HomepageResult:
+async def fetch_homepage(domain: str, client: httpx.AsyncClient | None = None) -> HomepageResult:
     """GET https://<domain>/ and pull out title, description and headings.
 
     Raises on network failure or a non-2xx status; the orchestrator is the one
@@ -175,8 +172,8 @@ def needs_translation(result: HomepageResult) -> bool:
 
 
 class _EnglishHomepageText(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: str | None = None
+    description: str | None = None
     headings: list[str] = Field(default_factory=list)
 
 

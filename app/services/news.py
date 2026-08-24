@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
 from urllib.parse import quote_plus
 from xml.etree import ElementTree
 
@@ -14,7 +13,7 @@ from app.utils.domain import company_name
 from app.utils.http_client import get_client, retry_on_transient_connection_error
 
 
-def _text(node: Optional[ElementTree.Element]) -> Optional[str]:
+def _text(node: ElementTree.Element | None) -> str | None:
     if node is None or node.text is None:
         return None
     value = node.text.strip()
@@ -44,9 +43,7 @@ def parse_rss(query: str, xml: str) -> NewsResult:
 
 
 @retry_on_transient_connection_error
-async def fetch_news(
-    domain: str, client: Optional[httpx.AsyncClient] = None
-) -> NewsResult:
+async def fetch_news(domain: str, client: httpx.AsyncClient | None = None) -> NewsResult:
     """Search recent headlines for the company behind `domain`."""
     client = client or get_client()
     name = company_name(domain)

@@ -4,7 +4,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -41,8 +41,8 @@ async def list_companies(
     db: AsyncSession,
     *,
     user_id: UUID,
-    search: Optional[str],
-    stage: Optional[str],
+    search: str | None,
+    stage: str | None,
     sort: CompanySort,
     page: int,
     page_size: int,
@@ -66,9 +66,7 @@ async def list_companies(
     return list(result.scalars().all()), total or 0
 
 
-async def get_company(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID
-) -> Optional[Company]:
+async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company | None:
     """None whether the row is missing or just someone else's: a guessed id
     must not confirm another user's data exists."""
     result = await db.execute(
@@ -107,7 +105,7 @@ async def upsert_company(
 
 async def update_company(
     db: AsyncSession, *, user_id: UUID, company_id: UUID, values: dict[str, Any]
-) -> Optional[Company]:
+) -> Company | None:
     """None rather than raising when the row isn't the caller's, so callers
     can phrase their own 404. user_id is in the WHERE clause, not just checked
     beforehand, so the write itself can't cross accounts."""
@@ -127,7 +125,7 @@ async def update_company(
 
 async def list_stage_rows_for_overview(
     db: AsyncSession, *, user_id: UUID
-) -> list[tuple[str, Optional[datetime], datetime]]:
+) -> list[tuple[str, datetime | None, datetime]]:
     """Every row's stage/contacted_at/created_at in one round trip; the
     service aggregates in memory rather than one count query per bucket."""
     result = await db.execute(

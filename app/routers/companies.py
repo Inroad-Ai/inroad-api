@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,10 +32,10 @@ router = APIRouter(prefix="/api/companies", tags=["companies"])
 async def list_companies(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    search: Optional[str] = Query(
+    search: str | None = Query(
         default=None, max_length=253, description="Substring match on domain"
     ),
-    stage: Optional[CompanyStage] = Query(default=None),
+    stage: CompanyStage | None = Query(default=None),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -82,9 +81,7 @@ async def research_domain(
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     dossier = await run_research(normalized, user_id=user_id, provider=provider)
-    company = await companies_service.save_research_result(
-        db, user_id=user_id, dossier=dossier
-    )
+    company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
 
 
@@ -94,9 +91,7 @@ async def get_company(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyDetail:
-    return await companies_service.get_company_detail(
-        db, user_id=user_id, company_id=company_id
-    )
+    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
 
 
 @router.patch("/{company_id}/stage", response_model=CompanyOut)

@@ -62,15 +62,11 @@ def completion(
     reasoning_tokens: int | None = None,
 ) -> SimpleNamespace:
     details = (
-        SimpleNamespace(reasoning_tokens=reasoning_tokens)
-        if reasoning_tokens is not None
-        else None
+        SimpleNamespace(reasoning_tokens=reasoning_tokens) if reasoning_tokens is not None else None
     )
     return SimpleNamespace(
         choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(content=content), finish_reason=finish_reason
-            )
+            SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)
         ],
         usage=SimpleNamespace(
             prompt_tokens=1200,
@@ -209,9 +205,7 @@ async def test_server_error_is_retried():
 
 
 async def test_schema_validation_failure_is_retried():
-    provider, completions = provider_for(
-        [completion(MISSING_FIELD_JSON), completion(VALID_JSON)]
-    )
+    provider, completions = provider_for([completion(MISSING_FIELD_JSON), completion(VALID_JSON)])
 
     result = await provider.generate_structured("parse this resume", Extraction)
 

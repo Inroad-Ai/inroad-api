@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import DateTime, ForeignKey, String, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID
@@ -34,14 +34,14 @@ class Profile(Base):
     last_name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     phone: Mapped[str] = mapped_column(Text, nullable=False)
-    location: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    linkedin_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    github_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    portfolio_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    linkedin_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    github_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    portfolio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The uploaded files are parsed in process and discarded; only these
     # validated structures are persisted. See project-overview.md.
-    resume_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    career_arc_parsed_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    resume_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    career_arc_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     work_preference: Mapped[list[str]] = mapped_column(
         ARRAY(work_preference_option), nullable=False, server_default=text("'{}'")
     )

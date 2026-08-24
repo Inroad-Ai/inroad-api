@@ -7,7 +7,7 @@ the socket is fake. Response shapes are copied from the live APIs.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -26,9 +26,7 @@ def client_for(payload, status: int = 200) -> httpx.AsyncClient:
 
 
 def ctx_for(client: httpx.AsyncClient) -> SourceContext:
-    return SourceContext(
-        domain="acme.com", slug="acme", company_name="Acme", client=client
-    )
+    return SourceContext(domain="acme.com", slug="acme", company_name="Acme", client=client)
 
 
 async def run(source, payload, status: int = 200):
@@ -101,9 +99,7 @@ async def test_lever_reads_categories_and_epoch_millis():
     assert posting.department == "Advertising"
     assert posting.employment_type == "Permanent"
     assert posting.remote is True
-    assert posting.posted_at == datetime.fromtimestamp(
-        1784569799619 / 1000, tz=timezone.utc
-    )
+    assert posting.posted_at == datetime.fromtimestamp(1784569799619 / 1000, tz=UTC)
 
 
 async def test_lever_marks_a_hybrid_role_as_not_remote():

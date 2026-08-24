@@ -23,7 +23,6 @@ from __future__ import annotations
 import html
 import logging
 import re
-from typing import Optional
 
 import httpx
 
@@ -51,9 +50,7 @@ def _normalize(value: str) -> str:
     return _WHITESPACE.sub(" ", html.unescape(value)).strip().casefold()
 
 
-async def resolves_to(
-    url: str, expected_title: str, client: httpx.AsyncClient
-) -> Optional[bool]:
+async def resolves_to(url: str, expected_title: str, client: httpx.AsyncClient) -> bool | None:
     """True if the page names the role, False if it does not, None if the
     check could not be made.
 
@@ -79,7 +76,7 @@ async def resolves_to(
     return title in _normalize(response.text)
 
 
-def _state_for(renders: Optional[bool]) -> ApplyUrlState:
+def _state_for(renders: bool | None) -> ApplyUrlState:
     if renders is True:
         return ApplyUrlState.board
     if renders is False:
@@ -123,7 +120,6 @@ async def verify_apply_urls(
 
 def _stamp(result: HiringResult, state: ApplyUrlState) -> HiringResult:
     stamped: list[RolePosting] = [
-        posting.model_copy(update={"apply_url_state": state})
-        for posting in result.role_postings
+        posting.model_copy(update={"apply_url_state": state}) for posting in result.role_postings
     ]
     return result.model_copy(update={"role_postings": stamped})

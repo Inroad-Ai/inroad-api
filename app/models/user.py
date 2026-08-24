@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import DateTime, String, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -21,11 +20,9 @@ class User(Base):
     # Null for an account that only ever signed in with Google: there is no
     # password to check, and a placeholder hash would be a login path nobody
     # can use but everybody has to reason about.
-    hashed_password: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    google_sub: Mapped[Optional[str]] = mapped_column(
-        String, unique=True, nullable=True, index=True
-    )
-    email_verified_at: Mapped[Optional[datetime]] = mapped_column(
+    hashed_password: Mapped[str | None] = mapped_column(String, nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String, unique=True, nullable=True, index=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(

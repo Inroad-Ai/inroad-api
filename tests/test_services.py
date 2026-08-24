@@ -59,9 +59,7 @@ NEWS_RSS = """<?xml version="1.0"?>
 
 
 def client_for(handler) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.MockTransport(handler), follow_redirects=True
-    )
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
 
 
 # --------------------------------------------------------------------------
@@ -219,7 +217,9 @@ async def test_fetch_news_raises_on_malformed_xml():
         return httpx.Response(200, text="<rss><channel><item>truncated")
 
     async with client_for(handler) as client:
-        with pytest.raises(Exception):
+        # The parser is free to raise whatever its XML library raises; this
+        # test only cares that malformed input isn't silently swallowed.
+        with pytest.raises(Exception):  # noqa: B017
             await fetch_news("acme.com", client)
 
 
@@ -493,7 +493,11 @@ CAREERS_PAGE_RESULT = HiringResult(
 async def test_enrich_careers_page_roles_populates_titles(monkeypatch):
     from app.services.sources import careers_page
 
-    monkeypatch.setattr(careers_page, "scrape", lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"))
+    monkeypatch.setattr(
+        careers_page,
+        "scrape",
+        lambda url: _async_return("## Careers\n- Staff Engineer\n- Designer"),
+    )
     provider = FakeProvider(careers_page._RoleTitles(titles=["Staff Engineer", "Designer"]))
 
     result = await enrich_careers_page_roles(CAREERS_PAGE_RESULT, provider)

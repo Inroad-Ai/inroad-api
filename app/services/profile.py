@@ -26,9 +26,7 @@ async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:
     return profile
 
 
-async def save_profile(
-    db: AsyncSession, *, user_id: UUID, data: ProfileUpsert
-) -> Profile:
+async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) -> Profile:
     values = data.model_dump(exclude=_RESUME_FIELDS)
     values["work_preference"] = [option.value for option in data.work_preference]
 

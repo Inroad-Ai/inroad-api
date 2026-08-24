@@ -80,9 +80,7 @@ class GroqProvider(BaseLLMProvider):
             messages=[
                 {
                     "role": "system",
-                    "content": _SYSTEM_PROMPT.format(
-                        schema=json.dumps(schema.model_json_schema())
-                    ),
+                    "content": _SYSTEM_PROMPT.format(schema=json.dumps(schema.model_json_schema())),
                 },
                 {"role": "user", "content": prompt},
             ],

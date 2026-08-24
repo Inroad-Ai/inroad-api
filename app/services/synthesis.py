@@ -4,8 +4,6 @@ their output as input, so it can't run alongside them."""
 
 from __future__ import annotations
 
-from typing import Optional
-
 from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError
 from app.schemas.dossier import (
     CompanyProfile,
@@ -62,10 +60,10 @@ def _section(title: str, body: str) -> str:
 
 
 def _build_sections(
-    homepage: Optional[HomepageResult],
-    linkedin: Optional[LinkedInCompanyResult],
-    hiring: Optional[HiringResult],
-    news: Optional[NewsResult],
+    homepage: HomepageResult | None,
+    linkedin: LinkedInCompanyResult | None,
+    hiring: HiringResult | None,
+    news: NewsResult | None,
 ) -> str:
     sections = ""
     if homepage:
@@ -90,12 +88,12 @@ def _build_sections(
 
 async def synthesize_profile(
     *,
-    homepage: Optional[HomepageResult],
-    linkedin: Optional[LinkedInCompanyResult],
-    hiring: Optional[HiringResult],
-    news: Optional[NewsResult],
+    homepage: HomepageResult | None,
+    linkedin: LinkedInCompanyResult | None,
+    hiring: HiringResult | None,
+    news: NewsResult | None,
     provider: BaseLLMProvider,
-) -> Optional[CompanyProfile]:
+) -> CompanyProfile | None:
     """None when there's too little scraped content to say anything - a
     normal outcome for a sparse or unreachable site, not a failure the
     caller needs to handle."""
@@ -103,12 +101,9 @@ async def synthesize_profile(
     if not sections:
         return None
 
-    profile = await provider.generate_structured(
-        _PROMPT.format(sections=sections), CompanyProfile
-    )
-    if (
-        len(sections) >= _MIN_INPUT_FOR_EMPTINESS_CHECK
-        and not profile.model_dump(exclude_defaults=True)
+    profile = await provider.generate_structured(_PROMPT.format(sections=sections), CompanyProfile)
+    if len(sections) >= _MIN_INPUT_FOR_EMPTINESS_CHECK and not profile.model_dump(
+        exclude_defaults=True
     ):
         raise LLMInvalidResponseError(
             "Model produced an empty profile from substantial scraped content",

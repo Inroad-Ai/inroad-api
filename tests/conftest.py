@@ -15,10 +15,10 @@ from pathlib import Path
 import asyncpg
 import pytest
 import pytest_asyncio
-from alembic import command
 from alembic.config import Config
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from alembic import command
 from app.core.settings import settings as pg_settings
 from app.db.cache import cache
 from app.db.history import history
@@ -76,9 +76,7 @@ def _admin_dsn() -> str:
 async def _ensure_test_database() -> None:
     conn = await asyncpg.connect(_admin_dsn())
     try:
-        exists = await conn.fetchval(
-            "SELECT 1 FROM pg_database WHERE datname = $1", _TEST_DB_NAME
-        )
+        exists = await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", _TEST_DB_NAME)
         if not exists:
             await conn.execute(f'CREATE DATABASE "{_TEST_DB_NAME}"')
     finally:

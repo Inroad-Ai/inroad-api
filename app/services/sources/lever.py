@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.core.config import settings
 from app.schemas.dossier import HiringResult, RolePosting
@@ -37,7 +37,7 @@ class Lever:
     tier = SourceTier.ats
     capabilities = SourceCapabilities(per_role_url=PerRoleUrl.canonical)
 
-    async def fetch(self, ctx: SourceContext) -> Optional[HiringResult]:
+    async def fetch(self, ctx: SourceContext) -> HiringResult | None:
         response = await ctx.client.get(settings.lever_api.format(slug=ctx.slug))
         if response.status_code != 200:
             return None

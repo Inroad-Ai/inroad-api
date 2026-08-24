@@ -52,9 +52,7 @@ class FakeCompletions:
 
 def _completion(content: str | None, *, finish_reason: str = "stop") -> SimpleNamespace:
     message = SimpleNamespace(content=content)
-    return SimpleNamespace(
-        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)]
-    )
+    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish_reason)])
 
 
 def provider_for(responses: list[object]) -> tuple[GroqProvider, FakeCompletions]:

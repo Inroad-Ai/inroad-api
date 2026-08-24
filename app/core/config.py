@@ -76,7 +76,7 @@ class Settings:
     careers_roles_timeout: float
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             service_timeout=_float_env("SERVICE_TIMEOUT", 5.0),
             # Raised from 12.0: hiring now also runs Olostep probes under
@@ -99,9 +99,7 @@ class Settings:
                 "GREENHOUSE_API",
                 "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
             ),
-            lever_api=os.getenv(
-                "LEVER_API", "https://api.lever.co/v0/postings/{slug}?mode=json"
-            ),
+            lever_api=os.getenv("LEVER_API", "https://api.lever.co/v0/postings/{slug}?mode=json"),
             ashby_api=os.getenv(
                 "ASHBY_API", "https://api.ashbyhq.com/posting-api/job-board/{slug}"
             ),

@@ -75,7 +75,9 @@ async def test_includes_detected_technology_signals_when_present():
 
 async def test_includes_linkedin_hiring_and_news_when_present():
     provider = FakeProvider(PROFILE)
-    linkedin = LinkedInCompanyResult(url="https://linkedin.com/company/acme", raw_text="Acme Inc, 200 employees")
+    linkedin = LinkedInCompanyResult(
+        url="https://linkedin.com/company/acme", raw_text="Acme Inc, 200 employees"
+    )
     hiring = HiringResult(is_hiring=True, sample_roles=["Propulsion Engineer"])
     news = NewsResult(query="Acme", items=[NewsItem(title="Acme raises Series B")])
 

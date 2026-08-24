@@ -8,8 +8,7 @@ that every downstream query then scopes by, the same shape as refresh_tokens.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -26,31 +25,23 @@ async def create_token(
     token_hash: str,
     expires_at: datetime,
 ) -> AuthToken:
-    row = AuthToken(
-        user_id=user_id, purpose=purpose, token_hash=token_hash, expires_at=expires_at
-    )
+    row = AuthToken(user_id=user_id, purpose=purpose, token_hash=token_hash, expires_at=expires_at)
     db.add(row)
     await db.commit()
     await db.refresh(row)
     return row
 
 
-async def get_token_by_hash(
-    db: AsyncSession, *, token_hash: str, purpose: str
-) -> Optional[AuthToken]:
+async def get_token_by_hash(db: AsyncSession, *, token_hash: str, purpose: str) -> AuthToken | None:
     result = await db.execute(
-        select(AuthToken).where(
-            AuthToken.token_hash == token_hash, AuthToken.purpose == purpose
-        )
+        select(AuthToken).where(AuthToken.token_hash == token_hash, AuthToken.purpose == purpose)
     )
     return result.scalar_one_or_none()
 
 
 async def mark_used(db: AsyncSession, *, token_id: UUID) -> None:
     await db.execute(
-        update(AuthToken)
-        .where(AuthToken.id == token_id)
-        .values(used_at=datetime.now(timezone.utc))
+        update(AuthToken).where(AuthToken.id == token_id).values(used_at=datetime.now(UTC))
     )
     await db.commit()
 
@@ -65,6 +56,6 @@ async def invalidate_outstanding(db: AsyncSession, *, user_id: UUID, purpose: st
             AuthToken.purpose == purpose,
             AuthToken.used_at.is_(None),
         )
-        .values(used_at=datetime.now(timezone.utc))
+        .values(used_at=datetime.now(UTC))
     )
     await db.commit()

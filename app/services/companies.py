@@ -3,8 +3,8 @@ Postgres."""
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,8 +42,8 @@ async def list_companies(
     db: AsyncSession,
     *,
     user_id: UUID,
-    search: Optional[str],
-    stage: Optional[str],
+    search: str | None,
+    stage: str | None,
     sort: CompanySort,
     page: int,
     page_size: int,
@@ -74,9 +74,7 @@ async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> C
     return company
 
 
-async def get_company_detail(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID
-) -> CompanyDetail:
+async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> CompanyDetail:
     """The saved row plus its research trail, for the profile page."""
     company = await get_company(db, user_id=user_id, company_id=company_id)
     runs, run_count = await research_run_db.list_research_runs(
@@ -94,9 +92,7 @@ async def get_company_detail(
                 CompanyDossier.model_validate(runs[0].raw_response) if runs else None
             ),
             "research_run_count": run_count,
-            "recent_research_runs": [
-                ResearchRunSummary.model_validate(run) for run in runs
-            ],
+            "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
         }
     )
 
@@ -116,9 +112,7 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
         "hiring_source": hiring.source if hiring else None,
         "careers_url": hiring.careers_url if hiring else None,
         "sample_roles": hiring.sample_roles if hiring else [],
-        "profile_json": (
-            dossier.profile.model_dump(mode="json") if dossier.profile else None
-        ),
+        "profile_json": (dossier.profile.model_dump(mode="json") if dossier.profile else None),
     }
 
 
@@ -146,9 +140,7 @@ async def save_research_result(
     return company
 
 
-def _should_set_contacted_at(
-    current_contacted_at: Optional[datetime], new_stage: str
-) -> bool:
+def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
     """Set once and never overwritten, so re-entering 'contacted' later keeps
     the original timestamp. The test is "was it already set", never "what was
     the previous stage"."""
@@ -162,7 +154,7 @@ async def update_stage(
 
     values: dict[str, Any] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
-        values["contacted_at"] = datetime.now(timezone.utc)
+        values["contacted_at"] = datetime.now(UTC)
 
     updated = await companies_db.update_company(
         db, user_id=user_id, company_id=company_id, values=values
@@ -173,7 +165,7 @@ async def update_stage(
 
 
 async def update_notes(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: Optional[str]
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: str | None
 ) -> Company:
     updated = await companies_db.update_company(
         db, user_id=user_id, company_id=company_id, values={"notes": notes}
@@ -191,7 +183,7 @@ async def get_overview_stats(
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
     contacted_within_prior_window = 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     window_cutoff = now - timedelta(days=contacted_window_days)
     prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
 
@@ -225,7 +217,6 @@ async def get_overview_stats(
         contacted_within_window=contacted_within_window,
         contacted_within_prior_window=contacted_within_prior_window,
         companies_by_week=[
-            WeeklyCompanyCount(week_start=week, count=weekly_counts[week])
-            for week in week_starts
+            WeeklyCompanyCount(week_start=week, count=weekly_counts[week]) for week in week_starts
         ],
     )

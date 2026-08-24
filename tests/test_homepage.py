@@ -4,7 +4,6 @@ parsing - there's no HTTP layer here to fake instead."""
 
 from __future__ import annotations
 
-import pytest
 from pydantic import BaseModel
 
 from app.core.llm.base import BaseLLMProvider, SchemaT
@@ -14,6 +13,7 @@ from app.services.homepage import (
     needs_translation,
     translate_homepage_to_english,
 )
+
 
 class FakeProvider(BaseLLMProvider):
     def __init__(self, result: BaseModel) -> None:

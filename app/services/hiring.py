@@ -14,7 +14,6 @@ trusting the guess.
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
 
 import httpx
 
@@ -35,7 +34,7 @@ _OLOSTEP_HIRING_PLATFORMS = (
 
 async def _probe_olostep_platform(
     host_filter: str, query: str, client: httpx.AsyncClient
-) -> Optional[str]:
+) -> str | None:
     """Presence signal only: a matching result on the platform's own domain.
     Same "found something, didn't verify deeply" rigor as the careers-page
     keyword check - scraping and parsing role titles per platform is a second
@@ -44,9 +43,7 @@ async def _probe_olostep_platform(
     return next((url for url in urls if host_filter in url), None)
 
 
-async def check_hiring(
-    domain: str, client: Optional[httpx.AsyncClient] = None
-) -> HiringResult:
+async def check_hiring(domain: str, client: httpx.AsyncClient | None = None) -> HiringResult:
     client = client or get_client()
     ctx = SourceContext(
         domain=domain,
@@ -70,8 +67,8 @@ async def check_hiring(
     careers_scan = results[len(ATS_SOURCES)]
     platform_results = results[len(ATS_SOURCES) + 1 :]
 
-    careers_result: Optional[HiringResult] = None
-    discovered_ats: Optional[tuple[str, str]] = None
+    careers_result: HiringResult | None = None
+    discovered_ats: tuple[str, str] | None = None
     if isinstance(careers_scan, tuple):
         careers_result, discovered_ats = careers_scan
 
@@ -104,7 +101,7 @@ async def check_hiring(
 
     additional_sources = [
         source
-        for (source, _, _), result in zip(_OLOSTEP_HIRING_PLATFORMS, platform_results)
+        for (source, _, _), result in zip(_OLOSTEP_HIRING_PLATFORMS, platform_results, strict=True)
         if isinstance(result, str)
     ]
 

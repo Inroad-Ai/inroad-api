@@ -52,9 +52,7 @@ async def test_send_email_posts_the_message_to_gmail(monkeypatch):
     calls: list[httpx.Request] = []
     _patch_transport(monkeypatch, _recording_handler(calls))
 
-    await send_email(
-        to="user@example.com", subject="Confirm your email", body="the link"
-    )
+    await send_email(to="user@example.com", subject="Confirm your email", body="the link")
 
     send = calls[-1]
     assert str(send.url) == "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"

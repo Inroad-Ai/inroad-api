@@ -74,8 +74,7 @@ def build_pdf(lines: list[str]) -> bytes:
     for offset in offsets:
         out += f"{offset:010d} 00000 n \n".encode("latin-1")
     out += (
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_at}\n%%EOF\n"
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
     ).encode("latin-1")
     return bytes(out)
 
@@ -102,8 +101,7 @@ def build_pdf_with_link(lines: list[str], uri: str, anchor_text: str) -> bytes:
         "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>",
         f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        "<< /Type /Annot /Subtype /Link /Rect [72 700 200 720] "
-        f"/A << /S /URI /URI ({uri}) >> >>",
+        f"<< /Type /Annot /Subtype /Link /Rect [72 700 200 720] /A << /S /URI /URI ({uri}) >> >>",
     ]
 
     out = bytearray(b"%PDF-1.4\n")
@@ -117,8 +115,7 @@ def build_pdf_with_link(lines: list[str], uri: str, anchor_text: str) -> bytes:
     for offset in offsets:
         out += f"{offset:010d} 00000 n \n".encode("latin-1")
     out += (
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_at}\n%%EOF\n"
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
     ).encode("latin-1")
     return bytes(out)
 
@@ -290,9 +287,7 @@ async def test_parse_rejects_empty_text_before_calling_the_model():
     provider = FakeProvider(PARSED)
 
     with pytest.raises(EmptyResumeText):
-        await parse_resume(
-            data=build_pdf([]), content_type=PDF_CONTENT_TYPE, provider=provider
-        )
+        await parse_resume(data=build_pdf([]), content_type=PDF_CONTENT_TYPE, provider=provider)
 
     assert provider.prompts == []
 

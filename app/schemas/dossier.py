@@ -124,6 +124,32 @@ class LinkedInCompanyResult(BaseModel):
     raw_text: str
 
 
+class PersonRole(StrEnum):
+    founder = "founder"
+    co_founder = "co_founder"
+    executive = "executive"
+    hr = "hr"
+    recruiter = "recruiter"
+    employee = "employee"
+
+
+class Person(BaseModel):
+    """One named person found at the company. `email`/`linkedin_url` are
+    only ever what a source actually published next to their name - never
+    guessed or constructed."""
+
+    name: str
+    role_category: PersonRole
+    title: str | None = None
+    linkedin_url: str | None = None
+    email: str | None = None
+    source: str = Field(description="team-page | linkedin-search")
+
+
+class PeopleResult(BaseModel):
+    people: list[Person] = Field(default_factory=list)
+
+
 class CompanyProfile(BaseModel):
     """LLM-synthesized narrative fields, over the raw scraped/mechanical
     results above. Every field optional: a company with too little scraped
@@ -147,6 +173,7 @@ class CompanyDossier(BaseModel):
     news: NewsResult | None = None
     hiring: HiringResult | None = None
     linkedin: LinkedInCompanyResult | None = None
+    people: PeopleResult | None = None
     profile: CompanyProfile | None = None
     errors: dict[str, str] = Field(
         default_factory=dict,

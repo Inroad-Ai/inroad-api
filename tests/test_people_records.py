@@ -19,10 +19,10 @@ from app.services import people_records as people_records_service
 from tests.helpers import make_user
 
 
-async def _make_company(db_session, user_id, domain="acme.com"):
+async def _make_company(db_session, user_id, domain="acme.com", **overrides):
     from app.models.company import Company
 
-    company = Company(user_id=user_id, domain=domain)
+    company = Company(user_id=user_id, domain=domain, **overrides)
     db_session.add(company)
     await db_session.flush()
     return company
@@ -216,3 +216,88 @@ async def test_set_primary_contact_rejects_a_person_from_another_company(db_sess
     # the company itself must be untouched by the rejected attempt
     company = await companies_db.get_company(db_session, user_id=owner, company_id=company_a.id)
     assert company.primary_contact_id is None
+
+
+# --------------------------------------------------------------------------
+# contacts board: cross-company list and detail
+# --------------------------------------------------------------------------
+
+JOHN = Person(name="John Smith", role_category=PersonRole.recruiter, source="team-page")
+
+
+async def test_list_people_spans_every_company_the_owner_has(db_session):
+    owner = await make_user(db_session, "list@people.test")
+    company_a = await _make_company(db_session, owner, "a-list.com")
+    company_b = await _make_company(db_session, owner, "b-list.com")
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company_a.id, people=[JANE])
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company_b.id, people=[JOHN])
+
+    listed = await people_records_service.list_people(
+        db_session, user_id=owner, stage=None, page=1, page_size=25
+    )
+
+    assert listed.total == 2
+    domains = {item.company_domain for item in listed.items}
+    assert domains == {"a-list.com", "b-list.com"}
+
+
+async def test_list_people_filters_by_stage(db_session):
+    owner = await make_user(db_session, "filter@people.test")
+    company = await _make_company(db_session, owner, "filter.com")
+    [jane, john] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE, JOHN]
+    )
+    await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=jane.id, new_stage=PersonStage.contacted
+    )
+
+    only_contacted = await people_records_service.list_people(
+        db_session, user_id=owner, stage=PersonStage.contacted, page=1, page_size=25
+    )
+
+    assert [item.name for item in only_contacted.items] == ["Jane Doe"]
+
+
+async def test_list_people_is_scoped_to_the_owner(db_session):
+    owner = await make_user(db_session, "mine-list@people.test")
+    other = await make_user(db_session, "notmine-list@people.test")
+    company = await _make_company(db_session, owner, "scoped.com")
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[JANE])
+
+    listed = await people_records_service.list_people(
+        db_session, user_id=other, stage=None, page=1, page_size=25
+    )
+
+    assert listed.total == 0
+
+
+async def test_get_person_detail_carries_company_context(db_session):
+    owner = await make_user(db_session, "detail@people.test")
+    company = await _make_company(db_session, owner, "detail.com", homepage_title="Detail Inc")
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    detail = await people_records_service.get_person_detail(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert detail.name == "Jane Doe"
+    assert detail.company_domain == "detail.com"
+    assert detail.company_homepage_title == "Detail Inc"
+
+
+async def test_get_person_detail_404s_for_someone_elses_person(db_session):
+    owner = await make_user(db_session, "detail-owner@people.test")
+    other = await make_user(db_session, "detail-other@people.test")
+    company = await _make_company(db_session, owner, "private-detail.com")
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.get_person_detail(
+            db_session, user_id=other, person_id=person.id
+        )
+
+    assert exc_info.value.status_code == 404

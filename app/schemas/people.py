@@ -40,3 +40,23 @@ class PersonOut(BaseModel):
 
 class PersonStageUpdate(BaseModel):
     stage: PersonStage
+
+
+class PersonListItem(PersonOut):
+    """PersonOut plus which company this row belongs to - the contacts
+    board spans every company, so each card needs to say whose person this
+    is without a second request per row."""
+
+    company_domain: str
+
+
+class PersonListResponse(BaseModel):
+    items: list[PersonListItem]
+    page: int
+    page_size: int
+    total: int
+
+
+class PersonDetail(PersonOut):
+    company_domain: str
+    company_homepage_title: str | None = None

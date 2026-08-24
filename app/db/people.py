@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.dossier import Person
 
@@ -78,6 +79,30 @@ async def list_people_for_company(
         .order_by(PersonModel.created_at.asc())
     )
     return list(result.scalars().all())
+
+
+async def list_people(
+    db: AsyncSession, *, user_id: UUID, stage: str | None, page: int, page_size: int
+) -> tuple[list[tuple[PersonModel, str]], int]:
+    """(person, company_domain) pairs, newest-updated first, across every
+    company the caller owns - what the contacts board's columns page
+    through. The join is inner, not outer: a person row never outlives its
+    company (ondelete='CASCADE'), so every row has one."""
+    filters = [PersonModel.user_id == user_id]
+    if stage:
+        filters.append(PersonModel.stage == stage)
+
+    total = await db.scalar(select(func.count()).select_from(PersonModel).where(*filters))
+
+    result = await db.execute(
+        select(PersonModel, Company.domain)
+        .join(Company, Company.id == PersonModel.company_id)
+        .where(*filters)
+        .order_by(PersonModel.updated_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    return [(row[0], row[1]) for row in result.all()], total or 0
 
 
 async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel | None:

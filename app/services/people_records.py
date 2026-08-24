@@ -16,7 +16,13 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
-from app.schemas.people import PersonStage
+from app.schemas.people import (
+    PersonDetail,
+    PersonListItem,
+    PersonListResponse,
+    PersonOut,
+    PersonStage,
+)
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
@@ -34,6 +40,38 @@ async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> Per
     if person is None:
         raise _PERSON_NOT_FOUND
     return person
+
+
+async def list_people(
+    db: AsyncSession, *, user_id: UUID, stage: PersonStage | None, page: int, page_size: int
+) -> PersonListResponse:
+    rows, total = await people_db.list_people(
+        db,
+        user_id=user_id,
+        stage=stage.value if stage else None,
+        page=page,
+        page_size=page_size,
+    )
+    items = [
+        PersonListItem(**PersonOut.model_validate(person).model_dump(), company_domain=domain)
+        for person, domain in rows
+    ]
+    return PersonListResponse(items=items, page=page, page_size=page_size, total=total)
+
+
+async def get_person_detail(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonDetail:
+    """The person's own row plus enough about their company to show context
+    and link back to it - the contacts board's profile view, same "derived
+    onto the detail shape" treatment CompanyDetail gives latest_research."""
+    person = await get_person(db, user_id=user_id, person_id=person_id)
+    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
+    if company is None:
+        raise _PERSON_NOT_FOUND
+    return PersonDetail(
+        **PersonOut.model_validate(person).model_dump(),
+        company_domain=company.domain,
+        company_homepage_title=company.homepage_title,
+    )
 
 
 async def update_person_stage(

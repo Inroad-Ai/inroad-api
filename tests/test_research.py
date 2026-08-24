@@ -30,6 +30,9 @@ from app.schemas.dossier import (
     HomepageResult,
     LinkedInCompanyResult,
     NewsResult,
+    PeopleResult,
+    Person,
+    PersonRole,
 )
 from app.services import research
 
@@ -273,6 +276,7 @@ class FakeProvider(BaseLLMProvider):
 
 
 PROFILE = CompanyProfile(what_it_does="Builds rockets.")
+PERSON = Person(name="Jane Doe", role_category=PersonRole.founder, source="team-page")
 
 
 def homepage_with_linkedin() -> HomepageResult:
@@ -315,6 +319,53 @@ async def test_linkedin_is_skipped_without_a_url(monkeypatch):
     assert called is False
     assert dossier.linkedin is None
     assert "linkedin" not in dossier.errors
+
+
+async def test_people_step_skipped_without_a_provider(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def unreachable(*args, **kwargs):
+        raise AssertionError("find_company_people should not run without a provider")
+
+    monkeypatch.setattr(research, "find_company_people", unreachable)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.people is None
+    assert "people" not in dossier.errors
+
+
+async def test_people_step_runs_and_uses_hiring_company_name_as_hint(monkeypatch):
+    async def hiring_with_name(domain, client=None):
+        return hiring_stub().model_copy(update={"company_name": "Acme Rockets"})
+
+    patch_tools(monkeypatch, hiring=hiring_with_name)
+
+    async def fake_find_people(domain, company_name_hint, provider, client):
+        assert domain == "acme.com"
+        assert company_name_hint == "Acme Rockets"
+        return PeopleResult(people=[PERSON])
+
+    monkeypatch.setattr(research, "find_company_people", fake_find_people)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.people == PeopleResult(people=[PERSON])
+
+
+async def test_people_step_failure_is_recorded_without_failing_the_dossier(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def broken_find_people(domain, company_name_hint, provider, client):
+        raise RuntimeError("olostep exploded")
+
+    monkeypatch.setattr(research, "find_company_people", broken_find_people)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.people is None
+    assert "people" in dossier.errors
+    assert dossier.partial is True
 
 
 async def test_synthesis_is_skipped_without_a_provider(monkeypatch):

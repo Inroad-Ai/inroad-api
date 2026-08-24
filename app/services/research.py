@@ -23,6 +23,7 @@ from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
+from app.services.people import find_company_people
 from app.services.sources.registry import capabilities_for_source
 from app.services.sources.verify import verify_apply_urls
 from app.services.synthesis import synthesize_profile
@@ -169,6 +170,25 @@ async def run_research(
             timeout=settings.olostep_timeout,
         )
 
+    # People at the company - founders, execs, HR, recruiters - read off the
+    # company's own team page, with a LinkedIn-search fallback. Independent
+    # of every other step here: only needs the domain and a provider, not
+    # anything Stage 1 or LinkedIn discovered. The hiring result's own
+    # company_name (when available) is a better search hint than a
+    # domain-guessed one, same reasoning check_hiring already applies.
+    if provider is not None:
+        hiring_for_hint = results.get("hiring")
+        company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
+        await _run_tool(
+            "people",
+            lambda: find_company_people(
+                domain, company_name_hint, provider, client or get_client()
+            ),
+            results,
+            errors,
+            timeout=settings.people_timeout,
+        )
+
     # A careers-page hiring source only confirmed a keyword hit, no role
     # titles - same dependency shape as LinkedIn above, it needs what an
     # earlier step found (the careers_url) and a provider to extract with.
@@ -226,6 +246,7 @@ async def run_research(
         news=results.get("news"),
         hiring=results.get("hiring"),
         linkedin=results.get("linkedin"),
+        people=results.get("people"),
         profile=profile,
         errors=errors,
         partial=bool(errors),

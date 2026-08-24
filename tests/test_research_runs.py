@@ -21,8 +21,18 @@ from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.models.research_run import ResearchRun
 from app.schemas.company import CompanyStage
-from app.schemas.dossier import CompanyDossier, CompanyProfile, HiringResult, HomepageResult
+from app.schemas.dossier import (
+    CompanyDossier,
+    CompanyProfile,
+    HiringResult,
+    HomepageResult,
+    PeopleResult,
+    Person,
+    PersonRole,
+)
+from app.schemas.people import PersonStage
 from app.services import companies as companies_service
+from app.services import people_records as people_records_service
 from tests.helpers import make_user
 
 
@@ -121,6 +131,56 @@ async def test_detail_carries_the_synthesized_profile_through_to_the_company_out
     assert detail.profile is not None
     assert detail.profile.what_it_does == "Builds rockets."
     assert detail.profile.tech_stack == ["Python"]
+
+
+async def test_save_persists_the_people_a_run_found(db_session):
+    owner = await make_user(db_session, "people@runs.test")
+    person = Person(
+        name="Jane Doe", role_category=PersonRole.founder, title="CEO", source="team-page"
+    )
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[person]))
+    )
+
+    detail = await companies_service.get_company_detail(
+        db_session, user_id=owner, company_id=company.id
+    )
+    assert [p.name for p in detail.people] == ["Jane Doe"]
+    assert detail.people[0].role_category == PersonRole.founder
+    assert detail.people[0].stage == "found"
+
+
+async def test_re_researching_upserts_people_without_duplicating_or_resetting_stage(db_session):
+    owner = await make_user(db_session, "people-reresearch@runs.test")
+    person = Person(
+        name="Jane Doe", role_category=PersonRole.founder, title="CEO", source="team-page"
+    )
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[person]))
+    )
+    detail = await companies_service.get_company_detail(
+        db_session, user_id=owner, company_id=company.id
+    )
+    await people_records_service.update_person_stage(
+        db_session,
+        user_id=owner,
+        person_id=detail.people[0].id,
+        new_stage=PersonStage.contacted,
+    )
+
+    updated_person = person.model_copy(update={"title": "Co-CEO"})
+    await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[updated_person]))
+    )
+
+    redetail = await companies_service.get_company_detail(
+        db_session, user_id=owner, company_id=company.id
+    )
+    assert len(redetail.people) == 1
+    assert redetail.people[0].title == "Co-CEO"
+    assert redetail.people[0].stage == "contacted"
 
 
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import companies as companies_db
+from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.schemas.company import (
@@ -24,6 +25,7 @@ from app.schemas.company import (
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
+from app.schemas.people import PersonOut
 
 # Display caps for the profile history list and the Overview trend chart.
 # Not query limits callers tune.
@@ -80,6 +82,13 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     runs, run_count = await research_run_db.list_research_runs(
         db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
     )
+    people_rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company_id
+    )
+    people = [PersonOut.model_validate(row) for row in people_rows]
+    primary_contact = next(
+        (person for person in people if person.id == company.primary_contact_id), None
+    )
 
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
     # model_dump() keys by field name ("profile"), but that field reads via
@@ -93,6 +102,8 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
             ),
             "research_run_count": run_count,
             "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
+            "people": people,
+            "primary_contact": primary_contact,
         }
     )
 
@@ -119,14 +130,19 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
-    """Upserts the company on (user_id, domain) and appends its research_runs
-    row, in one transaction. The only place a company is created."""
+    """Upserts the company on (user_id, domain), its found people, and
+    appends its research_runs row, all in one transaction. The only place a
+    company is created."""
     company = await companies_db.upsert_company(
         db,
         user_id=user_id,
         domain=dossier.domain,
         values=_company_fields_from_dossier(dossier),
     )
+    if dossier.people is not None:
+        await people_db.upsert_people(
+            db, user_id=user_id, company_id=company.id, people=dossier.people.people
+        )
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,

@@ -1,0 +1,218 @@
+"""Tests for the persisted people table: upsert idempotency on re-research,
+stage transitions, and setting a company's primary contact - against the
+real Postgres test database (see conftest.py's db_session fixture), each
+test in its own rolled-back transaction.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from app.core.errors import AppError
+from app.db import companies as companies_db
+from app.db import people as people_db
+from app.schemas.dossier import Person, PersonRole
+from app.schemas.people import PersonStage
+from app.services import people_records as people_records_service
+from tests.helpers import make_user
+
+
+async def _make_company(db_session, user_id, domain="acme.com"):
+    from app.models.company import Company
+
+    company = Company(user_id=user_id, domain=domain)
+    db_session.add(company)
+    await db_session.flush()
+    return company
+
+
+JANE = Person(name="Jane Doe", role_category=PersonRole.founder, title="CEO", source="team-page")
+
+
+# --------------------------------------------------------------------------
+# upsert idempotency
+# --------------------------------------------------------------------------
+
+
+async def test_upsert_creates_one_row_per_person(db_session):
+    owner = await make_user(db_session, "upsert@people.test")
+    company = await _make_company(db_session, owner)
+
+    rows = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    assert len(rows) == 1
+    assert rows[0].name == "Jane Doe"
+    assert rows[0].role_category == "founder"
+    assert rows[0].stage == PersonStage.found.value
+
+
+async def test_re_upserting_the_same_person_updates_the_row_not_duplicates_it(db_session):
+    owner = await make_user(db_session, "reupsert@people.test")
+    company = await _make_company(db_session, owner)
+
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[JANE])
+    updated_jane = JANE.model_copy(update={"title": "Co-CEO"})
+    await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[updated_jane]
+    )
+
+    rows = await people_db.list_people_for_company(db_session, user_id=owner, company_id=company.id)
+    assert len(rows) == 1
+    assert rows[0].title == "Co-CEO"
+
+
+async def test_re_upserting_does_not_reset_stage_or_contacted_at(db_session):
+    owner = await make_user(db_session, "preserve@people.test")
+    company = await _make_company(db_session, owner)
+
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.contacted
+    )
+
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[JANE])
+
+    reread = await people_db.get_person(db_session, user_id=owner, person_id=person.id)
+    assert reread.stage == PersonStage.contacted.value
+    assert reread.contacted_at is not None
+
+
+async def test_upsert_is_case_insensitive_on_name(db_session):
+    owner = await make_user(db_session, "case@people.test")
+    company = await _make_company(db_session, owner)
+
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[JANE])
+    lowercase_jane = JANE.model_copy(update={"name": "jane doe"})
+    await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[lowercase_jane]
+    )
+
+    rows = await people_db.list_people_for_company(db_session, user_id=owner, company_id=company.id)
+    assert len(rows) == 1
+
+
+# --------------------------------------------------------------------------
+# stage transitions
+# --------------------------------------------------------------------------
+
+
+async def test_first_move_to_contacted_sets_contacted_at(db_session):
+    owner = await make_user(db_session, "stage@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    updated = await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.contacted
+    )
+
+    assert updated.contacted_at is not None
+
+
+async def test_re_entering_contacted_does_not_move_the_timestamp(db_session):
+    owner = await make_user(db_session, "restage@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    first = await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.contacted
+    )
+    await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.replied
+    )
+    back_to_contacted = await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.contacted
+    )
+
+    assert back_to_contacted.contacted_at == first.contacted_at
+
+
+async def test_updating_an_unknown_person_404s(db_session):
+    owner = await make_user(db_session, "unknown@people.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.update_person_stage(
+            db_session, user_id=owner, person_id=uuid.uuid4(), new_stage=PersonStage.contacted
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+async def test_updating_someone_elses_person_404s(db_session):
+    owner = await make_user(db_session, "mine@people.test")
+    other = await make_user(db_session, "notmine@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.update_person_stage(
+            db_session, user_id=other, person_id=person.id, new_stage=PersonStage.contacted
+        )
+
+    assert exc_info.value.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# primary contact
+# --------------------------------------------------------------------------
+
+
+async def test_set_primary_contact_happy_path(db_session):
+    owner = await make_user(db_session, "primary@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    updated = await people_records_service.set_primary_contact(
+        db_session, user_id=owner, company_id=company.id, person_id=person.id
+    )
+
+    assert updated.primary_contact_id == person.id
+
+
+async def test_set_primary_contact_to_none_clears_it(db_session):
+    owner = await make_user(db_session, "clear@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    await people_records_service.set_primary_contact(
+        db_session, user_id=owner, company_id=company.id, person_id=person.id
+    )
+
+    cleared = await people_records_service.set_primary_contact(
+        db_session, user_id=owner, company_id=company.id, person_id=None
+    )
+
+    assert cleared.primary_contact_id is None
+
+
+async def test_set_primary_contact_rejects_a_person_from_another_company(db_session):
+    owner = await make_user(db_session, "cross@people.test")
+    company_a = await _make_company(db_session, owner, "a.com")
+    company_b = await _make_company(db_session, owner, "b.com")
+    [person_in_b] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company_b.id, people=[JANE]
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.set_primary_contact(
+            db_session, user_id=owner, company_id=company_a.id, person_id=person_in_b.id
+        )
+
+    assert exc_info.value.status_code == 404
+    # the company itself must be untouched by the rejected attempt
+    company = await companies_db.get_company(db_session, user_id=owner, company_id=company_a.id)
+    assert company.primary_contact_id is None

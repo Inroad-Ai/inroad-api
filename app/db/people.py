@@ -1,0 +1,107 @@
+"""No RLS backstop on this database, so every query here filters by user_id
+explicitly. That filter is the authorization boundary, not a convenience."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.person import Person as PersonModel
+from app.schemas.dossier import Person
+
+
+def _dedup_key(company_id: UUID, name: str) -> str:
+    """What a re-research upserts onto: the same person found again updates
+    this row instead of duplicating it."""
+    return hashlib.sha1(f"{company_id}:{name.strip().lower()}".encode()).hexdigest()[:16]
+
+
+async def upsert_people(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, people: list[Person]
+) -> list[PersonModel]:
+    """Upserts on (company_id, dedup_key). stage and contacted_at are
+    deliberately excluded from the update set - re-research must not reset
+    a person's pipeline progress, same rule _company_fields_from_dossier
+    already follows for companies.
+
+    Does not commit: the caller pairs this with the company upsert and the
+    research_runs insert, and commits all three together.
+    """
+    if not people:
+        return []
+
+    rows = [
+        {
+            "user_id": user_id,
+            "company_id": company_id,
+            "name": person.name,
+            "role_category": person.role_category.value,
+            "title": person.title,
+            "email": person.email,
+            "linkedin_url": person.linkedin_url,
+            "source": person.source,
+            "dedup_key": _dedup_key(company_id, person.name),
+        }
+        for person in people
+    ]
+
+    insert_stmt = insert(PersonModel).values(rows)
+    statement = insert_stmt.on_conflict_do_update(
+        index_elements=[PersonModel.company_id, PersonModel.dedup_key],
+        set_={
+            "name": insert_stmt.excluded.name,
+            "role_category": insert_stmt.excluded.role_category,
+            "title": insert_stmt.excluded.title,
+            "email": insert_stmt.excluded.email,
+            "linkedin_url": insert_stmt.excluded.linkedin_url,
+            "source": insert_stmt.excluded.source,
+            "updated_at": func.now(),
+        },
+    ).returning(PersonModel)
+    # Without populate_existing, RETURNING hands back the identity map's
+    # pre-update instance and the change appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    return list(result.scalars().all())
+
+
+async def list_people_for_company(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID
+) -> list[PersonModel]:
+    result = await db.execute(
+        select(PersonModel)
+        .where(PersonModel.user_id == user_id, PersonModel.company_id == company_id)
+        .order_by(PersonModel.created_at.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel | None:
+    """None whether the row is missing or just someone else's: a guessed id
+    must not confirm another user's data exists."""
+    result = await db.execute(
+        select(PersonModel).where(PersonModel.id == person_id, PersonModel.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def update_person(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, values: dict[str, Any]
+) -> PersonModel | None:
+    """None rather than raising when the row isn't the caller's, so callers
+    can phrase their own 404. user_id is in the WHERE clause, not just
+    checked beforehand, so the write itself can't cross accounts."""
+    statement = (
+        update(PersonModel)
+        .where(PersonModel.id == person_id, PersonModel.user_id == user_id)
+        .values(**values, updated_at=func.now())
+        .returning(PersonModel)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    person = result.scalar_one_or_none()
+    await db.commit()
+    return person

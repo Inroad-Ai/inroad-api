@@ -1,0 +1,70 @@
+"""Business logic for persisted people records and their pipeline stage.
+Distinct from services/people.py, which is the scraping tool that finds
+them during a research run - this is what a user's own actions (stage
+changes, picking a primary contact) go through afterward.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import companies as companies_db
+from app.db import people as people_db
+from app.models.company import Company
+from app.models.person import Person as PersonModel
+from app.schemas.people import PersonStage
+
+_PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
+_COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+
+
+def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
+    """Set once and never overwritten, same rule
+    services/companies.py::_should_set_contacted_at already applies to
+    companies - re-entering 'contacted' later keeps the original timestamp."""
+    return new_stage == PersonStage.contacted.value and current_contacted_at is None
+
+
+async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel:
+    person = await people_db.get_person(db, user_id=user_id, person_id=person_id)
+    if person is None:
+        raise _PERSON_NOT_FOUND
+    return person
+
+
+async def update_person_stage(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, new_stage: PersonStage
+) -> PersonModel:
+    current = await get_person(db, user_id=user_id, person_id=person_id)
+
+    values: dict[str, object] = {"stage": new_stage.value}
+    if _should_set_contacted_at(current.contacted_at, new_stage.value):
+        values["contacted_at"] = datetime.now(UTC)
+
+    updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
+    if updated is None:
+        raise _PERSON_NOT_FOUND
+    return updated
+
+
+async def set_primary_contact(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, person_id: UUID | None
+) -> Company:
+    """person_id=None clears the primary contact. A given id must belong to
+    this company - a guessed id must not point a company's outreach target
+    at someone else's data."""
+    if person_id is not None:
+        person = await people_db.get_person(db, user_id=user_id, person_id=person_id)
+        if person is None or person.company_id != company_id:
+            raise _PERSON_NOT_FOUND
+
+    updated = await companies_db.update_company(
+        db, user_id=user_id, company_id=company_id, values={"primary_contact_id": person_id}
+    )
+    if updated is None:
+        raise _COMPANY_NOT_FOUND
+    return updated

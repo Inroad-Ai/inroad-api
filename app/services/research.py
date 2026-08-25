@@ -182,7 +182,7 @@ async def run_research(
         await _run_tool(
             "people",
             lambda: find_company_people(
-                domain, company_name_hint, provider, client or get_client()
+                domain, company_name_hint, provider, client or get_client(), homepage_result
             ),
             results,
             errors,

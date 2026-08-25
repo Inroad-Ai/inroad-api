@@ -341,7 +341,7 @@ async def test_people_step_runs_and_uses_hiring_company_name_as_hint(monkeypatch
 
     patch_tools(monkeypatch, hiring=hiring_with_name)
 
-    async def fake_find_people(domain, company_name_hint, provider, client):
+    async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
         assert domain == "acme.com"
         assert company_name_hint == "Acme Rockets"
         return PeopleResult(people=[PERSON])
@@ -356,7 +356,7 @@ async def test_people_step_runs_and_uses_hiring_company_name_as_hint(monkeypatch
 async def test_people_step_failure_is_recorded_without_failing_the_dossier(monkeypatch):
     patch_tools(monkeypatch)
 
-    async def broken_find_people(domain, company_name_hint, provider, client):
+    async def broken_find_people(domain, company_name_hint, provider, client, homepage=None):
         raise RuntimeError("olostep exploded")
 
     monkeypatch.setattr(research, "find_company_people", broken_find_people)

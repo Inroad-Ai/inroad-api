@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import TEAM_PATHS
 from app.core.llm.base import BaseLLMProvider
-from app.schemas.dossier import PeopleResult, Person, PersonRole
+from app.schemas.dossier import HomepageResult, PeopleResult, Person, PersonRole
 from app.services.olostep_client import scrape, search
 from app.utils.domain import company_name
 
@@ -58,9 +58,19 @@ _TEAM_PAGE_EXTRACTION_PROMPT = (
 )
 
 _LINKEDIN_PROFILE_EXTRACTION_PROMPT = (
+    "The company being researched is: {company_context}\n\n"
     "Below are one or more scraped LinkedIn profile pages, each preceded by "
-    "the URL it was scraped from. For each block that clearly shows one "
-    "named person's profile, extract:\n"
+    "the URL it was scraped from. A generic company name search can return "
+    "someone at a completely different company that happens to share the "
+    "same or a similar name - check each profile's current "
+    "employer/headline against the company described above before "
+    "extracting anything. If a profile is clearly for a different company "
+    "(different product, different industry, different description), skip "
+    "it entirely - do not extract that person, even if their title or role "
+    "looks like a good match. When genuinely unsure whether it's the same "
+    "company, skip it rather than guess.\n\n"
+    "For each block that clearly shows one named person's profile at the "
+    "company described above, extract:\n"
     "- name: their full name as shown\n"
     "- role_category: one of founder, co_founder, executive, hr, recruiter, "
     "employee - the closest match to their current headline/title\n"
@@ -145,8 +155,25 @@ async def _find_linkedin_profile_urls(name_hint: str, client: httpx.AsyncClient)
     return _linkedin_profile_urls(urls)[:_MAX_LINKEDIN_PROFILES]
 
 
+def _company_context(domain: str, name_hint: str, homepage: HomepageResult | None) -> str:
+    """What the LLM extraction step is told to verify each profile against.
+    A generic name_hint alone ("Recall") is exactly what let a different
+    company through in the first place - the homepage's own title/
+    description is independent, scraped-not-guessed signal for what this
+    company actually does, which is what a same-name mismatch (a knowledge
+    base vs. a blockchain network vs. a records-management brand) actually
+    looks like from the outside."""
+    context = f"{name_hint} ({domain})"
+    description = " - ".join(
+        filter(
+            None, [homepage.title if homepage else None, homepage.description if homepage else None]
+        )
+    )
+    return f"{context}, described on its own homepage as: {description}" if description else context
+
+
 async def _extract_linkedin_people(
-    profile_urls: list[str], provider: BaseLLMProvider
+    profile_urls: list[str], provider: BaseLLMProvider, company_context: str
 ) -> list[Person]:
     scraped = await asyncio.gather(*(scrape(url) for url in profile_urls), return_exceptions=True)
     blocks = [
@@ -158,7 +185,9 @@ async def _extract_linkedin_people(
         return []
     profiles_text = "\n\n---\n\n".join(blocks)[:_MAX_PAGE_CHARS_FOR_EXTRACTION]
     extraction = await provider.generate_structured(
-        _LINKEDIN_PROFILE_EXTRACTION_PROMPT.format(profiles=profiles_text),
+        _LINKEDIN_PROFILE_EXTRACTION_PROMPT.format(
+            company_context=company_context, profiles=profiles_text
+        ),
         _ExtractedPeople,
     )
     return [Person(**person.model_dump(), source="linkedin-search") for person in extraction.people]
@@ -169,11 +198,15 @@ async def find_company_people(
     company_name_hint: str | None,
     provider: BaseLLMProvider,
     client: httpx.AsyncClient,
+    homepage: HomepageResult | None = None,
 ) -> PeopleResult:
     """Caller decides when this is worth running; this always attempts it
     given a domain. An empty PeopleResult (no team page, nobody named) is a
     normal outcome, not a failure - same as a hiring probe finding no
-    roles."""
+    roles.
+
+    `homepage` is optional (Tier 2 only needs it when it actually fires) but
+    matters a lot when it's there - see _company_context."""
     people: list[Person] = []
 
     team_url = await find_team_page_url(domain, client)
@@ -184,7 +217,10 @@ async def find_company_people(
         name_hint = company_name_hint or company_name(domain)
         profile_urls = await _find_linkedin_profile_urls(name_hint, client)
         if profile_urls:
-            linkedin_people = await _extract_linkedin_people(profile_urls, provider)
+            company_context = _company_context(domain, name_hint, homepage)
+            linkedin_people = await _extract_linkedin_people(
+                profile_urls, provider, company_context
+            )
             existing_names = {p.name.strip().lower() for p in people}
             people.extend(
                 p for p in linkedin_people if p.name.strip().lower() not in existing_names

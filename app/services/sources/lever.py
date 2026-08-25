@@ -13,6 +13,7 @@ from app.services.sources.base import (
     SourceTier,
     most_recent_first,
     parse_epoch_millis,
+    sample_role_descriptions,
 )
 
 
@@ -49,12 +50,17 @@ class Lever:
             return None
 
         postings = most_recent_first([_posting(j) for j in jobs])[:MAX_POSTINGS]
+        sample = postings[:SAMPLE_ROLES_LIMIT]
+        jobs_by_id = {str(j["id"]): j for j in jobs if j.get("id") is not None}
         return HiringResult(
             is_hiring=True,
             open_roles=len(jobs),
             source=self.name,
             careers_url=f"https://jobs.lever.co/{ctx.slug}",
-            sample_roles=[p.title for p in postings[:SAMPLE_ROLES_LIMIT]],
+            sample_roles=[p.title for p in sample],
+            sample_role_descriptions=sample_role_descriptions(
+                sample, jobs_by_id, lambda j: j.get("descriptionPlain") or j.get("description")
+            ),
             role_postings=postings,
         )
 

@@ -44,11 +44,6 @@ class HomepageResult(BaseModel):
         default=None,
         description="apple-touch-icon / favicon / og:image, in that preference order",
     )
-    # Best-effort brand fingerprints found in the page source (script src,
-    # meta generator). Client-facing tooling only - a homepage can never
-    # reveal backend language or infra, so this is a signal for the
-    # synthesis prompt, not a real dependency scan.
-    detected_technologies: list[str] = Field(default_factory=list)
 
 
 class NewsItem(BaseModel):
@@ -117,6 +112,12 @@ class HiringResult(BaseModel):
     # stays the one place role titles come from, since Greenhouse/Lever hand
     # them back as clean structured JSON and these don't.
     additional_sources: list[str] = Field(default_factory=list)
+    # "<title>: <description excerpt>" for the postings in sample_roles that
+    # published a body. Synthesis input for tech_stack - a job posting states
+    # the company's own real stack, which a homepage script tag never can.
+    # Not parallel-indexed to sample_roles: a posting with no body is simply
+    # absent here rather than leaving a gap.
+    sample_role_descriptions: list[str] = Field(default_factory=list)
 
 
 class LinkedInCompanyResult(BaseModel):

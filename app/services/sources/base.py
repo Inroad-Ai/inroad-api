@@ -8,12 +8,14 @@ the orchestrator.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
+from bs4 import BeautifulSoup
 
 from app.schemas.dossier import HiringResult, RolePosting
 
@@ -86,6 +88,38 @@ MAX_POSTINGS = 500
 # What the company card shows and the synthesis prompt is given. Far smaller
 # than MAX_POSTINGS on purpose: this is a summary, not the full list.
 SAMPLE_ROLES_LIMIT = 15
+
+# Per posting, not per company - sample_role_descriptions holds up to
+# SAMPLE_ROLES_LIMIT of these, so the synthesis prompt sees the requirements
+# text for every sampled role without ballooning on one long posting.
+_MAX_DESCRIPTION_CHARS = 1200
+
+
+def clean_description(raw: str | None) -> str | None:
+    """HTML-strip and cap a job posting body - synthesis input only, same
+    treatment as homepage body_text. Safe on already-plain text too, since
+    stripping tags from text with none is a no-op."""
+    if not raw:
+        return None
+    text = BeautifulSoup(raw, "html.parser").get_text(" ", strip=True)
+    return text[:_MAX_DESCRIPTION_CHARS] or None
+
+
+def sample_role_descriptions(
+    sample: list[RolePosting],
+    jobs_by_id: dict[str, dict[str, Any]],
+    extract: Callable[[dict[str, Any]], str | None],
+) -> list[str]:
+    """ "<title>: <body>" for whichever of the sampled postings actually
+    published a description - the source's raw job dicts, matched back by
+    the id already captured on each RolePosting."""
+    descriptions = []
+    for posting in sample:
+        job = jobs_by_id.get(posting.external_id or "")
+        text = clean_description(extract(job)) if job else None
+        if text:
+            descriptions.append(f"{posting.title}: {text}")
+    return descriptions
 
 
 def parse_iso_datetime(value: str | None) -> datetime | None:

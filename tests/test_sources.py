@@ -73,6 +73,19 @@ async def test_greenhouse_skips_a_job_with_no_title():
     assert result is None
 
 
+async def test_greenhouse_strips_html_from_the_job_content_into_sample_descriptions():
+    job = {**GREENHOUSE_JOB, "content": "<p>Requires <b>Python</b> and PostgreSQL.</p>"}
+    result = await run(greenhouse.source, {"jobs": [job]})
+
+    assert result.sample_role_descriptions == ["Account Executive: Requires Python and PostgreSQL."]
+
+
+async def test_greenhouse_omits_a_posting_with_no_content_from_sample_descriptions():
+    result = await run(greenhouse.source, {"jobs": [GREENHOUSE_JOB]})
+
+    assert result.sample_role_descriptions == []
+
+
 # --------------------------------------------------------------------------
 # lever
 
@@ -113,6 +126,26 @@ async def test_lever_leaves_remote_unknown_when_the_field_is_absent():
     result = await run(lever.source, [job])
 
     assert result.role_postings[0].remote is None
+
+
+async def test_lever_prefers_description_plain_over_html_description():
+    job = {
+        **LEVER_JOB,
+        "description": "<p>ignored</p>",
+        "descriptionPlain": "Requires Node.js and Redis.",
+    }
+    result = await run(lever.source, [job])
+
+    assert result.sample_role_descriptions == [
+        "Advertising Sales Lead: Requires Node.js and Redis."
+    ]
+
+
+async def test_lever_falls_back_to_html_description_when_plain_is_absent():
+    job = {**LEVER_JOB, "description": "<p>Requires Go and Kafka.</p>"}
+    result = await run(lever.source, [job])
+
+    assert result.sample_role_descriptions == ["Advertising Sales Lead: Requires Go and Kafka."]
 
 
 # --------------------------------------------------------------------------
@@ -160,6 +193,15 @@ async def test_ashby_returns_nothing_when_every_posting_is_unlisted():
     assert result is None
 
 
+async def test_ashby_strips_html_from_description_html_into_sample_descriptions():
+    job = {**ASHBY_JOB, "descriptionHtml": "<p>Requires Kubernetes and Terraform.</p>"}
+    result = await run(ashby.source, {"jobs": [job]})
+
+    assert result.sample_role_descriptions == [
+        "Backend Engineer: Requires Kubernetes and Terraform."
+    ]
+
+
 # --------------------------------------------------------------------------
 # shared behaviour
 
@@ -205,3 +247,13 @@ async def test_sample_roles_is_capped_while_open_roles_counts_them_all():
     assert result.open_roles == 40
     assert len(result.role_postings) == 40
     assert len(result.sample_roles) == SAMPLE_ROLES_LIMIT
+
+
+async def test_sample_role_descriptions_never_exceeds_the_sample_cap():
+    jobs = [
+        {**job, "descriptionHtml": f"<p>Requires skill {job['id']}.</p>"}
+        for job in _dated_ashby_jobs(40)
+    ]
+    result = await run(ashby.source, {"jobs": jobs})
+
+    assert len(result.sample_role_descriptions) == SAMPLE_ROLES_LIMIT

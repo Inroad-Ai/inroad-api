@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from app.core.llm.base import BaseLLMProvider, SchemaT
-from app.schemas.dossier import PersonRole
+from app.schemas.dossier import HomepageResult, PersonRole
 from app.services import people
 
 pytestmark = pytest.mark.asyncio
@@ -206,6 +206,66 @@ async def test_no_people_found_is_an_empty_result_not_an_error(monkeypatch):
         result = await people.find_company_people("acme.com", "Acme", provider, client)
 
     assert result.people == []
+
+
+# --------------------------------------------------------------------------
+# company-identity context for the LinkedIn fallback
+# --------------------------------------------------------------------------
+#
+# "recall.it" (an AI knowledge base) vs. "recall.network" (an unrelated
+# company): company_name("recall.it") is the single generic word "Recall",
+# and a name-only LinkedIn search for that has no way to tell the two apart.
+# The fix isn't a smarter query - it's giving the extraction LLM the
+# homepage's own scraped title/description as independent signal, and
+# telling it to skip a profile that doesn't match. These tests cover the
+# plumbing (the context reaches the prompt); a real LLM call is what
+# actually does the disambiguating, and isn't something a unit test can
+# exercise.
+
+
+def _homepage_result(**overrides) -> HomepageResult:
+    values = {
+        "url": "https://recall.it/",
+        "final_url": "https://recall.it/",
+        "status_code": 200,
+        "title": "Recall - Your AI Knowledge Base",
+        "description": "Recall turns your team's scattered docs into a searchable knowledge base.",
+    }
+    values.update(overrides)
+    return HomepageResult(**values)
+
+
+async def test_company_context_includes_the_homepage_title_and_description():
+    context = people._company_context("recall.it", "Recall", _homepage_result())
+
+    assert "recall.it" in context
+    assert "AI Knowledge Base" in context
+    assert "searchable knowledge base" in context
+
+
+async def test_company_context_falls_back_to_name_and_domain_without_a_homepage():
+    context = people._company_context("recall.it", "Recall", None)
+
+    assert context == "Recall (recall.it)"
+
+
+async def test_linkedin_fallback_prompt_carries_the_homepage_context(monkeypatch):
+    monkeypatch.setattr(people, "scrape", lambda url: _async_return("profile page"))
+
+    async def fake_search(query, client=None):
+        return ["https://linkedin.com/in/someone"]
+
+    monkeypatch.setattr(people, "search", fake_search)
+
+    provider = FakeProvider(people._ExtractedPeople(people=[]))
+
+    async with client_for(_no_team_page_handler()) as client:
+        await people.find_company_people(
+            "recall.it", "Recall", provider, client, homepage=_homepage_result()
+        )
+
+    assert "AI Knowledge Base" in provider.prompts[0]
+    assert "searchable knowledge base" in provider.prompts[0]
 
 
 # --------------------------------------------------------------------------

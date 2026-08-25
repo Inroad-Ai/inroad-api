@@ -162,8 +162,11 @@ async def test_every_connected_provider_erroring_raises(monkeypatch):
             domain="acme.com",
         )
 
-    assert exc_info.value.code == "enrichment_rejected"
-    assert "Hunter" in exc_info.value.message  # the last one tried, per _PRIORITY
+    assert exc_info.value.code == "enrichment_failed"
+    # Both failures are kept, not just the last one tried - Apollo's is the
+    # more actionable of the two, and would be lost if only Hunter's survived.
+    assert "Apollo" in exc_info.value.message
+    assert "Hunter" in exc_info.value.message
 
 
 # --------------------------------------------------------------------------
@@ -199,6 +202,34 @@ async def test_resolve_credentials_returns_every_connected_provider(db_session, 
     credentials = await enrichment.resolve_credentials(db_session, user_id=user_id)
 
     assert credentials == {"apollo": "apollo-token", "hunter": "hunter-key"}
+
+
+async def test_resolve_credentials_survives_one_providers_refresh_failing(db_session, monkeypatch):
+    """A revoked/expired Apollo refresh token must not take Hunter's
+    credential down with it, and must not raise at all - the whole point
+    of resolve_credentials degrading gracefully per provider."""
+    user_id = await make_user(db_session, "partial@enrich.test")
+
+    async def always_valid(api_key, client):
+        return True
+
+    monkeypatch.setitem(connections_service._VALIDATORS, "hunter", always_valid)
+    await connections_service.save_connection(
+        db_session,
+        user_id=user_id,
+        provider="hunter",
+        api_key="hunter-key",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+    )
+
+    async def broken_apollo_token(db, *, user_id):
+        raise AppError("apollo_oauth_failed", "refresh token revoked", status_code=502)
+
+    monkeypatch.setattr(connections_service, "get_valid_apollo_access_token", broken_apollo_token)
+
+    credentials = await enrichment.resolve_credentials(db_session, user_id=user_id)
+
+    assert credentials == {"hunter": "hunter-key"}
 
 
 async def test_find_contact_info_raises_when_nothing_connected(db_session):
@@ -285,3 +316,39 @@ async def test_batch_pass_every_person_failing_the_same_way_raises(monkeypatch):
         await enrichment.enrich_missing_contacts(
             PeopleResult(people=[MISSING]), "acme.com", "Acme", {"apollo": "t", "hunter": "k"}
         )
+
+
+async def test_batch_pass_does_not_confuse_two_people_who_share_a_name(monkeypatch):
+    """Regression test: `found` used to be keyed by name, so a second
+    "Sarah Chen" missing an email could silently overwrite the email of a
+    first "Sarah Chen" who already had one - even though she was never in
+    `missing` and never looked up at all."""
+    sarah_with_email = Person(
+        name="Sarah Chen",
+        role_category=PersonRole.employee,
+        source="team-page",
+        email="sarah.sales@acme.com",
+    )
+    sarah_missing_email = Person(
+        name="Sarah Chen", role_category=PersonRole.founder, source="linkedin-search"
+    )
+
+    async def apollo_miss(**kwargs):
+        return EMPTY
+
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH  # hunter@acme.com
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    result = await enrichment.enrich_missing_contacts(
+        PeopleResult(people=[sarah_with_email, sarah_missing_email]),
+        "acme.com",
+        "Acme",
+        {"apollo": "t", "hunter": "k"},
+    )
+
+    with_email, missing_email = result.people
+    assert with_email.email == "sarah.sales@acme.com"  # untouched, not overwritten
+    assert missing_email.email == "hunter@acme.com"

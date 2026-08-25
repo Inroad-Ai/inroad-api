@@ -1,13 +1,5 @@
-"""The Apollo side of connecting a user's own Apollo account: authorize URL,
-code exchange, and token refresh. Persisting the resulting tokens against an
-Inroad user is services/connections.py's job - this module only talks to
-Apollo.
-
-Authorization code flow on the backend, not implicit: the code-for-token
-exchange needs the client secret, which cannot go to a browser. Endpoints
-and field names below are Apollo's documented OAuth 2.0 (partners) flow,
-confirmed against docs.apollo.io, not guessed.
-"""
+"""Apollo's OAuth 2.0 flow - authorize URL, code exchange, token refresh.
+Design rationale in project-overview.md, "Enrichment connectors"."""
 
 from __future__ import annotations
 

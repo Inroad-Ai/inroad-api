@@ -39,6 +39,12 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
+    # An OAuth-only row (encrypted_api_key NULL, e.g. any Apollo connection)
+    # can't be represented once encrypted_api_key goes back to NOT NULL -
+    # there's no key to backfill it with. Downgrading away OAuth support
+    # means giving up those connections, not leaving the column impossible
+    # to restore.
+    op.execute("DELETE FROM connections WHERE encrypted_api_key IS NULL")
     op.drop_column('connections', 'token_expires_at')
     op.drop_column('connections', 'encrypted_refresh_token')
     op.drop_column('connections', 'encrypted_access_token')

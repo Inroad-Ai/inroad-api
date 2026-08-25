@@ -1,13 +1,5 @@
-"""Fernet encrypt/decrypt for per-user provider credentials at rest.
-FERNET_KEY must be a urlsafe-base64 32-byte key (Fernet.generate_key()).
-
-Independent from JWT_SECRET by design - see CLAUDE.md, "Secrets": a leak of
-one must not compromise the other, so neither is derived from the other.
-
-Builds a fresh Fernet per call rather than caching one at import time, so a
-test can monkeypatch settings.fernet_key the same way test_google_oauth.py
-monkeypatches settings.jwt_secret.
-"""
+"""Fernet encrypt/decrypt for per-user provider credentials at rest, per
+CLAUDE.md's "Secrets" (independent from JWT_SECRET, never derived)."""
 
 from __future__ import annotations
 
@@ -21,6 +13,9 @@ class DecryptionError(Exception):
 
 
 def _fernet() -> Fernet:
+    # Built fresh per call, not cached at import time, so a test can
+    # monkeypatch settings.fernet_key the same way test_google_oauth.py
+    # monkeypatches settings.jwt_secret.
     if not settings.fernet_key:
         raise RuntimeError("FERNET_KEY is not configured")
     return Fernet(settings.fernet_key.encode())

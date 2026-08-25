@@ -1,19 +1,5 @@
-"""Decides which connected enrichment connector actually gets used, in both
-places contact info gets looked up: the automatic pass every research run
-makes over people the LinkedIn-search tier found but couldn't get an email
-for (enrich_missing_contacts, called from services/research.py), and the
-person profile page's on-demand "Find contact info" button
-(find_contact_info, called from services/people_records.py).
-
-Both go through the same waterfall: try each connected provider in
-_PRIORITY order, stop at the first real match. A provider erroring doesn't
-stop the waterfall - the next connected one still gets a chance - but if
-every provider that was actually tried errors, that failure is what
-surfaces, not a silent "nothing found". Provider modules
-(apollo_enrichment.py, hunter.py) only know how to talk to their own API;
-everything about ordering, fallback, and error shaping lives here so it
-isn't duplicated per call site.
-"""
+"""Which connected enrichment connector actually gets used - the waterfall
+design is written up in project-overview.md; this is the implementation."""
 
 from __future__ import annotations
 
@@ -68,16 +54,36 @@ async def _lookup(
     raise ValueError(f"no lookup registered for provider {provider!r}")  # pragma: no cover
 
 
+async def _safe_credential(get_credential, *, provider: str) -> str | None:
+    """A revoked/expired OAuth token (Apollo) raises on refresh - that must
+    never take down credential resolution for every *other* provider, or
+    fail the caller outright. resolve_credentials degrading to 'skip this
+    one provider' is the whole point of a waterfall."""
+    try:
+        return await get_credential
+    except Exception as exc:  # noqa: BLE001 - deliberate catch-all, see docstring
+        logger.warning("could not resolve %s credential: %s", provider, exc)
+        return None
+
+
 async def resolve_credentials(db: AsyncSession, *, user_id: UUID) -> dict[str, str]:
     """One call per request (routers/companies.py, services/people_records.py),
     so the actual waterfall below never needs db access - it's a plain dict
     from there on, same reasoning run_research already has for not taking a
-    db session."""
+    db session. Never raises: a broken connector is absent from the
+    returned dict, not a failure of this call. Sequential, not gathered
+    concurrently: both calls share this one AsyncSession, and SQLAlchemy's
+    async session does not allow more than one operation on it at a time."""
     credentials: dict[str, str] = {}
-    apollo_token = await connections_service.get_valid_apollo_access_token(db, user_id=user_id)
+    apollo_token = await _safe_credential(
+        connections_service.get_valid_apollo_access_token(db, user_id=user_id), provider="apollo"
+    )
     if apollo_token:
         credentials["apollo"] = apollo_token
-    hunter_key = await connections_service.get_decrypted_key(db, user_id=user_id, provider="hunter")
+    hunter_key = await _safe_credential(
+        connections_service.get_decrypted_key(db, user_id=user_id, provider="hunter"),
+        provider="hunter",
+    )
     if hunter_key:
         credentials["hunter"] = hunter_key
     return credentials
@@ -89,9 +95,13 @@ async def waterfall(
     """(None, None) means at least one connected provider was tried and none
     had anything new - not an error. Raises if every provider that was
     tried errored outright (and returns without raising if `credentials` is
-    empty - the caller decides whether that's an error, see find_contact_info)."""
+    empty - the caller decides whether that's an error, see find_contact_info).
+    Every attempted provider's failure reason is kept, not just the last
+    one: Apollo failing on a scope issue and Hunter merely being
+    unreachable are both worth telling the caller, since only one of those
+    is actionable by them."""
     clean_attempt = False
-    last_error: AppError | None = None
+    failures: list[str] = []
 
     for provider in _PRIORITY:
         credential = credentials.get(provider)
@@ -106,29 +116,23 @@ async def waterfall(
                 exc.response.status_code,
                 exc.response.text,
             )
-            last_error = AppError(
-                "enrichment_rejected",
-                f"{provider.capitalize()} rejected this request ({exc.response.status_code}). "
-                "This usually means a missing scope/permission, or the connected account's "
-                "plan doesn't include API access to this feature.",
-                status_code=502,
+            failures.append(
+                f"{provider.capitalize()} rejected this request ({exc.response.status_code}) - "
+                "usually a missing scope/permission, or the connected account's plan not "
+                "including API access to this feature."
             )
             continue
         except httpx.HTTPError as exc:
             logger.warning("%s was unreachable: %s", provider, exc)
-            last_error = AppError(
-                "enrichment_unreachable",
-                f"Could not reach {provider.capitalize()}. Try again in a moment.",
-                status_code=502,
-            )
+            failures.append(f"Could not reach {provider.capitalize()}.")
             continue
 
         clean_attempt = True
         if match.email or match.linkedin_url:
             return match, provider
 
-    if not clean_attempt and last_error is not None:
-        raise last_error
+    if not clean_attempt and failures:
+        raise AppError("enrichment_failed", " ".join(failures), status_code=502)
     return None, None
 
 
@@ -172,14 +176,21 @@ async def enrich_missing_contacts(
         # misses. Surface it rather than quietly returning zero matches.
         raise outcomes[0]  # type: ignore[misc]
 
-    found: dict[str, tuple[str, str]] = {}  # name -> (email, provider)
+    # Keyed by object identity, not name: two people at the same company can
+    # share a name (two "Sarah Chen"s in different departments), and `missing`
+    # holds the same object references as people_result.people, so id()
+    # correctly distinguishes them where a name string can't. Keying by name
+    # let one person's match silently overwrite another's, or even a
+    # different person's *existing* email, since the final pass below
+    # checked every person in the full list, not just those in `missing`.
+    found: dict[int, tuple[str, str]] = {}  # id(person) -> (email, provider)
     for person, outcome in zip(missing, outcomes, strict=True):
         if isinstance(outcome, Exception):
             logger.warning("enrichment failed for %r: %s", person.name, outcome)
             continue
         match, provider = outcome
         if match and match.email:
-            found[person.name] = (match.email, provider)  # type: ignore[assignment]
+            found[id(person)] = (match.email, provider)
 
     if not found:
         return people_result
@@ -187,11 +198,11 @@ async def enrich_missing_contacts(
     updated_people = [
         person.model_copy(
             update={
-                "email": found[person.name][0],
-                "source": f"{person.source}+{found[person.name][1]}",
+                "email": found[id(person)][0],
+                "source": f"{person.source}+{found[id(person)][1]}",
             }
         )
-        if person.name in found
+        if id(person) in found
         else person
         for person in people_result.people
     ]

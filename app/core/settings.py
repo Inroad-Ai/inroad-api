@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     gmail_sender_email: str = ""
     gmail_refresh_token: str = ""
 
+    # Apollo OAuth client, registered per-app in Apollo's own Settings >
+    # Integrations > API Keys > OAuth registration. Unlike Google's client,
+    # this isn't for signing in - it's what lets a user connect their own
+    # Apollo account for enrichment, same shape as the flow otherwise.
+    apollo_client_id: str = ""
+    apollo_client_secret: str = ""
+    apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"
+
     # modelscope | groq
     llm_provider: str = "modelscope"
 

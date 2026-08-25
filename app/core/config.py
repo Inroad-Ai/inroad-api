@@ -81,6 +81,13 @@ class Settings:
     # concurrent profile scrapes, and one more LLM call after that.
     people_timeout: float
 
+    apollo_base_url: str
+    # Short on purpose, unlike the LLM-backed timeouts above: this is one or
+    # two plain REST calls per missing-email person (the waterfall tries a
+    # second connector only if the first one fails), run concurrently
+    # across people, not chained with a scrape or an extraction call.
+    contact_enrichment_timeout: float
+
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
@@ -124,6 +131,8 @@ class Settings:
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
             careers_roles_timeout=_float_env("CAREERS_ROLES_TIMEOUT_SECONDS", 25.0),
             people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
+            apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
+            contact_enrichment_timeout=_float_env("CONTACT_ENRICHMENT_TIMEOUT_SECONDS", 15.0),
         )
 
 

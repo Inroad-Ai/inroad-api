@@ -16,6 +16,7 @@ from app.db import people as people_db
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.people import PersonStage
 from app.services import people_records as people_records_service
+from app.services.connectors.contact_match import ContactMatch
 from tests.helpers import make_user
 
 
@@ -301,3 +302,101 @@ async def test_get_person_detail_404s_for_someone_elses_person(db_session):
         )
 
     assert exc_info.value.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# on-demand enrichment ("Find contact info" on the person profile) -
+# enrich_person's own logic only: gap-filling rules and source tagging.
+# Which connector actually gets used, ordering, and error shaping are
+# find_contact_info/waterfall's job - see test_enrichment.py.
+# --------------------------------------------------------------------------
+
+
+def _find_contact_info_returns(
+    monkeypatch, match: ContactMatch | None, provider: str | None
+) -> None:
+    async def fake(db, *, user_id, name, organization_name, domain):
+        return match, provider
+
+    monkeypatch.setattr(people_records_service, "find_contact_info", fake)
+
+
+async def test_enrich_person_fills_missing_email_and_linkedin(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich1@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _find_contact_info_returns(
+        monkeypatch,
+        ContactMatch(email="jane@acme.com", linkedin_url="https://linkedin.com/in/jane"),
+        "hunter",
+    )
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email == "jane@acme.com"
+    assert updated.linkedin_url == "https://linkedin.com/in/jane"
+    assert updated.source == "team-page+hunter"
+
+
+async def test_enrich_person_never_overwrites_an_existing_email(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich2@people.test")
+    company = await _make_company(db_session, owner)
+    with_email = JANE.model_copy(update={"email": "already-known@acme.com"})
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[with_email]
+    )
+    _find_contact_info_returns(
+        monkeypatch,
+        ContactMatch(email="different@acme.com", linkedin_url="https://linkedin.com/in/jane"),
+        "apollo",
+    )
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email == "already-known@acme.com"
+    assert updated.linkedin_url == "https://linkedin.com/in/jane"
+
+
+async def test_enrich_person_returns_unchanged_when_nothing_new_is_found(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich3@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _find_contact_info_returns(monkeypatch, None, None)
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email is None
+    assert updated.source == "team-page"
+
+
+async def test_enrich_person_propagates_errors_from_find_contact_info(db_session, monkeypatch):
+    """enrich_person doesn't reshape errors itself anymore - find_contact_info/
+    waterfall already raise a properly-coded AppError, this just has to not
+    swallow it."""
+    owner = await make_user(db_session, "enrich4@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    async def fake_find_contact_info(db, *, user_id, name, organization_name, domain):
+        raise AppError(
+            "no_enrichment_provider_connected", "Connect a connector first", status_code=400
+        )
+
+    monkeypatch.setattr(people_records_service, "find_contact_info", fake_find_contact_info)
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
+
+    assert exc_info.value.code == "no_enrichment_provider_connected"

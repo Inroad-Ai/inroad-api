@@ -23,6 +23,7 @@ from app.schemas.people import (
     PersonOut,
     PersonStage,
 )
+from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
@@ -83,6 +84,44 @@ async def update_person_stage(
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
         values["contacted_at"] = datetime.now(UTC)
 
+    updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
+    if updated is None:
+        raise _PERSON_NOT_FOUND
+    return updated
+
+
+async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel:
+    """On-demand, one person at a time - the person profile page's own
+    "Find contact info" action, distinct from the automatic pass every
+    research run makes over everyone still missing an email right after
+    they're found (services/connectors/enrichment.enrich_missing_contacts).
+    Tries every connector the caller has connected, in priority order (see
+    connectors/enrichment.py). Only ever fills a gap: an existing
+    email/linkedin_url is never overwritten, and if nothing connected has
+    anything new the person comes back unchanged rather than failing."""
+    person = await get_person(db, user_id=user_id, person_id=person_id)
+    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
+    if company is None:
+        raise _PERSON_NOT_FOUND
+
+    match, provider = await find_contact_info(
+        db,
+        user_id=user_id,
+        name=person.name,
+        organization_name=company.homepage_title,
+        domain=company.domain,
+    )
+
+    values: dict[str, object] = {}
+    if match is not None:
+        if match.email and not person.email:
+            values["email"] = match.email
+        if match.linkedin_url and not person.linkedin_url:
+            values["linkedin_url"] = match.linkedin_url
+    if not values:
+        return person
+
+    values["source"] = f"{person.source}+{provider}" if person.source else provider
     updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
     if updated is None:
         raise _PERSON_NOT_FOUND

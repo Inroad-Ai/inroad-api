@@ -54,3 +54,13 @@ async def update_person_stage(
         db, user_id=user_id, person_id=person_id, new_stage=body.stage
     )
     return PersonOut.model_validate(person)
+
+
+@router.post("/{person_id}/enrich", response_model=PersonOut)
+async def enrich_person(
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PersonOut:
+    person = await people_records_service.enrich_person(db, user_id=user_id, person_id=person_id)
+    return PersonOut.model_validate(person)

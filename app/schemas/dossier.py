@@ -137,14 +137,17 @@ class PersonRole(StrEnum):
 class Person(BaseModel):
     """One named person found at the company. `email`/`linkedin_url` are
     only ever what a source actually published next to their name - never
-    guessed or constructed."""
+    guessed or constructed - except a deliberate, tagged exception: Apollo
+    enrichment (services/apollo_enrichment.py) fills email for people the
+    linkedin-search tier found none for, from a third-party lookup rather
+    than the page itself, marked by the "+apollo" source suffix."""
 
     name: str
     role_category: PersonRole
     title: str | None = None
     linkedin_url: str | None = None
     email: str | None = None
-    source: str = Field(description="team-page | linkedin-search")
+    source: str = Field(description="team-page | linkedin-search, possibly suffixed +apollo")
 
 
 class PeopleResult(BaseModel):

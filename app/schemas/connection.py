@@ -22,4 +22,8 @@ class ConnectionOut(BaseModel):
     last_validated_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    # The raw or encrypted key is never on any response model - write-only.
+    # The raw/encrypted key or token is never on any response model - write-only.
+
+
+class OAuthStartOut(BaseModel):
+    authorize_url: str

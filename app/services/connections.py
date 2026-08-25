@@ -1,16 +1,18 @@
-"""Business logic for per-user, per-provider API-key connections. Apollo is
-the only provider today; Lusha and ContactOut are meant to slot in as
-another branch in _VALIDATORS, not a schema or API change (see
+"""Business logic for per-user, per-provider connections. Each provider is
+either API-key (paste a key, validated against the provider before it's
+saved - see _VALIDATORS) or OAuth (_OAUTH_PROVIDERS) - never both for the
+same provider. Apollo is OAuth; Lusha and ContactOut are expected to be
+API-key when they ship, slotting into _VALIDATORS, not a schema change (see
 schemas/connection.py).
 
-Never exposes an encrypted or raw key past this module except through
-get_decrypted_key, which the research pipeline calls directly - the router
-never sees a key, encrypted or not.
+Never exposes an encrypted key or token past this module except through
+get_decrypted_key / get_valid_apollo_access_token, which the research
+pipeline calls directly - the router never sees either, encrypted or not.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -20,22 +22,18 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
+from app.services import apollo_oauth
+from app.services.apollo_oauth import ApolloTokens
 
-# Sourced from tool metadata available at implementation time, not fetched
-# from Apollo's live API reference directly - confirm path and header name
-# against Apollo's own docs before relying on this in production.
-_APOLLO_BASE_URL = "https://api.apollo.io/v1"
-_APOLLO_VALIDATE_PATH = "/auth/health"
+# No provider is API-key today (Apollo moved to OAuth) - ready for whichever
+# of Lusha/ContactOut turns out not to offer OAuth.
+_VALIDATORS: dict = {}
 
+_OAUTH_PROVIDERS = {"apollo"}
 
-async def _validate_apollo_key(api_key: str, client: httpx.AsyncClient) -> bool:
-    response = await client.get(
-        f"{_APOLLO_BASE_URL}{_APOLLO_VALIDATE_PATH}", headers={"x-api-key": api_key}
-    )
-    return response.status_code == 200
-
-
-_VALIDATORS = {"apollo": _validate_apollo_key}
+# Refresh a bit before actual expiry so a caller never hands out a token
+# that dies mid-request.
+_TOKEN_REFRESH_BUFFER = timedelta(minutes=5)
 
 
 async def validate_connection(provider: str, api_key: str, client: httpx.AsyncClient) -> bool:
@@ -54,14 +52,35 @@ async def save_connection(
 ) -> Connection:
     """Nothing is persisted on a rejected key - no zombie 'invalid' rows from
     a first-time save."""
+    if provider in _OAUTH_PROVIDERS:
+        raise AppError(
+            "provider_uses_oauth",
+            f"{provider} connects via OAuth - use the Connect button, not an API key",
+            status_code=400,
+        )
     if not await validate_connection(provider, api_key, client):
         raise AppError("connection_invalid", f"{provider} rejected this API key", status_code=422)
 
-    return await connections_db.upsert_connection(
+    return await connections_db.upsert_api_key_connection(
         db,
         user_id=user_id,
         provider=provider,
         encrypted_api_key=crypto.encrypt(api_key),
+        status="connected",
+        last_validated_at=datetime.now(UTC),
+    )
+
+
+async def save_oauth_connection(
+    db: AsyncSession, *, user_id: UUID, provider: str, tokens: ApolloTokens
+) -> Connection:
+    return await connections_db.upsert_oauth_connection(
+        db,
+        user_id=user_id,
+        provider=provider,
+        encrypted_access_token=crypto.encrypt(tokens.access_token),
+        encrypted_refresh_token=crypto.encrypt(tokens.refresh_token),
+        token_expires_at=tokens.expires_at,
         status="connected",
         last_validated_at=datetime.now(UTC),
     )
@@ -83,6 +102,30 @@ async def get_decrypted_key(db: AsyncSession, *, user_id: UUID, provider: str) -
     """Internal only - never exposed by the router. The research pipeline
     calls this directly to fetch a user's own key before enrichment."""
     connection = await connections_db.get_connection(db, user_id=user_id, provider=provider)
-    if connection is None or connection.status != "connected":
+    if connection is None or connection.status != "connected" or not connection.encrypted_api_key:
         return None
     return crypto.decrypt(connection.encrypted_api_key)
+
+
+async def get_valid_apollo_access_token(db: AsyncSession, *, user_id: UUID) -> str | None:
+    """Internal only - never exposed by the router. Refreshes the stored
+    token first if it's within _TOKEN_REFRESH_BUFFER of expiring, so a
+    caller (the research pipeline) never has to think about refresh itself."""
+    connection = await connections_db.get_connection(db, user_id=user_id, provider="apollo")
+    if (
+        connection is None
+        or connection.status != "connected"
+        or not connection.encrypted_refresh_token
+    ):
+        return None
+
+    if (
+        connection.token_expires_at is not None
+        and connection.token_expires_at - datetime.now(UTC) > _TOKEN_REFRESH_BUFFER
+    ):
+        return crypto.decrypt(connection.encrypted_access_token)  # type: ignore[arg-type]
+
+    refresh_token = crypto.decrypt(connection.encrypted_refresh_token)
+    tokens = await apollo_oauth.refresh_tokens(refresh_token)
+    await save_oauth_connection(db, user_id=user_id, provider="apollo", tokens=tokens)
+    return tokens.access_token

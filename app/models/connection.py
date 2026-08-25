@@ -18,11 +18,13 @@ def _in_list(column: str, values: tuple[str, ...]) -> str:
 
 
 class Connection(Base):
-    """A user's own API key for a third-party provider (Apollo today, Lusha
-    and ContactOut planned). `provider` deliberately has no CHECK constraint,
-    unlike `status`: the provider list is expected to grow, and adding one
-    should never require a migration - it's validated at the schema/router
-    layer instead (see schemas/connection.py).
+    """A user's own connection to a third-party provider (Apollo today,
+    Lusha and ContactOut planned) - either a pasted API key or OAuth tokens,
+    never both; which one is decided per provider in services/connections.py,
+    not enforced by a CHECK constraint here. `provider` deliberately has no
+    CHECK constraint either, unlike `status`: the provider list is expected
+    to grow, and adding one should never require a migration - it's
+    validated at the schema/router layer instead (see schemas/connection.py).
     """
 
     __tablename__ = "connections"
@@ -34,7 +36,12 @@ class Connection(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     provider: Mapped[str] = mapped_column(Text, nullable=False)
-    encrypted_api_key: Mapped[str] = mapped_column(Text, nullable=False)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    encrypted_access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    encrypted_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'connected'"))
     last_validated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

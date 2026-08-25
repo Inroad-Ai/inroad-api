@@ -62,6 +62,12 @@ class Company(Base):
     # tech stack, size, funding). Nothing here needs per-field querying yet,
     # same reasoning as profiles.resume_parsed_json.
     profile_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Who the user has picked as the outreach target for this company. A
+    # person's own stage tracks that individual's outreach progress; this is
+    # a separate, explicit "this is the one" pointer, not inferred from it.
+    primary_contact_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("people.id", ondelete="SET NULL"), nullable=True
+    )
     stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'researched'"))
     # First transition into 'contacted' only, not updated on later re-entries.
     # Overview's time-boxed "reached out" card queries this.

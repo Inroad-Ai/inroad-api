@@ -74,6 +74,10 @@ class Settings:
     # than olostep_timeout gives everything else - was the most common
     # source of a false "timed out" on an otherwise fully successful run.
     careers_roles_timeout: float
+    # Higher still than careers_roles_timeout: when the team-page tier comes
+    # up thin, the LinkedIn-search fallback chains a search call, several
+    # concurrent profile scrapes, and one more LLM call after that.
+    people_timeout: float
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -111,6 +115,7 @@ class Settings:
             olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
             careers_roles_timeout=_float_env("CAREERS_ROLES_TIMEOUT_SECONDS", 25.0),
+            people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
         )
 
 
@@ -118,6 +123,18 @@ settings = Settings.from_env()
 
 # Tried on the company's own domain when no ATS board is found.
 CAREERS_PATHS = ("/careers", "/jobs", "/careers/", "/about/careers", "/company/careers")
+
+# Tried on the company's own domain to find named people (founders, execs,
+# HR, recruiters) worth including in the dossier.
+TEAM_PATHS = (
+    "/about",
+    "/about-us",
+    "/team",
+    "/our-team",
+    "/leadership",
+    "/company/team",
+    "/people",
+)
 
 # Weak but serviceable signal that a careers page is actually listing roles.
 HIRING_KEYWORDS = (

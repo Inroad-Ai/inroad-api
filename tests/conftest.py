@@ -22,7 +22,9 @@ from alembic import command
 from app.core.settings import settings as pg_settings
 from app.db.cache import cache
 from app.db.history import history
+from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
+from app.services import research as research_service
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +48,20 @@ def sent_emails(monkeypatch) -> list[dict[str, str]]:
 
     monkeypatch.setattr(email_service, "send_email", fake_send_email)
     return outbox
+
+
+@pytest.fixture(autouse=True)
+def no_live_people_lookup(monkeypatch):
+    """Autouse so no test can reach the real network or the live Olostep API
+    just because it passed run_research() a provider - the people step runs
+    whenever one is given, same as sent_emails guards against a real Gmail
+    call. A test that actually exercises this step monkeypatches
+    research.find_company_people itself afterward, which overrides this."""
+
+    async def fake_find_company_people(*args, **kwargs):
+        return PeopleResult()
+
+    monkeypatch.setattr(research_service, "find_company_people", fake_find_company_people)
 
 
 # --- Real Postgres fixtures for the native auth stack (users, refresh_tokens) ---

@@ -19,9 +19,11 @@ from app.schemas.company import (
     CompanyStage,
     CompanyUpdate,
     OverviewStats,
+    PrimaryContactUpdate,
     StageUpdate,
 )
 from app.services import companies as companies_service
+from app.services import people_records as people_records_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
 
@@ -103,6 +105,19 @@ async def update_company_stage(
 ) -> CompanyOut:
     company = await companies_service.update_stage(
         db, user_id=user_id, company_id=company_id, new_stage=body.stage
+    )
+    return CompanyOut.model_validate(company)
+
+
+@router.patch("/{company_id}/primary-contact", response_model=CompanyOut)
+async def update_primary_contact(
+    company_id: UUID,
+    body: PrimaryContactUpdate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyOut:
+    company = await people_records_service.set_primary_contact(
+        db, user_id=user_id, company_id=company_id, person_id=body.person_id
     )
     return CompanyOut.model_validate(company)
 

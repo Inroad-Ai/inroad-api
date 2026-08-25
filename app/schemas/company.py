@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.people import PersonOut
 
 
 class CompanyStage(StrEnum):
@@ -48,6 +49,7 @@ class CompanyOut(BaseModel):
     # Reads from the ORM column profile_json, which stores it as a plain
     # dict; Pydantic validates that dict into CompanyProfile on the way out.
     profile: CompanyProfile | None = Field(default=None, validation_alias="profile_json")
+    primary_contact_id: UUID | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None
     notes: str | None = None
@@ -79,6 +81,15 @@ class CompanyDetail(CompanyOut):
     latest_research: CompanyDossier | None = None
     research_run_count: int = 0
     recent_research_runs: list[ResearchRunSummary] = Field(default_factory=list)
+    # Comes from a join on people.company_id, not an ORM column, so it's
+    # populated by the service rather than validated off the Company row -
+    # same "derived onto Detail" treatment as latest_research.
+    people: list[PersonOut] = Field(default_factory=list)
+    primary_contact: PersonOut | None = None
+
+
+class PrimaryContactUpdate(BaseModel):
+    person_id: UUID | None = None
 
 
 class CompanyUpdate(BaseModel):

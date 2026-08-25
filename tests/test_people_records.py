@@ -407,6 +407,31 @@ async def test_enrich_person_without_a_connected_apollo_account_raises(db_sessio
     assert exc_info.value.code == "apollo_not_connected"
 
 
+async def test_enrich_person_surfaces_a_rejected_request_distinctly(db_session, monkeypatch):
+    """A 4xx from Apollo (almost always a missing OAuth scope) gets its own
+    code and an actionable message, not folded into the generic
+    "could not be reached" case a real network failure gets."""
+    owner = await make_user(db_session, "enrich6@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _connected(monkeypatch)
+
+    async def rejected_match_person(**kwargs):
+        request = httpx.Request("POST", "https://api.apollo.io/api/v1/people/match")
+        response = httpx.Response(403, json={"error_code": "API_INACCESSIBLE"}, request=request)
+        raise httpx.HTTPStatusError("403", request=request, response=response)
+
+    monkeypatch.setattr(people_records_service, "match_person", rejected_match_person)
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
+
+    assert exc_info.value.code == "apollo_enrich_rejected"
+    assert "403" in exc_info.value.message
+
+
 async def test_enrich_person_surfaces_an_unreachable_apollo(db_session, monkeypatch):
     owner = await make_user(db_session, "enrich5@people.test")
     company = await _make_company(db_session, owner)

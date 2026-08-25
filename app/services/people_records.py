@@ -6,6 +6,7 @@ changes, picking a primary contact) go through afterward.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -28,13 +29,15 @@ from app.services.connectors import connections as connections_service
 from app.services.connectors.apollo_enrichment import match_person
 from app.utils.http_client import get_client
 
+logger = logging.getLogger(__name__)
+
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
 _APOLLO_NOT_CONNECTED = AppError(
     "apollo_not_connected", "Connect your Apollo account first", status_code=400
 )
 _APOLLO_UNREACHABLE = AppError(
-    "apollo_enrich_failed", "Apollo could not be reached to enrich this person", status_code=502
+    "apollo_enrich_failed", "Could not reach Apollo. Try again in a moment.", status_code=502
 )
 
 
@@ -124,7 +127,28 @@ async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> 
             access_token=access_token,
             client=get_client(),
         )
+    except httpx.HTTPStatusError as exc:
+        # Apollo was reached and answered - a 4xx here is essentially always
+        # the connected account's OAuth app missing the scope for this
+        # endpoint (see docs.apollo.io/reference/people-enrichment), not a
+        # transient outage, so this is worth a distinct, actionable message
+        # rather than folding into the generic unreachable case below.
+        logger.warning(
+            "apollo rejected the match request for person %s: %s %s",
+            person_id,
+            exc.response.status_code,
+            exc.response.text,
+        )
+        raise AppError(
+            "apollo_enrich_rejected",
+            f"Apollo rejected this request ({exc.response.status_code}). "
+            "This usually means the connected account's OAuth app doesn't "
+            "have the right scope - check its settings in Apollo, then "
+            "reconnect on the Integrations page.",
+            status_code=502,
+        ) from exc
     except httpx.HTTPError as exc:
+        logger.warning("apollo was unreachable while enriching person %s: %s", person_id, exc)
         raise _APOLLO_UNREACHABLE from exc
 
     values: dict[str, object] = {}

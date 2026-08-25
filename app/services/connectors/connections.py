@@ -1,13 +1,14 @@
 """Business logic for per-user, per-provider connections. Each provider is
 either API-key (paste a key, validated against the provider before it's
 saved - see _VALIDATORS) or OAuth (_OAUTH_PROVIDERS) - never both for the
-same provider. Apollo is OAuth; Lusha and ContactOut are expected to be
-API-key when they ship, slotting into _VALIDATORS, not a schema change (see
-schemas/connection.py).
+same provider. Apollo is OAuth; Hunter is API-key; Lusha and ContactOut are
+expected to be API-key too when they ship, slotting into _VALIDATORS, not a
+schema change (see schemas/connection.py).
 
 Never exposes an encrypted key or token past this module except through
-get_decrypted_key / get_valid_apollo_access_token, which the research
-pipeline calls directly - the router never sees either, encrypted or not.
+get_decrypted_key / get_valid_apollo_access_token, which
+services/connectors/enrichment.py calls directly - the router never sees
+either, encrypted or not.
 """
 
 from __future__ import annotations
@@ -22,12 +23,10 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
-from app.services.connectors import apollo_oauth
+from app.services.connectors import apollo_oauth, hunter
 from app.services.connectors.apollo_oauth import ApolloTokens
 
-# No provider is API-key today (Apollo moved to OAuth) - ready for whichever
-# of Lusha/ContactOut turns out not to offer OAuth.
-_VALIDATORS: dict = {}
+_VALIDATORS = {"hunter": hunter.validate_key}
 
 _OAUTH_PROVIDERS = {"apollo"}
 

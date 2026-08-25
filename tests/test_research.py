@@ -368,7 +368,7 @@ async def test_people_step_failure_is_recorded_without_failing_the_dossier(monke
     assert dossier.partial is True
 
 
-async def test_apollo_enrichment_is_skipped_without_a_connected_token(monkeypatch):
+async def test_contact_enrichment_is_skipped_without_any_connected_credentials(monkeypatch):
     patch_tools(monkeypatch)
 
     async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
@@ -377,17 +377,19 @@ async def test_apollo_enrichment_is_skipped_without_a_connected_token(monkeypatc
     monkeypatch.setattr(research, "find_company_people", fake_find_people)
 
     async def unreachable(*args, **kwargs):
-        raise AssertionError("enrich_missing_emails should not run without an Apollo token")
+        raise AssertionError("enrich_missing_contacts should not run with no connected connector")
 
-    monkeypatch.setattr(research, "enrich_missing_emails", unreachable)
+    monkeypatch.setattr(research, "enrich_missing_contacts", unreachable)
 
     dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
 
     assert dossier.people == PeopleResult(people=[PERSON])
-    assert "apollo-enrichment" not in dossier.errors
+    assert "contact-enrichment" not in dossier.errors
 
 
-async def test_apollo_enrichment_runs_and_replaces_people_when_a_token_is_supplied(monkeypatch):
+async def test_contact_enrichment_runs_and_replaces_people_when_credentials_are_supplied(
+    monkeypatch,
+):
     patch_tools(monkeypatch)
 
     async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
@@ -396,25 +398,25 @@ async def test_apollo_enrichment_runs_and_replaces_people_when_a_token_is_suppli
     monkeypatch.setattr(research, "find_company_people", fake_find_people)
 
     enriched_person = PERSON.model_copy(
-        update={"email": "jane@acme.com", "source": "team-page+apollo"}
+        update={"email": "jane@acme.com", "source": "team-page+hunter"}
     )
 
-    async def fake_enrich(people_result, domain, company_name_hint, access_token, client):
+    async def fake_enrich(people_result, domain, company_name_hint, credentials):
         assert domain == "acme.com"
-        assert access_token == "the-token"
+        assert credentials == {"hunter": "the-key"}
         return PeopleResult(people=[enriched_person])
 
-    monkeypatch.setattr(research, "enrich_missing_emails", fake_enrich)
+    monkeypatch.setattr(research, "enrich_missing_contacts", fake_enrich)
 
     dossier = await research.run_research(
-        "acme.com", provider=FakeProvider(PROFILE), apollo_access_token="the-token"
+        "acme.com", provider=FakeProvider(PROFILE), enrichment_credentials={"hunter": "the-key"}
     )
 
     assert dossier.people == PeopleResult(people=[enriched_person])
-    assert "apollo-enrichment" not in dossier.errors
+    assert "contact-enrichment" not in dossier.errors
 
 
-async def test_apollo_enrichment_failure_is_recorded_without_failing_the_dossier(monkeypatch):
+async def test_contact_enrichment_failure_is_recorded_without_failing_the_dossier(monkeypatch):
     patch_tools(monkeypatch)
 
     async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
@@ -422,18 +424,18 @@ async def test_apollo_enrichment_failure_is_recorded_without_failing_the_dossier
 
     monkeypatch.setattr(research, "find_company_people", fake_find_people)
 
-    async def broken_enrich(people_result, domain, company_name_hint, access_token, client):
-        raise RuntimeError("apollo exploded")
+    async def broken_enrich(people_result, domain, company_name_hint, credentials):
+        raise RuntimeError("enrichment exploded")
 
-    monkeypatch.setattr(research, "enrich_missing_emails", broken_enrich)
+    monkeypatch.setattr(research, "enrich_missing_contacts", broken_enrich)
 
     dossier = await research.run_research(
-        "acme.com", provider=FakeProvider(PROFILE), apollo_access_token="the-token"
+        "acme.com", provider=FakeProvider(PROFILE), enrichment_credentials={"apollo": "the-token"}
     )
 
     # The people found before the failed enrichment step are kept, not lost.
     assert dossier.people == PeopleResult(people=[PERSON])
-    assert "apollo-enrichment" in dossier.errors
+    assert "contact-enrichment" in dossier.errors
     assert dossier.partial is True
 
 

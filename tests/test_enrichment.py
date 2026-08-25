@@ -1,0 +1,287 @@
+"""The waterfall itself: which connector gets tried, in what order, and
+what happens when one errors or comes up empty. Provider-specific call
+shape is test_apollo_enrichment.py / test_hunter.py's job; this file
+assumes match_person/find_contact work and only exercises dispatch,
+ordering, and fallback."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from app.core.errors import AppError
+from app.schemas.dossier import PeopleResult, Person, PersonRole
+from app.services.connectors import connections as connections_service
+from app.services.connectors import enrichment
+from app.services.connectors.apollo_oauth import ApolloTokens
+from app.services.connectors.contact_match import ContactMatch
+from tests.helpers import make_user
+
+pytestmark = pytest.mark.asyncio
+
+EMPTY = ContactMatch(email=None, linkedin_url=None)
+APOLLO_MATCH = ContactMatch(email="apollo@acme.com", linkedin_url=None)
+HUNTER_MATCH = ContactMatch(email="hunter@acme.com", linkedin_url=None)
+
+
+def _reject(status: int = 403) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://example.com")
+    response = httpx.Response(status, request=request)
+    return httpx.HTTPStatusError("rejected", request=request, response=response)
+
+
+# --------------------------------------------------------------------------
+# waterfall: ordering and fallback
+# --------------------------------------------------------------------------
+
+
+async def test_apollo_is_tried_first_and_hunter_is_never_called_on_a_match(monkeypatch):
+    async def apollo_hit(**kwargs):
+        return APOLLO_MATCH
+
+    async def hunter_unreachable(**kwargs):
+        raise AssertionError("hunter should not run once apollo matched")
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_hit)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_unreachable)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a-token", "hunter": "a-key"},
+        name="Jane",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert match == APOLLO_MATCH
+    assert provider == "apollo"
+
+
+async def test_falls_through_to_hunter_when_apollo_has_no_match(monkeypatch):
+    async def apollo_miss(**kwargs):
+        return EMPTY
+
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a-token", "hunter": "a-key"},
+        name="Jane",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert match == HUNTER_MATCH
+    assert provider == "hunter"
+
+
+async def test_falls_through_to_hunter_when_apollo_errors(monkeypatch):
+    async def apollo_fails(**kwargs):
+        raise _reject()
+
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_fails)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a-token", "hunter": "a-key"},
+        name="Jane",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert match == HUNTER_MATCH
+    assert provider == "hunter"
+
+
+async def test_a_provider_with_no_credential_is_skipped_entirely(monkeypatch):
+    async def apollo_unreachable(**kwargs):
+        raise AssertionError("apollo has no credential, it should not be called")
+
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_unreachable)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    match, provider = await enrichment.waterfall(
+        {"hunter": "a-key"}, name="Jane", organization_name="Acme", domain="acme.com"
+    )
+
+    assert match == HUNTER_MATCH
+    assert provider == "hunter"
+
+
+async def test_no_match_anywhere_returns_none_none_not_an_error(monkeypatch):
+    async def miss(**kwargs):
+        return EMPTY
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", miss)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a-token", "hunter": "a-key"},
+        name="Jane",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert match is None
+    assert provider is None
+
+
+async def test_no_credentials_at_all_returns_none_none_not_an_error():
+    match, provider = await enrichment.waterfall(
+        {}, name="Jane", organization_name="Acme", domain="acme.com"
+    )
+
+    assert (match, provider) == (None, None)
+
+
+async def test_every_connected_provider_erroring_raises(monkeypatch):
+    async def apollo_fails(**kwargs):
+        raise _reject(403)
+
+    async def hunter_fails(**kwargs):
+        raise _reject(401)
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_fails)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_fails)
+
+    with pytest.raises(AppError) as exc_info:
+        await enrichment.waterfall(
+            {"apollo": "a-token", "hunter": "a-key"},
+            name="Jane",
+            organization_name="Acme",
+            domain="acme.com",
+        )
+
+    assert exc_info.value.code == "enrichment_rejected"
+    assert "Hunter" in exc_info.value.message  # the last one tried, per _PRIORITY
+
+
+# --------------------------------------------------------------------------
+# resolve_credentials / find_contact_info
+# --------------------------------------------------------------------------
+
+
+async def test_resolve_credentials_returns_every_connected_provider(db_session, monkeypatch):
+    user_id = await make_user(db_session, "both@enrich.test")
+
+    async def always_valid(api_key, client):
+        return True
+
+    monkeypatch.setitem(connections_service._VALIDATORS, "hunter", always_valid)
+    await connections_service.save_connection(
+        db_session,
+        user_id=user_id,
+        provider="hunter",
+        api_key="hunter-key",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+    )
+    await connections_service.save_oauth_connection(
+        db_session,
+        user_id=user_id,
+        provider="apollo",
+        tokens=ApolloTokens(
+            access_token="apollo-token",
+            refresh_token="r",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        ),
+    )
+
+    credentials = await enrichment.resolve_credentials(db_session, user_id=user_id)
+
+    assert credentials == {"apollo": "apollo-token", "hunter": "hunter-key"}
+
+
+async def test_find_contact_info_raises_when_nothing_connected(db_session):
+    user_id = await make_user(db_session, "none@enrich.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await enrichment.find_contact_info(
+            db_session, user_id=user_id, name="Jane", organization_name="Acme", domain="acme.com"
+        )
+
+    assert exc_info.value.code == "no_enrichment_provider_connected"
+
+
+async def test_find_contact_info_delegates_to_the_waterfall(db_session, monkeypatch):
+    user_id = await make_user(db_session, "resolved@enrich.test")
+
+    async def fake_resolve(db, *, user_id):
+        return {"hunter": "a-key"}
+
+    async def fake_waterfall(credentials, **kwargs):
+        assert credentials == {"hunter": "a-key"}
+        return HUNTER_MATCH, "hunter"
+
+    monkeypatch.setattr(enrichment, "resolve_credentials", fake_resolve)
+    monkeypatch.setattr(enrichment, "waterfall", fake_waterfall)
+
+    match, provider = await enrichment.find_contact_info(
+        db_session, user_id=user_id, name="Jane", organization_name="Acme", domain="acme.com"
+    )
+
+    assert match == HUNTER_MATCH
+    assert provider == "hunter"
+
+
+# --------------------------------------------------------------------------
+# enrich_missing_contacts: the batch pass run_research uses
+# --------------------------------------------------------------------------
+
+WITH_EMAIL = Person(
+    name="Has Email", role_category=PersonRole.employee, source="team-page", email="has@acme.com"
+)
+MISSING = Person(name="Missing Email", role_category=PersonRole.founder, source="linkedin-search")
+
+
+async def test_batch_pass_is_a_noop_with_no_credentials():
+    result = await enrichment.enrich_missing_contacts(
+        PeopleResult(people=[MISSING]), "acme.com", "Acme", {}
+    )
+
+    assert result.people == [MISSING]
+
+
+async def test_batch_pass_fills_email_and_tags_the_provider_that_found_it(monkeypatch):
+    async def apollo_miss(**kwargs):
+        return EMPTY
+
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    result = await enrichment.enrich_missing_contacts(
+        PeopleResult(people=[WITH_EMAIL, MISSING]),
+        "acme.com",
+        "Acme",
+        {"apollo": "t", "hunter": "k"},
+    )
+
+    by_name = {person.name: person for person in result.people}
+    assert by_name["Has Email"].email == "has@acme.com"  # untouched
+    assert by_name["Missing Email"].email == "hunter@acme.com"
+    assert by_name["Missing Email"].source == "linkedin-search+hunter"
+
+
+async def test_batch_pass_every_person_failing_the_same_way_raises(monkeypatch):
+    async def fails(**kwargs):
+        raise _reject()
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", fails)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", fails)
+
+    with pytest.raises(AppError):
+        await enrichment.enrich_missing_contacts(
+            PeopleResult(people=[MISSING]), "acme.com", "Acme", {"apollo": "t", "hunter": "k"}
+        )

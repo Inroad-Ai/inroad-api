@@ -19,7 +19,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
-from app.services.connectors.apollo_enrichment import enrich_missing_emails
+from app.services.connectors.enrichment import enrich_missing_contacts
 from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
@@ -84,14 +84,15 @@ async def run_research(
     use_cache: bool = True,
     user_id: UUID | None = None,
     provider: BaseLLMProvider | None = None,
-    apollo_access_token: str | None = None,
+    enrichment_credentials: dict[str, str] | None = None,
 ) -> CompanyDossier:
     """`provider` is optional so tests that don't care about synthesis don't
     need one; every real caller supplies it via get_llm_provider. With none
     given, Stage 2 is skipped and profile stays null.
 
-    `apollo_access_token` is resolved by the caller (routers/companies.py,
-    via connections.get_valid_apollo_access_token) rather than a db session
+    `enrichment_credentials` (provider name -> decrypted token/key) is
+    resolved by the caller (routers/companies.py, via
+    connectors.enrichment.resolve_credentials) rather than a db session
     being threaded through here: run_research takes no db session today, and
     plenty of existing tests exercise it without one."""
     started = time.perf_counter()
@@ -197,25 +198,22 @@ async def run_research(
         )
 
     # Fills in email for people the LinkedIn-search tier above found but
-    # couldn't get one for - only runs when the caller has a connected
-    # Apollo account. Independent of provider: this is a plain lookup, not
-    # an LLM call.
+    # couldn't get one for - only runs when the caller has at least one
+    # connected enrichment connector. Tries them in priority order (see
+    # connectors/enrichment.py), independent of the LLM provider: this is a
+    # plain lookup, not an LLM call.
     people_result = results.get("people")
-    if apollo_access_token and people_result is not None and people_result.people:
+    if enrichment_credentials and people_result is not None and people_result.people:
         hiring_for_hint = results.get("hiring")
         company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
         await _run_tool(
-            "apollo-enrichment",
-            lambda: enrich_missing_emails(
-                people_result,
-                domain,
-                company_name_hint,
-                apollo_access_token,
-                client or get_client(),
+            "contact-enrichment",
+            lambda: enrich_missing_contacts(
+                people_result, domain, company_name_hint, enrichment_credentials
             ),
             results,
             errors,
-            timeout=settings.apollo_people_match_timeout,
+            timeout=settings.contact_enrichment_timeout,
             result_key="people",
         )
 

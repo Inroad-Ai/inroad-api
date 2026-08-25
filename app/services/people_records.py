@@ -6,11 +6,9 @@ changes, picking a primary contact) go through afterward.
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -25,20 +23,10 @@ from app.schemas.people import (
     PersonOut,
     PersonStage,
 )
-from app.services.connectors import connections as connections_service
-from app.services.connectors.apollo_enrichment import match_person
-from app.utils.http_client import get_client
-
-logger = logging.getLogger(__name__)
+from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
-_APOLLO_NOT_CONNECTED = AppError(
-    "apollo_not_connected", "Connect your Apollo account first", status_code=400
-)
-_APOLLO_UNREACHABLE = AppError(
-    "apollo_enrich_failed", "Could not reach Apollo. Try again in a moment.", status_code=502
-)
 
 
 def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
@@ -104,63 +92,36 @@ async def update_person_stage(
 
 async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel:
     """On-demand, one person at a time - the person profile page's own
-    "Find with Apollo" action, distinct from the automatic pass every
+    "Find contact info" action, distinct from the automatic pass every
     research run makes over everyone still missing an email right after
-    they're found (services/connectors/apollo_enrichment.enrich_missing_emails).
-    Only ever fills a gap: an existing email/linkedin_url is never
-    overwritten, and if Apollo has nothing new the person comes back
-    unchanged rather than failing."""
+    they're found (services/connectors/enrichment.enrich_missing_contacts).
+    Tries every connector the caller has connected, in priority order (see
+    connectors/enrichment.py). Only ever fills a gap: an existing
+    email/linkedin_url is never overwritten, and if nothing connected has
+    anything new the person comes back unchanged rather than failing."""
     person = await get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
         raise _PERSON_NOT_FOUND
 
-    access_token = await connections_service.get_valid_apollo_access_token(db, user_id=user_id)
-    if access_token is None:
-        raise _APOLLO_NOT_CONNECTED
-
-    try:
-        match = await match_person(
-            name=person.name,
-            organization_name=company.homepage_title,
-            domain=company.domain,
-            access_token=access_token,
-            client=get_client(),
-        )
-    except httpx.HTTPStatusError as exc:
-        # Apollo was reached and answered - a 4xx here is essentially always
-        # the connected account's OAuth app missing the scope for this
-        # endpoint (see docs.apollo.io/reference/people-enrichment), not a
-        # transient outage, so this is worth a distinct, actionable message
-        # rather than folding into the generic unreachable case below.
-        logger.warning(
-            "apollo rejected the match request for person %s: %s %s",
-            person_id,
-            exc.response.status_code,
-            exc.response.text,
-        )
-        raise AppError(
-            "apollo_enrich_rejected",
-            f"Apollo rejected this request ({exc.response.status_code}). Usually this means "
-            "either the connected OAuth app is missing the scope for this endpoint, or the "
-            "connected Apollo account's plan doesn't include API access to People Enrichment "
-            "(Apollo gates raw API calls above its lower plan tiers, separate from the "
-            "no-code Zapier/CRM integrations). Check both in Apollo before retrying.",
-            status_code=502,
-        ) from exc
-    except httpx.HTTPError as exc:
-        logger.warning("apollo was unreachable while enriching person %s: %s", person_id, exc)
-        raise _APOLLO_UNREACHABLE from exc
+    match, provider = await find_contact_info(
+        db,
+        user_id=user_id,
+        name=person.name,
+        organization_name=company.homepage_title,
+        domain=company.domain,
+    )
 
     values: dict[str, object] = {}
-    if match.email and not person.email:
-        values["email"] = match.email
-    if match.linkedin_url and not person.linkedin_url:
-        values["linkedin_url"] = match.linkedin_url
+    if match is not None:
+        if match.email and not person.email:
+            values["email"] = match.email
+        if match.linkedin_url and not person.linkedin_url:
+            values["linkedin_url"] = match.linkedin_url
     if not values:
         return person
 
-    values["source"] = f"{person.source}+apollo" if person.source else "apollo"
+    values["source"] = f"{person.source}+{provider}" if person.source else provider
     updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
     if updated is None:
         raise _PERSON_NOT_FOUND

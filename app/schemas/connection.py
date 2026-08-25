@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # Extend here when Lusha/ContactOut ship - the table and the rest of the API
 # don't need a migration when this grows, only this literal.
-ConnectionProvider = Literal["apollo"]
+ConnectionProvider = Literal["apollo", "hunter"]
 
 
 class ConnectionUpsert(BaseModel):

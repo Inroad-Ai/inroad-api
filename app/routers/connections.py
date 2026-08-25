@@ -1,0 +1,49 @@
+"""No connection-by-id route, same reasoning as profile.py: the token
+decides whose connections these are. provider in the path selects which
+one - a different concern, not a whose-data leak."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.db.session import get_db
+from app.schemas.connection import ConnectionOut, ConnectionProvider, ConnectionUpsert
+from app.services import connections as connections_service
+from app.utils.http_client import get_client
+
+router = APIRouter(prefix="/api/connections", tags=["connections"])
+
+
+@router.get("", response_model=list[ConnectionOut])
+async def list_connections(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[ConnectionOut]:
+    connections = await connections_service.list_connection_status(db, user_id=user_id)
+    return [ConnectionOut.model_validate(connection) for connection in connections]
+
+
+@router.put("/{provider}", response_model=ConnectionOut)
+async def put_connection(
+    provider: ConnectionProvider,
+    body: ConnectionUpsert,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ConnectionOut:
+    connection = await connections_service.save_connection(
+        db, user_id=user_id, provider=provider, api_key=body.api_key, client=get_client()
+    )
+    return ConnectionOut.model_validate(connection)
+
+
+@router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_connection(
+    provider: ConnectionProvider,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await connections_service.delete_connection(db, user_id=user_id, provider=provider)

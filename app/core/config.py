@@ -81,6 +81,12 @@ class Settings:
     # concurrent profile scrapes, and one more LLM call after that.
     people_timeout: float
 
+    apollo_base_url: str
+    # Short on purpose, unlike the LLM-backed timeouts above: this is one
+    # plain REST call per missing-email person, run concurrently, not
+    # chained with a scrape or an extraction call.
+    apollo_people_match_timeout: float
+
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
@@ -124,6 +130,8 @@ class Settings:
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
             careers_roles_timeout=_float_env("CAREERS_ROLES_TIMEOUT_SECONDS", 25.0),
             people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
+            apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
+            apollo_people_match_timeout=_float_env("APOLLO_PEOPLE_MATCH_TIMEOUT_SECONDS", 10.0),
         )
 
 

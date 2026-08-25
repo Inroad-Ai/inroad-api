@@ -23,6 +23,7 @@ from app.schemas.company import (
     StageUpdate,
 )
 from app.services import companies as companies_service
+from app.services import connections as connections_service
 from app.services import people_records as people_records_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -82,7 +83,12 @@ async def research_domain(
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    dossier = await run_research(normalized, user_id=user_id, provider=provider)
+    apollo_access_token = await connections_service.get_valid_apollo_access_token(
+        db, user_id=user_id
+    )
+    dossier = await run_research(
+        normalized, user_id=user_id, provider=provider, apollo_access_token=apollo_access_token
+    )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
 

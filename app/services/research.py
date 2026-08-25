@@ -19,6 +19,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
+from app.services.apollo_enrichment import enrich_missing_emails
 from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
@@ -83,10 +84,16 @@ async def run_research(
     use_cache: bool = True,
     user_id: UUID | None = None,
     provider: BaseLLMProvider | None = None,
+    apollo_access_token: str | None = None,
 ) -> CompanyDossier:
     """`provider` is optional so tests that don't care about synthesis don't
     need one; every real caller supplies it via get_llm_provider. With none
-    given, Stage 2 is skipped and profile stays null."""
+    given, Stage 2 is skipped and profile stays null.
+
+    `apollo_access_token` is resolved by the caller (routers/companies.py,
+    via connections.get_valid_apollo_access_token) rather than a db session
+    being threaded through here: run_research takes no db session today, and
+    plenty of existing tests exercise it without one."""
     started = time.perf_counter()
 
     cached = cache.get(domain) if use_cache else None
@@ -187,6 +194,29 @@ async def run_research(
             results,
             errors,
             timeout=settings.people_timeout,
+        )
+
+    # Fills in email for people the LinkedIn-search tier above found but
+    # couldn't get one for - only runs when the caller has a connected
+    # Apollo account. Independent of provider: this is a plain lookup, not
+    # an LLM call.
+    people_result = results.get("people")
+    if apollo_access_token and people_result is not None and people_result.people:
+        hiring_for_hint = results.get("hiring")
+        company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
+        await _run_tool(
+            "apollo-enrichment",
+            lambda: enrich_missing_emails(
+                people_result,
+                domain,
+                company_name_hint,
+                apollo_access_token,
+                client or get_client(),
+            ),
+            results,
+            errors,
+            timeout=settings.apollo_people_match_timeout,
+            result_key="people",
         )
 
     # A careers-page hiring source only confirmed a keyword hit, no role

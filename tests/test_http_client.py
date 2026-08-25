@@ -84,13 +84,26 @@ async def test_fetch_homepage_recovers_from_one_dropped_connection():
 
 
 async def test_fetch_news_recovers_from_one_dropped_connection():
-    attempts = 0
+    """fetch_news fans out to a primary Google News query plus a regional
+    Google query, HN, and GDELT, all concurrently. Every source but the
+    primary query swallows its own connection error (best-effort, see
+    news.py), so only the primary query is left to drive the retry
+    decorator - counted separately here, discriminated by query text since
+    the regional query shares the same host."""
+    primary_attempts = 0
     empty_rss = '<?xml version="1.0"?><rss><channel></channel></rss>'
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
+        nonlocal primary_attempts
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": []})
+        if "site:" in httpx.URL(url).params["q"]:
+            return httpx.Response(200, text=empty_rss)
+        primary_attempts += 1
+        if primary_attempts == 1:
             raise httpx.ConnectError("dropped")
         return httpx.Response(200, text=empty_rss)
 
@@ -98,4 +111,4 @@ async def test_fetch_news_recovers_from_one_dropped_connection():
         result = await fetch_news("acme.com", client)
 
     assert isinstance(result, NewsResult)
-    assert attempts == 2
+    assert primary_attempts == 2

@@ -54,6 +54,8 @@ class Settings:
     # Not the whole page: it's context for a prompt, not a document to keep.
     max_body_text_chars: int
     news_rss_template: str
+    hn_search_api: str
+    gdelt_search_api: str
     greenhouse_api: str
     lever_api: str
     ashby_api: str
@@ -98,6 +100,12 @@ class Settings:
             news_rss_template=os.getenv(
                 "NEWS_RSS_TEMPLATE",
                 "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",
+            ),
+            hn_search_api=os.getenv(
+                "HN_SEARCH_API", "https://hn.algolia.com/api/v1/search_by_date"
+            ),
+            gdelt_search_api=os.getenv(
+                "GDELT_SEARCH_API", "https://api.gdeltproject.org/api/v2/doc/doc"
             ),
             greenhouse_api=os.getenv(
                 "GREENHOUSE_API",

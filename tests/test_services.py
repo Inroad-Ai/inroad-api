@@ -155,10 +155,35 @@ async def test_fetch_homepage_slow_site_is_cut_off_by_caller_timeout():
 # --------------------------------------------------------------------------
 
 
+def news_handler(rss: str, hn_hits: list[dict] | None = None, gdelt_articles=None):
+    """fetch_news fans out to Google News (primary + a regional site:
+    restricted query), HN, and GDELT concurrently, so every news test's mock
+    has to answer all three hosts - HN/GDELT default to no results, since
+    most of these tests are only exercising the primary Google/RSS side.
+    Both Google queries share a host, so they both get `rss` here; tests
+    that care about the regional-only query differentiate on `site:` in the
+    query string instead."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": hn_hits or []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": gdelt_articles or []})
+        return httpx.Response(200, text=rss)
+
+    return handler
+
+
 async def test_fetch_news_parses_rss_items():
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert "news.google.com" in str(request.url)
-        assert "Acme" in httpx.URL(str(request.url)).params["q"]
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": []})
+        assert "news.google.com" in url
+        assert "Acme" in httpx.URL(url).params["q"]
         return httpx.Response(200, text=NEWS_RSS)
 
     async with client_for(handler) as client:
@@ -171,15 +196,233 @@ async def test_fetch_news_parses_rss_items():
     assert result.items[0].link == "https://news.example/acme-raise"
 
 
+async def test_fetch_news_includes_hn_discussions():
+    hn_hits = [
+        {
+            "title": "Show HN: Acme, a rockets startup",
+            "objectID": "12345",
+            "created_at": "2026-08-05T09:00:00.000Z",
+        }
+    ]
+
+    async with client_for(news_handler(NEWS_RSS, hn_hits=hn_hits)) as client:
+        result = await fetch_news("acme.com", client)
+
+    hn_item = next(item for item in result.items if item.source == "Hacker News")
+    assert hn_item.title == "Show HN: Acme, a rockets startup"
+    assert hn_item.link == "https://news.ycombinator.com/item?id=12345"
+    # Newer than both RSS items (04 and 03 Aug), so it sorts first.
+    assert result.items[0] is hn_item
+
+
+async def test_fetch_news_drops_an_hn_result_that_never_names_the_company():
+    """Found via live testing against posthog.com: Algolia's HN search is
+    typo-tolerant, not exact-match, and fuzzy-matched "PostHog" to unrelated
+    "PostgreSQL" posts - none of which named PostHog anywhere in the title."""
+    hn_hits = [
+        {
+            "title": "Show HN: Acme, a rockets startup",
+            "objectID": "1",
+            "created_at": "2026-08-05T09:00:00.000Z",
+        },
+        {
+            "title": "Postgres Sharding",
+            "objectID": "2",
+            "created_at": "2026-08-06T09:00:00.000Z",
+        },
+    ]
+
+    async with client_for(news_handler(NEWS_RSS, hn_hits=hn_hits)) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert all("Postgres" not in item.title for item in result.items)
+    assert any(item.title == "Show HN: Acme, a rockets startup" for item in result.items)
+
+
+async def test_fetch_news_includes_gdelt_articles():
+    gdelt_articles = [
+        {
+            "title": "Acme expands to new markets",
+            "url": "https://outlet.example/acme-expands",
+            "domain": "outlet.example",
+            "seendate": "20260805T090000Z",
+        }
+    ]
+
+    async with client_for(news_handler(NEWS_RSS, gdelt_articles=gdelt_articles)) as client:
+        result = await fetch_news("acme.com", client)
+
+    gdelt_item = next(item for item in result.items if item.source == "outlet.example")
+    assert gdelt_item.title == "Acme expands to new markets"
+    # Newer than both RSS items (04 and 03 Aug), so it sorts first.
+    assert result.items[0] is gdelt_item
+
+
+async def test_fetch_news_includes_regional_outlet_results():
+    """The regional query is a second, site:-restricted Google request - a
+    title that only that query returns must still make it into the result."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": []})
+        query = httpx.URL(url).params["q"]
+        if "site:" in query:
+            regional_rss = """<?xml version="1.0"?>
+            <rss version="2.0"><channel>
+              <item>
+                <title>Acme covered by regional outlet</title>
+                <link>https://zawya.com/acme-covered</link>
+                <pubDate>Wed, 05 Aug 2026 09:00:00 GMT</pubDate>
+              </item>
+            </channel></rss>
+            """
+            return httpx.Response(200, text=regional_rss)
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert any(item.title == "Acme covered by regional outlet" for item in result.items)
+    # Newer than both plain RSS items (04 and 03 Aug), so it sorts first.
+    assert result.items[0].title == "Acme covered by regional outlet"
+
+
+async def test_fetch_news_survives_a_broken_hn_response():
+    """Algolia being down or returning garbage must not take out the whole
+    news fetch - Google News is the primary source, HN is a bonus."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(500, text="internal error")
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": []})
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert result.count == 2
+    assert all(item.source != "Hacker News" for item in result.items)
+
+
+async def test_fetch_news_survives_a_broken_gdelt_response():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(503, text="internal error")
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert result.count == 2
+
+
+async def test_fetch_news_picks_gcc_outlets_for_a_qatari_domain():
+    seen_queries: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, json={"hits": []})
+        if "gdeltproject.org" in url:
+            return httpx.Response(200, json={"articles": []})
+        query = httpx.URL(url).params["q"]
+        if "site:" in query:
+            seen_queries.append(query)
+        return httpx.Response(200, text=NEWS_RSS)
+
+    async with client_for(handler) as client:
+        await fetch_news("acme.qa", client)
+
+    assert len(seen_queries) == 1
+    assert "zawya.com" in seen_queries[0]
+    assert "techcrunch.com" not in seen_queries[0]
+
+
+async def test_fetch_news_sorts_newest_first_regardless_of_feed_order():
+    """Google's own ordering blends relevance with recency - a stale item
+    ranking first must not survive into the front of what we return."""
+    rss = """<?xml version="1.0"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Acme: old but highly relevant</title>
+        <link>https://news.example/old</link>
+        <pubDate>Mon, 03 Aug 2020 09:00:00 GMT</pubDate>
+      </item>
+      <item>
+        <title>Acme: new announcement</title>
+        <link>https://news.example/new</link>
+        <pubDate>Tue, 04 Aug 2026 09:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>
+    """
+
+    async with client_for(news_handler(rss)) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert [item.title for item in result.items] == [
+        "Acme: new announcement",
+        "Acme: old but highly relevant",
+    ]
+
+
+async def test_fetch_news_keeps_undated_items_but_sorts_them_last():
+    rss = """<?xml version="1.0"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Acme: no date given</title>
+        <link>https://news.example/undated</link>
+      </item>
+      <item>
+        <title>Acme: dated story</title>
+        <link>https://news.example/dated</link>
+        <pubDate>Tue, 04 Aug 2026 09:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>
+    """
+
+    async with client_for(news_handler(rss)) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert [item.title for item in result.items] == ["Acme: dated story", "Acme: no date given"]
+
+
+async def test_fetch_news_drops_a_syndicated_repeat_of_the_same_title():
+    rss = """<?xml version="1.0"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Acme raises $50M</title>
+        <link>https://outlet-a.example/acme-raise</link>
+        <pubDate>Tue, 04 Aug 2026 09:00:00 GMT</pubDate>
+      </item>
+      <item>
+        <title>Acme raises $50M</title>
+        <link>https://outlet-b.example/acme-raise</link>
+        <pubDate>Tue, 04 Aug 2026 08:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>
+    """
+
+    async with client_for(news_handler(rss)) as client:
+        result = await fetch_news("acme.com", client)
+
+    assert result.count == 1
+    assert result.items[0].link == "https://outlet-a.example/acme-raise"
+
+
 async def test_fetch_news_respects_max_items(monkeypatch):
     from app.core.config import settings as live_settings
 
     monkeypatch.setattr(live_settings, "max_news_items", 1)
 
-    async def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=NEWS_RSS)
-
-    async with client_for(handler) as client:
+    async with client_for(news_handler(NEWS_RSS)) as client:
         result = await fetch_news("acme.com", client)
 
     assert result.count == 1

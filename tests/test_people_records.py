@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 
+import httpx
 import pytest
 
 from app.core.errors import AppError
@@ -16,6 +17,7 @@ from app.db import people as people_db
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.people import PersonStage
 from app.services import people_records as people_records_service
+from app.services.connectors.apollo_enrichment import ApolloMatch
 from tests.helpers import make_user
 
 
@@ -301,3 +303,124 @@ async def test_get_person_detail_404s_for_someone_elses_person(db_session):
         )
 
     assert exc_info.value.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# on-demand Apollo enrichment ("Find with Apollo" on the person profile)
+# --------------------------------------------------------------------------
+
+
+def _connected(monkeypatch, token: str = "the-token") -> None:
+    async def fake_token(db, *, user_id):
+        return token
+
+    monkeypatch.setattr(
+        people_records_service.connections_service, "get_valid_apollo_access_token", fake_token
+    )
+
+
+async def test_enrich_person_fills_missing_email_and_linkedin(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich1@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _connected(monkeypatch)
+
+    async def fake_match_person(**kwargs):
+        assert kwargs["access_token"] == "the-token"
+        return ApolloMatch(email="jane@acme.com", linkedin_url="https://linkedin.com/in/jane")
+
+    monkeypatch.setattr(people_records_service, "match_person", fake_match_person)
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email == "jane@acme.com"
+    assert updated.linkedin_url == "https://linkedin.com/in/jane"
+    assert updated.source == "team-page+apollo"
+
+
+async def test_enrich_person_never_overwrites_an_existing_email(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich2@people.test")
+    company = await _make_company(db_session, owner)
+    with_email = JANE.model_copy(update={"email": "already-known@acme.com"})
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[with_email]
+    )
+    _connected(monkeypatch)
+
+    async def fake_match_person(**kwargs):
+        return ApolloMatch(email="different@acme.com", linkedin_url="https://linkedin.com/in/jane")
+
+    monkeypatch.setattr(people_records_service, "match_person", fake_match_person)
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email == "already-known@acme.com"
+    assert updated.linkedin_url == "https://linkedin.com/in/jane"
+
+
+async def test_enrich_person_returns_unchanged_when_apollo_finds_nothing_new(
+    db_session, monkeypatch
+):
+    owner = await make_user(db_session, "enrich3@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _connected(monkeypatch)
+
+    async def fake_match_person(**kwargs):
+        return ApolloMatch(email=None, linkedin_url=None)
+
+    monkeypatch.setattr(people_records_service, "match_person", fake_match_person)
+
+    updated = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert updated.email is None
+    assert updated.source == "team-page"
+
+
+async def test_enrich_person_without_a_connected_apollo_account_raises(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich4@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+
+    async def not_connected(db, *, user_id):
+        return None
+
+    monkeypatch.setattr(
+        people_records_service.connections_service, "get_valid_apollo_access_token", not_connected
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
+
+    assert exc_info.value.code == "apollo_not_connected"
+
+
+async def test_enrich_person_surfaces_an_unreachable_apollo(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich5@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _connected(monkeypatch)
+
+    async def broken_match_person(**kwargs):
+        raise httpx.ConnectError("no route")
+
+    monkeypatch.setattr(people_records_service, "match_person", broken_match_person)
+
+    with pytest.raises(AppError) as exc_info:
+        await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
+
+    assert exc_info.value.code == "apollo_enrich_failed"

@@ -23,8 +23,8 @@ from app.schemas.company import (
     StageUpdate,
 )
 from app.services import companies as companies_service
-from app.services import connections as connections_service
 from app.services import people_records as people_records_service
+from app.services.connectors import connections as connections_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
 

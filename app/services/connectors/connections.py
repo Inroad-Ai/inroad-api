@@ -22,8 +22,8 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
-from app.services import apollo_oauth
-from app.services.apollo_oauth import ApolloTokens
+from app.services.connectors import apollo_oauth
+from app.services.connectors.apollo_oauth import ApolloTokens
 
 # No provider is API-key today (Apollo moved to OAuth) - ready for whichever
 # of Lusha/ContactOut turns out not to offer OAuth.

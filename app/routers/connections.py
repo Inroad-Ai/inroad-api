@@ -20,8 +20,8 @@ from app.schemas.connection import (
     ConnectionUpsert,
     OAuthStartOut,
 )
-from app.services import apollo_oauth
-from app.services import connections as connections_service
+from app.services.connectors import apollo_oauth
+from app.services.connectors import connections as connections_service
 from app.utils.http_client import get_client
 
 router = APIRouter(prefix="/api/connections", tags=["connections"])

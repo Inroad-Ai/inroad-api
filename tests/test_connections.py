@@ -13,8 +13,8 @@ from cryptography.fernet import Fernet
 
 from app.core.errors import AppError
 from app.core.settings import settings
-from app.services import connections as connections_service
-from app.services.apollo_oauth import ApolloTokens
+from app.services.connectors import connections as connections_service
+from app.services.connectors.apollo_oauth import ApolloTokens
 from tests.helpers import make_user
 
 

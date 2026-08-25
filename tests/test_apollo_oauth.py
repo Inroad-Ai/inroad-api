@@ -12,7 +12,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.core.settings import settings
-from app.services import apollo_oauth
+from app.services.connectors import apollo_oauth
 
 _CLIENT_ID = "test-apollo-client-id"
 

@@ -19,7 +19,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
-from app.services.apollo_enrichment import enrich_missing_emails
+from app.services.connectors.apollo_enrichment import enrich_missing_emails
 from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company

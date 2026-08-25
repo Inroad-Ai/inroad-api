@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.schemas.dossier import PeopleResult, Person, PersonRole
-from app.services.apollo_enrichment import enrich_missing_emails
+from app.services.connectors.apollo_enrichment import enrich_missing_emails
 
 pytestmark = pytest.mark.asyncio
 

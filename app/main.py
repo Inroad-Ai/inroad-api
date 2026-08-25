@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=[settings.allowed_origin],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "PUT"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
     )
     app.add_middleware(RequestLoggingMiddleware)

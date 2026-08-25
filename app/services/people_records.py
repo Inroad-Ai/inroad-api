@@ -141,10 +141,11 @@ async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> 
         )
         raise AppError(
             "apollo_enrich_rejected",
-            f"Apollo rejected this request ({exc.response.status_code}). "
-            "This usually means the connected account's OAuth app doesn't "
-            "have the right scope - check its settings in Apollo, then "
-            "reconnect on the Integrations page.",
+            f"Apollo rejected this request ({exc.response.status_code}). Usually this means "
+            "either the connected OAuth app is missing the scope for this endpoint, or the "
+            "connected Apollo account's plan doesn't include API access to People Enrichment "
+            "(Apollo gates raw API calls above its lower plan tiers, separate from the "
+            "no-code Zapier/CRM integrations). Check both in Apollo before retrying.",
             status_code=502,
         ) from exc
     except httpx.HTTPError as exc:

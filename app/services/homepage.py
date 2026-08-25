@@ -25,34 +25,6 @@ _LINKEDIN_COMPANY_URL = re.compile(
 # not a logo, but better than nothing.
 _ICON_RELS = ("apple-touch-icon", "icon", "shortcut icon")
 
-# label -> a substring found in script src / meta tags / markup that page
-# actually uses. Best-effort brand fingerprints, not a dependency scan - a
-# homepage can only ever reveal client-facing tooling, never backend
-# language or infra, so this is deliberately a short, checkable list rather
-# than a guess at everything a company might use.
-_TECH_SIGNATURES: tuple[tuple[str, str], ...] = (
-    ("Next.js", "_next/static"),
-    ("React", "react-dom"),
-    ("Vue.js", "vue.runtime"),
-    ("WordPress", "wp-content"),
-    ("Shopify", "cdn.shopify.com"),
-    ("Webflow", "assets.website-files.com"),
-    ("Squarespace", "squarespace.com"),
-    ("Segment", "cdn.segment.com"),
-    ("Intercom", "widget.intercom.io"),
-    ("HubSpot", "js.hs-scripts.com"),
-    ("Google Tag Manager", "googletagmanager.com"),
-    ("Stripe", "js.stripe.com"),
-    ("Cloudflare", "cdn.cloudflare.com"),
-    ("Amplitude", "cdn.amplitude.com"),
-    ("Mixpanel", "cdn.mxpnl.com"),
-)
-
-
-def _detected_technologies(html: str) -> list[str]:
-    lowered = html.lower()
-    return [label for label, marker in _TECH_SIGNATURES if marker.lower() in lowered]
-
 
 def _meta_description(soup: BeautifulSoup) -> str | None:
     for attrs in (
@@ -128,7 +100,6 @@ def parse_homepage(url: str, response: httpx.Response) -> HomepageResult:
         body_text=body_text[: settings.max_body_text_chars] or None,
         linkedin_url=_linkedin_company_url(soup),
         logo_url=_logo_url(soup, str(response.url)),
-        detected_technologies=_detected_technologies(html),
     )
 
 

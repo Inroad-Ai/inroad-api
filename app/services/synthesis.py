@@ -25,14 +25,19 @@ _PROMPT = (
     "language.\n"
     "- introduction: two or three sentences of newcomer-friendly context "
     "(what kind of company, what stage, what industry).\n"
-    "- tech_stack: technologies, frameworks, or platforms the company is "
-    "itself built on or runs its product with. Draw primarily from "
-    "'Detected technology signals' if given, plus anything explicitly "
-    "stated elsewhere (e.g. 'built on AWS', 'powered by Kubernetes'). Never "
-    "list a payment method or integration offered to the company's own "
-    "customers (Apple Pay, Google Pay, Visa, PayPal are not tech stack, "
-    "even when they appear on the page). Do not guess a stack from the "
-    "company's category.\n"
+    "- tech_stack: technologies, frameworks, databases, or infra the "
+    "company's own product is actually built with. Draw primarily from "
+    "'Job posting requirements' if given - combine what is named across "
+    "every posting listed there, since one posting only covers one team's "
+    "stack, not the whole company's. Only fall back to something explicitly "
+    "stated elsewhere (e.g. 'built on AWS', 'powered by Kubernetes') when no "
+    "job postings are given. Never list a payment method or integration "
+    "offered to the company's own customers (Apple Pay, Google Pay, Visa, "
+    "PayPal are not tech stack, even when they appear on the page), and "
+    "never a marketing, analytics, or support tool spotted on the homepage "
+    "(HubSpot, Intercom, Segment, Google Tag Manager) unless a job posting "
+    "names it as part of the engineering stack. Do not guess a stack from "
+    "the company's category.\n"
     "- company_size and funding: only if explicitly stated somewhere in "
     "the input. Omit otherwise, do not estimate.\n"
     "- biggest_challenge: a concrete, specific challenge or priority the "
@@ -71,15 +76,16 @@ def _build_sections(
             filter(None, [homepage.title, homepage.description, homepage.body_text])
         )
         sections += _section("Homepage", homepage_text)
-        if homepage.detected_technologies:
-            sections += _section(
-                "Detected technology signals", ", ".join(homepage.detected_technologies)
-            )
     if linkedin:
         sections += _section("LinkedIn company page", linkedin.raw_text)
     if hiring and (hiring.is_hiring or hiring.sample_roles):
         roles = ", ".join(hiring.sample_roles) if hiring.sample_roles else "none listed"
         sections += _section("Hiring", f"Hiring: {hiring.is_hiring}. Sample roles: {roles}.")
+        if hiring.sample_role_descriptions:
+            sections += _section(
+                "Job posting requirements",
+                "\n".join(f"- {d}" for d in hiring.sample_role_descriptions),
+            )
     if news and news.items:
         headlines = "\n".join(f"- {item.title}" for item in news.items)
         sections += _section("Recent news", headlines)

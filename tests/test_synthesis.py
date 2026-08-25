@@ -58,19 +58,25 @@ async def test_synthesizes_from_homepage_alone():
     assert "Acme builds reusable rockets" in provider.prompts[0]
 
 
-async def test_includes_detected_technology_signals_when_present():
+async def test_includes_job_posting_requirements_when_present():
     provider = FakeProvider(PROFILE)
-    homepage_with_tech = HOMEPAGE.model_copy(
-        update={"detected_technologies": ["Next.js", "Stripe"]}
+    hiring = HiringResult(
+        is_hiring=True,
+        sample_roles=["Backend Engineer", "Frontend Engineer"],
+        sample_role_descriptions=[
+            "Backend Engineer: Experience with Python, FastAPI, PostgreSQL.",
+            "Frontend Engineer: Experience with React, TypeScript.",
+        ],
     )
 
     await synthesize_profile(
-        homepage=homepage_with_tech, linkedin=None, hiring=None, news=None, provider=provider
+        homepage=HOMEPAGE, linkedin=None, hiring=hiring, news=None, provider=provider
     )
 
     prompt = provider.prompts[0]
-    assert "Detected technology signals" in prompt
-    assert "Next.js, Stripe" in prompt
+    assert "Job posting requirements" in prompt
+    assert "FastAPI, PostgreSQL" in prompt
+    assert "React, TypeScript" in prompt
 
 
 async def test_includes_linkedin_hiring_and_news_when_present():

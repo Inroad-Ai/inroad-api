@@ -16,7 +16,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
-from app.routers import auth, companies, connections, health, people, profile, research, resume
+from app.routers import (
+    auth,
+    companies,
+    connections,
+    health,
+    outreach,
+    people,
+    profile,
+    research,
+    resume,
+)
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -56,6 +66,7 @@ def create_app() -> FastAPI:
     app.include_router(research.router)
     app.include_router(companies.router)
     app.include_router(people.router)
+    app.include_router(outreach.router)
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(resume.router)

@@ -4,10 +4,8 @@ network. Mirrors test_google_oauth.py's shape."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import httpx
-import jwt
 import pytest
 
 from app.core.errors import AppError
@@ -56,47 +54,6 @@ def _token_response(
         )
 
     return handler
-
-
-# --- state ---
-
-
-def test_connect_state_roundtrips():
-    user_id = uuid4()
-    state = apollo_oauth.create_connect_state(user_id)
-
-    assert apollo_oauth.verify_connect_state(state) == user_id
-
-
-def test_connect_state_signed_with_another_secret_is_rejected(monkeypatch):
-    state = apollo_oauth.create_connect_state(uuid4())
-    monkeypatch.setattr(settings, "jwt_secret", "a-different-secret-padded-to-32-bytes")
-
-    with pytest.raises(AppError) as exc_info:
-        apollo_oauth.verify_connect_state(state)
-
-    assert exc_info.value.code == "invalid_oauth_state"
-
-
-def test_an_access_token_is_not_a_valid_connect_state():
-    from app.core.security import create_access_token
-
-    with pytest.raises(AppError):
-        apollo_oauth.verify_connect_state(create_access_token(uuid4()))
-
-
-def test_a_google_style_state_is_not_a_valid_connect_state():
-    """Same secret and algorithm as google_oauth's state - the type claim is
-    what keeps one from being spent as the other."""
-    now = datetime.now(UTC)
-    other_state = jwt.encode(
-        {"type": "oauth_state", "iat": now, "exp": now + timedelta(minutes=10)},
-        settings.jwt_secret,
-        algorithm="HS256",
-    )
-
-    with pytest.raises(AppError):
-        apollo_oauth.verify_connect_state(other_state)
 
 
 def test_authorize_url_carries_the_client_and_state():

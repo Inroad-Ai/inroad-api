@@ -2,6 +2,8 @@ from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
+from app.models.outreach_draft import OutreachDraft
+from app.models.person import Person
 from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
@@ -12,6 +14,8 @@ __all__ = [
     "Base",
     "Company",
     "Connection",
+    "OutreachDraft",
+    "Person",
     "Profile",
     "RefreshToken",
     "ResearchRun",

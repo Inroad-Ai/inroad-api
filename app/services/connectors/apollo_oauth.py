@@ -4,37 +4,23 @@ Design rationale in project-overview.md, "Enrichment connectors"."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
-from uuid import UUID
 
 import httpx
-import jwt
 
 from app.core.errors import AppError
 from app.core.settings import settings
+from app.services.connectors.oauth import OAuthTokens
 
 logger = logging.getLogger(__name__)
 
 _AUTHORIZE_URL = "https://app.apollo.io/#/oauth/authorize"
 _TOKEN_URL = "https://app.apollo.io/api/v1/oauth/token"
 
-_CONNECT_STATE_TTL = timedelta(minutes=10)
-
 _OAUTH_FAILED = AppError(
     "apollo_oauth_failed", "Could not connect your Apollo account", status_code=502
 )
-_INVALID_STATE = AppError(
-    "invalid_oauth_state", "Apollo connect request expired or was tampered with", status_code=400
-)
-
-
-@dataclass
-class ApolloTokens:
-    access_token: str
-    refresh_token: str
-    expires_at: datetime
 
 
 def _client() -> httpx.AsyncClient:
@@ -43,37 +29,6 @@ def _client() -> httpx.AsyncClient:
 
 def is_configured() -> bool:
     return bool(settings.apollo_client_id and settings.apollo_client_secret)
-
-
-def create_connect_state(user_id: UUID) -> str:
-    """A short signed JWT, same reasoning as google_oauth.create_state, plus
-    which Inroad user asked to connect: Apollo's callback is a plain browser
-    GET with no Authorization header to read the caller from, so the state
-    itself has to carry that."""
-    now = datetime.now(UTC)
-    return jwt.encode(
-        {
-            "type": "apollo_connect_state",
-            "sub": str(user_id),
-            "iat": now,
-            "exp": now + _CONNECT_STATE_TTL,
-        },
-        settings.jwt_secret,
-        algorithm="HS256",
-    )
-
-
-def verify_connect_state(state: str) -> UUID:
-    try:
-        claims = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
-    except jwt.PyJWTError as exc:
-        raise _INVALID_STATE from exc
-    if claims.get("type") != "apollo_connect_state":
-        raise _INVALID_STATE
-    try:
-        return UUID(claims["sub"])
-    except (KeyError, ValueError) as exc:
-        raise _INVALID_STATE from exc
 
 
 def authorize_url(state: str) -> str:
@@ -87,21 +42,21 @@ def authorize_url(state: str) -> str:
     return f"{_AUTHORIZE_URL}?{urlencode(params)}"
 
 
-def _tokens_from_response(payload: dict) -> ApolloTokens:
+def _tokens_from_response(payload: dict) -> OAuthTokens:
     access_token = payload.get("access_token")
     refresh_token = payload.get("refresh_token")
     expires_in = payload.get("expires_in")
     if not access_token or not refresh_token or expires_in is None:
         logger.error("apollo token response missing expected fields")
         raise _OAUTH_FAILED
-    return ApolloTokens(
+    return OAuthTokens(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_at=datetime.now(UTC) + timedelta(seconds=expires_in),
     )
 
 
-async def exchange_code(code: str) -> ApolloTokens:
+async def exchange_code(code: str) -> OAuthTokens:
     async with _client() as client:
         try:
             response = await client.post(
@@ -124,7 +79,7 @@ async def exchange_code(code: str) -> ApolloTokens:
     return _tokens_from_response(response.json())
 
 
-async def refresh_tokens(refresh_token: str) -> ApolloTokens:
+async def refresh_tokens(refresh_token: str) -> OAuthTokens:
     async with _client() as client:
         try:
             response = await client.post(

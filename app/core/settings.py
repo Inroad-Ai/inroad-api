@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     gmail_sender_email: str = ""
     gmail_refresh_token: str = ""
 
+    # A user's own Gmail, connected for outreach. Uses the Google client
+    # above; only this redirect URI is specific to the connector, and it has
+    # to be registered on that same client.
+    gmail_redirect_uri: str = "http://127.0.0.1:8000/api/connections/gmail/oauth/callback"
+
     # Apollo OAuth client, registered per-app in Apollo's own Settings >
     # Integrations > API Keys > OAuth registration. Unlike Google's client,
     # this isn't for signing in - it's what lets a user connect their own
@@ -53,9 +58,11 @@ class Settings(BaseSettings):
 
     modelscope_api_key: str = ""
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
-    # Qwen3.7-Flash is not served by ModelScope API-Inference; Plus is the
-    # Qwen3.7 tier that is. See project-overview.md phase 11.
-    modelscope_model: str = "Qwen-Ambassador/Qwen3.7-Plus"
+    # Not an ambassador-program model: Qwen-Ambassador/Qwen3.7-Plus was the
+    # default until the account's access to it lapsed, and ModelScope answers
+    # 403 "does not have access to this model" for a model outside the
+    # account's entitlements, key valid or not.
+    modelscope_model: str = "Qwen/Qwen3-235B-A22B-Instruct-2507"
     # Extraction has nothing to reason about, and reasoning tokens come out of
     # the same budget as the JSON, which is what makes a long resume truncate.
     # Set false if the gateway ever rejects the parameter outright.

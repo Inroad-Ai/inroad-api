@@ -15,8 +15,8 @@ from app.core.errors import AppError
 from app.schemas.dossier import PeopleResult, Person, PersonRole
 from app.services.connectors import connections as connections_service
 from app.services.connectors import enrichment
-from app.services.connectors.apollo_oauth import ApolloTokens
 from app.services.connectors.contact_match import ContactMatch
+from app.services.connectors.oauth import OAuthTokens
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -192,7 +192,7 @@ async def test_resolve_credentials_returns_every_connected_provider(db_session, 
         db_session,
         user_id=user_id,
         provider="apollo",
-        tokens=ApolloTokens(
+        tokens=OAuthTokens(
             access_token="apollo-token",
             refresh_token="r",
             expires_at=datetime.now(UTC) + timedelta(hours=1),
@@ -222,10 +222,10 @@ async def test_resolve_credentials_survives_one_providers_refresh_failing(db_ses
         client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
     )
 
-    async def broken_apollo_token(db, *, user_id):
+    async def broken_apollo_token(db, *, user_id, provider):
         raise AppError("apollo_oauth_failed", "refresh token revoked", status_code=502)
 
-    monkeypatch.setattr(connections_service, "get_valid_apollo_access_token", broken_apollo_token)
+    monkeypatch.setattr(connections_service, "get_valid_oauth_access_token", broken_apollo_token)
 
     credentials = await enrichment.resolve_credentials(db_session, user_id=user_id)
 

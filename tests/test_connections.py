@@ -14,7 +14,7 @@ from cryptography.fernet import Fernet
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.services.connectors import connections as connections_service
-from app.services.connectors.apollo_oauth import ApolloTokens
+from app.services.connectors.oauth import OAuthTokens
 from tests.helpers import make_user
 
 
@@ -34,8 +34,8 @@ def _client_for(
 
 def _tokens(
     *, access_token: str = "access-1", refresh_token: str = "refresh-1", ttl_seconds: int = 3600
-) -> ApolloTokens:
-    return ApolloTokens(
+) -> OAuthTokens:
+    return OAuthTokens(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
@@ -111,19 +111,23 @@ async def test_save_oauth_connection_persists_tokens_encrypted(db_session):
     )
 
     assert connection.encrypted_access_token != "real-access"
-    token = await connections_service.get_valid_apollo_access_token(db_session, user_id=user_id)
+    token = await connections_service.get_valid_oauth_access_token(
+        db_session, user_id=user_id, provider="apollo"
+    )
     assert token == "real-access"
 
 
-async def test_get_valid_apollo_access_token_returns_none_when_never_connected(db_session):
+async def test_get_valid_oauth_access_token_returns_none_when_never_connected(db_session):
     user_id = await make_user(db_session, "apollo-user@example.com")
 
-    token = await connections_service.get_valid_apollo_access_token(db_session, user_id=user_id)
+    token = await connections_service.get_valid_oauth_access_token(
+        db_session, user_id=user_id, provider="apollo"
+    )
 
     assert token is None
 
 
-async def test_get_valid_apollo_access_token_refreshes_a_near_expiry_token(db_session, monkeypatch):
+async def test_get_valid_oauth_access_token_refreshes_a_near_expiry_token(db_session, monkeypatch):
     user_id = await make_user(db_session, "apollo-user@example.com")
     await connections_service.save_oauth_connection(
         db_session,
@@ -138,12 +142,14 @@ async def test_get_valid_apollo_access_token_refreshes_a_near_expiry_token(db_se
 
     monkeypatch.setattr(connections_service.apollo_oauth, "refresh_tokens", fake_refresh)
 
-    token = await connections_service.get_valid_apollo_access_token(db_session, user_id=user_id)
+    token = await connections_service.get_valid_oauth_access_token(
+        db_session, user_id=user_id, provider="apollo"
+    )
 
     assert token == "fresh-access"
     # The refreshed pair is persisted, not just handed back once.
-    token_again = await connections_service.get_valid_apollo_access_token(
-        db_session, user_id=user_id
+    token_again = await connections_service.get_valid_oauth_access_token(
+        db_session, user_id=user_id, provider="apollo"
     )
     assert token_again == "fresh-access"
 
@@ -163,7 +169,9 @@ async def test_saving_again_replaces_rather_than_duplicates(db_session):
 
     connections = await connections_service.list_connection_status(db_session, user_id=user_id)
     assert len(connections) == 1
-    token = await connections_service.get_valid_apollo_access_token(db_session, user_id=user_id)
+    token = await connections_service.get_valid_oauth_access_token(
+        db_session, user_id=user_id, provider="apollo"
+    )
     assert token == "second"
 
 
@@ -190,3 +198,37 @@ async def test_list_connection_status_is_scoped_to_the_caller(db_session):
     connections_for_b = await connections_service.list_connection_status(db_session, user_id=user_b)
 
     assert connections_for_b == []
+
+
+# --------------------------------------------------------------------------
+# the OAuth callback's redirect back to the frontend
+# --------------------------------------------------------------------------
+
+
+async def test_a_crafted_callback_error_cannot_forge_a_successful_connect():
+    """`error` is whatever the provider put in the callback. Interpolated
+    raw, an `&` in it appends query params of its own - `connected=gmail`
+    among them, which the integrations page reads as a success."""
+    from app.routers.connections import oauth_callback
+
+    response = await oauth_callback(
+        provider="gmail",
+        db=None,
+        code=None,
+        state=None,
+        error="denied&connected=gmail",
+    )
+
+    location = response.headers["location"]
+    assert "connected=gmail" not in location.split("connect_error=")[1]
+    assert "%26connected%3Dgmail" in location or "denied%26connected" in location
+
+
+async def test_a_cancelled_callback_names_the_provider():
+    from app.routers.connections import oauth_callback
+
+    response = await oauth_callback(provider="apollo", db=None, code=None, state=None, error=None)
+
+    location = response.headers["location"]
+    assert "connect_error=cancelled" in location
+    assert "provider=apollo" in location

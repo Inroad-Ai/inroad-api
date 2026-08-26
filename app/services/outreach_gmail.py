@@ -83,7 +83,7 @@ async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUI
     """Sends the saved draft, as the user, from their own mailbox. The
     person's stage is deliberately left alone: moving the pipeline is a
     decision the user makes on the board, not a side effect of this call
-    (see project-overview.md, Gmail connection and drafts)."""
+    (see project-overview.md, Gmail connection, drafts, and sending)."""
     outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
     return await gmail_api.send_message(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body

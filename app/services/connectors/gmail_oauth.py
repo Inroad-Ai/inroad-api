@@ -2,7 +2,7 @@
 refresh. Separate from google_oauth.py, which is sign-in: that flow asks for
 identity scopes and no refresh token, this one asks for mailbox access and
 needs offline access to keep it. Design rationale in project-overview.md,
-"Gmail connection and drafts".
+"Gmail connection, drafts, and sending".
 """
 
 from __future__ import annotations

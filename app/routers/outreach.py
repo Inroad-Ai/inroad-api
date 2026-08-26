@@ -15,6 +15,7 @@ from app.core.llm.provider import get_llm_provider
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
+    GmailSendOut,
     OutreachChannel,
     OutreachDraftEdit,
     OutreachDraftOut,
@@ -79,3 +80,17 @@ async def create_gmail_draft(
         db, user_id=user_id, person_id=person_id
     )
     return GmailDraftOut(draft_id=draft.draft_id, message_id=draft.message_id, url=draft.url)
+
+
+@router.post("/send", response_model=GmailSendOut)
+async def send_outreach_email(
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> GmailSendOut:
+    """Irreversible: Gmail has no unsend. The confirm step is on the client,
+    deliberately - a second server round trip would not make it any safer."""
+    sent = await outreach_gmail_service.send_outreach_email(
+        db, user_id=user_id, person_id=person_id
+    )
+    return GmailSendOut(message_id=sent.message_id, thread_id=sent.thread_id)

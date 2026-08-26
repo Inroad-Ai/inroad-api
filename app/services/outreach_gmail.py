@@ -1,10 +1,11 @@
-"""Pushing an already-drafted outreach email into the sender's own Gmail.
-Kept out of services/outreach.py, which writes drafts with an LLM - this
-one only moves an existing draft somewhere else.
+"""Putting an already-drafted outreach email into the sender's own Gmail, as
+a draft or as a sent message. Kept out of services/outreach.py, which writes
+drafts with an LLM - this one only moves an existing draft somewhere else.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,8 +15,8 @@ from app.db import outreach as outreach_db
 from app.schemas.outreach import OutreachChannel
 from app.services import people_records
 from app.services.connectors import connections as connections_service
-from app.services.connectors import gmail_drafts
-from app.services.connectors.gmail_drafts import GmailDraft
+from app.services.connectors import gmail_api
+from app.services.connectors.gmail_api import GmailDraft, GmailSend
 
 _GMAIL_NOT_CONNECTED = AppError(
     "gmail_not_connected",
@@ -34,11 +35,17 @@ _NO_RECIPIENT = AppError(
 )
 
 
-async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailDraft:
-    """Creates a draft, never sends. The person's stage is left alone for
-    the same reason: a draft sitting in Gmail is not contact, and stamping
-    contacted_at here would mean the pipeline lies about who has heard from
-    the user."""
+@dataclass
+class _Outgoing:
+    access_token: str
+    to: str
+    subject: str
+    body: str
+
+
+async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outgoing:
+    """Everything both paths need, and every reason either refuses. Shared so
+    a send can't end up with a looser precondition than a draft."""
     person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     if not person.email:
         raise _NO_RECIPIENT
@@ -56,9 +63,28 @@ async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID
     if access_token is None:
         raise _GMAIL_NOT_CONNECTED
 
-    return await gmail_drafts.create_draft(
-        access_token,
+    return _Outgoing(
+        access_token=access_token,
         to=person.email,
         subject=email_draft.subject or "",
         body=email_draft.body,
+    )
+
+
+async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailDraft:
+    """Creates a draft, never sends."""
+    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    return await gmail_api.create_draft(
+        outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+    )
+
+
+async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailSend:
+    """Sends the saved draft, as the user, from their own mailbox. The
+    person's stage is deliberately left alone: moving the pipeline is a
+    decision the user makes on the board, not a side effect of this call
+    (see project-overview.md, Gmail connection and drafts)."""
+    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    return await gmail_api.send_message(
+        outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
     )

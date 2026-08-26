@@ -14,6 +14,7 @@ from email.message import EmailMessage
 import httpx
 
 from app.core.errors import AppError
+from app.utils.email_html import to_html
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,11 @@ def _raw_message(*, to: str, subject: str, body: str) -> str:
     message = EmailMessage()
     message["To"] = to
     message["Subject"] = subject
+    # Both parts, not HTML alone: set_content first makes the plain text the
+    # fallback a client that won't render HTML falls back to, and the draft
+    # is authored as plain text anyway.
     message.set_content(body)
+    message.add_alternative(to_html(body), subtype="html")
     # Gmail wants base64url of the RFC 2822 bytes, not standard base64: the
     # + and / of the standard alphabet are rejected.
     return base64.urlsafe_b64encode(message.as_bytes()).decode()

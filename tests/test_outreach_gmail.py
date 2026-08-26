@@ -86,7 +86,11 @@ async def _save_email_draft(db_session, user_id, person_id):
         user_id=user_id,
         person_id=person_id,
         drafts=[
-            {"channel": "email", "subject": "Your Series A", "body": "Hi Jane,\n\nSaw the raise."},
+            {
+                "channel": "email",
+                "subject": "Your Series A",
+                "body": "Hi Jane,\n\nSaw the raise.\n\nRegards,\nAda Lovelace",
+            },
             {"channel": "linkedin", "subject": None, "body": "Saw the raise."},
         ],
     )
@@ -131,6 +135,27 @@ async def test_the_message_carries_the_recipient_and_subject(db_session, monkeyp
     # Gmail stamps the connected mailbox itself; claiming a From would be
     # rejected.
     assert "From:" not in decoded
+
+
+async def test_the_message_carries_an_html_part_with_the_greeting_bold(db_session, monkeypatch):
+    """Gmail renders the HTML alternative; the plain text is the fallback.
+    Both are present, and only the HTML one carries the emphasis."""
+    user_id, person = await _setup(db_session, email="html@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    encoded = json.loads(captured[0].read())["message"]["raw"]
+    decoded = base64.urlsafe_b64decode(encoded).decode()
+    assert "multipart/alternative" in decoded
+    assert "<strong>Hi Jane,</strong>" in decoded
+    assert "<strong>Regards,</strong>" in decoded
+    # The plain-text part keeps the greeting unmarked, so a client that
+    # won't render HTML shows text rather than markup.
+    assert "Hi Jane,\n" in decoded
 
 
 async def test_the_linkedin_draft_is_never_the_one_sent(db_session, monkeypatch):

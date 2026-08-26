@@ -1,0 +1,303 @@
+"""Outreach drafting: what reaches the model, what gets persisted, and the
+failure paths - a company with nothing researched, a model returning a
+blank field, and another user's person id. Against the real Postgres test
+database (see conftest.py's db_session fixture), with the provider mocked
+at the BaseLLMProvider boundary, same as test_synthesis.py.
+"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import BaseModel
+
+from app.core.errors import AppError
+from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError, SchemaT
+from app.db import outreach as outreach_db
+from app.db import people as people_db
+from app.models.company import Company
+from app.schemas.dossier import Person, PersonRole
+from app.schemas.outreach import DraftedOutreach, OutreachChannel
+from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
+from app.schemas.resume import ProjectEntry, WorkHistoryEntry
+from app.services import outreach as outreach_service
+from app.services import profile as profile_service
+from tests.helpers import make_user
+
+pytestmark = pytest.mark.asyncio
+
+DRAFTED = DraftedOutreach(
+    email_subject="Your Series A and the platform role",
+    email_body="Hi Jane,\n\nSaw the raise.\n\nAda",
+    linkedin_message="Saw the raise - I have shipped the same ingest problem twice.",
+)
+
+PROFILE_JSON = {
+    "what_it_does": "Builds reusable rockets.",
+    "biggest_challenge": "Scaling launch cadence after the raise.",
+    "tech_stack": ["Python", "Postgres"],
+    "why_reach_out_now": "Closed a 12M Series A and is hiring platform engineers.",
+}
+
+
+class FakeProvider(BaseLLMProvider):
+    def __init__(self, result: BaseModel | Exception) -> None:
+        self._result = result
+        self.prompts: list[str] = []
+
+    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        self.prompts.append(prompt)
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+async def _make_company(db_session, user_id, domain="acme.com", **overrides):
+    fields = {
+        "homepage_title": "Acme",
+        "profile_json": PROFILE_JSON,
+        "sample_roles": ["Platform Engineer"],
+    }
+    fields.update(overrides)
+    company = Company(user_id=user_id, domain=domain, **fields)
+    db_session.add(company)
+    await db_session.flush()
+    return company
+
+
+async def _make_person(db_session, user_id, company_id, **overrides):
+    fields = {
+        "name": "Jane Doe",
+        "role_category": PersonRole.founder,
+        "title": "CEO",
+        "source": "team-page",
+    }
+    fields.update(overrides)
+    rows = await people_db.upsert_people(
+        db_session, user_id=user_id, company_id=company_id, people=[Person(**fields)]
+    )
+    return rows[0]
+
+
+async def _make_profile(db_session, user_id):
+    return await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=ProfileUpsert(
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada@example.com",
+            phone="+1 555 0100",
+            work_preference=[WorkPreferenceOption.remote],
+            target_roles=["Platform Engineer"],
+            summary="Backend engineer, data-heavy systems.",
+            skills=["Python", "Postgres", "Kafka"],
+            work_history=[
+                WorkHistoryEntry(
+                    company="Globex",
+                    title="Senior Backend Engineer",
+                    start_date="2021",
+                    end_date="2025",
+                    description="Rebuilt the ingest pipeline.",
+                )
+            ],
+            projects=[ProjectEntry(name="pgqueue", description="A small job queue on Postgres.")],
+        ),
+    )
+
+
+async def _setup(db_session, email="drafter@outreach.test", **company_overrides):
+    user_id = await make_user(db_session, email)
+    company = await _make_company(db_session, user_id, **company_overrides)
+    person = await _make_person(db_session, user_id, company.id)
+    await _make_profile(db_session, user_id)
+    return user_id, person
+
+
+# --------------------------------------------------------------------------
+# drafting
+# --------------------------------------------------------------------------
+
+
+async def test_drafting_persists_one_row_per_channel(db_session):
+    user_id, person = await _setup(db_session)
+    provider = FakeProvider(DRAFTED)
+
+    drafts = await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=provider
+    )
+
+    by_channel = {draft.channel: draft for draft in drafts}
+    assert set(by_channel) == {OutreachChannel.email.value, OutreachChannel.linkedin.value}
+    assert by_channel["email"].subject == DRAFTED.email_subject
+    assert by_channel["email"].body == DRAFTED.email_body
+    # A DM has no subject line, so the row carries none rather than a copy
+    # of the email's.
+    assert by_channel["linkedin"].subject is None
+    assert by_channel["linkedin"].body == DRAFTED.linkedin_message
+
+
+async def test_prompt_carries_company_person_and_sender_context(db_session):
+    user_id, person = await _setup(db_session, email="prompt@outreach.test")
+    provider = FakeProvider(DRAFTED)
+
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=provider
+    )
+
+    prompt = provider.prompts[0]
+    assert "Closed a 12M Series A" in prompt
+    assert "Jane Doe" in prompt
+    assert "Platform Engineer" in prompt
+    assert "Rebuilt the ingest pipeline" in prompt
+    assert "pgqueue" in prompt
+
+
+async def test_redrafting_replaces_the_existing_drafts(db_session):
+    user_id, person = await _setup(db_session, email="redraft@outreach.test")
+
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    second = DRAFTED.model_copy(update={"email_subject": "A different angle"})
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(second)
+    )
+
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert len(drafts) == 2
+    assert next(d for d in drafts if d.channel == "email").subject == "A different angle"
+
+
+# --------------------------------------------------------------------------
+# failure paths
+# --------------------------------------------------------------------------
+
+
+async def test_company_with_nothing_researched_is_refused(db_session):
+    user_id, person = await _setup(
+        db_session,
+        email="thin@outreach.test",
+        profile_json=None,
+        homepage_title=None,
+        sample_roles=[],
+    )
+    provider = FakeProvider(DRAFTED)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session, user_id=user_id, person_id=person.id, provider=provider
+        )
+
+    assert exc_info.value.code == "company_context_missing"
+    assert provider.prompts == []
+
+
+async def test_blank_field_from_the_model_is_rejected(db_session):
+    user_id, person = await _setup(db_session, email="blank@outreach.test")
+    blank = DRAFTED.model_copy(update={"linkedin_message": "   "})
+
+    with pytest.raises(LLMInvalidResponseError):
+        await outreach_service.draft_outreach(
+            db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(blank)
+        )
+
+    assert await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id) == []
+
+
+async def test_drafting_without_a_profile_is_refused(db_session):
+    user_id = await make_user(db_session, "noprofile@outreach.test")
+    company = await _make_company(db_session, user_id)
+    person = await _make_person(db_session, user_id, company.id)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        )
+
+    assert exc_info.value.code == "profile_not_found"
+
+
+async def test_another_users_person_is_not_draftable(db_session):
+    _, person = await _setup(db_session, email="owner@outreach.test")
+    stranger = await make_user(db_session, "stranger@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session, user_id=stranger, person_id=person.id, provider=FakeProvider(DRAFTED)
+        )
+
+    assert exc_info.value.code == "person_not_found"
+
+
+# --------------------------------------------------------------------------
+# reading and editing
+# --------------------------------------------------------------------------
+
+
+async def test_drafts_are_scoped_to_their_owner(db_session):
+    user_id, person = await _setup(db_session, email="scoped@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    stranger = await make_user(db_session, "scoped-stranger@outreach.test")
+
+    mine = await outreach_service.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert len(mine) == 2
+    with pytest.raises(AppError):
+        await outreach_service.list_drafts(db_session, user_id=stranger, person_id=person.id)
+
+
+async def test_saving_an_edit_keeps_it(db_session):
+    user_id, person = await _setup(db_session, email="edit@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    saved = await outreach_service.save_draft_edit(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        channel=OutreachChannel.email,
+        subject="My own subject",
+        body="My own body.",
+    )
+
+    assert saved.subject == "My own subject"
+    assert saved.body == "My own body."
+
+
+async def test_editing_a_draft_that_was_never_generated_404s(db_session):
+    user_id, person = await _setup(db_session, email="missing@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.save_draft_edit(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            channel=OutreachChannel.linkedin,
+            subject=None,
+            body="Written before anything was drafted.",
+        )
+
+    assert exc_info.value.code == "outreach_draft_not_found"
+
+
+async def test_editing_someone_elses_draft_404s(db_session):
+    user_id, person = await _setup(db_session, email="editowner@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    stranger = await make_user(db_session, "editstranger@outreach.test")
+
+    with pytest.raises(AppError):
+        await outreach_service.save_draft_edit(
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            channel=OutreachChannel.email,
+            subject="Taken over",
+            body="Not mine.",
+        )
+
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject

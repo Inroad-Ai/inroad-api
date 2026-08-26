@@ -1,0 +1,69 @@
+"""No RLS backstop on this database, so every query here filters by user_id
+explicitly. That filter is the authorization boundary, not a convenience."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.outreach_draft import OutreachDraft
+
+
+async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:
+    result = await db.execute(
+        select(OutreachDraft)
+        .where(OutreachDraft.user_id == user_id, OutreachDraft.person_id == person_id)
+        .order_by(OutreachDraft.channel.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def upsert_drafts(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, drafts: list[dict[str, Any]]
+) -> list[OutreachDraft]:
+    """Upserts on (person_id, channel): re-drafting replaces what's there,
+    including an edit the user had saved, since asking for a new draft is
+    asking for the old one to go."""
+    rows = [{"user_id": user_id, "person_id": person_id, **draft} for draft in drafts]
+
+    insert_stmt = insert(OutreachDraft).values(rows)
+    statement = insert_stmt.on_conflict_do_update(
+        index_elements=[OutreachDraft.person_id, OutreachDraft.channel],
+        set_={
+            "subject": insert_stmt.excluded.subject,
+            "body": insert_stmt.excluded.body,
+            "updated_at": func.now(),
+        },
+    ).returning(OutreachDraft)
+    # Without populate_existing, RETURNING hands back the identity map's
+    # pre-update instance and the change appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    drafts_out = sorted(result.scalars().all(), key=lambda draft: draft.channel)
+    await db.commit()
+    return drafts_out
+
+
+async def update_draft(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, values: dict[str, Any]
+) -> OutreachDraft | None:
+    """None rather than raising when the row isn't the caller's, so callers
+    can phrase their own 404. user_id is in the WHERE clause, not just
+    checked beforehand, so the write itself can't cross accounts."""
+    statement = (
+        update(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == channel,
+        )
+        .values(**values, updated_at=func.now())
+        .returning(OutreachDraft)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    draft = result.scalar_one_or_none()
+    await db.commit()
+    return draft

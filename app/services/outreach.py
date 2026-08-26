@@ -21,7 +21,7 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.profile import Profile
 from app.schemas.dossier import CompanyProfile
-from app.schemas.outreach import DraftedOutreach, OutreachChannel
+from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
 from app.schemas.resume import ResumeParseResult
 from app.services import people_records
 from app.services import profile as profile_service
@@ -234,14 +234,18 @@ async def save_draft_edit(
     user_id: UUID,
     person_id: UUID,
     channel: OutreachChannel,
-    subject: str | None,
-    body: str,
+    edit: OutreachDraftEdit,
 ) -> OutreachDraft:
+    """Only the fields the request actually carried are written: a PATCH
+    that sends a body alone must not blank the subject it never mentioned."""
+    values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
+    # A DM has no subject line, so one sent for that channel is ignored
+    # rather than stored.
+    if channel is not OutreachChannel.email:
+        values.pop("subject", None)
     # An edit makes this a different email from the one that was sent, so
     # the send guard resets with it.
-    values: dict[str, object] = {"body": body, "sent_at": None}
-    if channel is OutreachChannel.email:
-        values["subject"] = subject
+    values["sent_at"] = None
 
     draft = await outreach_db.update_draft(
         db, user_id=user_id, person_id=person_id, channel=channel.value, values=values

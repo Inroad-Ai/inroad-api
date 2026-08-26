@@ -17,7 +17,7 @@ from app.schemas.outreach import OutreachChannel
 from app.services import people_records
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
-from app.services.connectors.gmail_api import GmailDraft, GmailSend
+from app.services.connectors.gmail_api import GmailSend
 
 _GMAIL_NOT_CONNECTED = AppError(
     "gmail_not_connected",
@@ -39,6 +39,13 @@ _NO_RECIPIENT = AppError(
     "No email address for this person yet. Try Find contact info first.",
     status_code=409,
 )
+
+
+@dataclass
+class CreatedDraft:
+    draft_id: str
+    message_id: str
+    url: str
 
 
 @dataclass
@@ -79,11 +86,17 @@ async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outg
     )
 
 
-async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailDraft:
+async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> CreatedDraft:
     """Creates a draft, never sends."""
     outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
-    return await gmail_api.create_draft(
+    draft = await gmail_api.create_draft(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+    )
+    account = await gmail_api.mailbox_address(outgoing.access_token)
+    return CreatedDraft(
+        draft_id=draft.draft_id,
+        message_id=draft.message_id,
+        url=gmail_api.draft_url(draft.message_id, account),
     )
 
 
@@ -99,10 +112,21 @@ async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUI
     if outgoing.sent_at is not None:
         raise _ALREADY_SENT
 
-    sent = await gmail_api.send_message(
-        outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
-    )
+    # Marked before the call, not after. If the response is lost in transit
+    # the message may still have gone out, and a retry would put a second
+    # copy in someone's inbox - which nothing can undo. A refusal Gmail
+    # actually answered with is different: nothing was sent, so the guard is
+    # released and the user can try again.
     await outreach_db.mark_sent(
         db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
     )
-    return sent
+    try:
+        return await gmail_api.send_message(
+            outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+        )
+    except AppError as exc:
+        if exc.code != "gmail_unreachable":
+            await outreach_db.clear_sent(
+                db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+            )
+        raise

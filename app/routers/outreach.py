@@ -60,12 +60,7 @@ async def save_outreach_draft(
     db: AsyncSession = Depends(get_db),
 ) -> OutreachDraftOut:
     draft = await outreach_service.save_draft_edit(
-        db,
-        user_id=user_id,
-        person_id=person_id,
-        channel=channel,
-        subject=body.subject,
-        body=body.body,
+        db, user_id=user_id, person_id=person_id, channel=channel, edit=body
     )
     return OutreachDraftOut.model_validate(draft)
 

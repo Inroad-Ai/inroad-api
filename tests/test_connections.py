@@ -198,3 +198,37 @@ async def test_list_connection_status_is_scoped_to_the_caller(db_session):
     connections_for_b = await connections_service.list_connection_status(db_session, user_id=user_b)
 
     assert connections_for_b == []
+
+
+# --------------------------------------------------------------------------
+# the OAuth callback's redirect back to the frontend
+# --------------------------------------------------------------------------
+
+
+async def test_a_crafted_callback_error_cannot_forge_a_successful_connect():
+    """`error` is whatever the provider put in the callback. Interpolated
+    raw, an `&` in it appends query params of its own - `connected=gmail`
+    among them, which the integrations page reads as a success."""
+    from app.routers.connections import oauth_callback
+
+    response = await oauth_callback(
+        provider="gmail",
+        db=None,
+        code=None,
+        state=None,
+        error="denied&connected=gmail",
+    )
+
+    location = response.headers["location"]
+    assert "connected=gmail" not in location.split("connect_error=")[1]
+    assert "%26connected%3Dgmail" in location or "denied%26connected" in location
+
+
+async def test_a_cancelled_callback_names_the_provider():
+    from app.routers.connections import oauth_callback
+
+    response = await oauth_callback(provider="apollo", db=None, code=None, state=None, error=None)
+
+    location = response.headers["location"]
+    assert "connect_error=cancelled" in location
+    assert "provider=apollo" in location

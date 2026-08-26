@@ -4,6 +4,7 @@ one - a different concern, not a whose-data leak."""
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -82,14 +83,19 @@ async def oauth_callback(
     which Inroad user this is for (see services/connectors/oauth.py)."""
     integrations_page = f"{settings.app_url.rstrip('/')}/integrations"
 
+    # urlencode, not an f-string: `error` is whatever the provider put in
+    # the callback, and an unescaped `&` in it would let a crafted callback
+    # add query params of its own - `connected=gmail` among them, which the
+    # integrations page reads as a successful connect.
+    def _back(**params: str) -> RedirectResponse:
+        return RedirectResponse(f"{integrations_page}?{urlencode(params)}")
+
     if error or not code or not state:
-        return RedirectResponse(
-            f"{integrations_page}?connect_error={error or 'cancelled'}&provider={provider}"
-        )
+        return _back(connect_error=error or "cancelled", provider=provider)
 
     try:
         await connections_service.complete_oauth(db, provider=provider, code=code, state=state)
     except AppError as exc:
-        return RedirectResponse(f"{integrations_page}?connect_error={exc.code}&provider={provider}")
+        return _back(connect_error=exc.code, provider=provider)
 
-    return RedirectResponse(f"{integrations_page}?connected={provider}")
+    return _back(connected=provider)

@@ -93,3 +93,22 @@ async def mark_sent(
     draft = result.scalar_one_or_none()
     await db.commit()
     return draft
+
+
+async def clear_sent(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str
+) -> OutreachDraft | None:
+    statement = (
+        update(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == channel,
+        )
+        .values(sent_at=None)
+        .returning(OutreachDraft)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    draft = result.scalar_one_or_none()
+    await db.commit()
+    return draft

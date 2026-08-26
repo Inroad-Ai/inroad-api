@@ -11,6 +11,7 @@ import logging
 import re
 from dataclasses import dataclass
 from email.message import EmailMessage
+from urllib.parse import urlencode
 
 import httpx
 
@@ -21,9 +22,14 @@ logger = logging.getLogger(__name__)
 
 _DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 _SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+_PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 
 _DRAFT_FAILED = AppError("gmail_draft_failed", "Gmail would not accept the draft", status_code=502)
 _SEND_FAILED = AppError("gmail_send_failed", "Gmail would not send the message", status_code=502)
+# Distinct from the two above on purpose: those mean Gmail answered and
+# refused, so nothing was sent. This one means the answer never arrived, and
+# the message may or may not have gone out.
+_UNREACHABLE = AppError("gmail_unreachable", "Could not reach Gmail", status_code=504)
 _TOKEN_REJECTED = AppError(
     "gmail_token_rejected",
     "Gmail rejected the connection. Reconnect it on the Integrations page.",
@@ -50,13 +56,16 @@ class GmailDraft:
     draft_id: str
     message_id: str
 
-    @property
-    def url(self) -> str:
-        """Best effort: it opens the compose window for this draft when the
-        connected mailbox is the browser's first signed-in Google account
-        (the /u/0 in the path). It lands on the drafts list otherwise, which
-        is still where the draft is."""
-        return f"https://mail.google.com/mail/u/0/#drafts?compose={self.message_id}"
+
+def draft_url(message_id: str, account_email: str | None) -> str:
+    """`authuser` addresses the mailbox by name, so the link opens the right
+    account even when it isn't the browser's first signed-in one. The /u/0
+    fallback is only used when the address couldn't be read, and it opens
+    the wrong account's drafts for anyone signed into several."""
+    if account_email:
+        query = urlencode({"authuser": account_email})
+        return f"https://mail.google.com/mail/u/?{query}#drafts?compose={message_id}"
+    return f"https://mail.google.com/mail/u/0/#drafts?compose={message_id}"
 
 
 def _client() -> httpx.AsyncClient:
@@ -122,7 +131,7 @@ async def create_draft(access_token: str, *, to: str, subject: str, body: str) -
                 json={"message": {"raw": raw}},
             )
         except httpx.HTTPError as exc:
-            raise _DRAFT_FAILED from exc
+            raise _UNREACHABLE from exc
 
     if response.status_code in (401, 403):
         logger.warning("gmail refused the draft: %s %s", response.status_code, response.text)
@@ -155,7 +164,7 @@ async def send_message(access_token: str, *, to: str, subject: str, body: str) -
                 json={"raw": raw},
             )
         except httpx.HTTPError as exc:
-            raise _SEND_FAILED from exc
+            raise _UNREACHABLE from exc
 
     if response.status_code in (401, 403):
         logger.warning("gmail refused the send: %s %s", response.status_code, response.text)
@@ -172,3 +181,21 @@ async def send_message(access_token: str, *, to: str, subject: str, body: str) -
         raise _SEND_FAILED
 
     return GmailSend(message_id=message_id, thread_id=thread_id)
+
+
+async def mailbox_address(access_token: str) -> str | None:
+    """The connected mailbox's own address, for addressing a Gmail deep link
+    at the right account. None on any failure: this decorates a draft that
+    has already been created, so it must never be the reason one fails."""
+    async with _client() as client:
+        try:
+            response = await client.get(
+                _PROFILE_URL, headers={"Authorization": f"Bearer {access_token}"}
+            )
+        except httpx.HTTPError:
+            return None
+
+    if response.status_code != 200:
+        logger.warning("gmail profile lookup failed: %s", response.status_code)
+        return None
+    return response.json().get("emailAddress")

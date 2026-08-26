@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class OutreachChannel(StrEnum):
@@ -41,8 +41,21 @@ class OutreachDraftOut(BaseModel):
 
 
 class OutreachDraftEdit(BaseModel):
+    """A PATCH body. `subject` omitted and `subject: null` mean different
+    things - the first leaves the stored subject alone, the second clears it -
+    so the service reads `model_fields_set` rather than the value."""
+
     subject: str | None = None
     body: str = Field(min_length=1)
+
+    @field_validator("body")
+    @classmethod
+    def _reject_blank(cls, value: str) -> str:
+        # min_length alone lets "   " through, and a whitespace-only draft is
+        # an empty email with a recipient on it.
+        if not value.strip():
+            raise ValueError("body cannot be blank")
+        return value
 
 
 class GmailDraftOut(BaseModel):

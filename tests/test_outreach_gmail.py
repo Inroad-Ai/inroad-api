@@ -18,15 +18,13 @@ from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
-from app.schemas.outreach import OutreachChannel
+from app.schemas.outreach import OutreachChannel, OutreachDraftEdit
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
 from app.services.connectors.oauth import OAuthTokens
 from tests.helpers import make_user
-
-pytestmark = pytest.mark.asyncio
 
 _DRAFT_RESPONSE = {"id": "r-999", "message": {"id": "18f2abc", "threadId": "18f2abc"}}
 _SEND_RESPONSE = {"id": "m-777", "threadId": "t-777", "labelIds": ["SENT"]}
@@ -272,7 +270,7 @@ async def test_an_unreachable_gmail_surfaces(db_session, monkeypatch):
     with pytest.raises(AppError) as exc_info:
         await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
 
-    assert exc_info.value.code == "gmail_draft_failed"
+    assert exc_info.value.code == "gmail_unreachable"
 
 
 async def test_a_near_expiry_token_is_refreshed_before_use(db_session, monkeypatch):
@@ -456,8 +454,7 @@ async def test_an_edit_re_arms_the_send(db_session, monkeypatch):
         user_id=user_id,
         person_id=person.id,
         channel=OutreachChannel.email,
-        subject="A second attempt",
-        body="Rewritten, and worth sending.",
+        edit=OutreachDraftEdit(subject="A second attempt", body="Rewritten, and worth sending."),
     )
     await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
 
@@ -555,3 +552,60 @@ async def test_a_multi_line_subject_still_sends(db_session, monkeypatch):
 
     decoded = base64.urlsafe_b64decode(json.loads(captured[0].read())["raw"]).decode()
     assert "Subject: Line one Line two" in decoded
+
+
+# --------------------------------------------------------------------------
+# the draft deep link, and the retry window on a lost response
+# --------------------------------------------------------------------------
+
+
+def test_the_draft_link_addresses_the_connected_mailbox_by_name():
+    """/u/0 is whichever Google account the browser signed into first, which
+    is not necessarily the one that holds this draft."""
+    url = gmail_api.draft_url("18f2abc", "someone@example.com")
+
+    assert "authuser=someone%40example.com" in url
+    assert "/u/0/" not in url
+    assert "compose=18f2abc" in url
+
+
+def test_the_draft_link_falls_back_when_the_address_is_unknown():
+    assert gmail_api.draft_url("18f2abc", None).startswith("https://mail.google.com/mail/u/0/")
+
+
+async def test_a_lost_response_does_not_re_arm_the_send(db_session, monkeypatch):
+    """Gmail may have accepted the message before the connection dropped, so
+    a retry could put a second copy in the recipient's inbox."""
+    user_id, person = await _setup(db_session, email="lost@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection reset")
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_unreachable"
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert next(d for d in drafts if d.channel == "email").sent_at is not None
+
+
+async def test_a_refusal_gmail_answered_with_re_arms_the_send(db_session, monkeypatch):
+    """Gmail answered, so nothing was sent and the guard has to release."""
+    user_id, person = await _setup(db_session, email="refused@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "Invalid To header"}})
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError):
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert next(d for d in drafts if d.channel == "email").sent_at is None

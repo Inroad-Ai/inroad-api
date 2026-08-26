@@ -8,7 +8,7 @@ at the BaseLLMProvider boundary, same as test_synthesis.py.
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError, SchemaT
@@ -16,14 +16,12 @@ from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
-from app.schemas.outreach import DraftedOutreach, OutreachChannel
+from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
 from tests.helpers import make_user
-
-pytestmark = pytest.mark.asyncio
 
 DRAFTED = DraftedOutreach(
     email_subject="Your Series A and the platform role",
@@ -258,8 +256,7 @@ async def test_saving_an_edit_keeps_it(db_session):
         user_id=user_id,
         person_id=person.id,
         channel=OutreachChannel.email,
-        subject="My own subject",
-        body="My own body.",
+        edit=OutreachDraftEdit(subject="My own subject", body="My own body."),
     )
 
     assert saved.subject == "My own subject"
@@ -275,8 +272,7 @@ async def test_editing_a_draft_that_was_never_generated_404s(db_session):
             user_id=user_id,
             person_id=person.id,
             channel=OutreachChannel.linkedin,
-            subject=None,
-            body="Written before anything was drafted.",
+            edit=OutreachDraftEdit(subject=None, body="Written before anything was drafted."),
         )
 
     assert exc_info.value.code == "outreach_draft_not_found"
@@ -295,8 +291,7 @@ async def test_editing_someone_elses_draft_404s(db_session):
             user_id=stranger,
             person_id=person.id,
             channel=OutreachChannel.email,
-            subject="Taken over",
-            body="Not mine.",
+            edit=OutreachDraftEdit(subject="Taken over", body="Not mine."),
         )
 
     drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
@@ -368,3 +363,64 @@ async def test_an_upsert_cannot_overwrite_another_users_draft(db_session):
     assert clobbered == []
     drafts = await outreach_db.list_drafts(db_session, user_id=owner, person_id=person.id)
     assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject
+
+
+async def test_a_body_only_edit_leaves_the_subject_alone(db_session):
+    """PATCH semantics: an omitted subject and an explicit null are
+    different requests. Only the second clears the stored subject."""
+    user_id, person = await _setup(db_session, email="bodyonly@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    saved = await outreach_service.save_draft_edit(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        channel=OutreachChannel.email,
+        edit=OutreachDraftEdit.model_validate({"body": "Only the body changed."}),
+    )
+
+    assert saved.body == "Only the body changed."
+    assert saved.subject == DRAFTED.email_subject
+
+
+async def test_an_explicit_null_subject_does_clear_it(db_session):
+    user_id, person = await _setup(db_session, email="nullsubject@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    saved = await outreach_service.save_draft_edit(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        channel=OutreachChannel.email,
+        edit=OutreachDraftEdit.model_validate({"subject": None, "body": "No subject wanted."}),
+    )
+
+    assert saved.subject is None
+
+
+def test_a_whitespace_only_body_is_rejected():
+    """min_length alone lets "   " through, and a blank draft is an empty
+    email with a real recipient on it."""
+    with pytest.raises(ValidationError):
+        OutreachDraftEdit.model_validate({"body": "   "})
+
+
+async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):
+    user_id, person = await _setup(db_session, email="dmsubject@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    saved = await outreach_service.save_draft_edit(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        channel=OutreachChannel.linkedin,
+        edit=OutreachDraftEdit(subject="DMs have no subject", body="Shorter version."),
+    )
+
+    assert saved.subject is None

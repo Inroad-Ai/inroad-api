@@ -110,7 +110,7 @@ class ModelScopeProvider(BaseLLMProvider):
             ],
             max_tokens=self._max_output_tokens,
             # json_object, not json_schema. ModelScope accepts both, but strict
-            # json_schema measurably degrades extraction on this model: on a
+            # json_schema measurably degrades extraction on a Qwen model: on a
             # real two-page resume it returned 292 output tokens against
             # json_object's 1550, dropping skills, education and projects
             # entirely. See project-overview.md phase 13.

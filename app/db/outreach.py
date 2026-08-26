@@ -36,8 +36,15 @@ async def upsert_drafts(
         set_={
             "subject": insert_stmt.excluded.subject,
             "body": insert_stmt.excluded.body,
+            # A redraft is a different email from the one that was sent, so
+            # the send guard resets with it.
+            "sent_at": None,
             "updated_at": func.now(),
         },
+        # The conflict arm is a write like any other, so it carries the
+        # user_id filter too - the unique index is on (person_id, channel),
+        # which says nothing about who owns the row.
+        where=OutreachDraft.user_id == user_id,
     ).returning(OutreachDraft)
     # Without populate_existing, RETURNING hands back the identity map's
     # pre-update instance and the change appears to no-op.
@@ -61,6 +68,25 @@ async def update_draft(
             OutreachDraft.channel == channel,
         )
         .values(**values, updated_at=func.now())
+        .returning(OutreachDraft)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    draft = result.scalar_one_or_none()
+    await db.commit()
+    return draft
+
+
+async def mark_sent(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str
+) -> OutreachDraft | None:
+    statement = (
+        update(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == channel,
+        )
+        .values(sent_at=func.now())
         .returning(OutreachDraft)
     )
     result = await db.execute(statement, execution_options={"populate_existing": True})

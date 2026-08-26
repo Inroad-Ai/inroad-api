@@ -301,3 +301,70 @@ async def test_editing_someone_elses_draft_404s(db_session):
 
     drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
     assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject
+
+
+# --------------------------------------------------------------------------
+# prompt building and the write boundary
+# --------------------------------------------------------------------------
+
+
+async def test_a_multi_line_subject_is_collapsed_before_it_is_stored(db_session):
+    """A subject becomes an email header, and a linefeed in a header is
+    rejected outright further down the line."""
+    user_id, person = await _setup(db_session, email="subject@outreach.test")
+    multiline = DRAFTED.model_copy(update={"email_subject": "Your Series A\nand the role"})
+
+    drafts = await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(multiline)
+    )
+
+    subject = next(d for d in drafts if d.channel == "email").subject
+    assert subject == "Your Series A and the role"
+
+
+async def test_a_project_with_no_name_does_not_reach_the_prompt_as_none(db_session):
+    user_id = await make_user(db_session, "nameless@outreach.test")
+    company = await _make_company(db_session, user_id)
+    person = await _make_person(db_session, user_id, company.id)
+    await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=ProfileUpsert(
+            first_name="Ada",
+            last_name="Lovelace",
+            email="ada@example.com",
+            phone="+1 555 0100",
+            work_preference=[WorkPreferenceOption.remote],
+            target_roles=["Platform Engineer"],
+            projects=[ProjectEntry(name=None, description="A small job queue on Postgres.")],
+        ),
+    )
+    provider = FakeProvider(DRAFTED)
+
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=provider
+    )
+
+    assert "None" not in provider.prompts[0]
+    assert "A small job queue on Postgres." in provider.prompts[0]
+
+
+async def test_an_upsert_cannot_overwrite_another_users_draft(db_session):
+    """The unique index is on (person_id, channel), which says nothing about
+    who owns the row, so the conflict arm carries the user_id filter too."""
+    owner, person = await _setup(db_session, email="upsertowner@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=owner, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    stranger = await make_user(db_session, "upsertstranger@outreach.test")
+
+    clobbered = await outreach_db.upsert_drafts(
+        db_session,
+        user_id=stranger,
+        person_id=person.id,
+        drafts=[{"channel": "email", "subject": "Taken over", "body": "Not yours."}],
+    )
+
+    assert clobbered == []
+    drafts = await outreach_db.list_drafts(db_session, user_id=owner, person_id=person.id)
+    assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject

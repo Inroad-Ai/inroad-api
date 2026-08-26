@@ -22,10 +22,9 @@ logger = logging.getLogger(__name__)
 _AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 
-# gmail.compose, not gmail.send: Inroad writes a draft into the user's
-# mailbox and they send it themselves. gmail.send cannot create a draft at
-# all - it only sends - so the narrower-sounding scope is the wrong one for
-# this flow. Neither scope can read existing mail.
+# gmail.compose covers both halves of what this connector does: gmail.send
+# can only send, so it cannot create the draft, while compose does both.
+# Neither scope can read existing mail.
 _SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 
 _OAUTH_FAILED = AppError("gmail_oauth_failed", "Could not connect your Gmail", status_code=502)

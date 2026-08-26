@@ -18,6 +18,8 @@ from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
+from app.schemas.outreach import OutreachChannel
+from app.services import outreach as outreach_service
 from app.services import outreach_gmail
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
@@ -402,3 +404,154 @@ async def test_a_rejected_send_surfaces_as_a_send_failure(db_session, monkeypatc
         await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
 
     assert exc_info.value.code == "gmail_send_failed"
+
+
+# --------------------------------------------------------------------------
+# send guard and Gmail's refusals
+# --------------------------------------------------------------------------
+
+
+async def test_a_successful_send_stamps_sent_at(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="stamp@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    _patch_gmail(monkeypatch, _send_handler([]))
+
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    email_draft = next(d for d in drafts if d.channel == "email")
+    assert email_draft.sent_at is not None
+    # Only the channel that was sent.
+    assert next(d for d in drafts if d.channel == "linkedin").sent_at is None
+
+
+async def test_sending_the_same_draft_twice_is_refused(db_session, monkeypatch):
+    """The client disables Send after a success, but a reload brings it
+    back and a sent email cannot be recalled."""
+    user_id, person = await _setup(db_session, email="twice@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _send_handler(captured))
+
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "outreach_already_sent"
+    assert len(captured) == 1
+
+
+async def test_an_edit_re_arms_the_send(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="rearm@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _send_handler(captured))
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    await outreach_service.save_draft_edit(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        channel=OutreachChannel.email,
+        subject="A second attempt",
+        body="Rewritten, and worth sending.",
+    )
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert len(captured) == 2
+
+
+async def test_a_redraft_re_arms_the_send(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="redraftsend@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    _patch_gmail(monkeypatch, _send_handler([]))
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    await _save_email_draft(db_session, user_id, person.id)
+
+    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert next(d for d in drafts if d.channel == "email").sent_at is None
+
+
+async def test_a_quota_403_does_not_tell_the_user_to_reconnect(db_session, monkeypatch):
+    """Gmail returns 403 for quota and admin policy too. Reconnecting fixes
+    neither, so saying so sends the user round a loop."""
+    user_id, person = await _setup(db_session, email="quota@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": 403,
+                    "message": "User-rate limit exceeded. Retry after 2026-08-26T12:00:00Z",
+                    "errors": [{"reason": "rateLimitExceeded"}],
+                }
+            },
+        )
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_send_failed"
+    assert "rate limit" in exc_info.value.message.lower()
+    assert "reconnect" not in exc_info.value.message.lower()
+
+
+async def test_an_insufficient_permission_403_does_tell_the_user_to_reconnect(
+    db_session, monkeypatch
+):
+    user_id, person = await _setup(db_session, email="scope@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            json={
+                "error": {
+                    "code": 403,
+                    "message": "Request had insufficient authentication scopes.",
+                    "status": "PERMISSION_DENIED",
+                    "errors": [{"reason": "insufficientPermissions"}],
+                }
+            },
+        )
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_token_rejected"
+
+
+async def test_a_multi_line_subject_still_sends(db_session, monkeypatch):
+    """A linefeed in a header makes Python's email policy raise, which would
+    surface as an opaque 500 on every attempt."""
+    user_id, person = await _setup(db_session, email="header@outreach.test")
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        drafts=[
+            {"channel": "email", "subject": "Line one\nLine two", "body": "Hi Jane,"},
+            {"channel": "linkedin", "subject": None, "body": "Hi"},
+        ],
+    )
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _send_handler(captured))
+
+    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    decoded = base64.urlsafe_b64decode(json.loads(captured[0].read())["raw"]).decode()
+    assert "Subject: Line one Line two" in decoded

@@ -139,7 +139,11 @@ def _projects(resume: ResumeParseResult) -> str:
     entries = []
     for project in resume.projects[:_MAX_PROJECTS]:
         description = (project.description or "")[:_MAX_DESCRIPTION_CHARS]
-        entries.append(f"- {project.name}: {description}".rstrip(": "))
+        # name is optional on a parsed resume, and an f-string would put the
+        # literal "None" in front of the model.
+        label = ": ".join(filter(None, [project.name, description]))
+        if label:
+            entries.append(f"- {label}")
     return "\n".join(entries)
 
 
@@ -169,7 +173,9 @@ def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
     showing: a blank field validates against the schema and renders as an
     empty draft section."""
     stripped = DraftedOutreach(
-        email_subject=drafted.email_subject.strip(),
+        # Collapsed, not just stripped: a subject is an email header, and a
+        # linefeed in one is rejected outright further down the line.
+        email_subject=" ".join(drafted.email_subject.split()),
         email_body=drafted.email_body.strip(),
         linkedin_message=drafted.linkedin_message.strip(),
     )
@@ -231,7 +237,9 @@ async def save_draft_edit(
     subject: str | None,
     body: str,
 ) -> OutreachDraft:
-    values: dict[str, object] = {"body": body}
+    # An edit makes this a different email from the one that was sent, so
+    # the send guard resets with it.
+    values: dict[str, object] = {"body": body, "sent_at": None}
     if channel is OutreachChannel.email:
         values["subject"] = subject
 

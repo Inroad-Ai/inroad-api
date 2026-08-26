@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from dataclasses import dataclass
 from email.message import EmailMessage
 
@@ -28,6 +29,14 @@ _TOKEN_REJECTED = AppError(
     "Gmail rejected the connection. Reconnect it on the Integrations page.",
     status_code=401,
 )
+
+# A 403 that reconnecting actually fixes. Gmail also returns 403 for quota,
+# a Workspace admin policy, and the API being disabled on the project -
+# telling someone to reconnect for any of those sends them round a loop
+# that cannot help.
+_RECONNECTABLE_403 = ("insufficientpermissions", "accesstokenscopeinsufficient", "forbidden")
+
+_HEADER_WHITESPACE = re.compile(r"\s+")
 
 
 @dataclass
@@ -56,12 +65,42 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=15.0)
 
 
+def _header_safe(value: str) -> str:
+    """Collapses every run of whitespace, newlines included. Python's email
+    policy raises a bare ValueError on a header carrying a linefeed, which
+    would surface as an opaque 500 - and a model or a user editing the
+    subject field can produce one."""
+    return _HEADER_WHITESPACE.sub(" ", value).strip()
+
+
+def _refusal(response: httpx.Response, fallback: AppError) -> AppError:
+    """Gmail's own message, when it has one worth showing. The reason code
+    is what separates a dead token from a quota or a policy block, and only
+    the first is worth telling someone to reconnect over."""
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        return fallback
+
+    message = error.get("message") or ""
+    reasons = {
+        str(item.get("reason", "")).lower().replace("_", "") for item in error.get("errors") or []
+    }
+    reasons.add(str(error.get("status", "")).lower().replace("_", ""))
+
+    if response.status_code == 401 or reasons & set(_RECONNECTABLE_403):
+        return _TOKEN_REJECTED
+    if message:
+        return AppError(fallback.code, f"Gmail refused this: {message}", status_code=502)
+    return fallback
+
+
 def _raw_message(*, to: str, subject: str, body: str) -> str:
     # No From header: Gmail stamps the connected mailbox's own address, and
     # it rejects a draft claiming to be from anyone else.
     message = EmailMessage()
-    message["To"] = to
-    message["Subject"] = subject
+    message["To"] = _header_safe(to)
+    message["Subject"] = _header_safe(subject)
     # Both parts, not HTML alone: set_content first makes the plain text the
     # fallback a client that won't render HTML falls back to, and the draft
     # is authored as plain text anyway.
@@ -86,8 +125,8 @@ async def create_draft(access_token: str, *, to: str, subject: str, body: str) -
             raise _DRAFT_FAILED from exc
 
     if response.status_code in (401, 403):
-        logger.warning("gmail rejected the token: %s", response.status_code)
-        raise _TOKEN_REJECTED
+        logger.warning("gmail refused the draft: %s %s", response.status_code, response.text)
+        raise _refusal(response, _DRAFT_FAILED)
     if response.status_code not in (200, 201):
         logger.error("gmail draft failed: %s %s", response.status_code, response.text)
         raise _DRAFT_FAILED
@@ -119,8 +158,8 @@ async def send_message(access_token: str, *, to: str, subject: str, body: str) -
             raise _SEND_FAILED from exc
 
     if response.status_code in (401, 403):
-        logger.warning("gmail rejected the token on send: %s", response.status_code)
-        raise _TOKEN_REJECTED
+        logger.warning("gmail refused the send: %s %s", response.status_code, response.text)
+        raise _refusal(response, _SEND_FAILED)
     if response.status_code not in (200, 201):
         logger.error("gmail send failed: %s %s", response.status_code, response.text)
         raise _SEND_FAILED

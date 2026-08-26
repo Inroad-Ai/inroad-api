@@ -34,6 +34,8 @@ class OutreachDraftOut(BaseModel):
     # Null on the linkedin row: a DM has no subject line.
     subject: str | None = None
     body: str
+    # Set on a successful send, cleared by any edit or redraft.
+    sent_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

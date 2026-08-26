@@ -6,6 +6,7 @@ drafts with an LLM - this one only moves an existing draft somewhere else.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +29,11 @@ _NO_EMAIL_DRAFT = AppError(
     "Draft the outreach for this person first",
     status_code=409,
 )
+_ALREADY_SENT = AppError(
+    "outreach_already_sent",
+    "This draft has already been sent. Edit it or draft again to send a new version.",
+    status_code=409,
+)
 _NO_RECIPIENT = AppError(
     "person_has_no_email",
     "No email address for this person yet. Try Find contact info first.",
@@ -41,6 +47,7 @@ class _Outgoing:
     to: str
     subject: str
     body: str
+    sent_at: datetime | None
 
 
 async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outgoing:
@@ -68,6 +75,7 @@ async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outg
         to=person.email,
         subject=email_draft.subject or "",
         body=email_draft.body,
+        sent_at=email_draft.sent_at,
     )
 
 
@@ -85,6 +93,16 @@ async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUI
     decision the user makes on the board, not a side effect of this call
     (see project-overview.md, Gmail connection, drafts, and sending)."""
     outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
-    return await gmail_api.send_message(
+    # The client disables Send after a success, but that state dies with a
+    # page reload and a sent email cannot be recalled, so the refusal lives
+    # here rather than in the UI.
+    if outgoing.sent_at is not None:
+        raise _ALREADY_SENT
+
+    sent = await gmail_api.send_message(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
     )
+    await outreach_db.mark_sent(
+        db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+    )
+    return sent

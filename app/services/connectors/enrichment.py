@@ -76,7 +76,8 @@ async def resolve_credentials(db: AsyncSession, *, user_id: UUID) -> dict[str, s
     async session does not allow more than one operation on it at a time."""
     credentials: dict[str, str] = {}
     apollo_token = await _safe_credential(
-        connections_service.get_valid_apollo_access_token(db, user_id=user_id), provider="apollo"
+        connections_service.get_valid_oauth_access_token(db, user_id=user_id, provider="apollo"),
+        provider="apollo",
     )
     if apollo_token:
         credentials["apollo"] = apollo_token

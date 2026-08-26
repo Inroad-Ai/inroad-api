@@ -1,0 +1,269 @@
+"""Pushing a drafted outreach email into the sender's own Gmail: what gets
+sent to the Gmail API, and every way the path refuses. Real Postgres for the
+person, connection and draft rows (conftest.py's db_session), Gmail itself
+over httpx.MockTransport.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from app.core.errors import AppError
+from app.db import outreach as outreach_db
+from app.db import people as people_db
+from app.models.company import Company
+from app.schemas.dossier import Person, PersonRole
+from app.services import outreach_gmail
+from app.services.connectors import connections as connections_service
+from app.services.connectors import gmail_drafts
+from app.services.connectors.oauth import OAuthTokens
+from tests.helpers import make_user
+
+pytestmark = pytest.mark.asyncio
+
+_DRAFT_RESPONSE = {"id": "r-999", "message": {"id": "18f2abc", "threadId": "18f2abc"}}
+
+
+def _patch_gmail(monkeypatch, handler):
+    def fake_client() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(gmail_drafts, "_client", fake_client)
+
+
+def _ok_handler(captured: list[httpx.Request]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json=_DRAFT_RESPONSE)
+
+    return handler
+
+
+async def _connect_gmail(db_session, user_id, *, ttl_seconds: int = 3600):
+    await connections_service.save_oauth_connection(
+        db_session,
+        user_id=user_id,
+        provider="gmail",
+        tokens=OAuthTokens(
+            access_token="gmail-access",
+            refresh_token="gmail-refresh",
+            expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
+        ),
+    )
+
+
+async def _setup(db_session, email="gmail@outreach.test", *, person_email="jane@acme.com"):
+    user_id = await make_user(db_session, email)
+    company = Company(user_id=user_id, domain="acme.com", homepage_title="Acme")
+    db_session.add(company)
+    await db_session.flush()
+    rows = await people_db.upsert_people(
+        db_session,
+        user_id=user_id,
+        company_id=company.id,
+        people=[
+            Person(
+                name="Jane Doe",
+                role_category=PersonRole.founder,
+                title="CEO",
+                email=person_email,
+                source="team-page",
+            )
+        ],
+    )
+    return user_id, rows[0]
+
+
+async def _save_email_draft(db_session, user_id, person_id):
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person_id,
+        drafts=[
+            {"channel": "email", "subject": "Your Series A", "body": "Hi Jane,\n\nSaw the raise."},
+            {"channel": "linkedin", "subject": None, "body": "Saw the raise."},
+        ],
+    )
+
+
+async def test_creates_a_draft_from_the_saved_email_draft(db_session, monkeypatch):
+    user_id, person = await _setup(db_session)
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    draft = await outreach_gmail.create_gmail_draft(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    assert draft.draft_id == "r-999"
+    assert draft.message_id == "18f2abc"
+    assert "18f2abc" in draft.url
+
+    request = captured[0]
+    assert request.headers["Authorization"] == "Bearer gmail-access"
+    raw = request.read().decode()
+    assert '"raw"' in raw
+
+
+async def test_the_message_carries_the_recipient_and_subject(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="msg@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    encoded = json.loads(captured[0].read())["message"]["raw"]
+    # base64url, not standard base64: Gmail rejects + and / in this field.
+    decoded = base64.urlsafe_b64decode(encoded).decode()
+    assert "To: jane@acme.com" in decoded
+    assert "Subject: Your Series A" in decoded
+    assert "Saw the raise." in decoded
+    # Gmail stamps the connected mailbox itself; claiming a From would be
+    # rejected.
+    assert "From:" not in decoded
+
+
+async def test_the_linkedin_draft_is_never_the_one_sent(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="channel@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    decoded = base64.urlsafe_b64decode(json.loads(captured[0].read())["message"]["raw"]).decode()
+    assert "Hi Jane," in decoded
+
+
+async def test_drafting_leaves_the_person_stage_alone(db_session, monkeypatch):
+    """A draft sitting in Gmail is not contact. Stamping contacted_at here
+    would make the pipeline claim someone has heard from the user."""
+    user_id, person = await _setup(db_session, email="stage@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    _patch_gmail(monkeypatch, _ok_handler([]))
+
+    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    after = await people_db.get_person(db_session, user_id=user_id, person_id=person.id)
+    assert after.stage == "found"
+    assert after.contacted_at is None
+
+
+# --------------------------------------------------------------------------
+# refusals
+# --------------------------------------------------------------------------
+
+
+async def test_without_a_gmail_connection_it_refuses(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="noconn@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    called: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(called))
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_not_connected"
+    assert called == []
+
+
+async def test_without_an_email_address_it_refuses(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="noaddr@outreach.test", person_email=None)
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    _patch_gmail(monkeypatch, _ok_handler([]))
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "person_has_no_email"
+
+
+async def test_without_a_drafted_email_it_refuses(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="nodraft@outreach.test")
+    await _connect_gmail(db_session, user_id)
+    _patch_gmail(monkeypatch, _ok_handler([]))
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "outreach_draft_not_found"
+
+
+async def test_another_users_person_is_not_draftable(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="owner2@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    stranger = await make_user(db_session, "stranger2@outreach.test")
+    await _connect_gmail(db_session, stranger)
+    _patch_gmail(monkeypatch, _ok_handler([]))
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=stranger, person_id=person.id)
+
+    assert exc_info.value.code == "person_not_found"
+
+
+async def test_a_revoked_token_is_reported_as_a_reconnect(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="revoked@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Invalid Credentials"}})
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_token_rejected"
+
+
+async def test_an_unreachable_gmail_surfaces(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="down@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host")
+
+    _patch_gmail(monkeypatch, handler)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "gmail_draft_failed"
+
+
+async def test_a_near_expiry_token_is_refreshed_before_use(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="refresh@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id, ttl_seconds=30)
+
+    async def fake_refresh(refresh_token):
+        assert refresh_token == "gmail-refresh"
+        return OAuthTokens(
+            access_token="refreshed-access",
+            refresh_token=refresh_token,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+
+    monkeypatch.setattr(connections_service.gmail_oauth, "refresh_tokens", fake_refresh)
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+
+    assert captured[0].headers["Authorization"] == "Bearer refreshed-access"

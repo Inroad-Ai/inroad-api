@@ -13,8 +13,14 @@ from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.db.session import get_db
-from app.schemas.outreach import OutreachChannel, OutreachDraftEdit, OutreachDraftOut
+from app.schemas.outreach import (
+    GmailDraftOut,
+    OutreachChannel,
+    OutreachDraftEdit,
+    OutreachDraftOut,
+)
 from app.services import outreach as outreach_service
+from app.services import outreach_gmail as outreach_gmail_service
 
 router = APIRouter(prefix="/api/people/{person_id}/outreach", tags=["outreach"])
 
@@ -61,3 +67,15 @@ async def save_outreach_draft(
         body=body.body,
     )
     return OutreachDraftOut.model_validate(draft)
+
+
+@router.post("/gmail-draft", response_model=GmailDraftOut)
+async def create_gmail_draft(
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> GmailDraftOut:
+    draft = await outreach_gmail_service.create_gmail_draft(
+        db, user_id=user_id, person_id=person_id
+    )
+    return GmailDraftOut(draft_id=draft.draft_id, message_id=draft.message_id, url=draft.url)

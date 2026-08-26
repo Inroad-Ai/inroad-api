@@ -41,3 +41,9 @@ class OutreachDraftOut(BaseModel):
 class OutreachDraftEdit(BaseModel):
     subject: str | None = None
     body: str = Field(min_length=1)
+
+
+class GmailDraftOut(BaseModel):
+    draft_id: str
+    message_id: str
+    url: str

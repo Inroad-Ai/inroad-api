@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Integrations > API Keys > OAuth registration. Unlike Google's client,
     # this isn't for signing in - it's what lets a user connect their own
     # Apollo account for enrichment, same shape as the flow otherwise.
+    # A user's own Gmail, connected for outreach drafts. Uses the Google
+    # client above; only this redirect URI is specific to the connector, and
+    # it has to be registered on that same client.
+    gmail_redirect_uri: str = "http://127.0.0.1:8000/api/connections/gmail/oauth/callback"
+
     apollo_client_id: str = ""
     apollo_client_secret: str = ""
     apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"

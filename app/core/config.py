@@ -54,8 +54,11 @@ class Settings:
     # Not the whole page: it's context for a prompt, not a document to keep.
     max_body_text_chars: int
     news_rss_template: str
+    hn_search_api: str
+    gdelt_search_api: str
     greenhouse_api: str
     lever_api: str
+    ashby_api: str
     log_level: str
 
     cache_ttl_seconds: float
@@ -68,6 +71,22 @@ class Settings:
     # rendering service, not a raw socket, and runs noticeably slower than
     # the plain-HTTP tools.
     olostep_timeout: float
+    # careers-roles is a scrape *and then* an LLM extraction call, not one
+    # network hop like LinkedIn or hiring's probes, so it needs more room
+    # than olostep_timeout gives everything else - was the most common
+    # source of a false "timed out" on an otherwise fully successful run.
+    careers_roles_timeout: float
+    # Higher still than careers_roles_timeout: when the team-page tier comes
+    # up thin, the LinkedIn-search fallback chains a search call, several
+    # concurrent profile scrapes, and one more LLM call after that.
+    people_timeout: float
+
+    apollo_base_url: str
+    # Short on purpose, unlike the LLM-backed timeouts above: this is one or
+    # two plain REST calls per missing-email person (the waterfall tries a
+    # second connector only if the first one fails), run concurrently
+    # across people, not chained with a scrape or an extraction call.
+    contact_enrichment_timeout: float
 
     # How many of the profile's target_roles feed build_search_queries, and
     # how many companies one match run saves. Bounded so a profile with a
@@ -80,7 +99,7 @@ class Settings:
     match_max_search_hits: int
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             service_timeout=_float_env("SERVICE_TIMEOUT", 5.0),
             # Raised from 12.0: hiring now also runs Olostep probes under
@@ -99,12 +118,19 @@ class Settings:
                 "NEWS_RSS_TEMPLATE",
                 "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",
             ),
+            hn_search_api=os.getenv(
+                "HN_SEARCH_API", "https://hn.algolia.com/api/v1/search_by_date"
+            ),
+            gdelt_search_api=os.getenv(
+                "GDELT_SEARCH_API", "https://api.gdeltproject.org/api/v2/doc/doc"
+            ),
             greenhouse_api=os.getenv(
                 "GREENHOUSE_API",
-                "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
+                "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true",
             ),
-            lever_api=os.getenv(
-                "LEVER_API", "https://api.lever.co/v0/postings/{slug}?mode=json"
+            lever_api=os.getenv("LEVER_API", "https://api.lever.co/v0/postings/{slug}?mode=json"),
+            ashby_api=os.getenv(
+                "ASHBY_API", "https://api.ashbyhq.com/posting-api/job-board/{slug}"
             ),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             cache_ttl_seconds=_float_env("CACHE_TTL_SECONDS", 3600.0),
@@ -113,6 +139,10 @@ class Settings:
             olostep_api_key=os.getenv("OLOSTEP_API_KEY", ""),
             olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
+            careers_roles_timeout=_float_env("CAREERS_ROLES_TIMEOUT_SECONDS", 25.0),
+            people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
+            apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
+            contact_enrichment_timeout=_float_env("CONTACT_ENRICHMENT_TIMEOUT_SECONDS", 15.0),
             match_max_target_roles=_int_env("MATCH_MAX_TARGET_ROLES", 5),
             match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
             match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
@@ -123,6 +153,18 @@ settings = Settings.from_env()
 
 # Tried on the company's own domain when no ATS board is found.
 CAREERS_PATHS = ("/careers", "/jobs", "/careers/", "/about/careers", "/company/careers")
+
+# Tried on the company's own domain to find named people (founders, execs,
+# HR, recruiters) worth including in the dossier.
+TEAM_PATHS = (
+    "/about",
+    "/about-us",
+    "/team",
+    "/our-team",
+    "/leadership",
+    "/company/team",
+    "/people",
+)
 
 # Weak but serviceable signal that a careers page is actually listing roles.
 HIRING_KEYWORDS = (

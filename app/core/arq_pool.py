@@ -4,14 +4,12 @@ never construct their own connection."""
 
 from __future__ import annotations
 
-from typing import Optional
-
 from arq import ArqRedis, create_pool
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
 
-_pool: Optional[ArqRedis] = None
+_pool: ArqRedis | None = None
 
 
 async def startup_arq_pool() -> None:

@@ -3,7 +3,6 @@ access tokens against JWT_SECRET."""
 
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID
 
 import jwt
@@ -12,14 +11,12 @@ from fastapi import Header, Request
 from app.core.errors import AppError
 from app.core.security import decode_access_token
 
-_INVALID_TOKEN = AppError(
-    "invalid_token", "Access token is invalid or expired", status_code=401
-)
+_INVALID_TOKEN = AppError("invalid_token", "Access token is invalid or expired", status_code=401)
 
 
 async def require_user_id(
     request: Request,
-    authorization: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> UUID:
     if authorization is None:
         raise AppError("missing_token", "Missing Authorization header", status_code=401)

@@ -19,6 +19,7 @@ class FakeProvider(BaseLLMProvider):
     async def generate_structured(self, prompt, schema):
         return schema()
 
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -35,9 +36,7 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
     this is a retried invocation, not a new request."""
     _patch_session_factory(monkeypatch, db_session)
     owner = await make_user(db_session, "job-noop@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
     await pipeline_run_db.claim_run(db_session, run_id=run.id)  # already running
 
     called = False
@@ -57,9 +56,7 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 async def test_job_fails_the_run_when_no_profile_exists(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     owner = await make_user(db_session, "job-noprofile@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     with pytest.raises(Exception, match="No profile yet"):
         await match_companies_module.match_companies({}, str(run.id), str(owner))
@@ -72,9 +69,7 @@ async def test_job_fails_the_run_when_no_profile_exists(db_session, monkeypatch)
 async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     owner = await make_user(db_session, "job-success@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     from app.models.profile import Profile
 

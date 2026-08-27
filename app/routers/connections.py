@@ -1,0 +1,101 @@
+"""No connection-by-id route, same reasoning as profile.py: the token
+decides whose connections these are. provider in the path selects which
+one - a different concern, not a whose-data leak."""
+
+from __future__ import annotations
+
+from urllib.parse import urlencode
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import RedirectResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.core.errors import AppError
+from app.core.settings import settings
+from app.db.session import get_db
+from app.schemas.connection import (
+    ConnectionOut,
+    ConnectionProvider,
+    ConnectionUpsert,
+    OAuthProvider,
+    OAuthStartOut,
+)
+from app.services.connectors import connections as connections_service
+from app.utils.http_client import get_client
+
+router = APIRouter(prefix="/api/connections", tags=["connections"])
+
+
+@router.get("", response_model=list[ConnectionOut])
+async def list_connections(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[ConnectionOut]:
+    connections = await connections_service.list_connection_status(db, user_id=user_id)
+    return [ConnectionOut.model_validate(connection) for connection in connections]
+
+
+@router.put("/{provider}", response_model=ConnectionOut)
+async def put_connection(
+    provider: ConnectionProvider,
+    body: ConnectionUpsert,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ConnectionOut:
+    connection = await connections_service.save_connection(
+        db, user_id=user_id, provider=provider, api_key=body.api_key, client=get_client()
+    )
+    return ConnectionOut.model_validate(connection)
+
+
+@router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_connection(
+    provider: ConnectionProvider,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await connections_service.delete_connection(db, user_id=user_id, provider=provider)
+
+
+@router.post("/{provider}/oauth/start", response_model=OAuthStartOut)
+async def start_oauth(
+    provider: OAuthProvider,
+    user_id: UUID = Depends(require_user_id),
+) -> OAuthStartOut:
+    """Authenticated, unlike the callback below. Returns the URL rather than
+    redirecting itself, since the caller is a fetch, not a browser
+    navigation - the frontend does the navigation once it has this."""
+    return OAuthStartOut(authorize_url=connections_service.start_oauth(provider, user_id))
+
+
+@router.get("/{provider}/oauth/callback")
+async def oauth_callback(
+    provider: OAuthProvider,
+    db: AsyncSession = Depends(get_db),
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    """No Authorization header on this request - it's the provider
+    redirecting the user's browser, not a fetch - so state is what says
+    which Inroad user this is for (see services/connectors/oauth.py)."""
+    integrations_page = f"{settings.app_url.rstrip('/')}/integrations"
+
+    # urlencode, not an f-string: `error` is whatever the provider put in
+    # the callback, and an unescaped `&` in it would let a crafted callback
+    # add query params of its own - `connected=gmail` among them, which the
+    # integrations page reads as a successful connect.
+    def _back(**params: str) -> RedirectResponse:
+        return RedirectResponse(f"{integrations_page}?{urlencode(params)}")
+
+    if error or not code or not state:
+        return _back(connect_error=error or "cancelled", provider=provider)
+
+    try:
+        await connections_service.complete_oauth(db, provider=provider, code=code, state=state)
+    except AppError as exc:
+        return _back(connect_error=exc.code, provider=provider)
+
+    return _back(connected=provider)

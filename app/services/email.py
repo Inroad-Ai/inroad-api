@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import base64
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from typing import Optional
 
 import httpx
 
@@ -26,8 +25,8 @@ _SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 # Refresh a minute early rather than racing the expiry on a send.
 _EXPIRY_MARGIN = timedelta(seconds=60)
 
-_access_token: Optional[str] = None
-_access_token_expires_at: Optional[datetime] = None
+_access_token: str | None = None
+_access_token_expires_at: datetime | None = None
 
 
 def _client() -> httpx.AsyncClient:
@@ -54,7 +53,7 @@ def reset_access_token_cache() -> None:
 async def _get_access_token() -> str:
     global _access_token, _access_token_expires_at
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if _access_token and _access_token_expires_at and now < _access_token_expires_at:
         return _access_token
 
@@ -82,7 +81,9 @@ async def _get_access_token() -> str:
 
     payload = response.json()
     _access_token = payload["access_token"]
-    _access_token_expires_at = now + timedelta(seconds=payload.get("expires_in", 3600)) - _EXPIRY_MARGIN
+    _access_token_expires_at = (
+        now + timedelta(seconds=payload.get("expires_in", 3600)) - _EXPIRY_MARGIN
+    )
     return _access_token
 
 

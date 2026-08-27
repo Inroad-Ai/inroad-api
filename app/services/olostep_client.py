@@ -5,7 +5,6 @@ research pipeline needs - nothing else here yet."""
 from __future__ import annotations
 
 import json
-from typing import Optional
 
 import httpx
 from pydantic import BaseModel
@@ -22,15 +21,15 @@ class OlostepError(Exception):
 
 class SearchHit(BaseModel):
     url: str
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: str | None = None
+    description: str | None = None
 
 
 def _auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {settings.olostep_api_key}"}
 
 
-async def scrape(url: str, client: Optional[httpx.AsyncClient] = None) -> str:
+async def scrape(url: str, client: httpx.AsyncClient | None = None) -> str:
     """Rendered markdown content of `url`. Raises OlostepError on failure."""
     client = client or get_client()
     response = await client.post(
@@ -46,7 +45,7 @@ async def scrape(url: str, client: Optional[httpx.AsyncClient] = None) -> str:
     return markdown
 
 
-async def search(query: str, client: Optional[httpx.AsyncClient] = None) -> list[SearchHit]:
+async def search(query: str, client: httpx.AsyncClient | None = None) -> list[SearchHit]:
     """Result hits for `query` - url, title, description - in the order
     Olostep returned them."""
     client = client or get_client()

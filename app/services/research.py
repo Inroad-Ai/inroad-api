@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -18,11 +19,16 @@ from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
-from app.services.hiring import check_hiring
-from app.services.homepage import fetch_homepage
+from app.services.connectors.enrichment import enrich_missing_contacts
+from app.services.hiring import check_hiring, enrich_careers_page_roles
+from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
 from app.services.linkedin import fetch_linkedin_company
 from app.services.news import fetch_news
+from app.services.people import find_company_people
+from app.services.sources.registry import capabilities_for_source
+from app.services.sources.verify import verify_apply_urls
 from app.services.synthesis import synthesize_profile
+from app.utils.http_client import get_client
 
 logger = logging.getLogger(__name__)
 
@@ -47,16 +53,19 @@ async def _run_tool(
     results: dict[str, Any],
     errors: dict[str, str],
     *,
-    timeout: Optional[float] = None,
+    timeout: float | None = None,
+    result_key: str | None = None,
 ) -> None:
     """Never raises: TaskGroup cancels every sibling the moment one child
-    does, so a failure is recorded and the dossier comes back partial."""
+    does, so a failure is recorded and the dossier comes back partial.
+    `result_key` lets a follow-up step (e.g. enriching an already-collected
+    result) write back under that result's key instead of its own name."""
     budget = timeout if timeout is not None else settings.service_timeout
     started = time.perf_counter()
     try:
         async with asyncio.timeout(budget):
-            results[name] = await call()
-    except (TimeoutError, asyncio.TimeoutError):
+            results[result_key or name] = await call()
+    except TimeoutError:
         errors[name] = f"timed out after {budget:g}s"
         logger.warning("tool %s timed out", name)
     except asyncio.CancelledError:
@@ -70,59 +79,95 @@ async def _run_tool(
 
 async def run_research(
     domain: str,
-    client: Optional[httpx.AsyncClient] = None,
+    client: httpx.AsyncClient | None = None,
     *,
     use_cache: bool = True,
-    user_id: Optional[UUID] = None,
-    provider: Optional[BaseLLMProvider] = None,
+    user_id: UUID | None = None,
+    provider: BaseLLMProvider | None = None,
+    enrichment_credentials: dict[str, str] | None = None,
 ) -> CompanyDossier:
     """`provider` is optional so tests that don't care about synthesis don't
     need one; every real caller supplies it via get_llm_provider. With none
-    given, Stage 2 is skipped and profile stays null."""
+    given, Stage 2 is skipped and profile stays null.
+
+    `enrichment_credentials` (provider name -> decrypted token/key) is
+    resolved by the caller (routers/companies.py, via
+    connectors.enrichment.resolve_credentials) rather than a db session
+    being threaded through here: run_research takes no db session today, and
+    plenty of existing tests exercise it without one."""
     started = time.perf_counter()
 
-    if use_cache:
-        cached = cache.get(domain)
-        if cached is not None:
-            logger.info("cache hit for %s", domain)
-            # Copy, not mutate: the cached object is shared with every future
-            # hit and with the history log.
-            return cached.model_copy(
-                update={
-                    "from_cache": True,
-                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
-                }
-            )
+    cached = cache.get(domain) if use_cache else None
+    if cached is not None and not cached.partial:
+        logger.info("cache hit for %s", domain)
+        # Copy, not mutate: the cached object is shared with every future
+        # hit and with the history log.
+        return cached.model_copy(
+            update={
+                "from_cache": True,
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+        )
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
+    # A previous run that came back partial still has its succeeded sources
+    # seeded here, so only what actually failed gets attempted again below -
+    # retrying a source that already has a good answer wastes an Olostep call
+    # for hiring/linkedin and just re-does work for nothing on homepage/news.
+    # A clean cache miss (cached is None) seeds nothing, so every source
+    # below runs, same as before this existed.
+    if cached is not None:
+        for key in ("homepage", "news", "hiring"):
+            if key not in cached.errors and getattr(cached, key) is not None:
+                results[key] = getattr(cached, key)
+
     # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
     # internally, so it needs Olostep's longer timeout tier, not the plain-
     # HTTP one homepage/news run under.
-    tools: dict[str, tuple[Callable[[], Awaitable[Any]], Optional[float]]] = {
+    all_tools: dict[str, tuple[Callable[[], Awaitable[Any]], float | None]] = {
         "homepage": (lambda: fetch_homepage(domain, client), None),
         "news": (lambda: fetch_news(domain, client), None),
         "hiring": (lambda: check_hiring(domain, client), settings.olostep_timeout),
     }
+    tools = {name: tool for name, tool in all_tools.items() if name not in results}
 
-    try:
-        async with asyncio.timeout(settings.total_timeout):
-            async with asyncio.TaskGroup() as tg:
-                for name, (call, timeout) in tools.items():
-                    tg.create_task(
-                        _run_tool(name, call, results, errors, timeout=timeout), name=name
-                    )
-    except (TimeoutError, asyncio.TimeoutError):
-        for name in tools:
-            if name not in results:
-                errors.setdefault(name, "cancelled by overall request timeout")
-        logger.error("overall research timeout for %s", domain)
+    if tools:
+        try:
+            async with asyncio.timeout(settings.total_timeout):
+                async with asyncio.TaskGroup() as tg:
+                    for name, (call, timeout) in tools.items():
+                        tg.create_task(
+                            _run_tool(name, call, results, errors, timeout=timeout), name=name
+                        )
+        except TimeoutError:
+            for name in tools:
+                if name not in results:
+                    errors.setdefault(name, "cancelled by overall request timeout")
+            logger.error("overall research timeout for %s", domain)
+
+    # Own-language homepages (a site that serves Arabic/CJK/etc. regardless
+    # of our Accept-Language header, usually by IP geolocation) get their
+    # title/description/headings translated before anything downstream - the
+    # profile page and the job board both display these fields raw. Skipped
+    # entirely for the common English-site case: needs_translation is a
+    # script check, no LLM call spent finding out there's nothing to do.
+    homepage_result = results.get("homepage")
+    if provider is not None and homepage_result is not None and needs_translation(homepage_result):
+        await _run_tool(
+            "homepage-translation",
+            lambda: translate_homepage_to_english(homepage_result, provider),
+            results,
+            errors,
+            timeout=settings.olostep_timeout,
+            result_key="homepage",
+        )
+        homepage_result = results.get("homepage")
 
     # LinkedIn depends on the URL homepage found, so it can't join the group
     # above - it runs after, under its own Olostep budget, and is skipped
     # entirely (not an error) when homepage failed or found no LinkedIn link.
-    homepage_result = results.get("homepage")
     linkedin_url = homepage_result.linkedin_url if homepage_result else None
     if linkedin_url:
         await _run_tool(
@@ -132,6 +177,80 @@ async def run_research(
             errors,
             timeout=settings.olostep_timeout,
         )
+
+    # People at the company - founders, execs, HR, recruiters - read off the
+    # company's own team page, with a LinkedIn-search fallback. Independent
+    # of every other step here: only needs the domain and a provider, not
+    # anything Stage 1 or LinkedIn discovered. The hiring result's own
+    # company_name (when available) is a better search hint than a
+    # domain-guessed one, same reasoning check_hiring already applies.
+    if provider is not None:
+        hiring_for_hint = results.get("hiring")
+        company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
+        await _run_tool(
+            "people",
+            lambda: find_company_people(
+                domain, company_name_hint, provider, client or get_client(), homepage_result
+            ),
+            results,
+            errors,
+            timeout=settings.people_timeout,
+        )
+
+    # Fills in email for people the LinkedIn-search tier above found but
+    # couldn't get one for - only runs when the caller has at least one
+    # connected enrichment connector. Tries them in priority order (see
+    # connectors/enrichment.py), independent of the LLM provider: this is a
+    # plain lookup, not an LLM call.
+    people_result = results.get("people")
+    if enrichment_credentials and people_result is not None and people_result.people:
+        hiring_for_hint = results.get("hiring")
+        company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
+        await _run_tool(
+            "contact-enrichment",
+            lambda: enrich_missing_contacts(
+                people_result, domain, company_name_hint, enrichment_credentials
+            ),
+            results,
+            errors,
+            timeout=settings.contact_enrichment_timeout,
+            result_key="people",
+        )
+
+    # A careers-page hiring source only confirmed a keyword hit, no role
+    # titles - same dependency shape as LinkedIn above, it needs what an
+    # earlier step found (the careers_url) and a provider to extract with.
+    hiring_result = results.get("hiring")
+    if (
+        provider is not None
+        and hiring_result is not None
+        and hiring_result.source == "careers-page"
+        and hiring_result.careers_url
+    ):
+        await _run_tool(
+            "careers-roles",
+            lambda: enrich_careers_page_roles(hiring_result, provider),
+            results,
+            errors,
+            timeout=settings.careers_roles_timeout,
+            result_key="hiring",
+        )
+
+    # Last, so it sees whatever hiring finally settled on - including the
+    # careers-page enrichment above, which replaces role_postings wholesale.
+    # Records a verdict per posting and changes no url: acting on the verdict
+    # is a separate step, so it can be measured against real boards first.
+    hiring_result = results.get("hiring")
+    if hiring_result is not None and hiring_result.role_postings:
+        capabilities = capabilities_for_source(hiring_result.source)
+        if capabilities is not None:
+            await _run_tool(
+                "apply-url-check",
+                lambda: verify_apply_urls(hiring_result, capabilities, client or get_client()),
+                results,
+                errors,
+                result_key="hiring",
+            )
 
     profile = None
     if provider is not None:
@@ -155,6 +274,7 @@ async def run_research(
         news=results.get("news"),
         hiring=results.get("hiring"),
         linkedin=results.get("linkedin"),
+        people=results.get("people"),
         profile=profile,
         errors=errors,
         partial=bool(errors),

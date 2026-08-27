@@ -1,0 +1,255 @@
+"""Drafting an email and a LinkedIn DM for one person, from that person's
+company dossier and the sender's own profile. One LLM call, both channels.
+
+Runs inline in the request today rather than as an arq job - a knowing
+exception to CLAUDE.md's rule, recorded in project-overview.md §4 with the
+move onto arq as the follow-up.
+"""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError
+from app.db import companies as companies_db
+from app.db import outreach as outreach_db
+from app.models.company import Company
+from app.models.outreach_draft import OutreachDraft
+from app.models.person import Person
+from app.models.profile import Profile
+from app.schemas.dossier import CompanyProfile
+from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
+from app.schemas.resume import ResumeParseResult
+from app.services import people_records
+from app.services import profile as profile_service
+
+_PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
+_DRAFT_NOT_FOUND = AppError(
+    "outreach_draft_not_found", "No draft for that channel", status_code=404
+)
+_NO_COMPANY_CONTEXT = AppError(
+    "company_context_missing",
+    "Not enough research on this company to draft from. Re-run its research first.",
+    status_code=409,
+)
+
+_LINKEDIN_MAX_CHARS = 600
+
+# Enough of the sender's history to ground one specific connection, not the
+# whole resume: a longer prompt buys nothing here and the model picks worse
+# details when given twenty of them.
+_MAX_WORK_HISTORY = 3
+_MAX_PROJECTS = 2
+_MAX_SKILLS = 20
+_MAX_ROLES = 8
+_MAX_DESCRIPTION_CHARS = 400
+
+_PROMPT = (
+    "Write two outreach messages from the sender to the person below: one "
+    "email and one LinkedIn DM. Use only the facts given here - do not "
+    "infer, guess, or invent anything, and never imply the sender has "
+    "experience their background does not show.\n\n"
+    "Rules:\n"
+    "- Open on something specific and true about this company, preferably "
+    "the 'Why reach out now' line. Never open with a generic compliment "
+    "about the mission or with 'I've been following your work'.\n"
+    "- Connect one concrete thing from the sender's background to "
+    "something this company actually needs (an open role, the tech stack, "
+    "the challenge listed). One connection made well, not a list of "
+    "everything the sender has done.\n"
+    "- Address the person by first name, and pitch to who they are: a "
+    "founder cares about the problem being solved, a recruiter cares about "
+    "the role and the fit, an engineer cares about the work itself.\n"
+    "- Ask for one small, concrete next step: a short call, a reply, or a "
+    "pointer to the right person. Never ask for a job outright.\n"
+    "- Write like one person emailing another. Direct and plain. No 'I "
+    "hope this finds you well', no 'I am reaching out because', no "
+    "'leverage', 'synergy', 'passionate about', 'excited to', "
+    "'game-changing'. No exclamation points. No em-dashes.\n"
+    "- email_subject: under 60 characters, specific to this company. Not "
+    "'Application for...' and not clickbait.\n"
+    "- email_body: 100 to 150 words. Open with 'Hi <their first name>,' on "
+    "its own line, then a blank line. Close with 'Regards,' on its own "
+    "line and the sender's full name on the line directly after it, and "
+    "nothing beyond that - no title, no phone number, no links.\n"
+    f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
+    "subject line and no sign-off, since LinkedIn already shows who sent "
+    "it. Same hook as the email, shorter, and not a copy of it.\n"
+    "- If a fact is not in the material below, leave it out rather than "
+    "filling it in with something plausible.\n\n"
+    "{sections}"
+)
+
+
+def _section(title: str, body: str) -> str:
+    return f"## {title}\n{body}\n\n" if body else ""
+
+
+def _line(label: str, value: object) -> str:
+    return f"{label}: {value}\n" if value else ""
+
+
+def _company_section(company: Company) -> str:
+    profile = CompanyProfile.model_validate(company.profile_json or {})
+    body = (
+        _line("Name", company.homepage_title or company.domain)
+        + _line("Domain", company.domain)
+        + _line("What it does", profile.what_it_does or company.homepage_description)
+        + _line("Problem it solves", profile.problem_solved)
+        + _line("Funding", profile.funding)
+        + _line("Team size", profile.company_size)
+        + _line("Current challenge", profile.biggest_challenge)
+        + _line("Tech stack", ", ".join(profile.tech_stack))
+        + _line("Why reach out now", profile.why_reach_out_now)
+        + _line("Open roles", ", ".join(company.sample_roles[:_MAX_ROLES]))
+    )
+    # Domain alone is not something to personalize on, and a draft written
+    # from it would be the generic outreach this product exists to avoid.
+    has_substance = any(
+        line for line in body.splitlines() if not line.startswith(("Name:", "Domain:"))
+    )
+    if not has_substance:
+        raise _NO_COMPANY_CONTEXT
+    return _section("Company", body.strip())
+
+
+def _person_section(person: Person) -> str:
+    body = (
+        _line("Name", person.name)
+        + _line("Title", person.title)
+        + _line("Role at the company", person.role_category.replace("_", " "))
+    )
+    return _section("Person you are writing to", body.strip())
+
+
+def _work_history(resume: ResumeParseResult) -> str:
+    entries = []
+    for entry in resume.work_history[:_MAX_WORK_HISTORY]:
+        dates = " to ".join(filter(None, [entry.start_date, entry.end_date]))
+        header = " at ".join(filter(None, [entry.title, entry.company]))
+        description = (entry.description or "")[:_MAX_DESCRIPTION_CHARS]
+        entries.append(f"- {header} ({dates})\n  {description}".rstrip())
+    return "\n".join(entries)
+
+
+def _projects(resume: ResumeParseResult) -> str:
+    entries = []
+    for project in resume.projects[:_MAX_PROJECTS]:
+        description = (project.description or "")[:_MAX_DESCRIPTION_CHARS]
+        # name is optional on a parsed resume, and an f-string would put the
+        # literal "None" in front of the model.
+        label = ": ".join(filter(None, [project.name, description]))
+        if label:
+            entries.append(f"- {label}")
+    return "\n".join(entries)
+
+
+def _sender_section(profile: Profile) -> str:
+    resume = ResumeParseResult.model_validate(profile.resume_parsed_json or {})
+    body = (
+        _line("Name", f"{profile.first_name} {profile.last_name}")
+        + _line("Location", profile.location)
+        + _line("Looking for", ", ".join(profile.target_roles))
+        + _line("Work preference", ", ".join(profile.work_preference))
+        + _line("Summary", resume.summary)
+        + _line("Skills", ", ".join(resume.skills[:_MAX_SKILLS]))
+    )
+    return (
+        _section("Sender", body.strip())
+        + _section("Sender's recent work", _work_history(resume))
+        + _section("Sender's projects", _projects(resume))
+    )
+
+
+def _build_sections(*, person: Person, company: Company, profile: Profile) -> str:
+    return (_company_section(company) + _person_section(person) + _sender_section(profile)).strip()
+
+
+def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
+    """Structured output that parsed is not the same as output worth
+    showing: a blank field validates against the schema and renders as an
+    empty draft section."""
+    stripped = DraftedOutreach(
+        # Collapsed, not just stripped: a subject is an email header, and a
+        # linefeed in one is rejected outright further down the line.
+        email_subject=" ".join(drafted.email_subject.split()),
+        email_body=drafted.email_body.strip(),
+        linkedin_message=drafted.linkedin_message.strip(),
+    )
+    empty = [field for field, value in stripped if not value]
+    if empty:
+        raise LLMInvalidResponseError(
+            "Model returned an empty outreach field", details={"fields": empty}
+        )
+    return stripped
+
+
+async def draft_outreach(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, provider: BaseLLMProvider
+) -> list[OutreachDraft]:
+    """Both channels, drafted together and saved over whatever was there.
+    Raises rather than returning a partial set: a page showing one of the
+    two sections filled would read as a product decision, not a failure."""
+    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
+    if company is None:
+        raise _PERSON_NOT_FOUND
+    profile = await profile_service.get_profile(db, user_id=user_id)
+
+    sections = _build_sections(person=person, company=company, profile=profile)
+    drafted = _validate(
+        await provider.generate_structured(_PROMPT.format(sections=sections), DraftedOutreach)
+    )
+
+    return await outreach_db.upsert_drafts(
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        drafts=[
+            {
+                "channel": OutreachChannel.email.value,
+                "subject": drafted.email_subject,
+                "body": drafted.email_body,
+            },
+            {
+                "channel": OutreachChannel.linkedin.value,
+                "subject": None,
+                "body": drafted.linkedin_message,
+            },
+        ],
+    )
+
+
+async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:
+    await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    return await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+
+
+async def save_draft_edit(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    person_id: UUID,
+    channel: OutreachChannel,
+    edit: OutreachDraftEdit,
+) -> OutreachDraft:
+    """Only the fields the request actually carried are written: a PATCH
+    that sends a body alone must not blank the subject it never mentioned."""
+    values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
+    # A DM has no subject line, so one sent for that channel is ignored
+    # rather than stored.
+    if channel is not OutreachChannel.email:
+        values.pop("subject", None)
+    # An edit makes this a different email from the one that was sent, so
+    # the send guard resets with it.
+    values["sent_at"] = None
+
+    draft = await outreach_db.update_draft(
+        db, user_id=user_id, person_id=person_id, channel=channel.value, values=values
+    )
+    if draft is None:
+        raise _DRAFT_NOT_FOUND
+    return draft

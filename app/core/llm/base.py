@@ -4,7 +4,7 @@ this, never a provider SDK directly."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional, TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
@@ -20,7 +20,7 @@ class LLMError(AppError):
     code = "llm_failed"
     status_code = 502
 
-    def __init__(self, message: str, *, details: Optional[dict[str, Any]] = None) -> None:
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
         super().__init__(self.code, message, status_code=self.status_code, details=details)
 
 

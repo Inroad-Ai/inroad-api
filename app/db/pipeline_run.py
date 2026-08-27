@@ -3,8 +3,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -15,9 +14,7 @@ from app.models.pipeline_run import PipelineRun
 _ACTIVE_STATUSES = ("pending", "running")
 
 
-async def find_active_run(
-    db: AsyncSession, *, user_id: UUID, kind: str
-) -> Optional[PipelineRun]:
+async def find_active_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun | None:
     """A pending or running run for this user+kind, if one exists - the
     router checks this before enqueueing a second one for the same click."""
     result = await db.execute(
@@ -38,9 +35,7 @@ async def create_pipeline_run(db: AsyncSession, *, user_id: UUID, kind: str) -> 
     return run
 
 
-async def get_pipeline_run(
-    db: AsyncSession, *, user_id: UUID, run_id: UUID
-) -> Optional[PipelineRun]:
+async def get_pipeline_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> PipelineRun | None:
     """None whether the row is missing or someone else's: a guessed id must
     not confirm another user's run exists."""
     result = await db.execute(
@@ -57,18 +52,18 @@ async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
     result = await db.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id, PipelineRun.status == "pending")
-        .values(status="running", started_at=datetime.now(timezone.utc))
+        .values(status="running", started_at=datetime.now(UTC))
     )
     await db.commit()
     return result.rowcount > 0
 
 
 async def mark_finished(
-    db: AsyncSession, *, run_id: UUID, status: str, error: Optional[str] = None
+    db: AsyncSession, *, run_id: UUID, status: str, error: str | None = None
 ) -> None:
     await db.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id)
-        .values(status=status, error=error, finished_at=datetime.now(timezone.utc))
+        .values(status=status, error=error, finished_at=datetime.now(UTC))
     )
     await db.commit()

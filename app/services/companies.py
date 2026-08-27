@@ -3,14 +3,15 @@ Postgres."""
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import companies as companies_db
+from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.schemas.company import (
@@ -24,6 +25,7 @@ from app.schemas.company import (
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
+from app.schemas.people import PersonOut
 
 # Display caps for the profile history list and the Overview trend chart.
 # Not query limits callers tune.
@@ -42,8 +44,8 @@ async def list_companies(
     db: AsyncSession,
     *,
     user_id: UUID,
-    search: Optional[str],
-    stage: Optional[str],
+    search: str | None,
+    stage: str | None,
     sort: CompanySort,
     page: int,
     page_size: int,
@@ -74,13 +76,18 @@ async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> C
     return company
 
 
-async def get_company_detail(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID
-) -> CompanyDetail:
+async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> CompanyDetail:
     """The saved row plus its research trail, for the profile page."""
     company = await get_company(db, user_id=user_id, company_id=company_id)
     runs, run_count = await research_run_db.list_research_runs(
         db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
+    )
+    people_rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company_id
+    )
+    people = [PersonOut.model_validate(row) for row in people_rows]
+    primary_contact = next(
+        (person for person in people if person.id == company.primary_contact_id), None
     )
 
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
@@ -94,9 +101,9 @@ async def get_company_detail(
                 CompanyDossier.model_validate(runs[0].raw_response) if runs else None
             ),
             "research_run_count": run_count,
-            "recent_research_runs": [
-                ResearchRunSummary.model_validate(run) for run in runs
-            ],
+            "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
+            "people": people,
+            "primary_contact": primary_contact,
         }
     )
 
@@ -110,28 +117,32 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
         "homepage_url": homepage.final_url if homepage else None,
         "homepage_title": homepage.title if homepage else None,
         "homepage_description": homepage.description if homepage else None,
+        "logo_url": homepage.logo_url if homepage else None,
         "is_hiring": hiring.is_hiring if hiring else None,
         "open_roles": hiring.open_roles if hiring else None,
         "hiring_source": hiring.source if hiring else None,
         "careers_url": hiring.careers_url if hiring else None,
         "sample_roles": hiring.sample_roles if hiring else [],
-        "profile_json": (
-            dossier.profile.model_dump(mode="json") if dossier.profile else None
-        ),
+        "profile_json": (dossier.profile.model_dump(mode="json") if dossier.profile else None),
     }
 
 
 async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
-    """Upserts the company on (user_id, domain) and appends its research_runs
-    row, in one transaction. The only place a company is created."""
+    """Upserts the company on (user_id, domain), its found people, and
+    appends its research_runs row, all in one transaction. The only place a
+    company is created."""
     company = await companies_db.upsert_company(
         db,
         user_id=user_id,
         domain=dossier.domain,
         values=_company_fields_from_dossier(dossier),
     )
+    if dossier.people is not None:
+        await people_db.upsert_people(
+            db, user_id=user_id, company_id=company.id, people=dossier.people.people
+        )
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,
@@ -145,9 +156,7 @@ async def save_research_result(
     return company
 
 
-def _should_set_contacted_at(
-    current_contacted_at: Optional[datetime], new_stage: str
-) -> bool:
+def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
     """Set once and never overwritten, so re-entering 'contacted' later keeps
     the original timestamp. The test is "was it already set", never "what was
     the previous stage"."""
@@ -161,7 +170,7 @@ async def update_stage(
 
     values: dict[str, Any] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
-        values["contacted_at"] = datetime.now(timezone.utc)
+        values["contacted_at"] = datetime.now(UTC)
 
     updated = await companies_db.update_company(
         db, user_id=user_id, company_id=company_id, values=values
@@ -172,7 +181,7 @@ async def update_stage(
 
 
 async def update_notes(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: Optional[str]
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: str | None
 ) -> Company:
     updated = await companies_db.update_company(
         db, user_id=user_id, company_id=company_id, values={"notes": notes}
@@ -187,9 +196,9 @@ async def set_matched_role(
     *,
     user_id: UUID,
     company_id: UUID,
-    matched_role_title: Optional[str],
-    matched_role_url: Optional[str],
-    matched_posted_text: Optional[str],
+    matched_role_title: str | None,
+    matched_role_url: str | None,
+    matched_posted_text: str | None,
 ) -> Company:
     """Stamps the three fields that distinguish a company the company-match
     pipeline found from one manually researched by URL. Called once, right
@@ -218,7 +227,7 @@ async def get_overview_stats(
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
     contacted_within_prior_window = 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     window_cutoff = now - timedelta(days=contacted_window_days)
     prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
 
@@ -252,7 +261,6 @@ async def get_overview_stats(
         contacted_within_window=contacted_within_window,
         contacted_within_prior_window=contacted_within_prior_window,
         companies_by_week=[
-            WeeklyCompanyCount(week_start=week, count=weekly_counts[week])
-            for week in week_starts
+            WeeklyCompanyCount(week_start=week, count=weekly_counts[week]) for week in week_starts
         ],
     )

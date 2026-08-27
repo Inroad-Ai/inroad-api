@@ -33,9 +33,7 @@ async def _signup_and_confirm(db_session, sent_emails, email: str):
 
 
 async def test_signup_sends_a_confirmation_email(db_session, sent_emails):
-    await auth_service.signup(
-        db_session, email="new@example.com", password=TEST_PASSWORD
-    )
+    await auth_service.signup(db_session, email="new@example.com", password=TEST_PASSWORD)
 
     assert len(sent_emails) == 1
     assert sent_emails[0]["to"] == "new@example.com"
@@ -53,9 +51,7 @@ async def test_signup_duplicate_email(db_session):
     await auth_service.signup(db_session, email="dupe@example.com", password=TEST_PASSWORD)
 
     with pytest.raises(AppError) as exc_info:
-        await auth_service.signup(
-            db_session, email="dupe@example.com", password="anotherpassword"
-        )
+        await auth_service.signup(db_session, email="dupe@example.com", password="anotherpassword")
 
     assert exc_info.value.code == "email_taken"
     assert exc_info.value.status_code == 409
@@ -126,9 +122,7 @@ async def test_resend_verification_is_silent_once_verified(db_session, sent_emai
 async def test_login_success(db_session):
     await make_user(db_session, "login@example.com")
 
-    tokens = await auth_service.login(
-        db_session, email="login@example.com", password=TEST_PASSWORD
-    )
+    tokens = await auth_service.login(db_session, email="login@example.com", password=TEST_PASSWORD)
 
     assert tokens.access_token
     assert tokens.refresh_token
@@ -137,18 +131,14 @@ async def test_login_success(db_session):
 async def test_login_is_case_insensitive_on_email(db_session):
     await make_user(db_session, "case@example.com")
 
-    assert await auth_service.login(
-        db_session, email="CASE@Example.com", password=TEST_PASSWORD
-    )
+    assert await auth_service.login(db_session, email="CASE@Example.com", password=TEST_PASSWORD)
 
 
 async def test_login_wrong_password(db_session):
     await make_user(db_session, "wrongpw@example.com")
 
     with pytest.raises(AppError) as exc_info:
-        await auth_service.login(
-            db_session, email="wrongpw@example.com", password="notthepassword"
-        )
+        await auth_service.login(db_session, email="wrongpw@example.com", password="notthepassword")
 
     assert exc_info.value.code == "invalid_credentials"
     assert exc_info.value.status_code == 401
@@ -156,9 +146,7 @@ async def test_login_wrong_password(db_session):
 
 async def test_login_unknown_email(db_session):
     with pytest.raises(AppError) as exc_info:
-        await auth_service.login(
-            db_session, email="ghost@example.com", password=TEST_PASSWORD
-        )
+        await auth_service.login(db_session, email="ghost@example.com", password=TEST_PASSWORD)
 
     assert exc_info.value.code == "invalid_credentials"
 
@@ -181,9 +169,7 @@ async def test_google_only_account_cannot_log_in_with_a_password(db_session):
     )
 
     with pytest.raises(AppError) as exc_info:
-        await auth_service.login(
-            db_session, email="googler@example.com", password=TEST_PASSWORD
-        )
+        await auth_service.login(db_session, email="googler@example.com", password=TEST_PASSWORD)
 
     assert exc_info.value.code == "invalid_credentials"
 
@@ -218,9 +204,7 @@ async def test_reset_password_replaces_the_password(db_session, sent_emails):
         db_session, email="reset@example.com", password="a-brand-new-one"
     )
     with pytest.raises(AppError):
-        await auth_service.login(
-            db_session, email="reset@example.com", password=TEST_PASSWORD
-        )
+        await auth_service.login(db_session, email="reset@example.com", password=TEST_PASSWORD)
 
 
 async def test_reset_token_is_single_use(db_session, sent_emails):
@@ -292,9 +276,7 @@ async def test_google_sign_in_links_to_an_existing_password_account(db_session):
     user = await users_db.get_user_by_id(db_session, user_id=user_id)
     assert user.google_sub == "sub-link"
     # Linking must not cost the account its password login.
-    assert await auth_service.login(
-        db_session, email="both@example.com", password=TEST_PASSWORD
-    )
+    assert await auth_service.login(db_session, email="both@example.com", password=TEST_PASSWORD)
 
 
 async def test_google_sign_in_is_idempotent(db_session):
@@ -305,8 +287,9 @@ async def test_google_sign_in_is_idempotent(db_session):
         db_session, google_sub="sub-same", email="repeat@example.com"
     )
 
-    assert decode_access_token(first.access_token)["sub"] == (
-        decode_access_token(second.access_token)["sub"]
+    assert (
+        decode_access_token(first.access_token)["sub"]
+        == (decode_access_token(second.access_token)["sub"])
     )
 
 

@@ -15,9 +15,7 @@ from tests.helpers import make_user
 async def test_create_and_get_pipeline_run(db_session):
     owner = await make_user(db_session, "runs@pipeline.test")
 
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     assert run.status == "pending"
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=run.id)
@@ -28,13 +26,9 @@ async def test_create_and_get_pipeline_run(db_session):
 async def test_get_pipeline_run_404s_for_another_users_run(db_session):
     owner = await make_user(db_session, "owner@pipeline.test")
     other = await make_user(db_session, "other@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
-    assert (
-        await pipeline_run_db.get_pipeline_run(db_session, user_id=other, run_id=run.id) is None
-    )
+    assert await pipeline_run_db.get_pipeline_run(db_session, user_id=other, run_id=run.id) is None
     assert (
         await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=uuid.uuid4())
         is None
@@ -43,9 +37,7 @@ async def test_get_pipeline_run_404s_for_another_users_run(db_session):
 
 async def test_find_active_run_sees_pending_and_running_not_terminal(db_session):
     owner = await make_user(db_session, "active@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     active = await pipeline_run_db.find_active_run(db_session, user_id=owner, kind="company_match")
     assert active is not None and active.id == run.id
@@ -61,9 +53,7 @@ async def test_find_active_run_sees_pending_and_running_not_terminal(db_session)
 async def test_claim_run_is_atomic_pending_to_running(db_session):
     """The guarantee an arq retry depends on: only the first claim succeeds."""
     owner = await make_user(db_session, "claim@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     first = await pipeline_run_db.claim_run(db_session, run_id=run.id)
     second = await pipeline_run_db.claim_run(db_session, run_id=run.id)
@@ -78,9 +68,7 @@ async def test_claim_run_is_atomic_pending_to_running(db_session):
 
 async def test_mark_finished_records_status_and_error(db_session):
     owner = await make_user(db_session, "finish@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
     await pipeline_run_db.claim_run(db_session, run_id=run.id)
 
     await pipeline_run_db.mark_finished(
@@ -95,9 +83,7 @@ async def test_mark_finished_records_status_and_error(db_session):
 
 async def test_start_and_finish_step_records_timing_and_output(db_session):
     owner = await make_user(db_session, "steps@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     step = await pipeline_step_db.start_step(
         db_session,
@@ -125,9 +111,7 @@ async def test_start_and_finish_step_records_timing_and_output(db_session):
 
 async def test_finish_step_records_error_on_failure(db_session):
     owner = await make_user(db_session, "step-fail@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
     step = await pipeline_step_db.start_step(
         db_session, pipeline_run_id=run.id, step_name="build_search_queries"
     )

@@ -3,7 +3,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -13,14 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.profile import Profile
 
 
-async def get_profile_by_user_id(db: AsyncSession, *, user_id: UUID) -> Optional[Profile]:
+async def get_profile_by_user_id(db: AsyncSession, *, user_id: UUID) -> Profile | None:
     result = await db.execute(select(Profile).where(Profile.user_id == user_id))
     return result.scalar_one_or_none()
 
 
-async def upsert_profile(
-    db: AsyncSession, *, user_id: UUID, values: dict[str, Any]
-) -> Profile:
+async def upsert_profile(db: AsyncSession, *, user_id: UUID, values: dict[str, Any]) -> Profile:
     # ON CONFLICT targets the unique user_id, which is also what scopes the
     # update - a caller can only ever touch their own row.
     # updated_at is set by hand because onupdate=now() never fires on the DO

@@ -4,8 +4,8 @@ rather than re-checking ownership on every write."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -19,7 +19,7 @@ async def start_step(
     *,
     pipeline_run_id: UUID,
     step_name: str,
-    input: Optional[dict[str, Any]] = None,
+    input: dict[str, Any] | None = None,
 ) -> PipelineStep:
     step = PipelineStep(
         pipeline_run_id=pipeline_run_id, step_name=step_name, status="started", input=input
@@ -32,7 +32,7 @@ async def start_step(
 
 async def get_latest_step(
     db: AsyncSession, *, pipeline_run_id: UUID, step_name: str
-) -> Optional[PipelineStep]:
+) -> PipelineStep | None:
     """Most recent row for this step name - there's only ever one in the
     current graph, but "latest" is the correct read either way."""
     result = await db.execute(
@@ -52,12 +52,12 @@ async def finish_step(
     *,
     step_id: UUID,
     status: str,
-    output: Optional[dict[str, Any]] = None,
-    error: Optional[str] = None,
+    output: dict[str, Any] | None = None,
+    error: str | None = None,
 ) -> None:
     await db.execute(
         update(PipelineStep)
         .where(PipelineStep.id == step_id)
-        .values(status=status, output=output, error=error, finished_at=datetime.now(timezone.utc))
+        .values(status=status, output=output, error=error, finished_at=datetime.now(UTC))
     )
     await db.commit()

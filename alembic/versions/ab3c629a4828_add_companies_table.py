@@ -23,7 +23,12 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-from app.models.company import HIRING_SOURCE_VALUES, STAGE_VALUES
+from app.models.company import STAGE_VALUES
+
+# Inlined rather than imported: a migration is a snapshot of the schema at
+# one revision, so it has to keep describing that revision after the model
+# moves on. The hiring_source check this builds is dropped in f1b7c30d9a24.
+HIRING_SOURCE_VALUES = ("greenhouse", "lever", "careers-page")
 
 
 # revision identifiers, used by Alembic.

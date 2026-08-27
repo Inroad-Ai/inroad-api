@@ -67,7 +67,7 @@ _EXTRACT_PROMPT = (
     "plausibly match this candidate's roles, seniority, and stated "
     "preferences. For each one, give the hiring company's name, the role "
     "title if stated, how recent the posting appears to be (copy whatever "
-    "phrasing the result gives, e.g. \"2 days ago\" - do not invent a date "
+    'phrasing the result gives, e.g. "2 days ago" - do not invent a date '
     "if none is given), and the source URL.\n\n"
     "Rules:\n"
     "- One entry per distinct company. If the same company appears in "
@@ -162,7 +162,7 @@ async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
     seen_this_run: set[str] = set()
     candidates: list[MatchCandidate] = []
 
-    for posting, domain in zip(attempted, resolved_domains):
+    for posting, domain in zip(attempted, resolved_domains, strict=True):
         if len(candidates) >= settings.match_default_company_count:
             break
         if domain is None or domain in existing_domains or domain in seen_this_run:

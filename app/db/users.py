@@ -3,8 +3,7 @@ new native auth stack."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -18,15 +17,15 @@ async def create_user(
     db: AsyncSession,
     *,
     email: str,
-    hashed_password: Optional[str] = None,
-    google_sub: Optional[str] = None,
+    hashed_password: str | None = None,
+    google_sub: str | None = None,
     email_verified: bool = False,
 ) -> User:
     user = User(
         email=email,
         hashed_password=hashed_password,
         google_sub=google_sub,
-        email_verified_at=datetime.now(timezone.utc) if email_verified else None,
+        email_verified_at=datetime.now(UTC) if email_verified else None,
     )
     db.add(user)
     await db.commit()
@@ -34,17 +33,17 @@ async def create_user(
     return user
 
 
-async def get_user_by_id(db: AsyncSession, *, user_id: UUID) -> Optional[User]:
+async def get_user_by_id(db: AsyncSession, *, user_id: UUID) -> User | None:
     result = await db.execute(select(User).where(User.id == user_id))
     return result.scalar_one_or_none()
 
 
-async def get_user_by_email(db: AsyncSession, *, email: str) -> Optional[User]:
+async def get_user_by_email(db: AsyncSession, *, email: str) -> User | None:
     result = await db.execute(select(User).where(User.email == email))
     return result.scalar_one_or_none()
 
 
-async def get_user_by_google_sub(db: AsyncSession, *, google_sub: str) -> Optional[User]:
+async def get_user_by_google_sub(db: AsyncSession, *, google_sub: str) -> User | None:
     result = await db.execute(select(User).where(User.google_sub == google_sub))
     return result.scalar_one_or_none()
 
@@ -56,17 +55,13 @@ async def set_google_sub(db: AsyncSession, *, user_id: UUID, google_sub: str) ->
 
 async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> None:
     await db.execute(
-        update(User)
-        .where(User.id == user_id)
-        .values(email_verified_at=datetime.now(timezone.utc))
+        update(User).where(User.id == user_id).values(email_verified_at=datetime.now(UTC))
     )
     await db.commit()
 
 
 async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str) -> None:
-    await db.execute(
-        update(User).where(User.id == user_id).values(hashed_password=hashed_password)
-    )
+    await db.execute(update(User).where(User.id == user_id).values(hashed_password=hashed_password))
     await db.commit()
 
 
@@ -76,7 +71,7 @@ async def revoke_all_refresh_tokens(db: AsyncSession, *, user_id: UUID) -> None:
     await db.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=datetime.now(timezone.utc))
+        .values(revoked_at=datetime.now(UTC))
     )
     await db.commit()
 
@@ -91,12 +86,8 @@ async def create_refresh_token(
     return row
 
 
-async def get_refresh_token_by_hash(
-    db: AsyncSession, *, token_hash: str
-) -> Optional[RefreshToken]:
-    result = await db.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
-    )
+async def get_refresh_token_by_hash(db: AsyncSession, *, token_hash: str) -> RefreshToken | None:
+    result = await db.execute(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
     return result.scalar_one_or_none()
 
 
@@ -104,6 +95,6 @@ async def revoke_refresh_token(db: AsyncSession, *, token_hash: str) -> None:
     await db.execute(
         update(RefreshToken)
         .where(RefreshToken.token_hash == token_hash)
-        .values(revoked_at=datetime.now(timezone.utc))
+        .values(revoked_at=datetime.now(UTC))
     )
     await db.commit()

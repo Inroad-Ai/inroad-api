@@ -3,7 +3,7 @@ main.py's handlers render AppError and FastAPI's own errors into it alike."""
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 
 class AppError(Exception):
@@ -13,7 +13,7 @@ class AppError(Exception):
         message: str,
         *,
         status_code: int = 400,
-        details: Optional[dict[str, Any]] = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -22,5 +22,5 @@ class AppError(Exception):
         self.details = details or {}
 
 
-def error_body(code: str, message: str, details: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def error_body(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"error": {"code": code, "message": message, "details": details or {}}}

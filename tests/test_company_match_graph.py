@@ -58,9 +58,7 @@ def _patch_research_candidate_session(monkeypatch, db_session) -> None:
 
 async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypatch):
     owner = await make_user(db_session, "match@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     provider = FakeProvider(
         {
@@ -91,7 +89,9 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
 
     monkeypatch.setattr(discover_candidates_module, "search", fake_search)
 
-    async def fake_run_research(domain, client=None, *, use_cache=True, user_id=None, provider=None):
+    async def fake_run_research(
+        domain, client=None, *, use_cache=True, user_id=None, provider=None
+    ):
         return CompanyDossier(domain=domain, partial=False, elapsed_ms=1)
 
     monkeypatch.setattr(research_candidate_module, "run_research", fake_run_research)
@@ -127,9 +127,7 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
 
 async def test_graph_handles_no_candidates_without_researching_anything(db_session, monkeypatch):
     owner = await make_user(db_session, "no-match@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     provider = FakeProvider(
         {
@@ -176,9 +174,7 @@ async def test_graph_skips_a_candidate_already_saved_for_the_user(db_session, mo
         user_id=owner,
         dossier=CompanyDossier(domain="acme.com", partial=False, elapsed_ms=1),
     )
-    run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=owner, kind="company_match"
-    )
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
     provider = FakeProvider(
         {

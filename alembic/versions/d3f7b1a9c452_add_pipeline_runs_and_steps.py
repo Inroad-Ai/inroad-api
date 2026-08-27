@@ -1,7 +1,7 @@
 """add pipeline_runs, pipeline_steps, and companies matched_role columns
 
 Revision ID: d3f7b1a9c452
-Revises: c1a9f4e7d316
+Revises: e5b3c71d92af
 Create Date: 2026-08-18 09:00:00.000000
 
 """
@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = 'd3f7b1a9c452'
-down_revision: Union[str, Sequence[str], None] = 'c1a9f4e7d316'
+down_revision: Union[str, Sequence[str], None] = 'e5b3c71d92af'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

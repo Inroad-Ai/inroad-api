@@ -66,7 +66,5 @@ def _build_prompt(profile: ProfileSnapshot) -> str:
 
 @logged_step("build_search_queries")
 async def build_search_queries(state: CompanyMatchState) -> dict[str, Any]:
-    result = await state.provider.generate_structured(
-        _build_prompt(state.profile), SearchQueries
-    )
+    result = await state.provider.generate_structured(_build_prompt(state.profile), SearchQueries)
     return {"search_queries": result.queries[: settings.match_max_target_roles]}

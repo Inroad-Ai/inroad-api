@@ -30,6 +30,9 @@ from app.schemas.dossier import (
     HomepageResult,
     LinkedInCompanyResult,
     NewsResult,
+    PeopleResult,
+    Person,
+    PersonRole,
 )
 from app.services import research
 
@@ -181,9 +184,7 @@ async def test_hanging_tool_is_cut_off_at_its_own_budget(monkeypatch):
         await asyncio.sleep(0.01)
         return hiring_stub()
 
-    patch_tools(
-        monkeypatch, homepage=quick_homepage, news=hangs_forever, hiring=quick_hiring
-    )
+    patch_tools(monkeypatch, homepage=quick_homepage, news=hangs_forever, hiring=quick_hiring)
 
     started = time.perf_counter()
     dossier = await research.run_research("acme.com")
@@ -275,6 +276,7 @@ class FakeProvider(BaseLLMProvider):
 
 
 PROFILE = CompanyProfile(what_it_does="Builds rockets.")
+PERSON = Person(name="Jane Doe", role_category=PersonRole.founder, source="team-page")
 
 
 def homepage_with_linkedin() -> HomepageResult:
@@ -319,6 +321,124 @@ async def test_linkedin_is_skipped_without_a_url(monkeypatch):
     assert "linkedin" not in dossier.errors
 
 
+async def test_people_step_skipped_without_a_provider(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def unreachable(*args, **kwargs):
+        raise AssertionError("find_company_people should not run without a provider")
+
+    monkeypatch.setattr(research, "find_company_people", unreachable)
+
+    dossier = await research.run_research("acme.com")
+
+    assert dossier.people is None
+    assert "people" not in dossier.errors
+
+
+async def test_people_step_runs_and_uses_hiring_company_name_as_hint(monkeypatch):
+    async def hiring_with_name(domain, client=None):
+        return hiring_stub().model_copy(update={"company_name": "Acme Rockets"})
+
+    patch_tools(monkeypatch, hiring=hiring_with_name)
+
+    async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
+        assert domain == "acme.com"
+        assert company_name_hint == "Acme Rockets"
+        return PeopleResult(people=[PERSON])
+
+    monkeypatch.setattr(research, "find_company_people", fake_find_people)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.people == PeopleResult(people=[PERSON])
+
+
+async def test_people_step_failure_is_recorded_without_failing_the_dossier(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def broken_find_people(domain, company_name_hint, provider, client, homepage=None):
+        raise RuntimeError("olostep exploded")
+
+    monkeypatch.setattr(research, "find_company_people", broken_find_people)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.people is None
+    assert "people" in dossier.errors
+    assert dossier.partial is True
+
+
+async def test_contact_enrichment_is_skipped_without_any_connected_credentials(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
+        return PeopleResult(people=[PERSON])
+
+    monkeypatch.setattr(research, "find_company_people", fake_find_people)
+
+    async def unreachable(*args, **kwargs):
+        raise AssertionError("enrich_missing_contacts should not run with no connected connector")
+
+    monkeypatch.setattr(research, "enrich_missing_contacts", unreachable)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.people == PeopleResult(people=[PERSON])
+    assert "contact-enrichment" not in dossier.errors
+
+
+async def test_contact_enrichment_runs_and_replaces_people_when_credentials_are_supplied(
+    monkeypatch,
+):
+    patch_tools(monkeypatch)
+
+    async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
+        return PeopleResult(people=[PERSON])
+
+    monkeypatch.setattr(research, "find_company_people", fake_find_people)
+
+    enriched_person = PERSON.model_copy(
+        update={"email": "jane@acme.com", "source": "team-page+hunter"}
+    )
+
+    async def fake_enrich(people_result, domain, company_name_hint, credentials):
+        assert domain == "acme.com"
+        assert credentials == {"hunter": "the-key"}
+        return PeopleResult(people=[enriched_person])
+
+    monkeypatch.setattr(research, "enrich_missing_contacts", fake_enrich)
+
+    dossier = await research.run_research(
+        "acme.com", provider=FakeProvider(PROFILE), enrichment_credentials={"hunter": "the-key"}
+    )
+
+    assert dossier.people == PeopleResult(people=[enriched_person])
+    assert "contact-enrichment" not in dossier.errors
+
+
+async def test_contact_enrichment_failure_is_recorded_without_failing_the_dossier(monkeypatch):
+    patch_tools(monkeypatch)
+
+    async def fake_find_people(domain, company_name_hint, provider, client, homepage=None):
+        return PeopleResult(people=[PERSON])
+
+    monkeypatch.setattr(research, "find_company_people", fake_find_people)
+
+    async def broken_enrich(people_result, domain, company_name_hint, credentials):
+        raise RuntimeError("enrichment exploded")
+
+    monkeypatch.setattr(research, "enrich_missing_contacts", broken_enrich)
+
+    dossier = await research.run_research(
+        "acme.com", provider=FakeProvider(PROFILE), enrichment_credentials={"apollo": "the-token"}
+    )
+
+    # The people found before the failed enrichment step are kept, not lost.
+    assert dossier.people == PeopleResult(people=[PERSON])
+    assert "contact-enrichment" in dossier.errors
+    assert dossier.partial is True
+
+
 async def test_synthesis_is_skipped_without_a_provider(monkeypatch):
     patch_tools(monkeypatch)
 
@@ -346,6 +466,172 @@ async def test_synthesis_populates_profile_when_provider_given(monkeypatch):
 
     assert dossier.profile == PROFILE
     assert dossier.partial is False
+
+
+def arabic_homepage_stub() -> HomepageResult:
+    result = homepage_stub()
+    return result.model_copy(update={"title": "حساب بنكي متكامل"})
+
+
+async def test_homepage_translation_runs_when_content_is_non_english(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    async def fake_translate(result, provider):
+        assert result.title == "حساب بنكي متكامل"
+        return result.model_copy(update={"title": "Integrated bank account"})
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.homepage.title == "Integrated bank account"
+
+
+async def test_homepage_translation_skipped_for_english_content(monkeypatch):
+    patch_tools(monkeypatch)  # default homepage_stub's title is "Acme"
+
+    called = False
+
+    async def fake_translate(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert called is False
+    assert dossier.homepage.title == "Acme"
+
+
+async def test_homepage_translation_skipped_without_a_provider(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    called = False
+
+    async def fake_translate(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", fake_translate)
+
+    dossier = await research.run_research("acme.com")
+
+    assert called is False
+    assert dossier.homepage.title == "حساب بنكي متكامل"
+
+
+async def test_homepage_translation_failure_is_recorded_not_raised(monkeypatch):
+    async def homepage_in_arabic(domain, client=None):
+        return arabic_homepage_stub()
+
+    patch_tools(monkeypatch, homepage=homepage_in_arabic)
+
+    async def broken_translate(result, provider):
+        raise RuntimeError("translation exploded")
+
+    monkeypatch.setattr(research, "translate_homepage_to_english", broken_translate)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.homepage is not None
+    assert dossier.homepage.title == "حساب بنكي متكامل"
+    assert "homepage-translation" in dossier.errors
+    assert dossier.partial is True
+
+
+def careers_page_hiring_stub() -> HiringResult:
+    return HiringResult(
+        is_hiring=True,
+        open_roles=None,
+        source="careers-page",
+        careers_url="https://acme.com/careers",
+    )
+
+
+async def test_careers_page_roles_are_extracted_when_source_is_careers_page(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    async def fake_enrich(result, provider):
+        assert result.careers_url == "https://acme.com/careers"
+        return result.model_copy(update={"sample_roles": ["Staff Engineer"], "open_roles": 1})
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.hiring.sample_roles == ["Staff Engineer"]
+    assert dossier.hiring.open_roles == 1
+
+
+async def test_careers_page_roles_skipped_without_a_provider(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    called = False
+
+    async def fake_enrich(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com")
+
+    assert called is False
+    assert dossier.hiring.source == "careers-page"
+
+
+async def test_careers_page_roles_skipped_when_source_is_not_careers_page(monkeypatch):
+    patch_tools(monkeypatch)  # default hiring_stub has source="greenhouse"
+
+    called = False
+
+    async def fake_enrich(result, provider):
+        nonlocal called
+        called = True
+        return result
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", fake_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert called is False
+    assert dossier.hiring.source == "greenhouse"
+
+
+async def test_careers_page_roles_extraction_failure_is_recorded_not_raised(monkeypatch):
+    async def hiring_with_careers_page(domain, client=None):
+        return careers_page_hiring_stub()
+
+    patch_tools(monkeypatch, hiring=hiring_with_careers_page)
+
+    async def broken_enrich(result, provider):
+        raise RuntimeError("scrape exploded")
+
+    monkeypatch.setattr(research, "enrich_careers_page_roles", broken_enrich)
+
+    dossier = await research.run_research("acme.com", provider=FakeProvider(PROFILE))
+
+    assert dossier.hiring is not None
+    assert dossier.hiring.source == "careers-page"
+    assert dossier.hiring.sample_roles == []
+    assert "careers-roles" in dossier.errors
+    assert dossier.partial is True
 
 
 async def test_synthesis_failure_is_recorded_not_raised(monkeypatch):

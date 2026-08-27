@@ -42,7 +42,6 @@ access_logger = logging.getLogger("app.access")
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
-
     async def dispatch(self, request: Request, call_next) -> Response:
         started = time.perf_counter()
         response = await call_next(request)

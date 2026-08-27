@@ -1,0 +1,132 @@
+"""Putting an already-drafted outreach email into the sender's own Gmail, as
+a draft or as a sent message. Kept out of services/outreach.py, which writes
+drafts with an LLM - this one only moves an existing draft somewhere else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import outreach as outreach_db
+from app.schemas.outreach import OutreachChannel
+from app.services import people_records
+from app.services.connectors import connections as connections_service
+from app.services.connectors import gmail_api
+from app.services.connectors.gmail_api import GmailSend
+
+_GMAIL_NOT_CONNECTED = AppError(
+    "gmail_not_connected",
+    "Connect your Gmail on the Integrations page first",
+    status_code=409,
+)
+_NO_EMAIL_DRAFT = AppError(
+    "outreach_draft_not_found",
+    "Draft the outreach for this person first",
+    status_code=409,
+)
+_ALREADY_SENT = AppError(
+    "outreach_already_sent",
+    "This draft has already been sent. Edit it or draft again to send a new version.",
+    status_code=409,
+)
+_NO_RECIPIENT = AppError(
+    "person_has_no_email",
+    "No email address for this person yet. Try Find contact info first.",
+    status_code=409,
+)
+
+
+@dataclass
+class CreatedDraft:
+    draft_id: str
+    message_id: str
+    url: str
+
+
+@dataclass
+class _Outgoing:
+    access_token: str
+    to: str
+    subject: str
+    body: str
+    sent_at: datetime | None
+
+
+async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outgoing:
+    """Everything both paths need, and every reason either refuses. Shared so
+    a send can't end up with a looser precondition than a draft."""
+    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    if not person.email:
+        raise _NO_RECIPIENT
+
+    drafts = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+    email_draft = next(
+        (draft for draft in drafts if draft.channel == OutreachChannel.email.value), None
+    )
+    if email_draft is None:
+        raise _NO_EMAIL_DRAFT
+
+    access_token = await connections_service.get_valid_oauth_access_token(
+        db, user_id=user_id, provider="gmail"
+    )
+    if access_token is None:
+        raise _GMAIL_NOT_CONNECTED
+
+    return _Outgoing(
+        access_token=access_token,
+        to=person.email,
+        subject=email_draft.subject or "",
+        body=email_draft.body,
+        sent_at=email_draft.sent_at,
+    )
+
+
+async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> CreatedDraft:
+    """Creates a draft, never sends."""
+    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    draft = await gmail_api.create_draft(
+        outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+    )
+    account = await gmail_api.mailbox_address(outgoing.access_token)
+    return CreatedDraft(
+        draft_id=draft.draft_id,
+        message_id=draft.message_id,
+        url=gmail_api.draft_url(draft.message_id, account),
+    )
+
+
+async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailSend:
+    """Sends the saved draft, as the user, from their own mailbox. The
+    person's stage is deliberately left alone: moving the pipeline is a
+    decision the user makes on the board, not a side effect of this call
+    (see project-overview.md, Gmail connection, drafts, and sending)."""
+    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    # The client disables Send after a success, but that state dies with a
+    # page reload and a sent email cannot be recalled, so the refusal lives
+    # here rather than in the UI.
+    if outgoing.sent_at is not None:
+        raise _ALREADY_SENT
+
+    # Marked before the call, not after. If the response is lost in transit
+    # the message may still have gone out, and a retry would put a second
+    # copy in someone's inbox - which nothing can undo. A refusal Gmail
+    # actually answered with is different: nothing was sent, so the guard is
+    # released and the user can try again.
+    await outreach_db.mark_sent(
+        db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+    )
+    try:
+        return await gmail_api.send_message(
+            outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+        )
+    except AppError as exc:
+        if exc.code != "gmail_unreachable":
+            await outreach_db.clear_sent(
+                db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+            )
+        raise

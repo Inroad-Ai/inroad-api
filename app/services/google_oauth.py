@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlencode
@@ -62,7 +62,7 @@ def create_state() -> str:
     """A short signed JWT rather than a server-side session: the state only
     has to prove this callback answers a request this backend started, and a
     signature does that without anything to store or expire."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return jwt.encode(
         {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL},
         settings.jwt_secret,

@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.people import PersonOut
 
 
-class CompanyStage(str, Enum):
+class CompanyStage(StrEnum):
     researched = "researched"
     contacted = "contacted"
     responded = "responded"
@@ -21,7 +21,7 @@ class CompanyStage(str, Enum):
     rejected = "rejected"
 
 
-class CompanySort(str, Enum):
+class CompanySort(StrEnum):
     updated_desc = "updated_desc"
     updated_asc = "updated_asc"
     created_desc = "created_desc"
@@ -36,26 +36,28 @@ class CompanyOut(BaseModel):
 
     id: UUID
     domain: str
-    homepage_url: Optional[str] = None
-    homepage_title: Optional[str] = None
-    homepage_description: Optional[str] = None
-    is_hiring: Optional[bool] = None
+    homepage_url: str | None = None
+    homepage_title: str | None = None
+    homepage_description: str | None = None
+    logo_url: str | None = None
+    is_hiring: bool | None = None
     # None means "could not determine", distinct from 0. Never coerce.
-    open_roles: Optional[int] = None
-    hiring_source: Optional[str] = None
-    careers_url: Optional[str] = None
+    open_roles: int | None = None
+    hiring_source: str | None = None
+    careers_url: str | None = None
     sample_roles: list[str] = Field(default_factory=list)
     # Reads from the ORM column profile_json, which stores it as a plain
     # dict; Pydantic validates that dict into CompanyProfile on the way out.
-    profile: Optional[CompanyProfile] = Field(default=None, validation_alias="profile_json")
+    profile: CompanyProfile | None = Field(default=None, validation_alias="profile_json")
+    primary_contact_id: UUID | None = None
     # Set only when this company came from a company-match run, not manual
     # domain research - null on everything researched by URL.
-    matched_role_title: Optional[str] = None
-    matched_role_url: Optional[str] = None
-    matched_posted_text: Optional[str] = None
+    matched_role_title: str | None = None
+    matched_role_url: str | None = None
+    matched_posted_text: str | None = None
     stage: CompanyStage
-    contacted_at: Optional[datetime] = None
-    notes: Optional[str] = None
+    contacted_at: datetime | None = None
+    notes: str | None = None
     created_at: datetime
     # Doubles as "last researched": every research run touches its company row.
     updated_at: datetime
@@ -81,15 +83,24 @@ class ResearchRunSummary(BaseModel):
 
 
 class CompanyDetail(CompanyOut):
-    latest_research: Optional[CompanyDossier] = None
+    latest_research: CompanyDossier | None = None
     research_run_count: int = 0
     recent_research_runs: list[ResearchRunSummary] = Field(default_factory=list)
+    # Comes from a join on people.company_id, not an ORM column, so it's
+    # populated by the service rather than validated off the Company row -
+    # same "derived onto Detail" treatment as latest_research.
+    people: list[PersonOut] = Field(default_factory=list)
+    primary_contact: PersonOut | None = None
+
+
+class PrimaryContactUpdate(BaseModel):
+    person_id: UUID | None = None
 
 
 class CompanyUpdate(BaseModel):
     """Stage changes go through PATCH /companies/{id}/stage, not here."""
 
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 class StageUpdate(BaseModel):

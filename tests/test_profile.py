@@ -19,7 +19,6 @@ from app.services import profile as profile_service
 from tests.helpers import make_user
 
 
-
 def _submission(**overrides) -> ProfileUpsert:
     fields = {
         "first_name": "Ada",
@@ -122,9 +121,7 @@ async def test_save_persists_the_confirmed_parse(db_session):
     assert saved.resume_parsed_json["work_history"][0]["company"] == "Acme"
     assert saved.resume_parsed_json["education"][0]["institution"] == "Cambridge"
 
-    out = ProfileOut.from_profile(
-        await profile_service.get_profile(db_session, user_id=user_id)
-    )
+    out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.skills == ["Python", "PostgreSQL"]
     assert out.work_history[0].title == "Backend Engineer"
     assert out.education[0].degree == "BSc"
@@ -151,9 +148,7 @@ async def test_save_persists_projects_and_summary(db_session):
     assert saved.resume_parsed_json["summary"].startswith("Backend engineer")
     assert saved.resume_parsed_json["projects"][0]["name"] == "Notation"
 
-    out = ProfileOut.from_profile(
-        await profile_service.get_profile(db_session, user_id=user_id)
-    )
+    out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.summary == "Backend engineer, nine years on data pipelines."
     assert out.projects[0].url == "https://github.com/ada/notation"
 

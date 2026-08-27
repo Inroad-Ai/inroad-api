@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class PipelineRunStatus(str, Enum):
+class PipelineRunStatus(StrEnum):
     pending = "pending"
     running = "running"
     completed = "completed"
@@ -22,10 +21,10 @@ class PipelineRunOut(BaseModel):
 
     id: UUID
     status: PipelineRunStatus
-    error: Optional[str] = None
+    error: str | None = None
     created_at: datetime
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class MatchRunResult(PipelineRunOut):

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel, Field
 
 
@@ -18,9 +16,9 @@ class ExtractedPosting(BaseModel):
     """One job posting pulled out of raw Olostep search hits."""
 
     company_name: str
-    role_title: Optional[str] = None
-    posted_text: Optional[str] = None
-    source_url: Optional[str] = None
+    role_title: str | None = None
+    posted_text: str | None = None
+    source_url: str | None = None
 
 
 class ExtractedPostings(BaseModel):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,12 +19,15 @@ from app.schemas.company import (
     CompanyStage,
     CompanyUpdate,
     OverviewStats,
+    PrimaryContactUpdate,
     StageUpdate,
 )
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import matching as matching_service
+from app.services import people_records as people_records_service
 from app.services import profile as profile_service
+from app.services.connectors import enrichment as enrichment_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
 
@@ -36,10 +38,10 @@ router = APIRouter(prefix="/api/companies", tags=["companies"])
 async def list_companies(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    search: Optional[str] = Query(
+    search: str | None = Query(
         default=None, max_length=253, description="Substring match on domain"
     ),
-    stage: Optional[CompanyStage] = Query(default=None),
+    stage: CompanyStage | None = Query(default=None),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -84,10 +86,14 @@ async def research_domain(
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    dossier = await run_research(normalized, user_id=user_id, provider=provider)
-    company = await companies_service.save_research_result(
-        db, user_id=user_id, dossier=dossier
+    enrichment_credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
+    dossier = await run_research(
+        normalized,
+        user_id=user_id,
+        provider=provider,
+        enrichment_credentials=enrichment_credentials,
     )
+    company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
 
 
@@ -120,9 +126,7 @@ async def get_company(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyDetail:
-    return await companies_service.get_company_detail(
-        db, user_id=user_id, company_id=company_id
-    )
+    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
 
 
 @router.patch("/{company_id}/stage", response_model=CompanyOut)
@@ -134,6 +138,19 @@ async def update_company_stage(
 ) -> CompanyOut:
     company = await companies_service.update_stage(
         db, user_id=user_id, company_id=company_id, new_stage=body.stage
+    )
+    return CompanyOut.model_validate(company)
+
+
+@router.patch("/{company_id}/primary-contact", response_model=CompanyOut)
+async def update_primary_contact(
+    company_id: UUID,
+    body: PrimaryContactUpdate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyOut:
+    company = await people_records_service.set_primary_contact(
+        db, user_id=user_id, company_id=company_id, person_id=body.person_id
     )
     return CompanyOut.model_validate(company)
 

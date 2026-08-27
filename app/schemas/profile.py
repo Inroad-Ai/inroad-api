@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from enum import Enum
-from typing import TYPE_CHECKING, Any, Optional
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -20,7 +20,7 @@ _OMIT_VS_EMPTY = (
 )
 
 
-class WorkPreferenceOption(str, Enum):
+class WorkPreferenceOption(StrEnum):
     remote = "remote"
     hybrid = "hybrid"
     onsite = "onsite"
@@ -32,23 +32,21 @@ class ProfileUpsert(BaseModel):
     last_name: str = Field(min_length=1, max_length=200)
     email: EmailStr
     phone: str = Field(min_length=1, max_length=50)
-    location: Optional[str] = Field(default=None, max_length=200)
-    linkedin_url: Optional[str] = Field(default=None, max_length=500)
-    github_url: Optional[str] = Field(default=None, max_length=500)
-    portfolio_url: Optional[str] = Field(default=None, max_length=500)
+    location: str | None = Field(default=None, max_length=200)
+    linkedin_url: str | None = Field(default=None, max_length=500)
+    github_url: str | None = Field(default=None, max_length=500)
+    portfolio_url: str | None = Field(default=None, max_length=500)
     work_preference: list[WorkPreferenceOption] = Field(default_factory=list)
     target_roles: list[str] = Field(default_factory=list)
     # None and [] mean different things here, which is why these don't default
     # to empty lists like the two above.
-    skills: Optional[list[str]] = Field(default=None, description=_OMIT_VS_EMPTY)
-    work_history: Optional[list[WorkHistoryEntry]] = Field(
-        default=None, description=_OMIT_VS_EMPTY
-    )
-    education: Optional[list[EducationEntry]] = Field(default=None, description=_OMIT_VS_EMPTY)
-    projects: Optional[list[ProjectEntry]] = Field(default=None, description=_OMIT_VS_EMPTY)
+    skills: list[str] | None = Field(default=None, description=_OMIT_VS_EMPTY)
+    work_history: list[WorkHistoryEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
+    education: list[EducationEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
+    projects: list[ProjectEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
     # Same omit-vs-empty rule, with "" as the empty: omit to leave the stored
     # summary alone, send "" to clear it.
-    summary: Optional[str] = Field(default=None, max_length=5000, description=_OMIT_VS_EMPTY)
+    summary: str | None = Field(default=None, max_length=5000, description=_OMIT_VS_EMPTY)
 
 
 class ProfileOut(BaseModel):
@@ -60,22 +58,22 @@ class ProfileOut(BaseModel):
     last_name: str
     email: str
     phone: str
-    location: Optional[str]
-    linkedin_url: Optional[str]
-    github_url: Optional[str]
-    portfolio_url: Optional[str]
-    resume_parsed_json: Optional[dict[str, Any]]
-    career_arc_parsed_json: Optional[dict[str, Any]]
+    location: str | None
+    linkedin_url: str | None
+    github_url: str | None
+    portfolio_url: str | None
+    resume_parsed_json: dict[str, Any] | None
+    career_arc_parsed_json: dict[str, Any] | None
     work_preference: list[WorkPreferenceOption]
     target_roles: list[str]
-    summary: Optional[str] = None
+    summary: str | None = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
     education: list[EducationEntry] = Field(default_factory=list)
     projects: list[ProjectEntry] = Field(default_factory=list)
 
     @classmethod
-    def from_profile(cls, profile: "Profile") -> "ProfileOut":
+    def from_profile(cls, profile: Profile) -> ProfileOut:
         """The resume fields live inside resume_parsed_json but read back
         flat, so what a caller sends to PUT is what it gets from GET.
         resume_parsed_json stays on the response too: it is the existing
@@ -91,12 +89,10 @@ class ProfileOut(BaseModel):
                     for entry in parsed.get("work_history") or []
                 ],
                 "education": [
-                    EducationEntry.model_validate(entry)
-                    for entry in parsed.get("education") or []
+                    EducationEntry.model_validate(entry) for entry in parsed.get("education") or []
                 ],
                 "projects": [
-                    ProjectEntry.model_validate(entry)
-                    for entry in parsed.get("projects") or []
+                    ProjectEntry.model_validate(entry) for entry in parsed.get("projects") or []
                 ],
             }
         )

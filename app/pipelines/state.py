@@ -7,7 +7,7 @@ node's own boundary."""
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,18 +23,18 @@ class ProfileSnapshot(BaseModel):
 
     target_roles: list[str] = Field(default_factory=list)
     work_preference: list[str] = Field(default_factory=list)
-    location: Optional[str] = None
+    location: str | None = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[dict[str, Any]] = Field(default_factory=list)
     projects: list[dict[str, Any]] = Field(default_factory=list)
-    summary: Optional[str] = None
+    summary: str | None = None
 
 
 class MatchCandidate(BaseModel):
     domain: str
-    matched_role_title: Optional[str] = None
-    matched_role_url: Optional[str] = None
-    matched_posted_text: Optional[str] = None
+    matched_role_title: str | None = None
+    matched_role_url: str | None = None
+    matched_posted_text: str | None = None
 
 
 class ResearchedCandidate(BaseModel):
@@ -56,9 +56,7 @@ class CompanyMatchState(BaseModel):
     # operator.add: parallel research_candidate branches (one per candidate,
     # fanned out via Send) each append their own result here rather than
     # overwriting the shared list - that's what makes the fan-out safe.
-    researched: Annotated[list[ResearchedCandidate], operator.add] = Field(
-        default_factory=list
-    )
+    researched: Annotated[list[ResearchedCandidate], operator.add] = Field(default_factory=list)
     saved_company_ids: list[UUID] = Field(default_factory=list)
 
 

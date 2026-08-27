@@ -232,6 +232,103 @@ async def test_use_cache_false_bypasses_the_cache(monkeypatch):
     assert forced.from_cache is False
 
 
+async def test_partial_cache_only_refetches_the_failed_source(monkeypatch):
+    """The bug this guards against: a previous run's homepage and news
+    succeeded, only hiring failed. Re-researching must reuse the two good
+    answers instead of re-fetching everything, and the retried source must
+    actually run rather than being served the same stale failure."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    calls = counting_tools(monkeypatch)
+
+    cache.set(
+        "acme.com",
+        CompanyDossier(
+            domain="acme.com",
+            homepage=homepage_stub(),
+            news=NewsResult(query="acme.com", count=0, items=[]),
+            hiring=None,
+            errors={"hiring": "could not connect"},
+            partial=True,
+        ),
+    )
+
+    result = await research.run_research("acme.com")
+
+    assert calls == {"homepage": 0, "news": 0, "hiring": 1}
+    assert result.homepage.title == "Acme"
+    assert result.hiring is not None
+    assert result.hiring.source == "greenhouse"
+    assert result.partial is False
+    assert result.from_cache is False
+
+
+async def test_partial_cache_with_only_a_profile_failure_refetches_nothing(monkeypatch):
+    """homepage/news/hiring all succeeded last time; only profile synthesis
+    failed. Retrying must skip every HTTP tool entirely and only re-attempt
+    synthesis."""
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    calls = counting_tools(monkeypatch)
+
+    cache.set(
+        "acme.com",
+        CompanyDossier(
+            domain="acme.com",
+            homepage=homepage_stub(),
+            news=NewsResult(query="acme.com", count=0, items=[]),
+            hiring=HiringResult(is_hiring=True, open_roles=3, source="greenhouse"),
+            errors={"profile": "llm blew up"},
+            partial=True,
+        ),
+    )
+
+    from app.core.llm.base import BaseLLMProvider, SchemaT
+    from app.schemas.dossier import CompanyProfile
+
+    class FakeProvider(BaseLLMProvider):
+        async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+            return CompanyProfile(what_it_does="Builds rockets.")
+
+    result = await research.run_research("acme.com", provider=FakeProvider())
+
+    assert calls == {"homepage": 0, "news": 0, "hiring": 0}
+    assert result.profile is not None
+    assert result.partial is False
+
+
+async def test_partial_cache_still_partial_when_the_retry_fails_again(monkeypatch):
+    async def fake_homepage(domain, client=None):
+        return homepage_stub()
+
+    async def fake_news(domain, client=None):
+        return NewsResult(query=domain, count=0, items=[])
+
+    async def still_failing_hiring(domain, client=None):
+        raise RuntimeError("still down")
+
+    monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
+    monkeypatch.setattr(research, "fetch_homepage", fake_homepage)
+    monkeypatch.setattr(research, "fetch_news", fake_news)
+    monkeypatch.setattr(research, "check_hiring", still_failing_hiring)
+
+    cache.set(
+        "acme.com",
+        CompanyDossier(
+            domain="acme.com",
+            homepage=homepage_stub(),
+            news=NewsResult(query="acme.com", count=0, items=[]),
+            hiring=None,
+            errors={"hiring": "could not connect"},
+            partial=True,
+        ),
+    )
+
+    result = await research.run_research("acme.com")
+
+    assert result.hiring is None
+    assert "hiring" in result.errors
+    assert result.partial is True
+
+
 async def test_cache_hits_do_not_add_history_entries(monkeypatch):
     """Three requests, one actual run: history should show one row, not three."""
     monkeypatch.setattr(settings, "cache_ttl_seconds", 3600)
@@ -345,8 +442,6 @@ def test_cors_headers_allow_the_configured_origin():
     from app.main import app
 
     with TestClient(app) as client:
-        response = client.get(
-            "/api/research/history", headers={"Origin": settings.allowed_origin}
-        )
+        response = client.get("/api/research/history", headers={"Origin": settings.allowed_origin})
 
     assert response.headers["access-control-allow-origin"] == settings.allowed_origin

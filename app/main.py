@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
@@ -38,7 +39,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await startup_http_client()
+    await startup_arq_pool()
     yield
+    await shutdown_arq_pool()
     await shutdown_http_client()
 
 

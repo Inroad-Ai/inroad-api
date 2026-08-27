@@ -151,7 +151,7 @@ async def _find_linkedin_profile_urls(name_hint: str, client: httpx.AsyncClient)
     urls: list[str] = []
     for result in results:
         if isinstance(result, list):
-            urls.extend(result)
+            urls.extend(hit.url for hit in result)
     return _linkedin_profile_urls(urls)[:_MAX_LINKEDIN_PROFILES]
 
 

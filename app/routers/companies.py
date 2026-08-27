@@ -22,8 +22,11 @@ from app.schemas.company import (
     PrimaryContactUpdate,
     StageUpdate,
 )
+from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
+from app.services import matching as matching_service
 from app.services import people_records as people_records_service
+from app.services import profile as profile_service
 from app.services.connectors import enrichment as enrichment_service
 from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -92,6 +95,29 @@ async def research_domain(
     )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
+
+
+@router.post("/match", response_model=PipelineRunOut, status_code=201)
+async def start_match(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    """No domain: this searches for companies matching the caller's own
+    profile instead. Pre-checks a profile exists so a caller who hasn't
+    finished onboarding gets a clear 404 instead of a job that will just
+    fail once picked up."""
+    await profile_service.get_profile(db, user_id=user_id)
+    run = await matching_service.start_match_run(db, user_id=user_id)
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/match/{run_id}", response_model=MatchRunResult)
+async def get_match(
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MatchRunResult:
+    return await matching_service.get_match_run(db, user_id=user_id, run_id=run_id)
 
 
 @router.get("/{company_id}", response_model=CompanyDetail)

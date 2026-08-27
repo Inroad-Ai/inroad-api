@@ -1,0 +1,74 @@
+"""Typed state for the company-match graph. Holds a live db session and LLM
+provider directly, not just ids - LangGraph checkpointing isn't configured
+here (nothing needs to resume a graph mid-flight yet), so nothing about
+this state needs to be JSON-serializable, just typed and validated at each
+node's own boundary."""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.llm.base import BaseLLMProvider
+from app.schemas.dossier import CompanyDossier
+
+
+class ProfileSnapshot(BaseModel):
+    """The profile fields the match query needs, trimmed from the full
+    Profile row so nodes work with a plain typed value, not the ORM row."""
+
+    target_roles: list[str] = Field(default_factory=list)
+    work_preference: list[str] = Field(default_factory=list)
+    location: str | None = None
+    skills: list[str] = Field(default_factory=list)
+    work_history: list[dict[str, Any]] = Field(default_factory=list)
+    projects: list[dict[str, Any]] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class MatchCandidate(BaseModel):
+    domain: str
+    matched_role_title: str | None = None
+    matched_role_url: str | None = None
+    matched_posted_text: str | None = None
+
+
+class ResearchedCandidate(BaseModel):
+    candidate: MatchCandidate
+    dossier: CompanyDossier
+
+
+class CompanyMatchState(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    db: AsyncSession
+    provider: BaseLLMProvider
+    pipeline_run_id: UUID
+    user_id: UUID
+    profile: ProfileSnapshot
+
+    search_queries: list[str] = Field(default_factory=list)
+    candidates: list[MatchCandidate] = Field(default_factory=list)
+    # operator.add: parallel research_candidate branches (one per candidate,
+    # fanned out via Send) each append their own result here rather than
+    # overwriting the shared list - that's what makes the fan-out safe.
+    researched: Annotated[list[ResearchedCandidate], operator.add] = Field(default_factory=list)
+    saved_company_ids: list[UUID] = Field(default_factory=list)
+
+
+class ResearchCandidateInput(BaseModel):
+    """What research_candidate actually receives: LangGraph delivers a Send
+    fan-out's payload as a plain dict, not validated against a schema, so
+    this is validated explicitly at the top of that node, same as any other
+    external input at a boundary."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    db: AsyncSession
+    provider: BaseLLMProvider
+    pipeline_run_id: UUID
+    candidate: MatchCandidate

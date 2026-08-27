@@ -19,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
+from app.models.base import Base, in_list
 
 STAGE_VALUES = (
     "researched",
@@ -29,11 +29,6 @@ STAGE_VALUES = (
     "closed",
     "rejected",
 )
-
-
-def _in_list(column: str, values: tuple[str, ...]) -> str:
-    joined = ", ".join(f"'{value}'" for value in values)
-    return f"{column} in ({joined})"
 
 
 class Company(Base):
@@ -62,6 +57,12 @@ class Company(Base):
     # tech stack, size, funding). Nothing here needs per-field querying yet,
     # same reasoning as profiles.resume_parsed_json.
     profile_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Set only when this company came from a company-match run, not manual
+    # domain research - null on every company researched by URL. This alone
+    # is what distinguishes "you found this" from "the platform found this."
+    matched_role_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    matched_role_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    matched_posted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Who the user has picked as the outreach target for this company. A
     # person's own stage tracks that individual's outreach progress; this is
     # a separate, explicit "this is the one" pointer, not inferred from it.
@@ -82,7 +83,7 @@ class Company(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
-        CheckConstraint(_in_list("stage", STAGE_VALUES), name="companies_stage_check"),
+        CheckConstraint(in_list("stage", STAGE_VALUES), name="companies_stage_check"),
         Index("companies_user_stage_idx", "user_id", "stage"),
         Index("companies_user_contacted_at_idx", "user_id", "contacted_at"),
         Index("companies_user_created_at_idx", "user_id", "created_at"),

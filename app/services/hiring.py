@@ -39,8 +39,8 @@ async def _probe_olostep_platform(
     Same "found something, didn't verify deeply" rigor as the careers-page
     keyword check - scraping and parsing role titles per platform is a second
     problem, not this one."""
-    urls = await search(query, client)
-    return next((url for url in urls if host_filter in url), None)
+    hits = await search(query, client)
+    return next((hit.url for hit in hits if host_filter in hit.url), None)
 
 
 async def check_hiring(domain: str, client: httpx.AsyncClient | None = None) -> HiringResult:

@@ -50,6 +50,11 @@ class CompanyOut(BaseModel):
     # dict; Pydantic validates that dict into CompanyProfile on the way out.
     profile: CompanyProfile | None = Field(default=None, validation_alias="profile_json")
     primary_contact_id: UUID | None = None
+    # Set only when this company came from a company-match run, not manual
+    # domain research - null on everything researched by URL.
+    matched_role_title: str | None = None
+    matched_role_url: str | None = None
+    matched_posted_text: str | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None
     notes: str | None = None

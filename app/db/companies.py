@@ -37,6 +37,14 @@ def _like_pattern(search: str) -> str:
     return f"%{escaped}%"
 
 
+async def list_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
+    """Every domain this user already has saved - the company-match
+    pipeline's dedup check against re-surfacing a company they already
+    have."""
+    result = await db.execute(select(Company.domain).where(Company.user_id == user_id))
+    return set(result.scalars().all())
+
+
 async def list_companies(
     db: AsyncSession,
     *,

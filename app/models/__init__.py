@@ -4,6 +4,8 @@ from app.models.company import Company
 from app.models.connection import Connection
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
+from app.models.pipeline_run import PipelineRun
+from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
@@ -16,6 +18,8 @@ __all__ = [
     "Connection",
     "OutreachDraft",
     "Person",
+    "PipelineRun",
+    "PipelineStep",
     "Profile",
     "RefreshToken",
     "ResearchRun",

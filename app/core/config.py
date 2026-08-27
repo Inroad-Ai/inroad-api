@@ -88,6 +88,16 @@ class Settings:
     # across people, not chained with a scrape or an extraction call.
     contact_enrichment_timeout: float
 
+    # How many of the profile's target_roles feed build_search_queries, and
+    # how many companies one match run saves. Bounded so a profile with a
+    # long target_roles list can't balloon a single run's Olostep/LLM cost.
+    match_max_target_roles: int
+    match_default_company_count: int
+    # Raw hits collected across all search queries before extraction runs -
+    # a second bound independent of role count, since one query can return
+    # many hits on its own.
+    match_max_search_hits: int
+
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
@@ -133,6 +143,9 @@ class Settings:
             people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
             apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
             contact_enrichment_timeout=_float_env("CONTACT_ENRICHMENT_TIMEOUT_SECONDS", 15.0),
+            match_max_target_roles=_int_env("MATCH_MAX_TARGET_ROLES", 5),
+            match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
+            match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
         )
 
 

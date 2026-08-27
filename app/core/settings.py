@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     database_url: str = ""
+    # Connection string for arq's job queue, same "persistent connection
+    # config" reasoning as database_url, not a pipeline timeout.
+    redis_url: str = "redis://localhost:6379"
     jwt_secret: str = ""
     fernet_key: str = ""
     env: str = "development"

@@ -11,6 +11,7 @@ import pytest
 from app.core.llm.base import BaseLLMProvider, SchemaT
 from app.schemas.dossier import HomepageResult, PersonRole
 from app.services import people
+from app.services.olostep_client import SearchHit
 
 pytestmark = pytest.mark.asyncio
 
@@ -122,7 +123,10 @@ async def test_thin_team_page_triggers_linkedin_fallback(monkeypatch):
     monkeypatch.setattr(people, "scrape", lambda url: _async_return(f"profile at {url}"))
 
     async def fake_search(query, client=None):
-        return ["https://linkedin.com/in/jane-doe", "https://linkedin.com/company/acme"]
+        return [
+            SearchHit(url="https://linkedin.com/in/jane-doe"),
+            SearchHit(url="https://linkedin.com/company/acme"),
+        ]
 
     monkeypatch.setattr(people, "search", fake_search)
 
@@ -170,7 +174,7 @@ async def test_no_team_page_still_tries_linkedin_fallback(monkeypatch):
     monkeypatch.setattr(people, "scrape", fake_scrape)
 
     async def fake_search(query, client=None):
-        return ["https://linkedin.com/in/founder-x"]
+        return [SearchHit(url="https://linkedin.com/in/founder-x")]
 
     monkeypatch.setattr(people, "search", fake_search)
 
@@ -253,7 +257,7 @@ async def test_linkedin_fallback_prompt_carries_the_homepage_context(monkeypatch
     monkeypatch.setattr(people, "scrape", lambda url: _async_return("profile page"))
 
     async def fake_search(query, client=None):
-        return ["https://linkedin.com/in/someone"]
+        return [SearchHit(url="https://linkedin.com/in/someone")]
 
     monkeypatch.setattr(people, "search", fake_search)
 
@@ -277,7 +281,7 @@ async def test_tier1_wins_on_name_collision(monkeypatch):
     monkeypatch.setattr(people, "scrape", lambda url: _async_return("page"))
 
     async def fake_search(query, client=None):
-        return ["https://linkedin.com/in/jane-doe"]
+        return [SearchHit(url="https://linkedin.com/in/jane-doe")]
 
     monkeypatch.setattr(people, "search", fake_search)
 

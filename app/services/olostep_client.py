@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 
 import httpx
+from pydantic import BaseModel
 
 from app.core.config import settings
 from app.utils.http_client import get_client
@@ -16,6 +17,12 @@ class OlostepError(Exception):
     """Raised on any Olostep failure: non-2xx, or a response missing the
     field we asked for. Callers treat this like any other tool failure -
     caught, recorded, and the dossier comes back partial."""
+
+
+class SearchHit(BaseModel):
+    url: str
+    title: str | None = None
+    description: str | None = None
 
 
 def _auth_headers() -> dict[str, str]:
@@ -38,8 +45,9 @@ async def scrape(url: str, client: httpx.AsyncClient | None = None) -> str:
     return markdown
 
 
-async def search(query: str, client: httpx.AsyncClient | None = None) -> list[str]:
-    """Result URLs for `query`, in the order Olostep returned them."""
+async def search(query: str, client: httpx.AsyncClient | None = None) -> list[SearchHit]:
+    """Result hits for `query` - url, title, description - in the order
+    Olostep returned them."""
     client = client or get_client()
     response = await client.post(
         f"{settings.olostep_base_url}/searches",
@@ -58,4 +66,8 @@ async def search(query: str, client: httpx.AsyncClient | None = None) -> list[st
     except json.JSONDecodeError as exc:
         raise OlostepError(f"Olostep search for {query!r} returned malformed JSON") from exc
 
-    return [link["url"] for link in parsed.get("links", []) if link.get("url")]
+    return [
+        SearchHit(url=link["url"], title=link.get("title"), description=link.get("description"))
+        for link in parsed.get("links", [])
+        if link.get("url")
+    ]

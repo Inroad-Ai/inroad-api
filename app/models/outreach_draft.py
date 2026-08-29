@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     UniqueConstraint,
     func,
@@ -26,10 +27,11 @@ def _in_list(column: str, values: tuple[str, ...]) -> str:
 
 
 class OutreachDraft(Base):
-    """One draft per person per channel. Re-drafting overwrites the row
-    rather than appending a new one - the page shows the current draft, and
-    keeping every superseded generation is a version history nothing asks
-    for yet.
+    """One draft per person per channel per sequence position: 0 is the
+    initial message, 1..N are follow-ups. Re-drafting the same position
+    overwrites that row rather than appending a new one - the page shows
+    the current draft for each position, and keeping every superseded
+    generation is a version history nothing asks for yet.
     """
 
     __tablename__ = "outreach_drafts"
@@ -44,6 +46,9 @@ class OutreachDraft(Base):
         UUID(as_uuid=True), ForeignKey("people.id", ondelete="CASCADE"), nullable=False
     )
     channel: Mapped[str] = mapped_column(Text, nullable=False)
+    # 0 = initial message, 1..N = follow-up N. Part of the uniqueness key
+    # below, since a sequence has one row per channel per position.
+    sequence_index: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     # Set on a successful send, cleared by any edit or redraft: it guards
@@ -57,7 +62,13 @@ class OutreachDraft(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("person_id", "channel", name="outreach_drafts_person_channel_key"),
+        UniqueConstraint(
+            "person_id",
+            "channel",
+            "sequence_index",
+            name="outreach_drafts_person_channel_sequence_key",
+        ),
         CheckConstraint(_in_list("channel", CHANNEL_VALUES), name="outreach_drafts_channel_check"),
+        CheckConstraint("sequence_index >= 0", name="outreach_drafts_sequence_index_check"),
         Index("outreach_drafts_user_person_idx", "user_id", "person_id"),
     )

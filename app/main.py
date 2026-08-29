@@ -28,6 +28,7 @@ from app.routers import (
     research,
     resume,
 )
+from app.routers import settings as settings_router
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(profile.router)
     app.include_router(resume.router)
     app.include_router(connections.router)
+    app.include_router(settings_router.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

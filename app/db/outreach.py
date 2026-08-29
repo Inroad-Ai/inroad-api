@@ -17,7 +17,7 @@ async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> li
     result = await db.execute(
         select(OutreachDraft)
         .where(OutreachDraft.user_id == user_id, OutreachDraft.person_id == person_id)
-        .order_by(OutreachDraft.channel.asc())
+        .order_by(OutreachDraft.channel.asc(), OutreachDraft.sequence_index.asc())
     )
     return list(result.scalars().all())
 
@@ -25,14 +25,18 @@ async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> li
 async def upsert_drafts(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, drafts: list[dict[str, Any]]
 ) -> list[OutreachDraft]:
-    """Upserts on (person_id, channel): re-drafting replaces what's there,
-    including an edit the user had saved, since asking for a new draft is
-    asking for the old one to go."""
+    """Upserts on (person_id, channel, sequence_index): re-drafting a
+    position replaces what's there, including an edit the user had saved,
+    since asking for a new draft is asking for the old one to go."""
     rows = [{"user_id": user_id, "person_id": person_id, **draft} for draft in drafts]
 
     insert_stmt = insert(OutreachDraft).values(rows)
     statement = insert_stmt.on_conflict_do_update(
-        index_elements=[OutreachDraft.person_id, OutreachDraft.channel],
+        index_elements=[
+            OutreachDraft.person_id,
+            OutreachDraft.channel,
+            OutreachDraft.sequence_index,
+        ],
         set_={
             "subject": insert_stmt.excluded.subject,
             "body": insert_stmt.excluded.body,
@@ -42,8 +46,8 @@ async def upsert_drafts(
             "updated_at": func.now(),
         },
         # The conflict arm is a write like any other, so it carries the
-        # user_id filter too - the unique index is on (person_id, channel),
-        # which says nothing about who owns the row.
+        # user_id filter too - the unique index is on (person_id, channel,
+        # sequence_index), which says nothing about who owns the row.
         where=OutreachDraft.user_id == user_id,
     ).returning(OutreachDraft)
     # Without populate_existing, RETURNING hands back the identity map's
@@ -55,7 +59,13 @@ async def upsert_drafts(
 
 
 async def update_draft(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, values: dict[str, Any]
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    person_id: UUID,
+    channel: str,
+    sequence_index: int,
+    values: dict[str, Any],
 ) -> OutreachDraft | None:
     """None rather than raising when the row isn't the caller's, so callers
     can phrase their own 404. user_id is in the WHERE clause, not just
@@ -66,6 +76,7 @@ async def update_draft(
             OutreachDraft.user_id == user_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
+            OutreachDraft.sequence_index == sequence_index,
         )
         .values(**values, updated_at=func.now())
         .returning(OutreachDraft)
@@ -77,7 +88,7 @@ async def update_draft(
 
 
 async def mark_sent(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, sequence_index: int
 ) -> OutreachDraft | None:
     statement = (
         update(OutreachDraft)
@@ -85,6 +96,7 @@ async def mark_sent(
             OutreachDraft.user_id == user_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
+            OutreachDraft.sequence_index == sequence_index,
         )
         .values(sent_at=func.now())
         .returning(OutreachDraft)
@@ -96,7 +108,7 @@ async def mark_sent(
 
 
 async def clear_sent(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, sequence_index: int
 ) -> OutreachDraft | None:
     statement = (
         update(OutreachDraft)
@@ -104,6 +116,7 @@ async def clear_sent(
             OutreachDraft.user_id == user_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
+            OutreachDraft.sequence_index == sequence_index,
         )
         .values(sent_at=None)
         .returning(OutreachDraft)

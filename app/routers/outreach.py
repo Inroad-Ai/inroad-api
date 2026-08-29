@@ -32,60 +32,72 @@ async def list_outreach_drafts(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[OutreachDraftOut]:
-    """Unpaginated, unlike every other list route: a unique constraint on
-    (person_id, channel) caps this at one row per channel."""
+    """Unpaginated, unlike every other list route: capped at one row per
+    channel per sequence position, and a sequence position is capped in
+    turn by the user's follow-up cadence."""
     drafts = await outreach_service.list_drafts(db, user_id=user_id, person_id=person_id)
     return [OutreachDraftOut.model_validate(draft) for draft in drafts]
 
 
-@router.post("", response_model=list[OutreachDraftOut])
+@router.post("/{sequence_index}", response_model=list[OutreachDraftOut])
 async def draft_outreach(
     person_id: UUID,
+    sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     provider: BaseLLMProvider = Depends(get_llm_provider),
 ) -> list[OutreachDraftOut]:
+    """sequence_index 0 is the initial message; higher is a follow-up,
+    drafted with the earlier steps in the sequence as context."""
     drafts = await outreach_service.draft_outreach(
-        db, user_id=user_id, person_id=person_id, provider=provider
+        db, user_id=user_id, person_id=person_id, provider=provider, sequence_index=sequence_index
     )
     return [OutreachDraftOut.model_validate(draft) for draft in drafts]
 
 
-@router.patch("/{channel}", response_model=OutreachDraftOut)
+@router.patch("/{channel}/{sequence_index}", response_model=OutreachDraftOut)
 async def save_outreach_draft(
     person_id: UUID,
     channel: OutreachChannel,
+    sequence_index: int,
     body: OutreachDraftEdit,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> OutreachDraftOut:
     draft = await outreach_service.save_draft_edit(
-        db, user_id=user_id, person_id=person_id, channel=channel, edit=body
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        channel=channel,
+        sequence_index=sequence_index,
+        edit=body,
     )
     return OutreachDraftOut.model_validate(draft)
 
 
-@router.post("/gmail-draft", response_model=GmailDraftOut)
+@router.post("/gmail-draft/{sequence_index}", response_model=GmailDraftOut)
 async def create_gmail_draft(
     person_id: UUID,
+    sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> GmailDraftOut:
     draft = await outreach_gmail_service.create_gmail_draft(
-        db, user_id=user_id, person_id=person_id
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
     return GmailDraftOut(draft_id=draft.draft_id, message_id=draft.message_id, url=draft.url)
 
 
-@router.post("/send", response_model=GmailSendOut)
+@router.post("/send/{sequence_index}", response_model=GmailSendOut)
 async def send_outreach_email(
     person_id: UUID,
+    sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> GmailSendOut:
     """Irreversible: Gmail has no unsend. The confirm step is on the client,
     deliberately - a second server round trip would not make it any safer."""
     sent = await outreach_gmail_service.send_outreach_email(
-        db, user_id=user_id, person_id=person_id
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
     return GmailSendOut(message_id=sent.message_id, thread_id=sent.thread_id)

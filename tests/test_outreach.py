@@ -19,8 +19,10 @@ from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import ProjectEntry, WorkHistoryEntry
+from app.schemas.settings import FollowUpCadence
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
+from app.services import settings as settings_service
 from tests.helpers import make_user
 
 DRAFTED = DraftedOutreach(
@@ -407,6 +409,124 @@ def test_a_whitespace_only_body_is_rejected():
     email with a real recipient on it."""
     with pytest.raises(ValidationError):
         OutreachDraftEdit.model_validate({"body": "   "})
+
+
+# --------------------------------------------------------------------------
+# follow-ups
+# --------------------------------------------------------------------------
+
+
+async def test_a_follow_up_persists_at_its_own_sequence_index(db_session):
+    user_id, person = await _setup(db_session, email="followup@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    follow_up = DRAFTED.model_copy(update={"email_subject": "One more thing"})
+
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(follow_up),
+        sequence_index=1,
+    )
+
+    assert all(draft.sequence_index == 1 for draft in drafts)
+    all_drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert len(all_drafts) == 4
+    initial_email = next(d for d in all_drafts if d.channel == "email" and d.sequence_index == 0)
+    assert initial_email.subject == DRAFTED.email_subject
+
+
+async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
+    user_id, person = await _setup(db_session, email="followupcontext@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    provider = FakeProvider(DRAFTED)
+
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        sequence_index=1,
+    )
+
+    prompt = provider.prompts[0]
+    assert "follow-up #1" in prompt.lower()
+    assert DRAFTED.email_subject in prompt
+    assert DRAFTED.email_body in prompt
+    assert DRAFTED.linkedin_message in prompt
+
+
+async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
+    user_id, person = await _setup(db_session, email="limit@outreach.test")
+    await settings_service.update_settings(
+        db_session, user_id=user_id, follow_up_cadence=FollowUpCadence.light
+    )
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=FakeProvider(DRAFTED),
+            sequence_index=4,  # light caps at 3 follow-ups
+        )
+
+    assert exc_info.value.code == "follow_up_limit_reached"
+
+
+async def test_a_follow_up_cannot_skip_ahead_of_the_previous_one(db_session):
+    user_id, person = await _setup(db_session, email="order@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=FakeProvider(DRAFTED),
+            sequence_index=2,  # follow-up 1 was never drafted
+        )
+
+    assert exc_info.value.code == "previous_follow_up_missing"
+
+
+async def test_redrafting_a_follow_up_leaves_other_positions_alone(db_session):
+    user_id, person = await _setup(db_session, email="followupredraft@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        sequence_index=1,
+    )
+    second_follow_up = DRAFTED.model_copy(update={"email_subject": "A sharper angle"})
+
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(second_follow_up),
+        sequence_index=1,
+    )
+
+    all_drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    assert len(all_drafts) == 4
+    follow_up_email = next(d for d in all_drafts if d.channel == "email" and d.sequence_index == 1)
+    assert follow_up_email.subject == "A sharper angle"
+    initial_email = next(d for d in all_drafts if d.channel == "email" and d.sequence_index == 0)
+    assert initial_email.subject == DRAFTED.email_subject
 
 
 async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):

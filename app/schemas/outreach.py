@@ -31,6 +31,8 @@ class OutreachDraftOut(BaseModel):
     id: UUID
     person_id: UUID
     channel: OutreachChannel
+    # 0 = initial message, 1..N = follow-up N.
+    sequence_index: int = 0
     # Null on the linkedin row: a DM has no subject line.
     subject: str | None = None
     body: str

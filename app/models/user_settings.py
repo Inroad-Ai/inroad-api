@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, func
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+CADENCE_VALUES = ("light", "standard", "aggressive")
+
+
+def _in_list(column: str, values: tuple[str, ...]) -> str:
+    joined = ", ".join(f"'{value}'" for value in values)
+    return f"{column} in ({joined})"
+
+
+class UserSettings(Base):
+    """One row per user, created on first write. Reading before that row
+    exists just means the caller gets the default cadence back."""
+
+    __tablename__ = "user_settings"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    follow_up_cadence: Mapped[str] = mapped_column(Text, nullable=False, server_default="standard")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            _in_list("follow_up_cadence", CADENCE_VALUES),
+            name="user_settings_follow_up_cadence_check",
+        ),
+    )

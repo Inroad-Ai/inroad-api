@@ -25,6 +25,7 @@ from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraft
 from app.schemas.resume import ResumeParseResult
 from app.services import people_records
 from app.services import profile as profile_service
+from app.services import settings as settings_service
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _DRAFT_NOT_FOUND = AppError(
@@ -34,6 +35,14 @@ _NO_COMPANY_CONTEXT = AppError(
     "company_context_missing",
     "Not enough research on this company to draft from. Re-run its research first.",
     status_code=409,
+)
+_FOLLOW_UP_LIMIT_REACHED = AppError(
+    "follow_up_limit_reached",
+    "This sequence has no more follow-ups at your current cadence. Change it in Settings.",
+    status_code=400,
+)
+_PREVIOUS_FOLLOW_UP_MISSING = AppError(
+    "previous_follow_up_missing", "Draft the previous follow-up first", status_code=409
 )
 
 _LINKEDIN_MAX_CHARS = 600
@@ -78,6 +87,38 @@ _PROMPT = (
     f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
     "subject line and no sign-off, since LinkedIn already shows who sent "
     "it. Same hook as the email, shorter, and not a copy of it.\n"
+    "- If a fact is not in the material below, leave it out rather than "
+    "filling it in with something plausible.\n\n"
+    "{sections}"
+)
+
+_FOLLOW_UP_PROMPT = (
+    "Write the next messages in an ongoing outreach sequence: one follow-up "
+    "email and one follow-up LinkedIn DM, continuing after the earlier "
+    "messages below. This is follow-up #{step}. Use only the facts given "
+    "here - do not infer, guess, or invent anything.\n\n"
+    "Rules:\n"
+    "- Do not reintroduce the sender or repeat the original pitch. Assume "
+    "the person already read the earlier messages.\n"
+    "- Reference the earlier outreach in one clause, not a recap, then add "
+    "one new, small reason to reply: a different angle on the same "
+    "opportunity, a relevant update, or simply a direct nudge.\n"
+    "- Escalate naturally as the sequence goes on: later follow-ups can be "
+    "shorter and more direct, never more apologetic or more desperate.\n"
+    "- Keep the same tone and addressee as the earlier messages.\n"
+    "- Ask for one small, concrete next step, same as before.\n"
+    "- Write like one person emailing another. Direct and plain. No 'I "
+    "hope this finds you well', no 'just following up', no 'circling "
+    "back', no 'leverage', 'synergy', 'passionate about', 'excited to', "
+    "'game-changing'. No exclamation points. No em-dashes.\n"
+    "- email_subject: under 60 characters, distinct from every earlier "
+    "subject in this sequence.\n"
+    "- email_body: 40 to 90 words, shorter than the previous email. Open "
+    "with 'Hi <their first name>,' on its own line, then a blank line. "
+    "Close with 'Regards,' on its own line and the sender's full name on "
+    "the line directly after it, and nothing beyond that.\n"
+    f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, shorter "
+    "than the previous LinkedIn message, no subject line and no sign-off.\n"
     "- If a fact is not in the material below, leave it out rather than "
     "filling it in with something plausible.\n\n"
     "{sections}"
@@ -168,6 +209,27 @@ def _build_sections(*, person: Person, company: Company, profile: Profile) -> st
     return (_company_section(company) + _person_section(person) + _sender_section(profile)).strip()
 
 
+def _prior_section(prior: list[OutreachDraft]) -> str:
+    """Every earlier step in the sequence, oldest first, both channels
+    together - what the follow-up prompt escalates from."""
+    steps: dict[int, dict[str, OutreachDraft]] = {}
+    for draft in prior:
+        steps.setdefault(draft.sequence_index, {})[draft.channel] = draft
+
+    parts = []
+    for step in sorted(steps):
+        label = "Initial message" if step == 0 else f"Follow-up {step}"
+        email = steps[step].get(OutreachChannel.email.value)
+        linkedin = steps[step].get(OutreachChannel.linkedin.value)
+        body = (
+            _line("Email subject", email.subject if email else None)
+            + _line("Email body", email.body if email else None)
+            + _line("LinkedIn message", linkedin.body if linkedin else None)
+        )
+        parts.append(_section(label, body.strip()))
+    return "".join(parts)
+
+
 def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
     """Structured output that parsed is not the same as output worth
     showing: a blank field validates against the schema and renders as an
@@ -188,11 +250,37 @@ def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
 
 
 async def draft_outreach(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, provider: BaseLLMProvider
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    person_id: UUID,
+    provider: BaseLLMProvider,
+    sequence_index: int = 0,
 ) -> list[OutreachDraft]:
-    """Both channels, drafted together and saved over whatever was there.
-    Raises rather than returning a partial set: a page showing one of the
-    two sections filled would read as a product decision, not a failure."""
+    """Both channels, drafted together and saved over whatever was at this
+    sequence position. Raises rather than returning a partial set: a page
+    showing one of the two sections filled would read as a product
+    decision, not a failure.
+
+    sequence_index 0 is the initial message. Anything higher is a
+    follow-up, capped by the user's configured cadence and only draftable
+    once the step before it exists for both channels - follow-ups draft in
+    order, one at a time, on demand.
+    """
+    prior: list[OutreachDraft] = []
+    if sequence_index > 0:
+        settings = await settings_service.get_settings(db, user_id=user_id)
+        if sequence_index > settings.max_sequence_index:
+            raise _FOLLOW_UP_LIMIT_REACHED
+        existing = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+        prior = [draft for draft in existing if draft.sequence_index < sequence_index]
+        previous_step_channels = {
+            draft.channel for draft in prior if draft.sequence_index == sequence_index - 1
+        }
+        required_channels = {OutreachChannel.email.value, OutreachChannel.linkedin.value}
+        if not required_channels <= previous_step_channels:
+            raise _PREVIOUS_FOLLOW_UP_MISSING
+
     person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
@@ -200,9 +288,14 @@ async def draft_outreach(
     profile = await profile_service.get_profile(db, user_id=user_id)
 
     sections = _build_sections(person=person, company=company, profile=profile)
-    drafted = _validate(
-        await provider.generate_structured(_PROMPT.format(sections=sections), DraftedOutreach)
+    prompt = (
+        _PROMPT.format(sections=sections)
+        if sequence_index == 0
+        else _FOLLOW_UP_PROMPT.format(
+            step=sequence_index, sections=sections + _prior_section(prior)
+        )
     )
+    drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
 
     return await outreach_db.upsert_drafts(
         db,
@@ -211,11 +304,13 @@ async def draft_outreach(
         drafts=[
             {
                 "channel": OutreachChannel.email.value,
+                "sequence_index": sequence_index,
                 "subject": drafted.email_subject,
                 "body": drafted.email_body,
             },
             {
                 "channel": OutreachChannel.linkedin.value,
+                "sequence_index": sequence_index,
                 "subject": None,
                 "body": drafted.linkedin_message,
             },
@@ -235,6 +330,7 @@ async def save_draft_edit(
     person_id: UUID,
     channel: OutreachChannel,
     edit: OutreachDraftEdit,
+    sequence_index: int = 0,
 ) -> OutreachDraft:
     """Only the fields the request actually carried are written: a PATCH
     that sends a body alone must not blank the subject it never mentioned."""
@@ -248,7 +344,12 @@ async def save_draft_edit(
     values["sent_at"] = None
 
     draft = await outreach_db.update_draft(
-        db, user_id=user_id, person_id=person_id, channel=channel.value, values=values
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        channel=channel.value,
+        sequence_index=sequence_index,
+        values=values,
     )
     if draft is None:
         raise _DRAFT_NOT_FOUND

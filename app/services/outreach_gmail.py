@@ -57,7 +57,9 @@ class _Outgoing:
     sent_at: datetime | None
 
 
-async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outgoing:
+async def _resolve(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+) -> _Outgoing:
     """Everything both paths need, and every reason either refuses. Shared so
     a send can't end up with a looser precondition than a draft."""
     person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
@@ -66,7 +68,13 @@ async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outg
 
     drafts = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
     email_draft = next(
-        (draft for draft in drafts if draft.channel == OutreachChannel.email.value), None
+        (
+            draft
+            for draft in drafts
+            if draft.channel == OutreachChannel.email.value
+            and draft.sequence_index == sequence_index
+        ),
+        None,
     )
     if email_draft is None:
         raise _NO_EMAIL_DRAFT
@@ -86,9 +94,13 @@ async def _resolve(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> _Outg
     )
 
 
-async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> CreatedDraft:
+async def create_gmail_draft(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+) -> CreatedDraft:
     """Creates a draft, never sends."""
-    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    outgoing = await _resolve(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
+    )
     draft = await gmail_api.create_draft(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
     )
@@ -100,12 +112,16 @@ async def create_gmail_draft(db: AsyncSession, *, user_id: UUID, person_id: UUID
     )
 
 
-async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> GmailSend:
+async def send_outreach_email(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+) -> GmailSend:
     """Sends the saved draft, as the user, from their own mailbox. The
     person's stage is deliberately left alone: moving the pipeline is a
     decision the user makes on the board, not a side effect of this call
     (see project-overview.md, Gmail connection, drafts, and sending)."""
-    outgoing = await _resolve(db, user_id=user_id, person_id=person_id)
+    outgoing = await _resolve(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
+    )
     # The client disables Send after a success, but that state dies with a
     # page reload and a sent email cannot be recalled, so the refusal lives
     # here rather than in the UI.
@@ -118,7 +134,11 @@ async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUI
     # actually answered with is different: nothing was sent, so the guard is
     # released and the user can try again.
     await outreach_db.mark_sent(
-        db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        channel=OutreachChannel.email.value,
+        sequence_index=sequence_index,
     )
     try:
         return await gmail_api.send_message(
@@ -127,6 +147,10 @@ async def send_outreach_email(db: AsyncSession, *, user_id: UUID, person_id: UUI
     except AppError as exc:
         if exc.code != "gmail_unreachable":
             await outreach_db.clear_sent(
-                db, user_id=user_id, person_id=person_id, channel=OutreachChannel.email.value
+                db,
+                user_id=user_id,
+                person_id=person_id,
+                channel=OutreachChannel.email.value,
+                sequence_index=sequence_index,
             )
         raise

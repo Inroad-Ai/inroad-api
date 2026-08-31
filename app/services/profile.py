@@ -14,7 +14,15 @@ _PROFILE_NOT_FOUND = AppError(
 )
 
 # Stored together inside resume_parsed_json rather than as columns.
-_RESUME_FIELDS = {"skills", "work_history", "education", "projects", "summary"}
+_RESUME_FIELDS = {
+    "skills",
+    "work_history",
+    "education",
+    "projects",
+    "certificates",
+    "languages",
+    "summary",
+}
 
 
 async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:
@@ -40,6 +48,8 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
             "work_history": [entry.model_dump() for entry in data.work_history or []],
             "education": [entry.model_dump() for entry in data.education or []],
             "projects": [entry.model_dump() for entry in data.projects or []],
+            "certificates": [entry.model_dump() for entry in data.certificates or []],
+            "languages": [entry.model_dump() for entry in data.languages or []],
         }
 
     return await profiles_db.upsert_profile(db, user_id=user_id, values=values)

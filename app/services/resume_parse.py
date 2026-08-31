@@ -21,7 +21,12 @@ _PROMPT = (
     "write one from the rest of the resume.\n"
     "- projects is personal, academic, or side projects the resume lists "
     "under their own heading. Work done for an employer belongs in "
-    "work_history, not here.\n\n"
+    "work_history, not here. For each project, url is its repository or "
+    "source link, live_url is the deployed product link, and company is "
+    "present only when the project was built for a named organization.\n"
+    "- certificates is certifications, credentials, awards, and achievements.\n"
+    "- languages is spoken or written languages. Map proficiency to exactly "
+    "beginner, intermediate, professional, fluent, or native.\n\n"
     "Resume:\n{text}"
 )
 

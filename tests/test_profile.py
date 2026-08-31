@@ -13,7 +13,13 @@ import pytest
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
 from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
-from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
+from app.schemas.resume import (
+    CertificateEntry,
+    EducationEntry,
+    LanguageEntry,
+    ProjectEntry,
+    WorkHistoryEntry,
+)
 from app.services import auth as auth_service
 from app.services import profile as profile_service
 from tests.helpers import make_user
@@ -109,22 +115,46 @@ async def test_save_persists_the_confirmed_parse(db_session):
             linkedin_url="https://linkedin.com/in/ada",
             github_url="https://github.com/ada",
             portfolio_url="https://ada.dev",
+            x_url="https://x.com/ada",
             skills=["Python", "PostgreSQL"],
             work_history=[WorkHistoryEntry(company="Acme", title="Backend Engineer")],
-            education=[EducationEntry(institution="Cambridge", degree="BSc")],
+            education=[
+                EducationEntry(
+                    institution="Cambridge",
+                    degree="BSc",
+                    start_date="Sep 1832",
+                    end_date="Jun 1835",
+                )
+            ],
+            certificates=[
+                CertificateEntry(
+                    name="Analytical Engine Design",
+                    issuer="Royal Society",
+                    date="1843",
+                    credential_id="AE-1843",
+                )
+            ],
+            languages=[LanguageEntry(language="English", proficiency="native")],
         ),
     )
 
     assert saved.location == "Berlin, Germany"
     assert saved.github_url == "https://github.com/ada"
+    assert saved.x_url == "https://x.com/ada"
     assert saved.resume_parsed_json["skills"] == ["Python", "PostgreSQL"]
     assert saved.resume_parsed_json["work_history"][0]["company"] == "Acme"
     assert saved.resume_parsed_json["education"][0]["institution"] == "Cambridge"
+    assert saved.resume_parsed_json["education"][0]["start_date"] == "Sep 1832"
+    assert saved.resume_parsed_json["certificates"][0]["credential_id"] == "AE-1843"
+    assert saved.resume_parsed_json["languages"][0]["proficiency"] == "native"
 
     out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.skills == ["Python", "PostgreSQL"]
     assert out.work_history[0].title == "Backend Engineer"
     assert out.education[0].degree == "BSc"
+    assert out.education[0].end_date == "Jun 1835"
+    assert out.certificates[0].issuer == "Royal Society"
+    assert out.languages[0].language == "English"
 
 
 async def test_save_persists_projects_and_summary(db_session):
@@ -140,6 +170,8 @@ async def test_save_persists_projects_and_summary(db_session):
                     name="Notation",
                     description="A parser for mechanical notation.",
                     url="https://github.com/ada/notation",
+                    live_url="https://notation.example.com",
+                    company="Analytical Engines",
                 )
             ],
         ),
@@ -151,6 +183,8 @@ async def test_save_persists_projects_and_summary(db_session):
     out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.summary == "Backend engineer, nine years on data pipelines."
     assert out.projects[0].url == "https://github.com/ada/notation"
+    assert out.projects[0].live_url == "https://notation.example.com"
+    assert out.projects[0].company == "Analytical Engines"
 
 
 async def test_a_profile_with_no_projects_or_summary_reads_back_empty(db_session):

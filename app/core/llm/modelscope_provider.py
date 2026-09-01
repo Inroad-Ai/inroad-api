@@ -47,9 +47,9 @@ TRANSIENT_ERRORS = (
 )
 
 _SYSTEM_PROMPT = (
-    "You extract structured data. Reply with a single JSON object matching "
-    "this JSON Schema and nothing else. Omit any field you cannot find in "
-    "the input rather than inventing a value.\n\n{schema}"
+    "Extract structured data as a single JSON object matching this schema. "
+    "Output only the JSON, nothing else. Omit fields missing from the "
+    "input rather than inventing values.\n\n{schema}"
 )
 
 

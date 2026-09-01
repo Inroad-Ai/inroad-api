@@ -87,14 +87,13 @@ _MAX_EXTRACTED_ROLES = 15
 _MAX_PAGE_CHARS_FOR_EXTRACTION = 6000
 
 _ROLE_EXTRACTION_PROMPT = (
-    "The text below is a company's careers page. List the job/role titles "
-    "that literally appear in it as open positions. Do not invent, infer, "
-    "or generalize a title that isn't there. Skip navigation links, "
-    "department names, office locations, and anything that is not itself a "
-    "role title. If the page is not in English, translate each extracted "
-    "title to English rather than leaving it untranslated - the platform "
-    "displays these directly. Return an empty list if no roles are "
-    "listed.\n\n{page}"
+    "The text below is a company's careers page. List job titles that "
+    "literally appear as open positions. Do not invent, infer, or "
+    "generalize a title that isn't there. Skip navigation links, "
+    "department names, office locations, and anything else that isn't "
+    "itself a role title. Translate each title to English if the page "
+    "isn't in English, since the platform displays these directly. Return "
+    "an empty list if none are listed.\n\n{page}"
 )
 
 

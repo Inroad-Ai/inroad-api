@@ -51,13 +51,18 @@ class Settings(BaseSettings):
     apollo_client_secret: str = ""
     apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"
 
-    # modelscope | groq
+    # openai | modelscope | groq
     llm_provider: str = "modelscope"
 
     # Every completion sets this explicitly. Relying on a provider default is
     # how a resume comes back truncated but still valid JSON.
     llm_max_output_tokens: int = 8192
     llm_timeout_seconds: float = 120.0
+
+    openai_api_key: str = ""
+    # Small and fast on purpose, same reasoning as groq_model: this interface
+    # does structured extraction, not open-ended reasoning.
+    openai_model: str = "gpt-4o-mini"
 
     modelscope_api_key: str = ""
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"

@@ -25,6 +25,11 @@ _OMIT_VS_EMPTY = (
     "it will wipe the user's parsed resume."
 )
 
+_SUMMARY_OMIT_VS_EMPTY = (
+    "Stored inside resume_parsed_json. Omit the field to leave the saved "
+    "summary untouched; send null or an empty string to clear it."
+)
+
 
 class WorkPreferenceOption(StrEnum):
     remote = "remote"
@@ -53,9 +58,11 @@ class ProfileUpsert(BaseModel):
     projects: list[ProjectEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
     certificates: list[CertificateEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
     languages: list[LanguageEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
-    # Same omit-vs-empty rule, with "" as the empty: omit to leave the stored
-    # summary alone, send "" to clear it.
-    summary: str | None = Field(default=None, max_length=5000, description=_OMIT_VS_EMPTY)
+    summary: str | None = Field(
+        default=None,
+        max_length=5000,
+        description=_SUMMARY_OMIT_VS_EMPTY,
+    )
 
 
 class ProfileOut(BaseModel):

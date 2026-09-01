@@ -40,8 +40,7 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
 
     provided_resume_fields = _RESUME_FIELDS.intersection(data.model_fields_set)
     if provided_resume_fields:
-        existing = await profiles_db.get_profile_by_user_id(db, user_id=user_id)
-        parsed = dict(existing.resume_parsed_json or {}) if existing else {}
+        parsed = {}
 
         if "summary" in provided_resume_fields:
             parsed["summary"] = data.summary or None

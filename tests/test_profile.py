@@ -6,12 +6,16 @@ Postgres directly through SQLAlchemy, so there's no HTTP boundary to mock.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
+from app.models.user import User
 from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import (
     CertificateEntry,
@@ -241,6 +245,44 @@ async def test_a_partial_resume_update_preserves_omitted_sections(db_session):
     assert saved.resume_parsed_json["skills"] == ["Python", "Rust"]
     assert saved.resume_parsed_json["certificates"][0]["name"] == "Cloud Architect"
     assert saved.resume_parsed_json["languages"][0]["language"] == "English"
+
+
+async def test_concurrent_partial_resume_updates_preserve_both_sections(test_database_url):
+    engine = create_async_engine(test_database_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    email = f"concurrent-profile-{uuid.uuid4()}@example.com"
+
+    try:
+        async with sessions() as setup_session:
+            user_id = await make_user(setup_session, email)
+            await profile_service.save_profile(
+                setup_session,
+                user_id=user_id,
+                data=_submission(),
+            )
+
+        async def save_partial(data: ProfileUpsert) -> None:
+            async with sessions() as session:
+                await profile_service.save_profile(session, user_id=user_id, data=data)
+
+        await asyncio.gather(
+            save_partial(_submission(skills=["Python", "Rust"])),
+            save_partial(
+                _submission(
+                    certificates=[CertificateEntry(name="Distributed Systems")],
+                )
+            ),
+        )
+
+        async with sessions() as verify_session:
+            saved = await profile_service.get_profile(verify_session, user_id=user_id)
+            assert saved.resume_parsed_json["skills"] == ["Python", "Rust"]
+            assert saved.resume_parsed_json["certificates"][0]["name"] == "Distributed Systems"
+    finally:
+        async with sessions() as cleanup_session:
+            await cleanup_session.execute(delete(User).where(User.email == email))
+            await cleanup_session.commit()
+        await engine.dispose()
 
 
 async def test_an_empty_list_clears_the_parse(db_session):

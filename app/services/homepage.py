@@ -149,9 +149,9 @@ class _EnglishHomepageText(BaseModel):
 
 
 _TRANSLATION_PROMPT = (
-    "Translate the fields below to English. Preserve meaning and tone, do "
-    "not summarize, do not add anything not present in the source. Return a "
-    "field unchanged if it's already in English.\n\n"
+    "Translate each field to English. Preserve meaning and tone. Do not "
+    "summarize or add content absent from the source. Leave a field "
+    "unchanged if it is already English.\n\n"
     "Title: {title}\nDescription: {description}\nHeadings:\n{headings}"
 )
 

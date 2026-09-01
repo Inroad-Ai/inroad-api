@@ -220,6 +220,29 @@ async def test_a_save_without_resume_fields_leaves_an_existing_parse_alone(db_se
     assert saved.resume_parsed_json["skills"] == ["Python"]
 
 
+async def test_a_partial_resume_update_preserves_omitted_sections(db_session):
+    user_id = await make_user(db_session, "partial-parse@example.com")
+    await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(
+            skills=["Python"],
+            certificates=[CertificateEntry(name="Cloud Architect")],
+            languages=[LanguageEntry(language="English", proficiency="fluent")],
+        ),
+    )
+
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(skills=["Python", "Rust"]),
+    )
+
+    assert saved.resume_parsed_json["skills"] == ["Python", "Rust"]
+    assert saved.resume_parsed_json["certificates"][0]["name"] == "Cloud Architect"
+    assert saved.resume_parsed_json["languages"][0]["language"] == "English"
+
+
 async def test_an_empty_list_clears_the_parse(db_session):
     user_id = await make_user(db_session, "clearer@example.com")
     await profile_service.save_profile(

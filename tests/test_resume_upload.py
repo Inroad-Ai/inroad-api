@@ -102,6 +102,13 @@ def test_unreadable_content_is_a_422(client):
     assert response.json()["error"]["code"] == "unreadable_resume"
 
 
+def test_unreadable_docx_content_is_a_422_not_a_500(client):
+    response = upload(client, b"this is not a docx", DOCX_CONTENT_TYPE)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "unreadable_resume"
+
+
 def test_a_pdf_with_no_text_layer_is_a_422(client):
     response = upload(client, build_pdf([]), PDF_CONTENT_TYPE)
 

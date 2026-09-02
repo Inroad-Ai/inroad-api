@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from zipfile import BadZipFile
 
 import pdfplumber
 from docx import Document
@@ -97,7 +98,9 @@ def _pdf_text(data: bytes) -> str:
 def _docx_text(data: bytes) -> str:
     try:
         document = Document(io.BytesIO(data))
-    except PackageNotFoundError as exc:
+    # BadZipFile: not a zip at all (empty, garbage, or password-protected).
+    # KeyError: a valid zip missing the OOXML parts a real .docx has.
+    except (PackageNotFoundError, BadZipFile, KeyError) as exc:
         raise UnreadableResume() from exc
     # Tables too, not just paragraphs: plenty of resume templates lay the
     # whole document out in a table, and paragraphs alone come back empty.

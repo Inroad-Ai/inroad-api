@@ -63,6 +63,7 @@ async def _resolve(
     """Everything both paths need, and every reason either refuses. Shared so
     a send can't end up with a looser precondition than a draft."""
     person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    people_records.ensure_outreach_open(person)
     if not person.email:
         raise _NO_RECIPIENT
 

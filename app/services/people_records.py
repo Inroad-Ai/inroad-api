@@ -27,6 +27,9 @@ from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+_OUTREACH_CLOSED = AppError(
+    "outreach_closed", "Outreach is closed for this contact", status_code=409
+)
 
 
 def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
@@ -41,6 +44,11 @@ async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> Per
     if person is None:
         raise _PERSON_NOT_FOUND
     return person
+
+
+def ensure_outreach_open(person: PersonModel) -> None:
+    if person.stage == PersonStage.closed.value:
+        raise _OUTREACH_CLOSED
 
 
 async def list_people(

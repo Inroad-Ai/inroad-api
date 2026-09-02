@@ -137,6 +137,23 @@ async def test_re_entering_contacted_does_not_move_the_timestamp(db_session):
     assert back_to_contacted.contacted_at == first.contacted_at
 
 
+async def test_closed_contact_rejects_outreach(db_session):
+    owner = await make_user(db_session, "closed-outreach@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    closed = await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=person.id, new_stage=PersonStage.closed
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        people_records_service.ensure_outreach_open(closed)
+
+    assert exc_info.value.code == "outreach_closed"
+    assert exc_info.value.status_code == 409
+
+
 async def test_updating_an_unknown_person_404s(db_session):
     owner = await make_user(db_session, "unknown@people.test")
 

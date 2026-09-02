@@ -265,6 +265,9 @@ async def draft_outreach(
     once the step before it exists for both channels - follow-ups draft in
     order, one at a time, on demand.
     """
+    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    people_records.ensure_outreach_open(person)
+
     prior: list[OutreachDraft] = []
     if sequence_index > 0:
         settings = await settings_service.get_settings(db, user_id=user_id)
@@ -279,7 +282,6 @@ async def draft_outreach(
         if not required_channels <= previous_step_channels:
             raise _PREVIOUS_FOLLOW_UP_MISSING
 
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
         raise _PERSON_NOT_FOUND
@@ -332,6 +334,8 @@ async def save_draft_edit(
 ) -> OutreachDraft:
     """Only the fields the request actually carried are written: a PATCH
     that sends a body alone must not blank the subject it never mentioned."""
+    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    people_records.ensure_outreach_open(person)
     values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
     # A DM has no subject line, so one sent for that channel is ignored
     # rather than stored.

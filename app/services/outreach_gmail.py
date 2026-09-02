@@ -61,7 +61,18 @@ async def _resolve(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> _Outgoing:
     """Everything both paths need, and every reason either refuses. Shared so
-    a send can't end up with a looser precondition than a draft."""
+    a send can't end up with a looser precondition than a draft.
+
+    Token refresh runs before the person row is locked: a refresh commits
+    (connections_service.save_oauth_connection), and committing while
+    holding the person's FOR UPDATE lock would release it early, reopening
+    the double-send window the lock exists to close."""
+    access_token = await connections_service.get_valid_oauth_access_token(
+        db, user_id=user_id, provider="gmail"
+    )
+    if access_token is None:
+        raise _GMAIL_NOT_CONNECTED
+
     person = await people_records.get_person(
         db, user_id=user_id, person_id=person_id, for_update=True
     )
@@ -81,12 +92,6 @@ async def _resolve(
     )
     if email_draft is None:
         raise _NO_EMAIL_DRAFT
-
-    access_token = await connections_service.get_valid_oauth_access_token(
-        db, user_id=user_id, provider="gmail"
-    )
-    if access_token is None:
-        raise _GMAIL_NOT_CONNECTED
 
     return _Outgoing(
         access_token=access_token,

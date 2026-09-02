@@ -297,6 +297,11 @@ async def draft_outreach(
     )
     drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
 
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
+    people_records.ensure_outreach_open(person)
+
     return await outreach_db.upsert_drafts(
         db,
         user_id=user_id,
@@ -334,7 +339,9 @@ async def save_draft_edit(
 ) -> OutreachDraft:
     """Only the fields the request actually carried are written: a PATCH
     that sends a body alone must not blank the subject it never mentioned."""
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
     people_records.ensure_outreach_open(person)
     values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
     # A DM has no subject line, so one sent for that channel is ignored

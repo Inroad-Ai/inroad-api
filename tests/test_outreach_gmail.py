@@ -19,8 +19,10 @@ from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import OutreachChannel, OutreachDraftEdit
+from app.schemas.people import PersonStage
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail
+from app.services import people_records as people_records_service
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
 from app.services.connectors.oauth import OAuthTokens
@@ -340,6 +342,24 @@ async def test_send_leaves_the_person_stage_alone(db_session, monkeypatch):
     after = await people_db.get_person(db_session, user_id=user_id, person_id=person.id)
     assert after.stage == "found"
     assert after.contacted_at is None
+
+
+async def test_closed_contact_cannot_send_outreach(db_session, monkeypatch):
+    user_id, person = await _setup(db_session, email="closed-send@outreach.test")
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    await people_records_service.update_person_stage(
+        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+    )
+    called: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _send_handler(called))
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+
+    assert exc_info.value.code == "outreach_closed"
+    assert exc_info.value.status_code == 409
+    assert called == []
 
 
 @pytest.mark.parametrize(

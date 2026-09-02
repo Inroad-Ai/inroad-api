@@ -62,7 +62,9 @@ async def _resolve(
 ) -> _Outgoing:
     """Everything both paths need, and every reason either refuses. Shared so
     a send can't end up with a looser precondition than a draft."""
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
     people_records.ensure_outreach_open(person)
     if not person.email:
         raise _NO_RECIPIENT
@@ -140,11 +142,14 @@ async def send_outreach_email(
         person_id=person_id,
         channel=OutreachChannel.email.value,
         sequence_index=sequence_index,
+        commit=False,
     )
     try:
-        return await gmail_api.send_message(
+        sent = await gmail_api.send_message(
             outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
         )
+        await db.commit()
+        return sent
     except AppError as exc:
         if exc.code != "gmail_unreachable":
             await outreach_db.clear_sent(
@@ -153,5 +158,7 @@ async def send_outreach_email(
                 person_id=person_id,
                 channel=OutreachChannel.email.value,
                 sequence_index=sequence_index,
+                commit=False,
             )
+        await db.commit()
         raise

@@ -105,12 +105,17 @@ async def list_people(
     return [(row[0], row[1]) for row in result.all()], total or 0
 
 
-async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel | None:
+async def get_person(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, for_update: bool = False
+) -> PersonModel | None:
     """None whether the row is missing or just someone else's: a guessed id
     must not confirm another user's data exists."""
-    result = await db.execute(
-        select(PersonModel).where(PersonModel.id == person_id, PersonModel.user_id == user_id)
+    statement = select(PersonModel).where(
+        PersonModel.id == person_id, PersonModel.user_id == user_id
     )
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return result.scalar_one_or_none()
 
 

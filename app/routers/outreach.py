@@ -25,6 +25,10 @@ from app.services import outreach_gmail as outreach_gmail_service
 
 router = APIRouter(prefix="/api/people/{person_id}/outreach", tags=["outreach"])
 
+_OUTREACH_CLOSED_RESPONSE = {
+    409: {"description": "Outreach is closed for this contact."},
+}
+
 
 @router.get("", response_model=list[OutreachDraftOut])
 async def list_outreach_drafts(
@@ -39,7 +43,9 @@ async def list_outreach_drafts(
     return [OutreachDraftOut.model_validate(draft) for draft in drafts]
 
 
-@router.post("/{sequence_index}", response_model=list[OutreachDraftOut])
+@router.post(
+    "/{sequence_index}", response_model=list[OutreachDraftOut], responses=_OUTREACH_CLOSED_RESPONSE
+)
 async def draft_outreach(
     person_id: UUID,
     sequence_index: int,
@@ -55,7 +61,11 @@ async def draft_outreach(
     return [OutreachDraftOut.model_validate(draft) for draft in drafts]
 
 
-@router.patch("/{channel}/{sequence_index}", response_model=OutreachDraftOut)
+@router.patch(
+    "/{channel}/{sequence_index}",
+    response_model=OutreachDraftOut,
+    responses=_OUTREACH_CLOSED_RESPONSE,
+)
 async def save_outreach_draft(
     person_id: UUID,
     channel: OutreachChannel,
@@ -75,7 +85,11 @@ async def save_outreach_draft(
     return OutreachDraftOut.model_validate(draft)
 
 
-@router.post("/gmail-draft/{sequence_index}", response_model=GmailDraftOut)
+@router.post(
+    "/gmail-draft/{sequence_index}",
+    response_model=GmailDraftOut,
+    responses=_OUTREACH_CLOSED_RESPONSE,
+)
 async def create_gmail_draft(
     person_id: UUID,
     sequence_index: int,
@@ -88,7 +102,11 @@ async def create_gmail_draft(
     return GmailDraftOut(draft_id=draft.draft_id, message_id=draft.message_id, url=draft.url)
 
 
-@router.post("/send/{sequence_index}", response_model=GmailSendOut)
+@router.post(
+    "/send/{sequence_index}",
+    response_model=GmailSendOut,
+    responses=_OUTREACH_CLOSED_RESPONSE,
+)
 async def send_outreach_email(
     person_id: UUID,
     sequence_index: int,

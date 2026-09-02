@@ -88,8 +88,16 @@ async def update_draft(
 
 
 async def mark_sent(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, sequence_index: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    person_id: UUID,
+    channel: str,
+    sequence_index: int,
+    commit: bool = True,
 ) -> OutreachDraft | None:
+    """Stamp a draft as sent, optionally leaving the transaction open for a
+    caller that must keep the contact row lock until an external send ends."""
     statement = (
         update(OutreachDraft)
         .where(
@@ -103,13 +111,23 @@ async def mark_sent(
     )
     result = await db.execute(statement, execution_options={"populate_existing": True})
     draft = result.scalar_one_or_none()
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return draft
 
 
 async def clear_sent(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, channel: str, sequence_index: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    person_id: UUID,
+    channel: str,
+    sequence_index: int,
+    commit: bool = True,
 ) -> OutreachDraft | None:
+    """Remove a sent marker, with the same transaction control as mark_sent."""
     statement = (
         update(OutreachDraft)
         .where(
@@ -123,5 +141,8 @@ async def clear_sent(
     )
     result = await db.execute(statement, execution_options={"populate_existing": True})
     draft = result.scalar_one_or_none()
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return draft

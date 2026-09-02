@@ -61,8 +61,33 @@ async def _resolve(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> _Outgoing:
     """Everything both paths need, and every reason either refuses. Shared so
-    a send can't end up with a looser precondition than a draft."""
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    a send can't end up with a looser precondition than a draft.
+
+    Checked unlocked first, before anything reaches Gmail: a closed or
+    email-less contact should fail with its own error, not get shadowed by
+    an unrelated "Gmail not connected" from a token refresh that didn't need
+    to run. Re-checked again after the lock below, since the unlocked read
+    can't rule out a stage change racing the request.
+
+    Token refresh itself also has to happen before the person row is
+    locked: a refresh commits (connections_service.save_oauth_connection),
+    and committing while holding the person's FOR UPDATE lock would release
+    it early, reopening the double-send window the lock exists to close."""
+    precheck = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    people_records.ensure_outreach_open(precheck)
+    if not precheck.email:
+        raise _NO_RECIPIENT
+
+    access_token = await connections_service.get_valid_oauth_access_token(
+        db, user_id=user_id, provider="gmail"
+    )
+    if access_token is None:
+        raise _GMAIL_NOT_CONNECTED
+
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
+    people_records.ensure_outreach_open(person)
     if not person.email:
         raise _NO_RECIPIENT
 
@@ -78,12 +103,6 @@ async def _resolve(
     )
     if email_draft is None:
         raise _NO_EMAIL_DRAFT
-
-    access_token = await connections_service.get_valid_oauth_access_token(
-        db, user_id=user_id, provider="gmail"
-    )
-    if access_token is None:
-        raise _GMAIL_NOT_CONNECTED
 
     return _Outgoing(
         access_token=access_token,
@@ -139,11 +158,14 @@ async def send_outreach_email(
         person_id=person_id,
         channel=OutreachChannel.email.value,
         sequence_index=sequence_index,
+        commit=False,
     )
     try:
-        return await gmail_api.send_message(
+        sent = await gmail_api.send_message(
             outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
         )
+        await db.commit()
+        return sent
     except AppError as exc:
         if exc.code != "gmail_unreachable":
             await outreach_db.clear_sent(
@@ -152,5 +174,7 @@ async def send_outreach_email(
                 person_id=person_id,
                 channel=OutreachChannel.email.value,
                 sequence_index=sequence_index,
+                commit=False,
             )
+        await db.commit()
         raise

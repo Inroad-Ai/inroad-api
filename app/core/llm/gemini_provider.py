@@ -237,8 +237,13 @@ def _content(response: types.GenerateContentResponse) -> str | None:
     content = response.candidates[0].content
     if not content or not content.parts:
         return None
-    text = content.parts[0].text
-    return text.strip() if text and text.strip() else None
+    # A response can split its answer across several parts, and a thinking
+    # model can put a thought part before the real one - reading only the
+    # first part risks reading an empty or irrelevant one and reporting no
+    # answer when a real one exists further down the list.
+    texts = [part.text for part in content.parts if not part.thought and part.text]
+    joined = "".join(texts).strip()
+    return joined or None
 
 
 def _usage_fields(response: types.GenerateContentResponse) -> dict[str, Any]:

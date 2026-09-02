@@ -47,4 +47,8 @@ class GroqProvider(ChatCompletionProvider):
     def _build_client() -> AsyncGroq:
         if not settings.groq_api_key:
             raise LLMAuthenticationError("GROQ_API_KEY is not set")
-        return AsyncGroq(api_key=settings.groq_api_key, max_retries=0)
+        return AsyncGroq(
+            api_key=settings.groq_api_key,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=0,
+        )

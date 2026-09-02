@@ -335,3 +335,15 @@ async def test_the_sdks_own_retries_are_turned_off(monkeypatch):
     provider = GroqProvider()
 
     assert provider._client.max_retries == 0
+
+
+async def test_the_configured_timeout_is_actually_used(monkeypatch):
+    """The other providers all pass llm_timeout_seconds to their client;
+    Groq's was missing it, silently falling back to the SDK's own default
+    instead, and shifting when groq.APITimeoutError actually fires."""
+    monkeypatch.setattr("app.core.llm.groq_provider.settings.groq_api_key", "gsk-test")
+    monkeypatch.setattr("app.core.llm.groq_provider.settings.llm_timeout_seconds", 45.0)
+
+    provider = GroqProvider()
+
+    assert provider._client.timeout == 45.0

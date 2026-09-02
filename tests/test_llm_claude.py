@@ -56,8 +56,14 @@ class FakeMessages:
         return response
 
 
-def message(content: str | None, *, stop_reason: str = "end_turn") -> SimpleNamespace:
-    blocks = [SimpleNamespace(type="text", text=content)] if content is not None else []
+def message(
+    content: str | None,
+    *,
+    stop_reason: str = "end_turn",
+    blocks: list[SimpleNamespace] | None = None,
+) -> SimpleNamespace:
+    if blocks is None:
+        blocks = [SimpleNamespace(type="text", text=content)] if content is not None else []
     return SimpleNamespace(
         content=blocks,
         stop_reason=stop_reason,
@@ -129,6 +135,45 @@ async def test_system_prompt_is_its_own_parameter_not_a_message():
     call = messages.calls[0]
     assert "schema" in call["system"].lower() or "json" in call["system"].lower()
     assert call["messages"] == [{"role": "user", "content": "parse this resume"}]
+
+
+# --- reading the answer back out of a multi-block message ---
+
+
+async def test_answer_split_across_multiple_text_blocks_is_joined():
+    provider, messages = provider_for(
+        [
+            message(
+                None,
+                blocks=[
+                    SimpleNamespace(type="text", text=VALID_JSON[:20]),
+                    SimpleNamespace(type="text", text=VALID_JSON[20:]),
+                ],
+            )
+        ]
+    )
+
+    result = await provider.generate_structured("parse this resume", Extraction)
+
+    assert result.name == "Ada"
+
+
+async def test_a_non_text_block_before_the_answer_does_not_hide_it():
+    provider, messages = provider_for(
+        [
+            message(
+                None,
+                blocks=[
+                    SimpleNamespace(type="tool_use", text=None),
+                    SimpleNamespace(type="text", text=VALID_JSON),
+                ],
+            )
+        ]
+    )
+
+    result = await provider.generate_structured("parse this resume", Extraction)
+
+    assert result.name == "Ada"
 
 
 # --- truncation ---

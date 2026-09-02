@@ -57,12 +57,17 @@ class FakeModels:
 
 
 def response(
-    content: str | None, *, finish_reason: types.FinishReason = types.FinishReason.STOP
+    content: str | None,
+    *,
+    finish_reason: types.FinishReason = types.FinishReason.STOP,
+    parts: list[SimpleNamespace] | None = None,
 ) -> SimpleNamespace:
+    if parts is None:
+        parts = [SimpleNamespace(text=content, thought=None)]
     return SimpleNamespace(
         candidates=[
             SimpleNamespace(
-                content=SimpleNamespace(parts=[SimpleNamespace(text=content)]),
+                content=SimpleNamespace(parts=parts),
                 finish_reason=finish_reason,
             )
         ],
@@ -151,6 +156,48 @@ async def test_automatic_function_calling_is_disabled():
     await provider.generate_structured("parse this resume", Extraction)
 
     assert models.calls[0]["config"].automatic_function_calling.disable is True
+
+
+# --- reading the answer back out of a multi-part response ---
+
+
+async def test_a_thought_part_before_the_answer_does_not_hide_it():
+    """A thinking model can put a thought part ahead of the real answer.
+    Reading only the first part would report no answer even though one is
+    right there in the second part."""
+    provider, models = provider_for(
+        [
+            response(
+                None,
+                parts=[
+                    SimpleNamespace(text="pondering the resume...", thought=True),
+                    SimpleNamespace(text=VALID_JSON, thought=None),
+                ],
+            )
+        ]
+    )
+
+    result = await provider.generate_structured("parse this resume", Extraction)
+
+    assert result.name == "Ada"
+
+
+async def test_answer_split_across_multiple_text_parts_is_joined():
+    provider, models = provider_for(
+        [
+            response(
+                None,
+                parts=[
+                    SimpleNamespace(text=VALID_JSON[:20], thought=None),
+                    SimpleNamespace(text=VALID_JSON[20:], thought=None),
+                ],
+            )
+        ]
+    )
+
+    result = await provider.generate_structured("parse this resume", Extraction)
+
+    assert result.name == "Ada"
 
 
 # --- truncation ---

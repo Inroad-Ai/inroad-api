@@ -61,7 +61,10 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     # Small and fast on purpose, same reasoning as groq_model: this interface
-    # does structured extraction, not open-ended reasoning.
+    # does structured extraction, not open-ended reasoning. Must be a model
+    # that accepts max_tokens - OpenAI's reasoning models (the o-series and
+    # similar) reject it and want max_completion_tokens instead, which this
+    # provider does not send.
     openai_model: str = "gpt-4o-mini"
 
     gemini_api_key: str = ""

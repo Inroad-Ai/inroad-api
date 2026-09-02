@@ -219,11 +219,12 @@ def _schema_json(schema: type[SchemaT]) -> str:
 
 
 def _content(message: Message) -> str | None:
-    for block in message.content:
-        if block.type == "text":
-            text = block.text
-            return text.strip() if text and text.strip() else None
-    return None
+    # An answer can come back split across several text blocks - reading
+    # only the first one risks reading an empty or irrelevant block and
+    # reporting no answer when a real one exists further down the list.
+    texts = [block.text for block in message.content if block.type == "text" and block.text]
+    joined = "".join(texts).strip()
+    return joined or None
 
 
 def _retry_after_seconds(exception: BaseException | None) -> float | None:

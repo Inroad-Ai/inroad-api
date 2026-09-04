@@ -23,7 +23,8 @@ from app.core.llm.base import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
-from app.core.llm.modelscope_provider import MAX_ATTEMPTS, ModelScopeProvider
+from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
+from app.core.llm.modelscope_provider import ModelScopeProvider
 
 pytestmark = pytest.mark.asyncio
 
@@ -91,12 +92,15 @@ def provider_for(
     return provider, completions
 
 
-def _response(status_code: int) -> httpx.Response:
-    return httpx.Response(status_code, request=httpx.Request("POST", "https://modelscope.test"))
+def _response(status_code: int, *, headers: dict[str, str] | None = None) -> httpx.Response:
+    return httpx.Response(
+        status_code, headers=headers, request=httpx.Request("POST", "https://modelscope.test")
+    )
 
 
-def rate_limit_error() -> openai.RateLimitError:
-    return openai.RateLimitError("slow down", response=_response(429), body=None)
+def rate_limit_error(*, retry_after: str | None = None) -> openai.RateLimitError:
+    headers = {"retry-after": retry_after} if retry_after is not None else None
+    return openai.RateLimitError("slow down", response=_response(429, headers=headers), body=None)
 
 
 def auth_error() -> openai.AuthenticationError:
@@ -181,6 +185,36 @@ async def test_truncation_is_not_retried():
         await provider.generate_structured("parse this resume", Extraction)
 
     assert len(completions.calls) == 1
+
+
+# --- how long we wait before retrying ---
+
+
+def _retry_state_for(exception: BaseException) -> SimpleNamespace:
+    """A stand-in for tenacity's real RetryCallState, just enough of it for
+    _wait_before_retry to read the exception back out of."""
+    return SimpleNamespace(outcome=SimpleNamespace(exception=lambda: exception))
+
+
+async def test_a_rate_limit_with_a_retry_after_header_uses_that_exact_wait():
+    provider, _ = provider_for([])
+    exc = rate_limit_error(retry_after="3")
+
+    wait_seconds = provider._wait_before_retry(_retry_state_for(exc))
+
+    assert wait_seconds == 3.0
+
+
+async def test_a_very_long_retry_after_is_capped():
+    """This call is happening while someone is sitting on the resume upload
+    screen waiting for a response, so we cap how long we'll sit still for,
+    rather than making them wait however long the provider asked for."""
+    provider, _ = provider_for([])
+    exc = rate_limit_error(retry_after="9999")
+
+    wait_seconds = provider._wait_before_retry(_retry_state_for(exc))
+
+    assert wait_seconds == MAX_WAIT_SECONDS
 
 
 # --- retry classification ---
@@ -327,3 +361,15 @@ async def test_missing_api_key_raises_authentication_error(monkeypatch):
 
     with pytest.raises(LLMAuthenticationError):
         ModelScopeProvider()
+
+
+async def test_the_sdks_own_retries_are_turned_off(monkeypatch):
+    """Left on, the SDK retries a transient error internally before tenacity
+    ever sees it, so one tenacity attempt silently becomes several real
+    requests. Tenacity is the only retry layer this provider is allowed to
+    have."""
+    monkeypatch.setattr("app.core.llm.modelscope_provider.settings.modelscope_api_key", "sk-test")
+
+    provider = ModelScopeProvider()
+
+    assert provider._client.max_retries == 0

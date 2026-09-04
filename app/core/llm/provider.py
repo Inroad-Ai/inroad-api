@@ -3,13 +3,19 @@ from __future__ import annotations
 from functools import lru_cache
 
 from app.core.llm.base import BaseLLMProvider, LLMError
+from app.core.llm.claude_provider import ClaudeProvider
+from app.core.llm.gemini_provider import GeminiProvider
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
+from app.core.llm.openai_provider import OpenAIProvider
 from app.core.settings import settings
 
 _PROVIDERS = {
     "modelscope": ModelScopeProvider,
     "groq": GroqProvider,
+    "openai": OpenAIProvider,
+    "gemini": GeminiProvider,
+    "claude": ClaudeProvider,
 }
 
 

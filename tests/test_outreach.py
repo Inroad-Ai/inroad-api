@@ -17,10 +17,12 @@ from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
+from app.schemas.people import PersonStage
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 from app.schemas.settings import FollowUpCadence
 from app.services import outreach as outreach_service
+from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from tests.helpers import make_user
@@ -229,6 +231,23 @@ async def test_another_users_person_is_not_draftable(db_session):
     assert exc_info.value.code == "person_not_found"
 
 
+async def test_closed_contact_cannot_draft_outreach(db_session):
+    user_id, person = await _setup(db_session, email="closed-draft@outreach.test")
+    await people_records_service.update_person_stage(
+        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+    )
+    provider = FakeProvider(DRAFTED)
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.draft_outreach(
+            db_session, user_id=user_id, person_id=person.id, provider=provider
+        )
+
+    assert exc_info.value.code == "outreach_closed"
+    assert exc_info.value.status_code == 409
+    assert provider.prompts == []
+
+
 # --------------------------------------------------------------------------
 # reading and editing
 # --------------------------------------------------------------------------
@@ -298,6 +317,28 @@ async def test_editing_someone_elses_draft_404s(db_session):
 
     drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
     assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject
+
+
+async def test_closed_contact_cannot_edit_outreach(db_session):
+    user_id, person = await _setup(db_session, email="closed-edit@outreach.test")
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    await people_records_service.update_person_stage(
+        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.save_draft_edit(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            channel=OutreachChannel.email,
+            edit=OutreachDraftEdit(subject="A different subject", body="A different body."),
+        )
+
+    assert exc_info.value.code == "outreach_closed"
+    assert exc_info.value.status_code == 409
 
 
 # --------------------------------------------------------------------------

@@ -27,6 +27,9 @@ from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+_OUTREACH_CLOSED = AppError(
+    "outreach_closed", "Outreach is closed for this contact", status_code=409
+)
 
 
 def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
@@ -36,11 +39,23 @@ def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: s
     return new_stage == PersonStage.contacted.value and current_contacted_at is None
 
 
-async def get_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel:
-    person = await people_db.get_person(db, user_id=user_id, person_id=person_id)
+async def get_person(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, for_update: bool = False
+) -> PersonModel:
+    """Return one owned contact, optionally holding its row lock until the
+    current transaction completes."""
+    person = await people_db.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=for_update
+    )
     if person is None:
         raise _PERSON_NOT_FOUND
     return person
+
+
+def ensure_outreach_open(person: PersonModel) -> None:
+    """Reject outreach mutations for contacts already marked closed."""
+    if person.stage == PersonStage.closed.value:
+        raise _OUTREACH_CLOSED
 
 
 async def list_people(

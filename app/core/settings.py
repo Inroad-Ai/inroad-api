@@ -51,13 +51,30 @@ class Settings(BaseSettings):
     apollo_client_secret: str = ""
     apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"
 
-    # modelscope | groq
+    # openai | modelscope | groq | gemini | claude
     llm_provider: str = "modelscope"
 
     # Every completion sets this explicitly. Relying on a provider default is
     # how a resume comes back truncated but still valid JSON.
     llm_max_output_tokens: int = 8192
     llm_timeout_seconds: float = 120.0
+
+    openai_api_key: str = ""
+    # Small and fast on purpose, same reasoning as groq_model: this interface
+    # does structured extraction, not open-ended reasoning. Must be a model
+    # that accepts max_tokens - OpenAI's reasoning models (the o-series and
+    # similar) reject it and want max_completion_tokens instead, which this
+    # provider does not send.
+    openai_model: str = "gpt-4o-mini"
+
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
+    claude_api_key: str = ""
+    # Small and fast on purpose, same reasoning as groq_model and
+    # openai_model: this interface does structured extraction, not
+    # open-ended reasoning.
+    claude_model: str = "claude-haiku-4-5-20251001"
 
     modelscope_api_key: str = ""
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"

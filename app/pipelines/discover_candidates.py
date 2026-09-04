@@ -60,21 +60,21 @@ _NON_COMPANY_HOSTS = (
 )
 
 _EXTRACT_PROMPT = (
-    "The candidate below is looking for one of these roles: {target_roles} "
+    "The candidate is looking for one of these roles: {target_roles} "
     "(skills: {skills}; work preference: {work_preference}; location: "
     "{location}).\n\n"
     "Extract distinct job postings from the search results below that "
     "plausibly match this candidate's roles, seniority, and stated "
     "preferences. For each one, give the hiring company's name, the role "
-    "title if stated, how recent the posting appears to be (copy whatever "
-    'phrasing the result gives, e.g. "2 days ago" - do not invent a date '
-    "if none is given), and the source URL.\n\n"
+    "title if stated, how recent the posting appears (copy the result's "
+    'own phrasing, e.g. "2 days ago," omit if no date is given), and the '
+    "source URL.\n\n"
     "Rules:\n"
     "- One entry per distinct company. If the same company appears in "
-    "multiple results, keep the most specific/recent one.\n"
-    "- Skip a result that is not a real, identifiable company (aggregator "
-    "pages, generic listings with no named employer).\n"
-    "- Skip anything that clearly does not match the stated roles or "
+    "multiple results, keep the most specific or recent one.\n"
+    "- Skip a result that isn't a real, identifiable company: aggregator "
+    "pages, generic listings with no named employer.\n"
+    "- Skip anything that clearly doesn't match the stated roles or "
     "seniority, even if it superficially mentions a similar title.\n\n"
     "Search results:\n{hits}"
 )

@@ -58,69 +58,67 @@ _MAX_DESCRIPTION_CHARS = 400
 
 _PROMPT = (
     "Write two outreach messages from the sender to the person below: one "
-    "email and one LinkedIn DM. Use only the facts given here - do not "
-    "infer, guess, or invent anything, and never imply the sender has "
-    "experience their background does not show.\n\n"
+    "email, one LinkedIn DM. Never imply the sender has experience their "
+    "background doesn't show.\n\n"
     "Rules:\n"
-    "- Open on something specific and true about this company, preferably "
-    "the 'Why reach out now' line. Never open with a generic compliment "
-    "about the mission or with 'I've been following your work'.\n"
+    "- Open on the strongest specific, true detail available, in this "
+    "order: why_reach_out_now, then biggest_challenge, then a specific "
+    "detail from tech_stack or the role itself. Never open with a generic "
+    "compliment about the mission or 'I've been following your work'. If "
+    "none of those fields are populated, use whatever single concrete "
+    "fact the input does give you rather than writing something "
+    "generic.\n"
     "- Connect one concrete thing from the sender's background to "
     "something this company actually needs (an open role, the tech stack, "
     "the challenge listed). One connection made well, not a list of "
     "everything the sender has done.\n"
-    "- Address the person by first name, and pitch to who they are: a "
-    "founder cares about the problem being solved, a recruiter cares about "
-    "the role and the fit, an engineer cares about the work itself.\n"
-    "- Ask for one small, concrete next step: a short call, a reply, or a "
+    "- Address the person by first name. Pitch to who they are: a founder "
+    "cares about the problem being solved, a recruiter cares about role "
+    "fit, an engineer cares about the work itself.\n"
+    "- Ask for one small, concrete next step: a short call, a reply, a "
     "pointer to the right person. Never ask for a job outright.\n"
     "- Write like one person emailing another. Direct and plain. No 'I "
-    "hope this finds you well', no 'I am reaching out because', no "
-    "'leverage', 'synergy', 'passionate about', 'excited to', "
-    "'game-changing'. No exclamation points. No em-dashes.\n"
+    "hope this finds you well,' 'I am reaching out because,' 'leverage,' "
+    "'synergy,' 'passionate about,' 'excited to,' 'game-changing.' No "
+    "exclamation points. No em-dashes.\n"
     "- email_subject: under 60 characters, specific to this company. Not "
     "'Application for...' and not clickbait.\n"
-    "- email_body: 100 to 150 words. Open with 'Hi <their first name>,' on "
-    "its own line, then a blank line. Close with 'Regards,' on its own "
-    "line and the sender's full name on the line directly after it, and "
-    "nothing beyond that - no title, no phone number, no links.\n"
+    "- email_body: 60 to 90 words. Open with 'Hi <first name>,' on its "
+    "own line, then a blank line. Close with 'Regards,' on its own line, "
+    "the sender's full name directly after it, nothing more (no title, no "
+    "phone number, no links).\n"
     f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
-    "subject line and no sign-off, since LinkedIn already shows who sent "
-    "it. Same hook as the email, shorter, and not a copy of it.\n"
-    "- If a fact is not in the material below, leave it out rather than "
-    "filling it in with something plausible.\n\n"
+    "subject line, no sign-off, since LinkedIn already shows who sent it. "
+    "Same hook as the email, shorter, not a copy of it.\n\n"
     "{sections}"
 )
 
 _FOLLOW_UP_PROMPT = (
-    "Write the next messages in an ongoing outreach sequence: one follow-up "
-    "email and one follow-up LinkedIn DM, continuing after the earlier "
-    "messages below. This is follow-up #{step}. Use only the facts given "
-    "here - do not infer, guess, or invent anything.\n\n"
+    "Write the next messages in an ongoing outreach sequence: one "
+    "follow-up email, one follow-up LinkedIn DM, continuing after the "
+    "earlier messages below. This is follow-up #{step}.\n\n"
     "Rules:\n"
     "- Do not reintroduce the sender or repeat the original pitch. Assume "
     "the person already read the earlier messages.\n"
     "- Reference the earlier outreach in one clause, not a recap, then add "
-    "one new, small reason to reply: a different angle on the same "
-    "opportunity, a relevant update, or simply a direct nudge.\n"
+    "one new, small reason to reply: a different angle, a relevant "
+    "update, or a direct nudge.\n"
     "- Escalate naturally as the sequence goes on: later follow-ups can be "
     "shorter and more direct, never more apologetic or more desperate.\n"
     "- Keep the same tone and addressee as the earlier messages.\n"
     "- Ask for one small, concrete next step, same as before.\n"
     "- Write like one person emailing another. Direct and plain. No 'I "
-    "hope this finds you well', no 'just following up', no 'circling "
-    "back', no 'leverage', 'synergy', 'passionate about', 'excited to', "
-    "'game-changing'. No exclamation points. No em-dashes.\n"
+    "hope this finds you well,' 'just following up,' 'circling back,' "
+    "'leverage,' 'synergy,' 'passionate about,' 'excited to,' "
+    "'game-changing.' No exclamation points. No em-dashes.\n"
     "- email_subject: under 60 characters, distinct from every earlier "
     "subject in this sequence.\n"
-    "- email_body: 40 to 90 words, shorter than the previous email. Open "
-    "with 'Hi <their first name>,' on its own line, then a blank line. "
-    "Close with 'Regards,' on its own line and the sender's full name on "
-    "the line directly after it, and nothing beyond that.\n"
+    "- email_body: 25 to 50 words, shorter than the previous email. Open "
+    "with 'Hi <first name>,' on its own line, then a blank line. Close "
+    "with 'Regards,' on its own line, the sender's full name directly "
+    "after it, nothing more.\n"
     f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, shorter "
-    "than the previous LinkedIn message, no subject line and no sign-off.\n"
-    "- If a fact is not in the material below, leave it out rather than "
-    "filling it in with something plausible.\n\n"
+    "than the previous LinkedIn message, no subject line, no sign-off.\n\n"
     "{sections}"
 )
 
@@ -267,6 +265,9 @@ async def draft_outreach(
     once the step before it exists for both channels - follow-ups draft in
     order, one at a time, on demand.
     """
+    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    people_records.ensure_outreach_open(person)
+
     prior: list[OutreachDraft] = []
     if sequence_index > 0:
         settings = await settings_service.get_settings(db, user_id=user_id)
@@ -281,7 +282,6 @@ async def draft_outreach(
         if not required_channels <= previous_step_channels:
             raise _PREVIOUS_FOLLOW_UP_MISSING
 
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
         raise _PERSON_NOT_FOUND
@@ -296,6 +296,11 @@ async def draft_outreach(
         )
     )
     drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
+
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
+    people_records.ensure_outreach_open(person)
 
     return await outreach_db.upsert_drafts(
         db,
@@ -334,6 +339,10 @@ async def save_draft_edit(
 ) -> OutreachDraft:
     """Only the fields the request actually carried are written: a PATCH
     that sends a body alone must not blank the subject it never mentioned."""
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, for_update=True
+    )
+    people_records.ensure_outreach_open(person)
     values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
     # A DM has no subject line, so one sent for that channel is ignored
     # rather than stored.

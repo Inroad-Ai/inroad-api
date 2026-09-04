@@ -6,8 +6,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.profile import Profile
@@ -23,14 +23,18 @@ async def upsert_profile(db: AsyncSession, *, user_id: UUID, values: dict[str, A
     # update - a caller can only ever touch their own row.
     # updated_at is set by hand because onupdate=now() never fires on the DO
     # UPDATE arm of an upsert.
-    statement = (
-        insert(Profile)
-        .values(user_id=user_id, **values)
-        .on_conflict_do_update(
-            index_elements=[Profile.user_id], set_={**values, "updated_at": func.now()}
+    insert_statement = insert(Profile).values(user_id=user_id, **values)
+    update_values = {**values, "updated_at": func.now()}
+    if "resume_parsed_json" in values:
+        stored_resume = func.coalesce(Profile.resume_parsed_json, cast({}, JSONB))
+        update_values["resume_parsed_json"] = stored_resume.op("||")(
+            insert_statement.excluded.resume_parsed_json
         )
-        .returning(Profile)
-    )
+
+    statement = insert_statement.on_conflict_do_update(
+        index_elements=[Profile.user_id],
+        set_=update_values,
+    ).returning(Profile)
     # Without populate_existing, RETURNING hands back the identity map's
     # pre-update instance and a save appears to no-op.
     result = await db.execute(statement, execution_options={"populate_existing": True})

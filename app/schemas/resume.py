@@ -4,6 +4,8 @@ a parse failure."""
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -22,6 +24,7 @@ class EducationEntry(BaseModel):
     institution: str | None = None
     degree: str | None = None
     field: str | None = None
+    start_date: str | None = None
     end_date: str | None = None
 
 
@@ -31,6 +34,23 @@ class ProjectEntry(BaseModel):
     # Side projects are usually the one part of a resume with something
     # linkable attached, and outreach has a use for it.
     url: str | None = None
+    live_url: str | None = None
+    company: str | None = None
+
+
+class CertificateEntry(BaseModel):
+    name: str | None = None
+    issuer: str | None = None
+    date: str | None = None
+    credential_id: str | None = None
+    credential_url: str | None = None
+
+
+class LanguageEntry(BaseModel):
+    language: str | None = None
+    proficiency: Literal["beginner", "intermediate", "professional", "fluent", "native"] | None = (
+        None
+    )
 
 
 class ResumeParseResult(BaseModel):
@@ -50,3 +70,5 @@ class ResumeParseResult(BaseModel):
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
     education: list[EducationEntry] = Field(default_factory=list)
     projects: list[ProjectEntry] = Field(default_factory=list)
+    certificates: list[CertificateEntry] = Field(default_factory=list)
+    languages: list[LanguageEntry] = Field(default_factory=list)

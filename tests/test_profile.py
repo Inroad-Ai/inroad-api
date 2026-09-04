@@ -6,14 +6,24 @@ Postgres directly through SQLAlchemy, so there's no HTTP boundary to mock.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
+from app.models.user import User
 from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
-from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
+from app.schemas.resume import (
+    CertificateEntry,
+    EducationEntry,
+    LanguageEntry,
+    ProjectEntry,
+    WorkHistoryEntry,
+)
 from app.services import auth as auth_service
 from app.services import profile as profile_service
 from tests.helpers import make_user
@@ -109,22 +119,46 @@ async def test_save_persists_the_confirmed_parse(db_session):
             linkedin_url="https://linkedin.com/in/ada",
             github_url="https://github.com/ada",
             portfolio_url="https://ada.dev",
+            x_url="https://x.com/ada",
             skills=["Python", "PostgreSQL"],
             work_history=[WorkHistoryEntry(company="Acme", title="Backend Engineer")],
-            education=[EducationEntry(institution="Cambridge", degree="BSc")],
+            education=[
+                EducationEntry(
+                    institution="Cambridge",
+                    degree="BSc",
+                    start_date="Sep 1832",
+                    end_date="Jun 1835",
+                )
+            ],
+            certificates=[
+                CertificateEntry(
+                    name="Analytical Engine Design",
+                    issuer="Royal Society",
+                    date="1843",
+                    credential_id="AE-1843",
+                )
+            ],
+            languages=[LanguageEntry(language="English", proficiency="native")],
         ),
     )
 
     assert saved.location == "Berlin, Germany"
     assert saved.github_url == "https://github.com/ada"
+    assert saved.x_url == "https://x.com/ada"
     assert saved.resume_parsed_json["skills"] == ["Python", "PostgreSQL"]
     assert saved.resume_parsed_json["work_history"][0]["company"] == "Acme"
     assert saved.resume_parsed_json["education"][0]["institution"] == "Cambridge"
+    assert saved.resume_parsed_json["education"][0]["start_date"] == "Sep 1832"
+    assert saved.resume_parsed_json["certificates"][0]["credential_id"] == "AE-1843"
+    assert saved.resume_parsed_json["languages"][0]["proficiency"] == "native"
 
     out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.skills == ["Python", "PostgreSQL"]
     assert out.work_history[0].title == "Backend Engineer"
     assert out.education[0].degree == "BSc"
+    assert out.education[0].end_date == "Jun 1835"
+    assert out.certificates[0].issuer == "Royal Society"
+    assert out.languages[0].language == "English"
 
 
 async def test_save_persists_projects_and_summary(db_session):
@@ -140,6 +174,8 @@ async def test_save_persists_projects_and_summary(db_session):
                     name="Notation",
                     description="A parser for mechanical notation.",
                     url="https://github.com/ada/notation",
+                    live_url="https://notation.example.com",
+                    company="Analytical Engines",
                 )
             ],
         ),
@@ -151,6 +187,8 @@ async def test_save_persists_projects_and_summary(db_session):
     out = ProfileOut.from_profile(await profile_service.get_profile(db_session, user_id=user_id))
     assert out.summary == "Backend engineer, nine years on data pipelines."
     assert out.projects[0].url == "https://github.com/ada/notation"
+    assert out.projects[0].live_url == "https://notation.example.com"
+    assert out.projects[0].company == "Analytical Engines"
 
 
 async def test_a_profile_with_no_projects_or_summary_reads_back_empty(db_session):
@@ -184,6 +222,67 @@ async def test_a_save_without_resume_fields_leaves_an_existing_parse_alone(db_se
 
     assert saved.first_name == "Grace"
     assert saved.resume_parsed_json["skills"] == ["Python"]
+
+
+async def test_a_partial_resume_update_preserves_omitted_sections(db_session):
+    user_id = await make_user(db_session, "partial-parse@example.com")
+    await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(
+            skills=["Python"],
+            certificates=[CertificateEntry(name="Cloud Architect")],
+            languages=[LanguageEntry(language="English", proficiency="fluent")],
+        ),
+    )
+
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(skills=["Python", "Rust"]),
+    )
+
+    assert saved.resume_parsed_json["skills"] == ["Python", "Rust"]
+    assert saved.resume_parsed_json["certificates"][0]["name"] == "Cloud Architect"
+    assert saved.resume_parsed_json["languages"][0]["language"] == "English"
+
+
+async def test_concurrent_partial_resume_updates_preserve_both_sections(test_database_url):
+    engine = create_async_engine(test_database_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    email = f"concurrent-profile-{uuid.uuid4()}@example.com"
+
+    try:
+        async with sessions() as setup_session:
+            user_id = await make_user(setup_session, email)
+            await profile_service.save_profile(
+                setup_session,
+                user_id=user_id,
+                data=_submission(),
+            )
+
+        async def save_partial(data: ProfileUpsert) -> None:
+            async with sessions() as session:
+                await profile_service.save_profile(session, user_id=user_id, data=data)
+
+        await asyncio.gather(
+            save_partial(_submission(skills=["Python", "Rust"])),
+            save_partial(
+                _submission(
+                    certificates=[CertificateEntry(name="Distributed Systems")],
+                )
+            ),
+        )
+
+        async with sessions() as verify_session:
+            saved = await profile_service.get_profile(verify_session, user_id=user_id)
+            assert saved.resume_parsed_json["skills"] == ["Python", "Rust"]
+            assert saved.resume_parsed_json["certificates"][0]["name"] == "Distributed Systems"
+    finally:
+        async with sessions() as cleanup_session:
+            await cleanup_session.execute(delete(User).where(User.email == email))
+            await cleanup_session.commit()
+        await engine.dispose()
 
 
 async def test_an_empty_list_clears_the_parse(db_session):

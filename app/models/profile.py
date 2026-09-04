@@ -38,6 +38,7 @@ class Profile(Base):
     linkedin_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     github_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     portfolio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    x_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The uploaded files are parsed in process and discarded; only these
     # validated structures are persisted. See project-overview.md.
     resume_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

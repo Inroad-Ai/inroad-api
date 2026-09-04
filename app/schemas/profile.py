@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.schemas.resume import EducationEntry, ProjectEntry, WorkHistoryEntry
+from app.schemas.resume import (
+    CertificateEntry,
+    EducationEntry,
+    LanguageEntry,
+    ProjectEntry,
+    WorkHistoryEntry,
+)
 
 if TYPE_CHECKING:
     from app.models.profile import Profile
@@ -17,6 +23,11 @@ _OMIT_VS_EMPTY = (
     "resume data untouched; send an empty list to clear it. A form that does "
     "not carry resume data must omit these rather than send empty lists, or "
     "it will wipe the user's parsed resume."
+)
+
+_SUMMARY_OMIT_VS_EMPTY = (
+    "Stored inside resume_parsed_json. Omit the field to leave the saved "
+    "summary untouched; send null or an empty string to clear it."
 )
 
 
@@ -36,6 +47,7 @@ class ProfileUpsert(BaseModel):
     linkedin_url: str | None = Field(default=None, max_length=500)
     github_url: str | None = Field(default=None, max_length=500)
     portfolio_url: str | None = Field(default=None, max_length=500)
+    x_url: str | None = Field(default=None, max_length=500)
     work_preference: list[WorkPreferenceOption] = Field(default_factory=list)
     target_roles: list[str] = Field(default_factory=list)
     # None and [] mean different things here, which is why these don't default
@@ -44,9 +56,13 @@ class ProfileUpsert(BaseModel):
     work_history: list[WorkHistoryEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
     education: list[EducationEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
     projects: list[ProjectEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
-    # Same omit-vs-empty rule, with "" as the empty: omit to leave the stored
-    # summary alone, send "" to clear it.
-    summary: str | None = Field(default=None, max_length=5000, description=_OMIT_VS_EMPTY)
+    certificates: list[CertificateEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
+    languages: list[LanguageEntry] | None = Field(default=None, description=_OMIT_VS_EMPTY)
+    summary: str | None = Field(
+        default=None,
+        max_length=5000,
+        description=_SUMMARY_OMIT_VS_EMPTY,
+    )
 
 
 class ProfileOut(BaseModel):
@@ -62,6 +78,7 @@ class ProfileOut(BaseModel):
     linkedin_url: str | None
     github_url: str | None
     portfolio_url: str | None
+    x_url: str | None
     resume_parsed_json: dict[str, Any] | None
     career_arc_parsed_json: dict[str, Any] | None
     work_preference: list[WorkPreferenceOption]
@@ -71,6 +88,8 @@ class ProfileOut(BaseModel):
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
     education: list[EducationEntry] = Field(default_factory=list)
     projects: list[ProjectEntry] = Field(default_factory=list)
+    certificates: list[CertificateEntry] = Field(default_factory=list)
+    languages: list[LanguageEntry] = Field(default_factory=list)
 
     @classmethod
     def from_profile(cls, profile: Profile) -> ProfileOut:
@@ -93,6 +112,13 @@ class ProfileOut(BaseModel):
                 ],
                 "projects": [
                     ProjectEntry.model_validate(entry) for entry in parsed.get("projects") or []
+                ],
+                "certificates": [
+                    CertificateEntry.model_validate(entry)
+                    for entry in parsed.get("certificates") or []
+                ],
+                "languages": [
+                    LanguageEntry.model_validate(entry) for entry in parsed.get("languages") or []
                 ],
             }
         )

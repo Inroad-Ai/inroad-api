@@ -19,7 +19,14 @@ from app.core.security import create_access_token
 from app.main import app
 from app.schemas.resume import ResumeParseResult
 from app.utils.resume_text import DOCX_CONTENT_TYPE, MAX_RESUME_BYTES, PDF_CONTENT_TYPE
-from tests.test_resume_parse import PARSED, RESUME_LINES, FakeProvider, build_docx, build_pdf
+from tests.test_resume_parse import (
+    PARSED,
+    RESUME_LINES,
+    FakeProvider,
+    build_docx,
+    build_docx_with_truncated_xml,
+    build_pdf,
+)
 
 PARSE_URL = "/api/resume/parse"
 
@@ -104,6 +111,13 @@ def test_unreadable_content_is_a_422(client):
 
 def test_unreadable_docx_content_is_a_422_not_a_500(client):
     response = upload(client, b"this is not a docx", DOCX_CONTENT_TYPE)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "unreadable_resume"
+
+
+def test_docx_with_truncated_xml_is_a_422_not_a_500(client):
+    response = upload(client, build_docx_with_truncated_xml(), DOCX_CONTENT_TYPE)
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "unreadable_resume"

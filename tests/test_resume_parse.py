@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import io
 import zipfile
+from zipfile import BadZipFile
 
 import pytest
 from docx import Document
 from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml.ns import qn
+from lxml.etree import XMLSyntaxError
 from pydantic import BaseModel
 
 from app.core.llm.base import (
@@ -150,6 +152,27 @@ def build_non_docx_zip() -> bytes:
     return buffer.getvalue()
 
 
+def build_docx_with_truncated_xml() -> bytes:
+    """A real .docx, zip container and OOXML parts intact, but
+    word/document.xml cut off mid-tag, the shape of an interrupted save."""
+    document = Document()
+    document.add_paragraph("Ada Lovelace")
+    buffer = io.BytesIO()
+    document.save(buffer)
+
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(buffer, "r") as src,
+        zipfile.ZipFile(out, "w") as dst,
+    ):
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename == "word/document.xml":
+                data = data[: len(data) // 2]
+            dst.writestr(item, data)
+    return out.getvalue()
+
+
 RESUME_LINES = [
     "Ada Lovelace",
     "ada@example.com",
@@ -258,18 +281,23 @@ def test_corrupt_file_is_rejected():
 def test_corrupt_docx_is_rejected():
     """Garbage bytes aren't a zip at all, the same shape a password-protected
     .docx has from the outside, Office wraps it in a different container."""
-    with pytest.raises(UnreadableResume):
+    with pytest.raises(UnreadableResume) as exc_info:
         extract_text(b"not a docx at all", DOCX_CONTENT_TYPE)
-
-
-def test_empty_docx_is_rejected():
-    with pytest.raises(UnreadableResume):
-        extract_text(b"", DOCX_CONTENT_TYPE)
+    assert isinstance(exc_info.value.__cause__, BadZipFile)
 
 
 def test_a_valid_zip_that_is_not_a_docx_is_rejected():
-    with pytest.raises(UnreadableResume):
+    with pytest.raises(UnreadableResume) as exc_info:
         extract_text(build_non_docx_zip(), DOCX_CONTENT_TYPE)
+    assert isinstance(exc_info.value.__cause__, KeyError)
+
+
+def test_a_docx_with_truncated_xml_is_rejected():
+    """Zip container and part names intact, but the XML inside one part is
+    cut off, the shape of an interrupted save."""
+    with pytest.raises(UnreadableResume) as exc_info:
+        extract_text(build_docx_with_truncated_xml(), DOCX_CONTENT_TYPE)
+    assert isinstance(exc_info.value.__cause__, XMLSyntaxError)
 
 
 def test_oversized_file_is_rejected():

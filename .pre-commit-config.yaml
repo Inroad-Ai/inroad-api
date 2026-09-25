@@ -1,0 +1,19 @@
+repos:
+  - repo: local
+    hooks:
+      - id: malware-scan
+        name: scan for hidden/obfuscated payloads
+        entry: python3 scripts/detect-malware.py
+        language: system
+        stages: [pre-commit, pre-push]
+        pass_filenames: false
+        always_run: true
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.4
+    hooks:
+      - id: ruff-check
+        exclude: ^alembic/versions/
+        args: [--fix]
+      - id: ruff-format
+        exclude: ^alembic/versions/

@@ -34,7 +34,7 @@ dependencies = [
     "arq>=0.26.0",
     "langgraph>=0.2.0",
     # Resume text extraction, in process. The file is never written to storage.
-    "pdfplumber>=0.11.0",
+    "pdfplumber>=0.11.10",
     "python-docx>=1.1.0",
     # Already pulled in transitively by python-docx, listed explicitly since
     # app/utils/resume_text.py imports XMLSyntaxError from it directly.

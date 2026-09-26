@@ -13,7 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import pipeline_step as pipeline_step_db
+from app.services import matching as matching_service
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +53,13 @@ def logged_step(
     ) -> Callable[[StateT], Awaitable[dict[str, Any]]]:
         @functools.wraps(fn)
         async def wrapper(state: StateT) -> dict[str, Any]:
-            step = await pipeline_step_db.start_step(
+            step = await matching_service.start_pipeline_step(
                 state.db, pipeline_run_id=state.pipeline_run_id, step_name=step_name
             )
             try:
                 result = await fn(state)
             except Exception as exc:  # noqa: BLE001 - recorded, then re-raised, never swallowed
-                await pipeline_step_db.finish_step(
+                await matching_service.finish_pipeline_step(
                     state.db,
                     step_id=step.id,
                     status="failed",
@@ -67,7 +67,7 @@ def logged_step(
                 )
                 logger.warning("step %s failed: %s", step_name, exc)
                 raise
-            await pipeline_step_db.finish_step(
+            await matching_service.finish_pipeline_step(
                 state.db, step_id=step.id, status="succeeded", output=_json_safe(result)
             )
             return result

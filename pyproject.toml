@@ -14,7 +14,7 @@ dependencies = [
     # Fernet, for encrypting per-user provider API keys at rest. Already pulled
     # in transitively by PyJWT[crypto], listed explicitly since app/core/crypto.py
     # imports it directly.
-    "cryptography>=42.0.0",
+    "cryptography>=50.0.1",
     # Database
     "pydantic-settings>=2.5.0",
     "sqlalchemy[asyncio]>=2.0.35",

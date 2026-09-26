@@ -1,0 +1,8 @@
+# Each fingerprint below is a known-fake value: a test fixture JWT secret,
+# or the FERNET_KEY the CI workflow uses for tests (a real Fernet key,
+# generated only for CI, never used against real data). If gitleaks ever
+# flags a real secret, fix the leak, don't add it here.
+484173bb9d91502276321e9fa96b78b7e995dbbe:.github/workflows/ci.yml:generic-api-key:40
+c028e639f788a4eca321735e7df6ad871b41a667:tests/test_oauth_state.py:generic-api-key:21
+08c820e2f115aa1b3698308aad2a6acb2613857b:tests/test_apollo_oauth.py:generic-api-key:29
+06fdd786c9c1e5aba1e3d651dbd22f4a1203e33d:tests/test_google_oauth.py:generic-api-key:30

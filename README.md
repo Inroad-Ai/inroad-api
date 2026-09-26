@@ -217,13 +217,11 @@ built on. macOS system Python (3.9) will not work.
 
 ```bash
 cd inroad-api
-python3.12 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+uv sync                            # creates .venv and installs from uv.lock
 
 cp .env.example .env               # fill in DATABASE_URL, JWT_SECRET, FERNET_KEY at minimum
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
 ### The arq worker is a second process - it's easy to forget it
@@ -335,9 +333,10 @@ docker run --rm -p 8000:8000 -e SERVICE_TIMEOUT=8 -e LOG_LEVEL=DEBUG \
   inroad-api
 ```
 
-The image is `python:3.12-slim`, installs only `requirements.txt`, copies
-`app/`, and drops to a non-root user. `CMD` is in shell form so `$PORT`
-expands, which is what Render, Railway and Fly.io inject.
+The image is `python:3.12-slim`, installs dependencies from `uv.lock` via
+`uv sync --frozen`, copies `app/`, and drops to a non-root user. `CMD` is in
+shell form so `$PORT` expands, which is what Render, Railway and Fly.io
+inject.
 
 For **Render**: new Web Service, point it at the repo, environment Docker,
 health check path `/health`, and set any env var you want to override. For
@@ -415,7 +414,8 @@ inroad-api/
 │   ├── test_research.py       # orchestrator: concurrency, partial failure, timeouts
 │   └── test_cache_history.py  # TTL expiry, call-count proof, /api/research/history, CORS
 ├── .env.example
-├── requirements.txt
+├── pyproject.toml
+├── uv.lock
 ├── pytest.ini
 ├── Dockerfile
 └── README.md

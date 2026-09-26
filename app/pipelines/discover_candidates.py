@@ -11,10 +11,10 @@ import asyncio
 from typing import Any
 
 from app.core.config import settings
-from app.db import companies as companies_db
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
+from app.services import matching as matching_service
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.utils.domain import is_valid_domain, normalize_domain
 
@@ -158,7 +158,9 @@ async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
     attempted = extracted.postings[: settings.match_default_company_count * 3]
     resolved_domains = await asyncio.gather(*(_resolve_domain(posting) for posting in attempted))
 
-    existing_domains = await companies_db.list_domains(state.db, user_id=state.user_id)
+    existing_domains = await matching_service.list_existing_company_domains(
+        state.db, user_id=state.user_id
+    )
     seen_this_run: set[str] = set()
     candidates: list[MatchCandidate] = []
 

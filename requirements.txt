@@ -18,7 +18,7 @@ asyncpg>=0.29.0
 alembic>=1.13.0
 
 # Auth: password hashing and email validation
-bcrypt>=4.1.0
+bcrypt>=5.0.0
 pydantic[email]>=2.9.0
 
 # LLM. openai is the client for ModelScope's OpenAI-compatible endpoint, not

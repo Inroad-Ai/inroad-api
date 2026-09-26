@@ -40,7 +40,7 @@ python-docx>=1.1.0
 # app/utils/resume_text.py imports XMLSyntaxError from it directly.
 lxml>=5.0.0
 # Required by FastAPI to accept the multipart upload the parse route takes.
-python-multipart>=0.0.9
+python-multipart>=0.0.32
 
 # Tests
 pytest>=8.3.0

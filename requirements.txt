@@ -13,7 +13,7 @@ cryptography>=42.0.0
 
 # Database
 pydantic-settings>=2.5.0
-sqlalchemy[asyncio]>=2.0.35
+sqlalchemy[asyncio]>=2.0.54
 asyncpg>=0.29.0
 alembic>=1.13.0
 

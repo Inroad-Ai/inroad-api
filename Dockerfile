@@ -2,16 +2,21 @@
 # primitives this whole project is built on, do not exist before it.
 FROM python:3.12-slim
 
+COPY --from=ghcr.io/astral-sh/uv:0.12.16 /uv /usr/local/bin/uv
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
     PORT=8000
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+ENV PATH="/app/.venv/bin:${PATH}"
 
 RUN useradd --create-home --uid 10001 appuser
 USER appuser

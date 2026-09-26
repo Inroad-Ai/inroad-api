@@ -204,6 +204,13 @@ doesn't need it.
 > this README with that in mind. The one thing that *is* current, because
 > it's the thing that bites people, is below.
 
+This app needs a running Postgres and Redis; it will not start without
+them. If you only cloned this repo (a single backend ticket, say), clone
+[`inroad-docs`](https://github.com/Inroad-Ai/inroad-docs) as a sibling and
+run `docker compose up -d` there first, or point `DATABASE_URL`/`REDIS_URL`
+at instances you already have running. See `inroad-docs`'s README for the
+full three-repo Quickstart.
+
 Requires **Python 3.11 or newer**. `asyncio.TaskGroup` and `asyncio.timeout`
 were both added in 3.11, and they are the two primitives the entire project is
 built on. macOS system Python (3.9) will not work.
@@ -214,7 +221,8 @@ python3.12 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-cp .env.example .env               # optional, all values have defaults
+cp .env.example .env               # fill in DATABASE_URL, JWT_SECRET, FERNET_KEY at minimum
+alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 

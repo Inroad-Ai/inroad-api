@@ -1,8 +1,7 @@
-"""Async SQLAlchemy engine and session for the new Postgres stack.
-
-Not wired into the running app yet, this module is unused until a router
-starts depending on get_db. See core/settings.py for DATABASE_URL.
-"""
+"""Async SQLAlchemy engine and session. Routers get a session via get_db as
+a FastAPI dependency; pipeline nodes that need their own session per
+concurrent branch (see pipelines/research_candidate.py) use
+async_session_factory directly. See core/settings.py for DATABASE_URL."""
 
 from __future__ import annotations
 

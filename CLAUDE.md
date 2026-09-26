@@ -182,8 +182,8 @@ Tracked in git, every one of these must exist in this repo:
 - All source code in `app/`
 - `alembic/versions/` (every migration file, always)
 - `.env.example` (the template, with placeholder values, never real secrets)
-- `Dockerfile`, `requirements.txt`, config files (`pytest.ini`,
-  `alembic.ini`, `pyproject.toml`, etc)
+- `Dockerfile`, `pyproject.toml`, `uv.lock`, config files (`pytest.ini`,
+  `alembic.ini`, etc)
 - `CLAUDE.md`, `README.md`
 
 Never tracked, local only, confirm these are in `.gitignore`:

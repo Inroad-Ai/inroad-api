@@ -5,8 +5,43 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+      - "python"
+    groups:
+      # Only routine version updates are grouped. Security updates are left
+      # out of every group on purpose, each one stays its own PR so it's
+      # never buried in a batch and never waits on an unrelated package.
+      python-minor-patch:
+        applies-to: version-updates
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "fastapi"
+          - "pydantic*"
+          - "sqlalchemy*"
+          - "alembic"
+          - "langgraph"
+          - "arq"
+    # Majors on core/foundational packages are never grouped and never
+    # ignored, they always land as their own PR requiring a human look:
+    # fastapi, pydantic*, sqlalchemy*, alembic, langgraph, and arq are
+    # excluded from python-minor-patch above, and version-updates groups
+    # never match major bumps regardless of exclude-patterns, so a major on
+    # any package always surfaces individually.
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

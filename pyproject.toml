@@ -31,7 +31,7 @@ dependencies = [
     "anthropic>=1.8.0",
     "tenacity>=9.0.0",
     # Background jobs (arq) and the company-match pipeline graph (LangGraph).
-    "arq>=0.26.0",
+    "arq>=0.28.0",
     "langgraph>=1.2.12",
     # Resume text extraction, in process. The file is never written to storage.
     "pdfplumber>=0.11.10",

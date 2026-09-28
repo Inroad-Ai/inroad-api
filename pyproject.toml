@@ -46,7 +46,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
-    "pytest-asyncio>=0.24.0",
+    "pytest-asyncio>=1.4.0",
     # Config in [tool.ruff] below.
     "ruff>=0.16.0",
 ]

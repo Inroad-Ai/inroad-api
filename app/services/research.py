@@ -55,6 +55,7 @@ async def _run_tool(
     *,
     timeout: float | None = None,
     result_key: str | None = None,
+    on_progress: Callable[[dict[str, str]], None] | None = None,
 ) -> None:
     """Never raises: TaskGroup cancels every sibling the moment one child
     does, so a failure is recorded and the dossier comes back partial.
@@ -62,19 +63,27 @@ async def _run_tool(
     result) write back under that result's key instead of its own name."""
     budget = timeout if timeout is not None else settings.service_timeout
     started = time.perf_counter()
+    finished = False
     try:
         async with asyncio.timeout(budget):
             results[result_key or name] = await call()
+        finished = True
     except TimeoutError:
         errors[name] = f"timed out after {budget:g}s"
+        finished = True
         logger.warning("tool %s timed out", name)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - deliberate catch-all, see docstring
         errors[name] = _describe(exc)
+        finished = True
         logger.warning("tool %s failed: %s", name, exc)
     finally:
         logger.info("tool %s took %.0fms", name, (time.perf_counter() - started) * 1000)
+        if finished and on_progress is not None:
+            on_progress(
+                {"type": "source", "source": name, "status": "failed" if name in errors else "done"}
+            )
 
 
 async def run_research(
@@ -85,6 +94,7 @@ async def run_research(
     user_id: UUID | None = None,
     provider: BaseLLMProvider | None = None,
     enrichment_credentials: dict[str, str] | None = None,
+    on_progress: Callable[[dict[str, str]], None] | None = None,
 ) -> CompanyDossier:
     """`provider` is optional so tests that don't care about synthesis don't
     need one; every real caller supplies it via get_llm_provider. With none
@@ -97,9 +107,18 @@ async def run_research(
     plenty of existing tests exercise it without one."""
     started = time.perf_counter()
 
+    def emit(event: dict[str, str]) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(event)
+            except Exception:  # noqa: BLE001 - reporting progress must not interrupt research
+                logger.exception("research progress callback failed")
+
     cached = cache.get(domain) if use_cache else None
     if cached is not None and not cached.partial:
         logger.info("cache hit for %s", domain)
+        for source in ("homepage", "news", "hiring"):
+            emit({"type": "source", "source": source, "status": "done"})
         # Copy, not mutate: the cached object is shared with every future
         # hit and with the history log.
         return cached.model_copy(
@@ -109,6 +128,7 @@ async def run_research(
             }
         )
 
+    emit({"type": "phase", "phase": "gathering"})
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
 
@@ -122,6 +142,7 @@ async def run_research(
         for key in ("homepage", "news", "hiring"):
             if key not in cached.errors and getattr(cached, key) is not None:
                 results[key] = getattr(cached, key)
+                emit({"type": "source", "source": key, "status": "done"})
 
     # hiring now also probes Indeed/Glassdoor/LinkedIn Jobs via Olostep
     # internally, so it needs Olostep's longer timeout tier, not the plain-
@@ -139,12 +160,21 @@ async def run_research(
                 async with asyncio.TaskGroup() as tg:
                     for name, (call, timeout) in tools.items():
                         tg.create_task(
-                            _run_tool(name, call, results, errors, timeout=timeout), name=name
+                            _run_tool(
+                                name,
+                                call,
+                                results,
+                                errors,
+                                timeout=timeout,
+                                on_progress=emit if on_progress is not None else None,
+                            ),
+                            name=name,
                         )
         except TimeoutError:
             for name in tools:
                 if name not in results:
                     errors.setdefault(name, "cancelled by overall request timeout")
+                    emit({"type": "source", "source": name, "status": "failed"})
             logger.error("overall research timeout for %s", domain)
 
     # Own-language homepages (a site that serves Arabic/CJK/etc. regardless
@@ -253,6 +283,7 @@ async def run_research(
             )
 
     profile = None
+    emit({"type": "phase", "phase": "creating_brief"})
     if provider is not None:
         try:
             profile = await synthesize_profile(

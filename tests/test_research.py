@@ -135,6 +135,38 @@ async def test_one_failing_tool_does_not_take_down_the_others(monkeypatch):
     assert dossier.hiring.open_roles == 3
 
 
+async def test_progress_reports_real_source_outcomes_and_brief_phase(monkeypatch):
+    async def broken_news(domain, client=None):
+        raise httpx.ConnectError("offline", request=httpx.Request("GET", "https://x"))
+
+    patch_tools(monkeypatch, news=broken_news)
+    events: list[dict[str, str]] = []
+
+    await research.run_research("acme.com", on_progress=events.append)
+
+    assert events[0] == {"type": "phase", "phase": "gathering"}
+    assert {event["source"]: event["status"] for event in events if event["type"] == "source"} == {
+        "homepage": "done",
+        "news": "failed",
+        "hiring": "done",
+    }
+    assert events[-1] == {"type": "phase", "phase": "creating_brief"}
+
+
+async def test_progress_callback_failure_does_not_cancel_research(monkeypatch):
+    patch_tools(monkeypatch)
+
+    def broken_callback(_event):
+        raise RuntimeError("progress consumer disconnected")
+
+    dossier = await research.run_research("acme.com", on_progress=broken_callback)
+
+    assert dossier.partial is False
+    assert dossier.homepage is not None
+    assert dossier.news is not None
+    assert dossier.hiring is not None
+
+
 async def test_all_three_failing_still_returns_a_dossier(monkeypatch):
     async def boom(domain, client=None):
         raise RuntimeError("nope")

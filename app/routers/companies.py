@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
-from app.db.session import get_db
+from app.db.session import async_session_factory, get_db
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -32,6 +37,8 @@ from app.services.research import run_research
 from app.utils.domain import is_valid_domain, normalize_domain
 
 router = APIRouter(prefix="/api/companies", tags=["companies"])
+logger = logging.getLogger(__name__)
+_stream_research_tasks: set[asyncio.Task[None]] = set()
 
 
 @router.get("", response_model=CompanyListResponse)
@@ -95,6 +102,69 @@ async def research_domain(
     )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
+
+
+@router.post("/research/stream")
+async def stream_research_domain(
+    domain: str = Query(..., min_length=3, max_length=253),
+    user_id: UUID = Depends(require_user_id),
+    provider: BaseLLMProvider = Depends(get_llm_provider),
+) -> StreamingResponse:
+    """Emit actual research phase/source transitions, then the saved company ID.
+
+    The worker owns its DB session so research can finish and save even if the
+    browser closes the progress stream while navigating to another page.
+    """
+    normalized = normalize_domain(domain)
+    if not is_valid_domain(normalized):
+        raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
+
+    async def events() -> AsyncIterator[str]:
+        queue: asyncio.Queue[dict[str, str] | None] = asyncio.Queue()
+
+        async def work() -> None:
+            try:
+                async with async_session_factory() as db:
+                    credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
+                    dossier = await run_research(
+                        normalized,
+                        user_id=user_id,
+                        provider=provider,
+                        enrichment_credentials=credentials,
+                        on_progress=queue.put_nowait,
+                    )
+                    queue.put_nowait({"type": "phase", "phase": "saving"})
+                    company = await companies_service.save_research_result(
+                        db, user_id=user_id, dossier=dossier
+                    )
+                queue.put_nowait({"type": "complete", "company_id": str(company.id)})
+            except Exception:  # noqa: BLE001 - send a terminal event after a streaming response starts
+                logger.exception("streamed research failed for %s", normalized)
+                queue.put_nowait({"type": "error", "message": "Research could not complete."})
+            finally:
+                queue.put_nowait(None)
+
+        # The task keeps running if the browser disconnects; its session is
+        # independent of the response and it still commits the research result.
+        task = asyncio.create_task(work())
+        _stream_research_tasks.add(task)
+        task.add_done_callback(_stream_research_tasks.discard)
+        yield f"data: {json.dumps({'type': 'phase', 'phase': 'verified'})}\n\n"
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=10)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if event is None:
+                break
+            yield f"data: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/match", response_model=PipelineRunOut, status_code=201)

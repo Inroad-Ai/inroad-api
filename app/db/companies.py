@@ -54,6 +54,11 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    updated_before: datetime | None = None,
+    source: str | None = None,
+    has_contact: bool | None = None,
+    contacted_after: datetime | None = None,
+    contacted_only: bool | None = None,
 ) -> tuple[list[Company], int]:
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id]
@@ -61,6 +66,22 @@ async def list_companies(
         filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
     if stage:
         filters.append(Company.stage == stage)
+    if updated_before is not None:
+        filters.append(Company.updated_at <= updated_before)
+    if source == "job_match":
+        filters.append(Company.matched_role_title.is_not(None))
+    elif source == "manual":
+        filters.append(Company.matched_role_title.is_(None))
+    if has_contact is not None:
+        filters.append(
+            Company.primary_contact_id.is_not(None)
+            if has_contact
+            else Company.primary_contact_id.is_(None)
+        )
+    if contacted_after is not None:
+        filters.append(Company.contacted_at >= contacted_after)
+    if contacted_only:
+        filters.append(Company.contacted_at.is_not(None))
 
     total = await db.scalar(select(func.count()).select_from(Company).where(*filters))
 

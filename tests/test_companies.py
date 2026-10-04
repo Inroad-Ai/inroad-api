@@ -271,5 +271,8 @@ async def test_overview_stats_count_only_the_callers_companies(db_session):
     assert stats.by_stage["researched"] == 1
     assert stats.contacted_within_window == 1
     assert stats.contacted_within_prior_window == 1
+    assert stats.contacted_companies == 2
+    assert stats.replied_companies == 0
+    assert stats.response_rate_percent == 0
     assert len(stats.companies_by_week) == companies_service.WEEKLY_TREND_WEEKS
     assert sum(point.count for point in stats.companies_by_week) == 3

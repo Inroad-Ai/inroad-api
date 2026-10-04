@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,8 +22,10 @@ from app.schemas.company import (
     CompanyListResponse,
     CompanyOut,
     CompanySort,
+    CompanySource,
     CompanyStage,
     CompanyUpdate,
+    OverviewActions,
     OverviewStats,
     PrimaryContactUpdate,
     StageUpdate,
@@ -30,6 +33,7 @@ from app.schemas.company import (
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import matching as matching_service
+from app.services import overview as overview_service
 from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services.connectors import enrichment as enrichment_service
@@ -52,6 +56,11 @@ async def list_companies(
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    updated_before: datetime | None = Query(default=None),
+    source: CompanySource | None = Query(default=None),
+    has_contact: bool | None = Query(default=None),
+    contacted_after: datetime | None = Query(default=None),
+    contacted_only: bool | None = Query(default=None),
 ) -> CompanyListResponse:
     return await companies_service.list_companies(
         db,
@@ -61,6 +70,11 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
+        updated_before=updated_before,
+        source=source.value if source else None,
+        has_contact=has_contact,
+        contacted_after=contacted_after,
+        contacted_only=contacted_only,
     )
 
 
@@ -73,6 +87,14 @@ async def get_overview(
     return await companies_service.get_overview_stats(
         db, user_id=user_id, contacted_window_days=contacted_window_days
     )
+
+
+@router.get("/overview/actions", response_model=OverviewActions)
+async def get_overview_actions(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OverviewActions:
+    return await overview_service.get_actions(db, user_id=user_id)
 
 
 @router.post("/research", response_model=CompanyOut, status_code=201)

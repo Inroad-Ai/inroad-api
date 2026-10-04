@@ -57,6 +57,11 @@ class PersonListResponse(BaseModel):
     total: int
 
 
+class PeopleOverview(BaseModel):
+    by_stage: dict[str, int]
+    contacted_people: int
+
+
 class PersonDetail(PersonOut):
     company_domain: str
     company_homepage_title: str | None = None

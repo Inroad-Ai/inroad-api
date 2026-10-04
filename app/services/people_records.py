@@ -17,6 +17,7 @@ from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.people import (
+    PeopleOverview,
     PersonDetail,
     PersonListItem,
     PersonListResponse,
@@ -30,6 +31,14 @@ _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_c
 _OUTREACH_CLOSED = AppError(
     "outreach_closed", "Outreach is closed for this contact", status_code=409
 )
+
+
+async def get_overview(db: AsyncSession, *, user_id: UUID) -> PeopleOverview:
+    counts, contacted = await people_db.overview_counts(db, user_id=user_id)
+    return PeopleOverview(
+        by_stage={stage.value: counts.get(stage.value, 0) for stage in PersonStage},
+        contacted_people=contacted,
+    )
 
 
 def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: str) -> bool:
@@ -59,7 +68,14 @@ def ensure_outreach_open(person: PersonModel) -> None:
 
 
 async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: PersonStage | None, page: int, page_size: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    stage: PersonStage | None,
+    page: int,
+    page_size: int,
+    contacted_before: datetime | None = None,
+    contacted_only: bool | None = None,
 ) -> PersonListResponse:
     rows, total = await people_db.list_people(
         db,
@@ -67,6 +83,8 @@ async def list_people(
         stage=stage.value if stage else None,
         page=page,
         page_size=page_size,
+        contacted_before=contacted_before,
+        contacted_only=contacted_only,
     )
     items = [
         PersonListItem(**PersonOut.model_validate(person).model_dump(), company_domain=domain)

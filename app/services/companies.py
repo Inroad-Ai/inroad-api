@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import companies as companies_db
+from app.db import overview as overview_db
 from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
@@ -49,6 +50,11 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    updated_before: datetime | None = None,
+    source: str | None = None,
+    has_contact: bool | None = None,
+    contacted_after: datetime | None = None,
+    contacted_only: bool | None = None,
 ) -> CompanyListResponse:
     rows, total = await companies_db.list_companies(
         db,
@@ -58,6 +64,11 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
+        updated_before=updated_before,
+        source=source,
+        has_contact=has_contact,
+        contacted_after=contacted_after,
+        contacted_only=contacted_only,
     )
     return CompanyListResponse(
         items=[CompanyOut.model_validate(row) for row in rows],
@@ -227,6 +238,8 @@ async def get_overview_stats(
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
     contacted_within_prior_window = 0
+    contacted_companies = 0
+    replied_companies = 0
     now = datetime.now(UTC)
     window_cutoff = now - timedelta(days=contacted_window_days)
     prior_cutoff = window_cutoff - timedelta(days=contacted_window_days)
@@ -245,6 +258,9 @@ async def get_overview_stats(
             by_stage[stage] += 1
 
         if contacted_at is not None:
+            contacted_companies += 1
+            if stage in (CompanyStage.responded.value, CompanyStage.interviewing.value):
+                replied_companies += 1
             if contacted_at >= window_cutoff:
                 contacted_within_window += 1
             elif contacted_at >= prior_cutoff:
@@ -260,6 +276,12 @@ async def get_overview_stats(
         contacted_window_days=contacted_window_days,
         contacted_within_window=contacted_within_window,
         contacted_within_prior_window=contacted_within_prior_window,
+        contacted_companies=contacted_companies,
+        replied_companies=replied_companies,
+        response_rate_percent=(
+            round(replied_companies * 100 / contacted_companies) if contacted_companies else 0
+        ),
+        sent_outreach_count=await overview_db.sent_outreach_count(db, user_id=user_id),
         companies_by_week=[
             WeeklyCompanyCount(week_start=week, count=weekly_counts[week]) for week in week_starts
         ],

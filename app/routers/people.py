@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.schemas.people import (
+    PeopleOverview,
     PersonDetail,
     PersonListResponse,
     PersonOut,
@@ -28,10 +30,26 @@ async def list_people(
     stage: PersonStage | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    contacted_before: datetime | None = Query(default=None),
+    contacted_only: bool | None = Query(default=None),
 ) -> PersonListResponse:
     return await people_records_service.list_people(
-        db, user_id=user_id, stage=stage, page=page, page_size=page_size
+        db,
+        user_id=user_id,
+        stage=stage,
+        page=page,
+        page_size=page_size,
+        contacted_before=contacted_before,
+        contacted_only=contacted_only,
     )
+
+
+@router.get("/overview", response_model=PeopleOverview)
+async def get_people_overview(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PeopleOverview:
+    return await people_records_service.get_overview(db, user_id=user_id)
 
 
 @router.get("/{person_id}", response_model=PersonDetail)

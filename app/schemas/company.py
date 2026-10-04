@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier, CompanyProfile
-from app.schemas.people import PersonOut
+from app.schemas.people import PersonListItem, PersonOut
 
 
 class CompanyStage(StrEnum):
@@ -28,6 +28,11 @@ class CompanySort(StrEnum):
     created_asc = "created_asc"
     domain_asc = "domain_asc"
     domain_desc = "domain_desc"
+
+
+class CompanySource(StrEnum):
+    job_match = "job_match"
+    manual = "manual"
 
 
 class CompanyOut(BaseModel):
@@ -119,5 +124,23 @@ class OverviewStats(BaseModel):
     contacted_within_window: int
     # Same length, immediately prior, so the UI can show a delta.
     contacted_within_prior_window: int
+    contacted_companies: int
+    replied_companies: int
+    response_rate_percent: int
+    sent_outreach_count: int
     # Oldest first, zero-filled so the chart has no gaps.
     companies_by_week: list[WeeklyCompanyCount]
+
+
+class OverviewActions(BaseModel):
+    follow_up_after_days: int
+    follow_up_companies: list[CompanyOut]
+    follow_up_companies_total: int
+    follow_up_people: list[PersonListItem]
+    follow_up_people_total: int
+    new_matches: list[CompanyOut]
+    new_matches_total: int
+    never_contacted: list[CompanyOut]
+    never_contacted_total: int
+    replies: list[PersonListItem]
+    replies_total: int

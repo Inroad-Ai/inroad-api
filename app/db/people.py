@@ -4,6 +4,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -82,7 +83,14 @@ async def list_people_for_company(
 
 
 async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: str | None, page: int, page_size: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    stage: str | None,
+    page: int,
+    page_size: int,
+    contacted_before: datetime | None = None,
+    contacted_only: bool | None = None,
 ) -> tuple[list[tuple[PersonModel, str]], int]:
     """(person, company_domain) pairs, newest-updated first, across every
     company the caller owns - what the contacts board's columns page
@@ -91,6 +99,10 @@ async def list_people(
     filters = [PersonModel.user_id == user_id]
     if stage:
         filters.append(PersonModel.stage == stage)
+    if contacted_before is not None:
+        filters.append(PersonModel.contacted_at <= contacted_before)
+    if contacted_only:
+        filters.append(PersonModel.contacted_at.is_not(None))
 
     total = await db.scalar(select(func.count()).select_from(PersonModel).where(*filters))
 
@@ -103,6 +115,24 @@ async def list_people(
         .limit(page_size)
     )
     return [(row[0], row[1]) for row in result.all()], total or 0
+
+
+async def overview_counts(db: AsyncSession, *, user_id: UUID) -> tuple[dict[str, int], int]:
+    rows = await db.execute(
+        select(
+            PersonModel.stage,
+            func.count(),
+            func.count().filter(PersonModel.contacted_at.is_not(None)),
+        )
+        .where(PersonModel.user_id == user_id)
+        .group_by(PersonModel.stage)
+    )
+    by_stage: dict[str, int] = {}
+    contacted = 0
+    for stage, count, contacted_count in rows.all():
+        by_stage[stage] = count
+        contacted += contacted_count
+    return by_stage, contacted
 
 
 async def get_person(

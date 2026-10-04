@@ -85,6 +85,26 @@ class PersonSummary(BaseModel):
     by_stage: dict[PersonStage, int]
 
 
+class PersonCompanyGroup(BaseModel):
+    """One company and the people at it that match the query - the By
+    company view's row, so the page does not make a request per company."""
+
+    company_id: UUID
+    company_domain: str
+    homepage_title: str | None = None
+    logo_url: str | None = None
+    people: list[PersonOut]
+
+
+class PersonCompanyGroupsResponse(BaseModel):
+    """Paged by company, so `total` counts companies, not people."""
+
+    items: list[PersonCompanyGroup]
+    page: int
+    page_size: int
+    total: int
+
+
 class PersonDetail(PersonOut):
     company_domain: str
     company_homepage_title: str | None = None

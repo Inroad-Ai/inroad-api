@@ -159,6 +159,66 @@ async def list_people(
     return [(row[0], row[1]) for row in result.all()], total or 0
 
 
+async def list_people_grouped_by_company(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    filters: PersonFilters,
+    role: str | None,
+    page: int,
+    page_size: int,
+) -> tuple[list[tuple[Company, list[PersonModel]]], int]:
+    """A page of companies, ordered by domain, each with the people at it
+    that match the filters. A company with no matching person is left out,
+    and inside a company only the matching people appear. The total counts
+    companies. The company page comes from the user-scoped people query, and
+    Company.user_id is checked again, so neither step can cross accounts."""
+    clauses = _scope_clauses(user_id, filters)
+    if role:
+        clauses.append(PersonModel.role_category == role)
+
+    matching_company_ids = (
+        select(PersonModel.company_id)
+        .join(Company, Company.id == PersonModel.company_id)
+        .where(*clauses)
+        .distinct()
+    )
+    total = await db.scalar(select(func.count()).select_from(matching_company_ids.subquery()))
+
+    companies = list(
+        (
+            await db.execute(
+                select(Company)
+                .where(Company.user_id == user_id, Company.id.in_(matching_company_ids))
+                .order_by(Company.domain.asc(), Company.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not companies:
+        return [], total or 0
+
+    people = (
+        (
+            await db.execute(
+                select(PersonModel)
+                .join(Company, Company.id == PersonModel.company_id)
+                .where(*clauses, PersonModel.company_id.in_([company.id for company in companies]))
+                .order_by(func.lower(PersonModel.name), PersonModel.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_company: dict[UUID, list[PersonModel]] = {company.id: [] for company in companies}
+    for person in people:
+        by_company[person.company_id].append(person)
+    return [(company, by_company[company.id]) for company in companies], total or 0
+
+
 async def count_people_by_role_and_stage(
     db: AsyncSession, *, user_id: UUID, filters: PersonFilters
 ) -> list[tuple[str, str, int]]:

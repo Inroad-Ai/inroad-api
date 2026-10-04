@@ -18,6 +18,8 @@ from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.dossier import PersonRole
 from app.schemas.people import (
+    PersonCompanyGroup,
+    PersonCompanyGroupsResponse,
     PersonDetail,
     PersonFilters,
     PersonListItem,
@@ -98,6 +100,36 @@ async def list_people(
         for person, domain in rows
     ]
     return PersonListResponse(items=items, page=page, page_size=page_size, total=total)
+
+
+async def list_people_by_company(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    filters: PersonFilters,
+    role: PersonRole | None,
+    page: int,
+    page_size: int,
+) -> PersonCompanyGroupsResponse:
+    groups, total = await people_db.list_people_grouped_by_company(
+        db,
+        user_id=user_id,
+        filters=filters,
+        role=role.value if role else None,
+        page=page,
+        page_size=page_size,
+    )
+    items = [
+        PersonCompanyGroup(
+            company_id=company.id,
+            company_domain=company.domain,
+            homepage_title=company.homepage_title,
+            logo_url=company.logo_url,
+            people=[PersonOut.model_validate(person) for person in people],
+        )
+        for company, people in groups
+    ]
+    return PersonCompanyGroupsResponse(items=items, page=page, page_size=page_size, total=total)
 
 
 async def summarize_people(

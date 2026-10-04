@@ -719,3 +719,93 @@ async def test_summary_is_scoped_to_the_owner(db_session):
 
     assert sum(summary.by_role.values()) == 0
     assert sum(summary.by_stage.values()) == 0
+
+
+async def _by_company(db_session, owner, **overrides):
+    params = {"filters": PersonFilters(), "role": None, "page": 1, "page_size": 10, **overrides}
+    return await people_records_service.list_people_by_company(db_session, user_id=owner, **params)
+
+
+async def test_by_company_groups_people_under_their_company_in_order(db_session):
+    owner = await make_user(db_session, "group@people.test")
+    zed = await _make_company(db_session, owner, "zed.com", homepage_title="Zed")
+    acme = await _make_company(db_session, owner, "acme.com", logo_url="https://acme.com/l.png")
+    await _seed(db_session, owner, zed, JANE)
+    await _seed(
+        db_session,
+        owner,
+        acme,
+        Person(name="bob", role_category=PersonRole.hr, source="x"),
+        Person(name="Alice", role_category=PersonRole.hr, source="x"),
+    )
+
+    grouped = await _by_company(db_session, owner)
+
+    assert [group.company_domain for group in grouped.items] == ["acme.com", "zed.com"]
+    assert [person.name for person in grouped.items[0].people] == ["Alice", "bob"]
+    assert grouped.items[0].logo_url == "https://acme.com/l.png"
+    assert grouped.items[1].homepage_title == "Zed"
+    assert grouped.total == 2
+
+
+async def test_by_company_leaves_out_companies_with_no_matching_people(db_session):
+    owner = await make_user(db_session, "groupempty@people.test")
+    with_people = await _make_company(db_session, owner, "has-people.com")
+    await _make_company(db_session, owner, "no-people.com")
+    await _seed(db_session, owner, with_people, JANE)
+
+    grouped = await _by_company(db_session, owner)
+
+    assert [group.company_domain for group in grouped.items] == ["has-people.com"]
+    assert grouped.total == 1
+
+
+async def test_by_company_role_filter_limits_both_companies_and_people(db_session):
+    owner = await make_user(db_session, "grouprole@people.test")
+    company_a = await _make_company(db_session, owner, "a-role.com")
+    company_b = await _make_company(db_session, owner, "b-role.com")
+    await _seed(db_session, owner, company_a, JANE, JOHN)
+    await _seed(db_session, owner, company_b, JANE.model_copy(update={"name": "Only Founder"}))
+
+    recruiters = await _by_company(db_session, owner, role=PersonRole.recruiter)
+
+    assert [group.company_domain for group in recruiters.items] == ["a-role.com"]
+    assert [person.name for person in recruiters.items[0].people] == ["John Smith"]
+    assert recruiters.total == 1
+
+
+async def test_by_company_search_by_name_shows_only_matching_people(db_session):
+    owner = await make_user(db_session, "groupsearch@people.test")
+    company = await _make_company(db_session, owner, "groupsearch.com")
+    await _seed(db_session, owner, company, JANE, JOHN)
+
+    by_name = await _by_company(db_session, owner, filters=PersonFilters(search="jane"))
+    by_domain = await _by_company(db_session, owner, filters=PersonFilters(search="groupsearch"))
+
+    assert [person.name for person in by_name.items[0].people] == ["Jane Doe"]
+    assert {person.name for person in by_domain.items[0].people} == {"Jane Doe", "John Smith"}
+
+
+async def test_by_company_pages_by_company_not_by_person(db_session):
+    owner = await make_user(db_session, "grouppage@people.test")
+    for index in range(3):
+        company = await _make_company(db_session, owner, f"page-{index}.com")
+        await _seed(db_session, owner, company, JANE, JOHN)
+
+    second = await _by_company(db_session, owner, page=2, page_size=2)
+
+    assert second.total == 3
+    assert [group.company_domain for group in second.items] == ["page-2.com"]
+    assert len(second.items[0].people) == 2
+
+
+async def test_by_company_never_surfaces_another_users_people(db_session):
+    owner = await make_user(db_session, "groupowner@people.test")
+    other = await make_user(db_session, "groupother@people.test")
+    company = await _make_company(db_session, owner, "groupowner.com")
+    await _seed(db_session, owner, company, JANE)
+
+    grouped = await _by_company(db_session, other)
+
+    assert grouped.total == 0
+    assert grouped.items == []

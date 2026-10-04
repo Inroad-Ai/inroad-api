@@ -12,6 +12,7 @@ from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.schemas.dossier import PersonRole
 from app.schemas.people import (
+    PersonCompanyGroupsResponse,
     PersonDetail,
     PersonFilters,
     PersonListResponse,
@@ -59,7 +60,33 @@ async def list_people(
     )
 
 
-# Declared before "/{person_id}" so "summary" is not read as a person id.
+# "summary" and "by-company" are declared before "/{person_id}" so they are not
+# read as a person id.
+@router.get("/by-company", response_model=PersonCompanyGroupsResponse)
+async def list_people_by_company(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+    search: str | None = Query(
+        default=None,
+        max_length=253,
+        description="Substring match on name, title or company domain",
+    ),
+    role: PersonRole | None = Query(default=None),
+    company_id: UUID | None = Query(default=None),
+    has_email: bool | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+) -> PersonCompanyGroupsResponse:
+    return await people_records_service.list_people_by_company(
+        db,
+        user_id=user_id,
+        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
+        role=role,
+        page=page,
+        page_size=page_size,
+    )
+
+
 @router.get("/summary", response_model=PersonSummary)
 async def get_people_summary(
     user_id: UUID = Depends(require_user_id),

@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.search import LIKE_ESCAPE, like_pattern
 from app.models.company import Company
 from app.schemas.company import CompanySort
 
@@ -22,19 +23,6 @@ _SORT_TO_COLUMN = {
     CompanySort.domain_asc: Company.domain.asc(),
     CompanySort.domain_desc: Company.domain.desc(),
 }
-
-# Backslash-escape LIKE's own wildcards so a domain containing "_" matches
-# literally rather than as "any character".
-_LIKE_ESCAPE = "\\"
-
-
-def _like_pattern(search: str) -> str:
-    escaped = (
-        search.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
-        .replace("%", f"{_LIKE_ESCAPE}%")
-        .replace("_", f"{_LIKE_ESCAPE}_")
-    )
-    return f"%{escaped}%"
 
 
 async def list_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
@@ -58,7 +46,7 @@ async def list_companies(
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id]
     if search:
-        filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
+        filters.append(Company.domain.ilike(like_pattern(search), escape=LIKE_ESCAPE))
     if stage:
         filters.append(Company.stage == stage)
 

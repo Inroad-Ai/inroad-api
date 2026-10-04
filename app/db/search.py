@@ -1,5 +1,3 @@
-"""Shared by every list query that offers a substring search."""
-
 # Backslash-escape LIKE's own wildcards so text containing "_" or "%" matches
 # literally rather than as a wildcard.
 LIKE_ESCAPE = "\\"

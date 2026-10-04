@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import people as people_db
+from app.db import people_listing as people_listing_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.dossier import PersonRole
@@ -84,7 +85,7 @@ async def list_people(
     contacted_before: datetime | None = None,
     sort: PersonSort = PersonSort.updated_desc,
 ) -> PersonListResponse:
-    rows, total = await people_db.list_people(
+    rows, total = await people_listing_db.list_people(
         db,
         user_id=user_id,
         filters=filters or PersonFilters(),
@@ -111,7 +112,7 @@ async def list_people_by_company(
     page: int,
     page_size: int,
 ) -> PersonCompanyGroupsResponse:
-    groups, total = await people_db.list_people_grouped_by_company(
+    groups, total = await people_listing_db.list_people_grouped_by_company(
         db,
         user_id=user_id,
         filters=filters,
@@ -135,7 +136,9 @@ async def list_people_by_company(
 async def summarize_people(
     db: AsyncSession, *, user_id: UUID, filters: PersonFilters
 ) -> PersonSummary:
-    rows = await people_db.count_people_by_role_and_stage(db, user_id=user_id, filters=filters)
+    rows = await people_listing_db.count_people_by_role_and_stage(
+        db, user_id=user_id, filters=filters
+    )
     by_role = {role: 0 for role in PersonRole}
     by_stage = {stage: 0 for stage in PersonStage}
     for role, stage, count in rows:

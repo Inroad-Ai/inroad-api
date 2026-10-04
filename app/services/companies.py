@@ -49,6 +49,7 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    hiring: bool | None = None,
 ) -> CompanyListResponse:
     rows, total = await companies_db.list_companies(
         db,
@@ -58,6 +59,7 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
+        hiring=hiring,
     )
     return CompanyListResponse(
         items=[CompanyOut.model_validate(row) for row in rows],

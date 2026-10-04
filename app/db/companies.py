@@ -42,13 +42,21 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    hiring: bool | None = None,
 ) -> tuple[list[Company], int]:
-    """Returns (rows, total_count) for one page of the caller's companies."""
+    """Returns (rows, total_count) for one page of the caller's companies.
+
+    `hiring` matches only a known answer: true needs is_hiring true, false
+    needs it false, and a company whose hiring status is unknown matches
+    neither - unknown is not the same as "not hiring".
+    """
     filters = [Company.user_id == user_id]
     if search:
         filters.append(Company.domain.ilike(like_pattern(search), escape=LIKE_ESCAPE))
     if stage:
         filters.append(Company.stage == stage)
+    if hiring is not None:
+        filters.append(Company.is_hiring.is_(hiring))
 
     total = await db.scalar(select(func.count()).select_from(Company).where(*filters))
 

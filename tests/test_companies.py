@@ -273,3 +273,50 @@ async def test_overview_stats_count_only_the_callers_companies(db_session):
     assert stats.contacted_within_prior_window == 1
     assert len(stats.companies_by_week) == companies_service.WEEKLY_TREND_WEEKS
     assert sum(point.count for point in stats.companies_by_week) == 3
+
+
+async def test_list_hiring_filter_matches_only_a_known_answer(db_session):
+    owner = await make_user(db_session, "hiring@companies.test")
+    await _make_company(db_session, owner, "hiring.com", is_hiring=True, open_roles=3)
+    await _make_company(db_session, owner, "quiet.com", is_hiring=False, open_roles=0)
+    await _make_company(db_session, owner, "unknown.com", is_hiring=None)
+
+    async def listed(hiring):
+        return await companies_service.list_companies(
+            db_session,
+            user_id=owner,
+            search=None,
+            stage=None,
+            sort=CompanySort.domain_asc,
+            page=1,
+            page_size=25,
+            hiring=hiring,
+        )
+
+    assert [item.domain for item in (await listed(True)).items] == ["hiring.com"]
+    assert [item.domain for item in (await listed(False)).items] == ["quiet.com"]
+    everything = await listed(None)
+    assert [item.domain for item in everything.items] == ["hiring.com", "quiet.com", "unknown.com"]
+    assert everything.total == 3
+
+
+async def test_list_hiring_filter_combines_with_stage_and_stays_scoped(db_session):
+    owner = await make_user(db_session, "hiringscope@companies.test")
+    other = await make_user(db_session, "hiringother@companies.test")
+    await _make_company(db_session, owner, "a.com", is_hiring=True, stage="contacted")
+    await _make_company(db_session, owner, "b.com", is_hiring=True, stage="researched")
+    await _make_company(db_session, other, "c.com", is_hiring=True, stage="contacted")
+
+    listed = await companies_service.list_companies(
+        db_session,
+        user_id=owner,
+        search=None,
+        stage=CompanyStage.contacted.value,
+        sort=CompanySort.domain_asc,
+        page=1,
+        page_size=25,
+        hiring=True,
+    )
+
+    assert [item.domain for item in listed.items] == ["a.com"]
+    assert listed.total == 1

@@ -50,7 +50,7 @@ async def list_companies(
     ),
     stage: CompanyStage | None = Query(default=None),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
-    hiring: bool | None = Query(
+    is_hiring: bool | None = Query(
         default=None,
         description=(
             "true: only companies known to be hiring; false: known not to be. "
@@ -68,7 +68,7 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
-        hiring=hiring,
+        is_hiring=is_hiring,
     )
 
 

@@ -4,16 +4,19 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, and_, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.search import LIKE_ESCAPE, like_pattern
 from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.dossier import Person
+from app.schemas.people import PersonFilters, PersonSort
 
 
 def _dedup_key(company_id: UUID, name: str) -> str:
@@ -81,24 +84,75 @@ async def list_people_for_company(
     return list(result.scalars().all())
 
 
-async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: str | None, page: int, page_size: int
-) -> tuple[list[tuple[PersonModel, str]], int]:
-    """(person, company_domain) pairs, newest-updated first, across every
-    company the caller owns - what the contacts board's columns page
-    through. The join is inner, not outer: a person row never outlives its
-    company (ondelete='CASCADE'), so every row has one."""
-    filters = [PersonModel.user_id == user_id]
-    if stage:
-        filters.append(PersonModel.stage == stage)
+_SORT_TO_ORDER = {
+    PersonSort.updated_desc: PersonModel.updated_at.desc(),
+    PersonSort.updated_asc: PersonModel.updated_at.asc(),
+    PersonSort.name_asc: func.lower(PersonModel.name).asc(),
+    PersonSort.name_desc: func.lower(PersonModel.name).desc(),
+    PersonSort.contacted_asc: PersonModel.contacted_at.asc().nulls_last(),
+}
 
-    total = await db.scalar(select(func.count()).select_from(PersonModel).where(*filters))
+# An email of "" or whitespace is as good as none for reaching someone.
+_HAS_EMAIL = and_(PersonModel.email.is_not(None), func.btrim(PersonModel.email) != "")
+
+
+def _scope_clauses(user_id: UUID, filters: PersonFilters) -> list[ColumnElement[bool]]:
+    """The caller's rows plus the shared narrowing. The search clause reads
+    Company.domain, so any query using it has to join Company."""
+    clauses: list[ColumnElement[bool]] = [PersonModel.user_id == user_id]
+    if filters.search:
+        pattern = like_pattern(filters.search)
+        clauses.append(
+            or_(
+                PersonModel.name.ilike(pattern, escape=LIKE_ESCAPE),
+                PersonModel.title.ilike(pattern, escape=LIKE_ESCAPE),
+                Company.domain.ilike(pattern, escape=LIKE_ESCAPE),
+            )
+        )
+    if filters.company_id:
+        clauses.append(PersonModel.company_id == filters.company_id)
+    if filters.has_email is not None:
+        clauses.append(_HAS_EMAIL if filters.has_email else not_(_HAS_EMAIL))
+    return clauses
+
+
+async def list_people(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    filters: PersonFilters,
+    stage: str | None,
+    role: str | None,
+    contacted_before: datetime | None,
+    sort: PersonSort,
+    page: int,
+    page_size: int,
+) -> tuple[list[tuple[PersonModel, str]], int]:
+    """(person, company_domain) pairs across every company the caller owns -
+    what the contacts board's columns page through. The join is inner, not
+    outer: a person row never outlives its company (ondelete='CASCADE'), so
+    every row has one. The id tiebreaker keeps paging stable when the sort
+    column has ties."""
+    clauses = _scope_clauses(user_id, filters)
+    if stage:
+        clauses.append(PersonModel.stage == stage)
+    if role:
+        clauses.append(PersonModel.role_category == role)
+    if contacted_before:
+        clauses.append(PersonModel.contacted_at < contacted_before)
+
+    total = await db.scalar(
+        select(func.count())
+        .select_from(PersonModel)
+        .join(Company, Company.id == PersonModel.company_id)
+        .where(*clauses)
+    )
 
     result = await db.execute(
         select(PersonModel, Company.domain)
         .join(Company, Company.id == PersonModel.company_id)
-        .where(*filters)
-        .order_by(PersonModel.updated_at.desc())
+        .where(*clauses)
+        .order_by(_SORT_TO_ORDER[sort], PersonModel.id)
         .offset((page - 1) * page_size)
         .limit(page_size)
     )

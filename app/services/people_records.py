@@ -16,11 +16,14 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
+from app.schemas.dossier import PersonRole
 from app.schemas.people import (
     PersonDetail,
+    PersonFilters,
     PersonListItem,
     PersonListResponse,
     PersonOut,
+    PersonSort,
     PersonStage,
 )
 from app.services.connectors.enrichment import find_contact_info
@@ -58,13 +61,34 @@ def ensure_outreach_open(person: PersonModel) -> None:
         raise _OUTREACH_CLOSED
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """A timestamp sent without an offset is taken as UTC, so it can be
+    compared with the timestamptz column instead of failing the query."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
 async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: PersonStage | None, page: int, page_size: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    stage: PersonStage | None,
+    page: int,
+    page_size: int,
+    filters: PersonFilters | None = None,
+    role: PersonRole | None = None,
+    contacted_before: datetime | None = None,
+    sort: PersonSort = PersonSort.updated_desc,
 ) -> PersonListResponse:
     rows, total = await people_db.list_people(
         db,
         user_id=user_id,
+        filters=filters or PersonFilters(),
         stage=stage.value if stage else None,
+        role=role.value if role else None,
+        contacted_before=_as_utc(contacted_before),
+        sort=sort,
         page=page,
         page_size=page_size,
     )

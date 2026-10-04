@@ -5,6 +5,7 @@ stage."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -19,6 +20,25 @@ class PersonStage(StrEnum):
     contacted = "contacted"
     replied = "replied"
     closed = "closed"
+
+
+class PersonSort(StrEnum):
+    updated_desc = "updated_desc"
+    updated_asc = "updated_asc"
+    name_asc = "name_asc"
+    name_desc = "name_desc"
+    contacted_asc = "contacted_asc"
+
+
+@dataclass(frozen=True)
+class PersonFilters:
+    """The narrowing every people query shares: free text, one company, and
+    whether an email is known. Kept apart from stage/role so the summary
+    counts can honour these without a selected chip zeroing out the others."""
+
+    search: str | None = None
+    company_id: UUID | None = None
+    has_email: bool | None = None
 
 
 class PersonOut(BaseModel):

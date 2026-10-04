@@ -7,6 +7,7 @@ test in its own rolled-back transaction.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -14,7 +15,7 @@ from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import people as people_db
 from app.schemas.dossier import Person, PersonRole
-from app.schemas.people import PersonStage
+from app.schemas.people import PersonFilters, PersonSort, PersonStage
 from app.services import people_records as people_records_service
 from app.services.connectors.contact_match import ContactMatch
 from tests.helpers import make_user
@@ -400,3 +401,255 @@ async def test_enrich_person_propagates_errors_from_find_contact_info(db_session
         await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
 
     assert exc_info.value.code == "no_enrichment_provider_connected"
+
+
+# --------------------------------------------------------------------------
+# contacts board: filters, sort and paging
+# --------------------------------------------------------------------------
+
+
+async def _list(db_session, owner, **overrides):
+    params = {"stage": None, "page": 1, "page_size": 25, **overrides}
+    return await people_records_service.list_people(db_session, user_id=owner, **params)
+
+
+async def _seed(db_session, owner, company, *people):
+    return await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=list(people)
+    )
+
+
+async def _set_contacted_at(db_session, owner, person, when):
+    await people_db.update_person(
+        db_session,
+        user_id=owner,
+        person_id=person.id,
+        values={"stage": "contacted", "contacted_at": when},
+    )
+
+
+async def test_search_matches_name_title_and_company_domain(db_session):
+    owner = await make_user(db_session, "search@people.test")
+    stripe = await _make_company(db_session, owner, "stripe.com")
+    acme = await _make_company(db_session, owner, "acme.com")
+    await _seed(
+        db_session,
+        owner,
+        stripe,
+        Person(name="Jane Doe", role_category=PersonRole.founder, title="CEO", source="x"),
+        Person(
+            name="John Smith",
+            role_category=PersonRole.recruiter,
+            title="Talent Partner",
+            source="x",
+        ),
+    )
+    await _seed(
+        db_session, owner, acme, Person(name="Zed Zee", role_category=PersonRole.hr, source="x")
+    )
+
+    by_name = await _list(db_session, owner, filters=PersonFilters(search="JANE"))
+    by_title = await _list(db_session, owner, filters=PersonFilters(search="talent"))
+    by_domain = await _list(db_session, owner, filters=PersonFilters(search="stripe"))
+
+    assert [item.name for item in by_name.items] == ["Jane Doe"]
+    assert [item.name for item in by_title.items] == ["John Smith"]
+    assert {item.name for item in by_domain.items} == {"Jane Doe", "John Smith"}
+    assert by_domain.total == 2
+
+
+async def test_search_treats_like_wildcards_literally(db_session):
+    owner = await make_user(db_session, "wildcard@people.test")
+    company = await _make_company(db_session, owner, "wild.com")
+    await _seed(
+        db_session,
+        owner,
+        company,
+        Person(name="Al_Bo", role_category=PersonRole.employee, source="x"),
+        Person(name="Alxbo", role_category=PersonRole.employee, source="x"),
+    )
+
+    underscore = await _list(db_session, owner, filters=PersonFilters(search="al_bo"))
+    percent = await _list(db_session, owner, filters=PersonFilters(search="%"))
+
+    assert [item.name for item in underscore.items] == ["Al_Bo"]
+    assert percent.total == 0
+
+
+async def test_list_filters_by_role(db_session):
+    owner = await make_user(db_session, "role@people.test")
+    company = await _make_company(db_session, owner, "role.com")
+    await _seed(db_session, owner, company, JANE, JOHN)
+
+    recruiters = await _list(db_session, owner, role=PersonRole.recruiter)
+
+    assert [item.name for item in recruiters.items] == ["John Smith"]
+
+
+async def test_list_filters_by_company(db_session):
+    owner = await make_user(db_session, "bycompany@people.test")
+    company_a = await _make_company(db_session, owner, "a-co.com")
+    company_b = await _make_company(db_session, owner, "b-co.com")
+    await _seed(db_session, owner, company_a, JANE)
+    await _seed(db_session, owner, company_b, JOHN)
+
+    only_b = await _list(db_session, owner, filters=PersonFilters(company_id=company_b.id))
+
+    assert [item.name for item in only_b.items] == ["John Smith"]
+
+
+async def test_has_email_filter_treats_blank_email_as_missing(db_session):
+    owner = await make_user(db_session, "email@people.test")
+    company = await _make_company(db_session, owner, "email.com")
+    await _seed(
+        db_session,
+        owner,
+        company,
+        Person(name="Has Email", role_category=PersonRole.hr, email="a@email.com", source="x"),
+        Person(name="Blank Email", role_category=PersonRole.hr, email="   ", source="x"),
+        Person(name="No Email", role_category=PersonRole.hr, source="x"),
+    )
+
+    with_email = await _list(db_session, owner, filters=PersonFilters(has_email=True))
+    without_email = await _list(db_session, owner, filters=PersonFilters(has_email=False))
+
+    assert [item.name for item in with_email.items] == ["Has Email"]
+    assert {item.name for item in without_email.items} == {"Blank Email", "No Email"}
+
+
+async def test_contacted_before_keeps_only_people_contacted_earlier(db_session):
+    owner = await make_user(db_session, "before@people.test")
+    company = await _make_company(db_session, owner, "before.com")
+    [old, recent, _never] = await _seed(
+        db_session,
+        owner,
+        company,
+        Person(name="Old Contact", role_category=PersonRole.hr, source="x"),
+        Person(name="Recent Contact", role_category=PersonRole.hr, source="x"),
+        Person(name="Never Contacted", role_category=PersonRole.hr, source="x"),
+    )
+    now = datetime.now(UTC)
+    await _set_contacted_at(db_session, owner, old, now - timedelta(days=10))
+    await _set_contacted_at(db_session, owner, recent, now - timedelta(days=1))
+    cutoff = now - timedelta(days=5)
+
+    overdue = await _list(db_session, owner, stage=PersonStage.contacted, contacted_before=cutoff)
+    naive = await _list(
+        db_session,
+        owner,
+        stage=PersonStage.contacted,
+        contacted_before=cutoff.replace(tzinfo=None),
+    )
+
+    assert [item.name for item in overdue.items] == ["Old Contact"]
+    assert [item.name for item in naive.items] == ["Old Contact"]
+
+
+async def test_total_and_paging_follow_the_filters(db_session):
+    owner = await make_user(db_session, "paging@people.test")
+    company = await _make_company(db_session, owner, "paging.com")
+    await _seed(
+        db_session,
+        owner,
+        company,
+        *[
+            Person(name=f"Recruiter {n}", role_category=PersonRole.recruiter, source="x")
+            for n in range(3)
+        ],
+        Person(name="Founder", role_category=PersonRole.founder, source="x"),
+    )
+
+    second_page = await _list(
+        db_session, owner, role=PersonRole.recruiter, page=2, page_size=2, sort=PersonSort.name_asc
+    )
+
+    assert second_page.total == 3
+    assert [item.name for item in second_page.items] == ["Recruiter 2"]
+
+
+async def test_sort_by_name_ignores_case(db_session):
+    owner = await make_user(db_session, "namesort@people.test")
+    company = await _make_company(db_session, owner, "namesort.com")
+    await _seed(
+        db_session,
+        owner,
+        company,
+        Person(name="bob", role_category=PersonRole.hr, source="x"),
+        Person(name="Alice", role_category=PersonRole.hr, source="x"),
+        Person(name="carol", role_category=PersonRole.hr, source="x"),
+    )
+
+    ascending = await _list(db_session, owner, sort=PersonSort.name_asc)
+    descending = await _list(db_session, owner, sort=PersonSort.name_desc)
+
+    assert [item.name for item in ascending.items] == ["Alice", "bob", "carol"]
+    assert [item.name for item in descending.items] == ["carol", "bob", "Alice"]
+
+
+async def test_sort_by_contacted_puts_longest_waiting_first_and_never_contacted_last(db_session):
+    owner = await make_user(db_session, "contactsort@people.test")
+    company = await _make_company(db_session, owner, "contactsort.com")
+    [older, newer, _never] = await _seed(
+        db_session,
+        owner,
+        company,
+        Person(name="Older", role_category=PersonRole.hr, source="x"),
+        Person(name="Newer", role_category=PersonRole.hr, source="x"),
+        Person(name="Never", role_category=PersonRole.hr, source="x"),
+    )
+    now = datetime.now(UTC)
+    await _set_contacted_at(db_session, owner, older, now - timedelta(days=9))
+    await _set_contacted_at(db_session, owner, newer, now - timedelta(days=2))
+
+    listed = await _list(db_session, owner, sort=PersonSort.contacted_asc)
+
+    assert [item.name for item in listed.items] == ["Older", "Newer", "Never"]
+
+
+async def test_filters_never_surface_another_users_people(db_session):
+    owner = await make_user(db_session, "ownerfilter@people.test")
+    other = await make_user(db_session, "otherfilter@people.test")
+    company = await _make_company(db_session, owner, "ownerfilter.com")
+    await _seed(db_session, owner, company, JANE)
+
+    listed = await _list(
+        db_session,
+        other,
+        role=PersonRole.founder,
+        filters=PersonFilters(search="jane", has_email=False),
+    )
+
+    assert listed.total == 0
+    assert listed.items == []
+
+
+async def test_filters_combine(db_session):
+    owner = await make_user(db_session, "combine@people.test")
+    company = await _make_company(db_session, owner, "combine.com")
+    await _seed(
+        db_session,
+        owner,
+        company,
+        Person(
+            name="Match Me",
+            role_category=PersonRole.recruiter,
+            email="m@combine.com",
+            source="x",
+        ),
+        Person(name="Match No Email", role_category=PersonRole.recruiter, source="x"),
+        Person(
+            name="Match Wrong Role",
+            role_category=PersonRole.founder,
+            email="w@combine.com",
+            source="x",
+        ),
+    )
+
+    listed = await _list(
+        db_session,
+        owner,
+        role=PersonRole.recruiter,
+        filters=PersonFilters(search="match", has_email=True),
+    )
+
+    assert [item.name for item in listed.items] == ["Match Me"]

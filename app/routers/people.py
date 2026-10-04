@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -9,10 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.db.session import get_db
+from app.schemas.dossier import PersonRole
 from app.schemas.people import (
     PersonDetail,
+    PersonFilters,
     PersonListResponse,
     PersonOut,
+    PersonSort,
     PersonStage,
     PersonStageUpdate,
 )
@@ -26,11 +30,31 @@ async def list_people(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     stage: PersonStage | None = Query(default=None),
+    search: str | None = Query(
+        default=None,
+        max_length=253,
+        description="Substring match on name, title or company domain",
+    ),
+    role: PersonRole | None = Query(default=None),
+    company_id: UUID | None = Query(default=None),
+    has_email: bool | None = Query(default=None),
+    contacted_before: datetime | None = Query(
+        default=None, description="Only people first contacted before this time"
+    ),
+    sort: PersonSort = Query(default=PersonSort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> PersonListResponse:
     return await people_records_service.list_people(
-        db, user_id=user_id, stage=stage, page=page, page_size=page_size
+        db,
+        user_id=user_id,
+        stage=stage,
+        page=page,
+        page_size=page_size,
+        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
+        role=role,
+        contacted_before=contacted_before,
+        sort=sort,
     )
 
 

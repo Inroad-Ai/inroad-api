@@ -28,7 +28,7 @@ _SORT_TO_COLUMN = {
 _LIKE_ESCAPE = "\\"
 
 
-def _like_pattern(search: str) -> str:
+def domain_search_pattern(search: str) -> str:
     escaped = (
         search.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
         .replace("%", f"{_LIKE_ESCAPE}%")
@@ -58,7 +58,7 @@ async def list_companies(
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id]
     if search:
-        filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
+        filters.append(Company.domain.ilike(domain_search_pattern(search), escape=_LIKE_ESCAPE))
     if stage:
         filters.append(Company.stage == stage)
 

@@ -126,6 +126,40 @@ async def test_research_history_shows_latest_run_per_company_and_paginates(db_se
     assert old_stripe.id == first.items[0].id
 
 
+async def test_research_history_search_filters_before_pagination(db_session):
+    owner = await make_user(db_session, "search-owner@runs.test")
+    other = await make_user(db_session, "search-other@runs.test")
+    for domain in ("stripe.com", "stripey.io", "a_b.com", "axb.com"):
+        await companies_service.save_research_result(
+            db_session, user_id=owner, dossier=_dossier(domain)
+        )
+    await companies_service.save_research_result(
+        db_session, user_id=other, dossier=_dossier("stripe-private.com")
+    )
+
+    first = await companies_service.list_research_history(
+        db_session, user_id=owner, search="STRIPE", offset=0, limit=1
+    )
+    second = await companies_service.list_research_history(
+        db_session, user_id=owner, search="STRIPE", offset=1, limit=1
+    )
+    literal_underscore = await companies_service.list_research_history(
+        db_session, user_id=owner, search="_", offset=0, limit=20
+    )
+    blank = await companies_service.list_research_history(
+        db_session, user_id=owner, search="   ", offset=0, limit=20
+    )
+
+    assert first.total == second.total == 2
+    assert [item.domain for item in first.items + second.items] == [
+        "stripey.io",
+        "stripe.com",
+    ]
+    assert literal_underscore.total == 1
+    assert [item.domain for item in literal_underscore.items] == ["a_b.com"]
+    assert blank.total == 4
+
+
 async def test_save_creates_a_company_and_a_research_run(db_session):
     owner = await make_user(db_session, "save@runs.test")
 

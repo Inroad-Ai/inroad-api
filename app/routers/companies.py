@@ -80,11 +80,14 @@ async def get_overview(
 async def list_research_history(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
+    search: str | None = Query(
+        default=None, max_length=253, description="Substring match on domain"
+    ),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> ResearchHistoryResponse:
     return await companies_service.list_research_history(
-        db, user_id=user_id, offset=offset, limit=limit
+        db, user_id=user_id, search=search, offset=offset, limit=limit
     )
 
 

@@ -69,10 +69,10 @@ async def list_companies(
 
 
 async def list_research_history(
-    db: AsyncSession, *, user_id: UUID, offset: int, limit: int
+    db: AsyncSession, *, user_id: UUID, offset: int, limit: int, search: str | None = None
 ) -> ResearchHistoryResponse:
     rows, total = await research_run_db.list_latest_research_runs(
-        db, user_id=user_id, offset=offset, limit=limit
+        db, user_id=user_id, search=search, offset=offset, limit=limit
     )
     return ResearchHistoryResponse(
         items=[

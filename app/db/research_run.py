@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.companies import domain_search_pattern
 from app.models.company import Company
 from app.models.research_run import ResearchRun
 
@@ -61,18 +62,22 @@ async def list_research_runs(
 
 
 async def list_latest_research_runs(
-    db: AsyncSession, *, user_id: UUID, offset: int, limit: int
+    db: AsyncSession, *, user_id: UUID, offset: int, limit: int, search: str | None = None
 ) -> tuple[list[tuple[ResearchRun, str]], int]:
+    filters = [ResearchRun.user_id == user_id, Company.user_id == user_id]
+    if search and search.strip():
+        filters.append(Company.domain.ilike(domain_search_pattern(search.strip()), escape="\\"))
+
     latest = (
         select(ResearchRun, Company.domain)
         .join(Company, Company.id == ResearchRun.company_id)
-        .where(ResearchRun.user_id == user_id, Company.user_id == user_id)
+        .where(*filters)
     )
     total = await db.scalar(
         select(func.count())
         .select_from(ResearchRun)
         .join(Company, Company.id == ResearchRun.company_id)
-        .where(ResearchRun.user_id == user_id, Company.user_id == user_id)
+        .where(*filters)
     )
     result = await db.execute(
         latest.order_by(ResearchRun.created_at.desc(), ResearchRun.id.desc())

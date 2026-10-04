@@ -22,12 +22,10 @@ from app.schemas.people import (
     PersonStageUpdate,
     PersonSummary,
 )
+from app.schemas.query import MAX_PAGE_NUMBER, MAX_SEARCH_LENGTH, NO_NUL_PATTERN
 from app.services import people_records as people_records_service
 
 router = APIRouter(prefix="/api/people", tags=["people"])
-
-# Longest valid domain name, since search also matches company domains.
-MAX_SEARCH_LENGTH = 253
 
 # A group carries every person at its company, so its pages are smaller than a flat list's.
 GROUPED_DEFAULT_PAGE_SIZE = 10
@@ -38,6 +36,7 @@ def get_person_filters(
     search: str | None = Query(
         default=None,
         max_length=MAX_SEARCH_LENGTH,
+        pattern=NO_NUL_PATTERN,
         description="Substring match on name, title or company domain",
     ),
     company_id: UUID | None = Query(default=None),
@@ -57,7 +56,7 @@ async def list_people(
         default=None, description="Only people first contacted before this time"
     ),
     sort: PersonSort = Query(default=PersonSort.updated_desc),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE_NUMBER),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> PersonListResponse:
     return await people_records_service.list_people(
@@ -81,7 +80,7 @@ async def list_people_by_company(
     db: AsyncSession = Depends(get_db),
     filters: PersonFilters = Depends(get_person_filters),
     role: PersonRole | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE_NUMBER),
     page_size: int = Query(default=GROUPED_DEFAULT_PAGE_SIZE, ge=1, le=GROUPED_MAX_PAGE_SIZE),
 ) -> PersonCompanyGroupsResponse:
     return await people_records_service.list_people_by_company(

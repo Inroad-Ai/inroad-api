@@ -28,6 +28,7 @@ from app.schemas.company import (
     StageUpdate,
 )
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
+from app.schemas.query import MAX_PAGE_NUMBER, MAX_SEARCH_LENGTH, NO_NUL_PATTERN
 from app.services import companies as companies_service
 from app.services import matching as matching_service
 from app.services import people_records as people_records_service
@@ -46,7 +47,10 @@ async def list_companies(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     search: str | None = Query(
-        default=None, max_length=253, description="Substring match on domain"
+        default=None,
+        max_length=MAX_SEARCH_LENGTH,
+        pattern=NO_NUL_PATTERN,
+        description="Substring match on domain",
     ),
     stage: CompanyStage | None = Query(default=None),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
@@ -57,7 +61,7 @@ async def list_companies(
             "Unknown hiring status matches neither."
         ),
     ),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE_NUMBER),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> CompanyListResponse:
     return await companies_service.list_companies(

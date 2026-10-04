@@ -21,15 +21,16 @@ from app.schemas.company import (
     CompanySort,
     CompanyStage,
     OverviewStats,
+    ResearchHistoryItem,
+    ResearchHistoryResponse,
     ResearchRunSummary,
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
 
-# Display caps for the profile history list and the Overview trend chart.
-# Not query limits callers tune.
-RECENT_RESEARCH_RUNS_LIMIT = 5
+# Display caps for the latest research result and the Overview trend chart.
+LATEST_RESEARCH_RUN_LIMIT = 1
 WEEKLY_TREND_WEEKS = 12
 
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
@@ -67,6 +68,29 @@ async def list_companies(
     )
 
 
+async def list_research_history(
+    db: AsyncSession, *, user_id: UUID, offset: int, limit: int
+) -> ResearchHistoryResponse:
+    rows, total = await research_run_db.list_latest_research_runs(
+        db, user_id=user_id, offset=offset, limit=limit
+    )
+    return ResearchHistoryResponse(
+        items=[
+            ResearchHistoryItem(
+                id=run.id,
+                company_id=run.company_id,
+                domain=domain,
+                created_at=run.created_at,
+                partial=run.partial,
+                from_cache=run.from_cache,
+                elapsed_ms=run.elapsed_ms,
+            )
+            for run, domain in rows
+        ],
+        total=total,
+    )
+
+
 async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company:
     """404s for a company that doesn't exist and for one belonging to someone
     else, identically: a guessed id must not confirm another user's data."""
@@ -80,7 +104,7 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     """The saved row plus its research trail, for the profile page."""
     company = await get_company(db, user_id=user_id, company_id=company_id)
     runs, run_count = await research_run_db.list_research_runs(
-        db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
+        db, user_id=user_id, company_id=company_id, limit=LATEST_RESEARCH_RUN_LIMIT
     )
     people_rows = await people_db.list_people_for_company(
         db, user_id=user_id, company_id=company_id
@@ -131,7 +155,7 @@ async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
     """Upserts the company on (user_id, domain), its found people, and
-    appends its research_runs row, all in one transaction. The only place a
+    replaces its latest research_runs row, all in one transaction. The only place a
     company is created."""
     company = await companies_db.upsert_company(
         db,
@@ -143,7 +167,7 @@ async def save_research_result(
         await people_db.upsert_people(
             db, user_id=user_id, company_id=company.id, people=dossier.people.people
         )
-    await research_run_db.insert_research_run(
+    await research_run_db.upsert_research_run(
         db,
         user_id=user_id,
         company_id=company.id,

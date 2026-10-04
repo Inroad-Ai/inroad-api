@@ -82,6 +82,16 @@ class ResearchRunSummary(BaseModel):
     elapsed_ms: int
 
 
+class ResearchHistoryItem(ResearchRunSummary):
+    company_id: UUID
+    domain: str
+
+
+class ResearchHistoryResponse(BaseModel):
+    items: list[ResearchHistoryItem]
+    total: int
+
+
 class CompanyDetail(CompanyOut):
     latest_research: CompanyDossier | None = None
     research_run_count: int = 0

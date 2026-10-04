@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,8 +17,6 @@ class ResearchRun(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
-    # No unique constraint on company_id: a company accumulates one row per
-    # research run, which is what the profile page's history list reads.
     company_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
     )
@@ -35,6 +33,7 @@ class ResearchRun(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("user_id", "company_id", name="research_runs_user_company_key"),
         Index(
             "research_runs_company_created_at_idx",
             "company_id",

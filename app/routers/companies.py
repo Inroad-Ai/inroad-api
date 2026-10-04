@@ -25,6 +25,7 @@ from app.schemas.company import (
     CompanyUpdate,
     OverviewStats,
     PrimaryContactUpdate,
+    ResearchHistoryResponse,
     StageUpdate,
 )
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
@@ -72,6 +73,18 @@ async def get_overview(
 ) -> OverviewStats:
     return await companies_service.get_overview_stats(
         db, user_id=user_id, contacted_window_days=contacted_window_days
+    )
+
+
+@router.get("/research/history", response_model=ResearchHistoryResponse)
+async def list_research_history(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> ResearchHistoryResponse:
+    return await companies_service.list_research_history(
+        db, user_id=user_id, offset=offset, limit=limit
     )
 
 

@@ -3,8 +3,8 @@ real test database (see conftest.py's db_session fixture), each test in its
 own rolled-back transaction.
 
 The three things worth proving: saving writes both rows, saving the same
-domain twice updates the one company and appends a second run rather than
-duplicating, and neither the company nor its runs are reachable by anyone
+domain twice updates the one company and its latest run rather than
+duplicating, and neither the company nor its run is reachable by anyone
 but their owner.
 """
 
@@ -72,6 +72,58 @@ async def _backdate_runs(db_session, company_id: uuid.UUID) -> None:
         .where(ResearchRun.company_id == company_id)
         .values(created_at=datetime.now(UTC) - timedelta(hours=1))
     )
+
+
+async def test_research_history_shows_latest_run_per_company_and_paginates(db_session):
+    owner = await make_user(db_session, "history-owner@runs.test")
+    other = await make_user(db_session, "history-other@runs.test")
+    now = datetime.now(UTC)
+
+    async def add_run(user_id, domain, minutes_ago, partial=False):
+        company = Company(user_id=user_id, domain=domain)
+        db_session.add(company)
+        await db_session.flush()
+        run = ResearchRun(
+            user_id=user_id,
+            company_id=company.id,
+            raw_response={},
+            partial=partial,
+            from_cache=False,
+            elapsed_ms=100,
+            created_at=now - timedelta(minutes=minutes_ago),
+        )
+        db_session.add(run)
+        await db_session.flush()
+        return company, run
+
+    stripe, old_stripe = await add_run(owner, "stripe.com", 30)
+    newest_stripe = await research_run_db.upsert_research_run(
+        db_session,
+        user_id=owner,
+        company_id=stripe.id,
+        raw_response={},
+        partial=True,
+        from_cache=False,
+        elapsed_ms=120,
+    )
+    await add_run(owner, "cal.com", 10)
+    await add_run(owner, "github.com", 20)
+    await add_run(other, "private.com", 0)
+    await db_session.flush()
+
+    first = await companies_service.list_research_history(
+        db_session, user_id=owner, offset=0, limit=2
+    )
+    second = await companies_service.list_research_history(
+        db_session, user_id=owner, offset=2, limit=2
+    )
+
+    assert first.total == second.total == 3
+    assert [item.domain for item in first.items] == ["stripe.com", "cal.com"]
+    assert first.items[0].id == newest_stripe.id
+    assert first.items[0].partial is True
+    assert [item.domain for item in second.items] == ["github.com"]
+    assert old_stripe.id == first.items[0].id
 
 
 async def test_save_creates_a_company_and_a_research_run(db_session):
@@ -208,7 +260,7 @@ async def test_matched_role_fields_round_trip_through_company_out(db_session):
     assert out.matched_posted_text == "2 days ago"
 
 
-async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):
+async def test_saving_the_same_domain_twice_updates_one_company_and_one_run(db_session):
     owner = await make_user(db_session, "resave@runs.test")
 
     first = await companies_service.save_research_result(
@@ -242,8 +294,7 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
     detail = await companies_service.get_company_detail(
         db_session, user_id=owner, company_id=first.id
     )
-    assert detail.research_run_count == 2
-    # Newest first, so the second run's timing is what the page shows on top.
+    assert detail.research_run_count == 1
     assert detail.recent_research_runs[0].elapsed_ms == 350
     assert detail.latest_research is not None
     assert detail.latest_research.hiring is not None
@@ -313,7 +364,7 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
     db_session.add(company)
     await db_session.flush()
 
-    await research_run_db.insert_research_run(
+    await research_run_db.upsert_research_run(
         db_session,
         user_id=other,
         company_id=company.id,
@@ -330,6 +381,12 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
     assert detail.research_run_count == 0
     assert detail.recent_research_runs == []
     assert detail.latest_research is None
+    for user_id in (owner, other):
+        history = await companies_service.list_research_history(
+            db_session, user_id=user_id, offset=0, limit=20
+        )
+        assert history.total == 0
+        assert history.items == []
 
 
 async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_session):
@@ -346,10 +403,10 @@ async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_ses
     assert detail.latest_research is None
 
 
-async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
+async def test_retries_keep_only_the_latest_run(db_session):
     owner = await make_user(db_session, "capped@runs.test")
     company = None
-    for _ in range(companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2):
+    for _ in range(7):
         company = await companies_service.save_research_result(
             db_session, user_id=owner, dossier=_dossier("busy.com")
         )
@@ -358,8 +415,8 @@ async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
         db_session, user_id=owner, company_id=company.id
     )
 
-    assert detail.research_run_count == companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2
-    assert len(detail.recent_research_runs) == companies_service.RECENT_RESEARCH_RUNS_LIMIT
+    assert detail.research_run_count == 1
+    assert len(detail.recent_research_runs) == 1
 
 
 async def test_a_partial_dossier_is_saved_with_its_errors(db_session):

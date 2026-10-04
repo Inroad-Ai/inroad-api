@@ -25,6 +25,7 @@ from app.schemas.people import (
     PersonOut,
     PersonSort,
     PersonStage,
+    PersonSummary,
 )
 from app.services.connectors.enrichment import find_contact_info
 
@@ -97,6 +98,18 @@ async def list_people(
         for person, domain in rows
     ]
     return PersonListResponse(items=items, page=page, page_size=page_size, total=total)
+
+
+async def summarize_people(
+    db: AsyncSession, *, user_id: UUID, filters: PersonFilters
+) -> PersonSummary:
+    rows = await people_db.count_people_by_role_and_stage(db, user_id=user_id, filters=filters)
+    by_role = {role: 0 for role in PersonRole}
+    by_stage = {stage: 0 for stage in PersonStage}
+    for role, stage, count in rows:
+        by_role[PersonRole(role)] += count
+        by_stage[PersonStage(stage)] += count
+    return PersonSummary(by_role=by_role, by_stage=by_stage)
 
 
 async def get_person_detail(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonDetail:

@@ -77,6 +77,14 @@ class PersonListResponse(BaseModel):
     total: int
 
 
+class PersonSummary(BaseModel):
+    """Head counts for the filter chips. Every role and stage is present,
+    zeros included, so a chip never disappears when its count drops to 0."""
+
+    by_role: dict[PersonRole, int]
+    by_stage: dict[PersonStage, int]
+
+
 class PersonDetail(PersonOut):
     company_domain: str
     company_homepage_title: str | None = None

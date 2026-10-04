@@ -19,6 +19,7 @@ from app.schemas.people import (
     PersonSort,
     PersonStage,
     PersonStageUpdate,
+    PersonSummary,
 )
 from app.services import people_records as people_records_service
 
@@ -55,6 +56,26 @@ async def list_people(
         role=role,
         contacted_before=contacted_before,
         sort=sort,
+    )
+
+
+# Declared before "/{person_id}" so "summary" is not read as a person id.
+@router.get("/summary", response_model=PersonSummary)
+async def get_people_summary(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+    search: str | None = Query(
+        default=None,
+        max_length=253,
+        description="Substring match on name, title or company domain",
+    ),
+    company_id: UUID | None = Query(default=None),
+    has_email: bool | None = Query(default=None),
+) -> PersonSummary:
+    return await people_records_service.summarize_people(
+        db,
+        user_id=user_id,
+        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
     )
 
 

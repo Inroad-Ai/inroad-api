@@ -653,3 +653,69 @@ async def test_filters_combine(db_session):
     )
 
     assert [item.name for item in listed.items] == ["Match Me"]
+
+
+async def test_summary_counts_every_role_and_stage_including_zeros(db_session):
+    owner = await make_user(db_session, "summary@people.test")
+    company = await _make_company(db_session, owner, "summary.com")
+    [jane, _john] = await _seed(db_session, owner, company, JANE, JOHN)
+    await people_records_service.update_person_stage(
+        db_session, user_id=owner, person_id=jane.id, new_stage=PersonStage.contacted
+    )
+
+    summary = await people_records_service.summarize_people(
+        db_session, user_id=owner, filters=PersonFilters()
+    )
+
+    assert summary.by_role[PersonRole.founder] == 1
+    assert summary.by_role[PersonRole.recruiter] == 1
+    assert summary.by_role[PersonRole.hr] == 0
+    assert summary.by_stage[PersonStage.found] == 1
+    assert summary.by_stage[PersonStage.contacted] == 1
+    assert summary.by_stage[PersonStage.closed] == 0
+    assert set(summary.by_role) == set(PersonRole)
+    assert set(summary.by_stage) == set(PersonStage)
+
+
+async def test_summary_honours_the_shared_filters(db_session):
+    owner = await make_user(db_session, "summaryfilter@people.test")
+    company_a = await _make_company(db_session, owner, "summary-a.com")
+    company_b = await _make_company(db_session, owner, "summary-b.com")
+    await _seed(
+        db_session,
+        owner,
+        company_a,
+        Person(name="Jane Doe", role_category=PersonRole.founder, email="j@a.com", source="x"),
+    )
+    await _seed(db_session, owner, company_b, JOHN)
+
+    by_company = await people_records_service.summarize_people(
+        db_session, user_id=owner, filters=PersonFilters(company_id=company_a.id)
+    )
+    with_email = await people_records_service.summarize_people(
+        db_session, user_id=owner, filters=PersonFilters(has_email=True)
+    )
+    searched = await people_records_service.summarize_people(
+        db_session, user_id=owner, filters=PersonFilters(search="john")
+    )
+
+    assert by_company.by_role[PersonRole.founder] == 1
+    assert by_company.by_role[PersonRole.recruiter] == 0
+    assert with_email.by_role[PersonRole.founder] == 1
+    assert with_email.by_role[PersonRole.recruiter] == 0
+    assert searched.by_role[PersonRole.recruiter] == 1
+    assert searched.by_role[PersonRole.founder] == 0
+
+
+async def test_summary_is_scoped_to_the_owner(db_session):
+    owner = await make_user(db_session, "summaryowner@people.test")
+    other = await make_user(db_session, "summaryother@people.test")
+    company = await _make_company(db_session, owner, "summaryowner.com")
+    await _seed(db_session, owner, company, JANE)
+
+    summary = await people_records_service.summarize_people(
+        db_session, user_id=other, filters=PersonFilters()
+    )
+
+    assert sum(summary.by_role.values()) == 0
+    assert sum(summary.by_stage.values()) == 0

@@ -159,6 +159,22 @@ async def list_people(
     return [(row[0], row[1]) for row in result.all()], total or 0
 
 
+async def count_people_by_role_and_stage(
+    db: AsyncSession, *, user_id: UUID, filters: PersonFilters
+) -> list[tuple[str, str, int]]:
+    """(role, stage, count) for the rows the shared filters leave in. Only
+    the shared filters apply, never a role or stage choice, so picking one
+    chip does not zero out the others."""
+    result = await db.execute(
+        select(PersonModel.role_category, PersonModel.stage, func.count())
+        .select_from(PersonModel)
+        .join(Company, Company.id == PersonModel.company_id)
+        .where(*_scope_clauses(user_id, filters))
+        .group_by(PersonModel.role_category, PersonModel.stage)
+    )
+    return [(row[0], row[1], row[2]) for row in result.all()]
+
+
 async def get_person(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, for_update: bool = False
 ) -> PersonModel | None:

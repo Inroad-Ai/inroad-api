@@ -26,20 +26,33 @@ from app.services import people_records as people_records_service
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 
+# Longest valid domain name, since search also matches company domains.
+MAX_SEARCH_LENGTH = 253
+
+# A group carries every person at its company, so its pages are smaller than a flat list's.
+GROUPED_DEFAULT_PAGE_SIZE = 10
+GROUPED_MAX_PAGE_SIZE = 50
+
+
+def get_person_filters(
+    search: str | None = Query(
+        default=None,
+        max_length=MAX_SEARCH_LENGTH,
+        description="Substring match on name, title or company domain",
+    ),
+    company_id: UUID | None = Query(default=None),
+    has_email: bool | None = Query(default=None),
+) -> PersonFilters:
+    return PersonFilters(search=search, company_id=company_id, has_email=has_email)
+
 
 @router.get("", response_model=PersonListResponse)
 async def list_people(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
+    filters: PersonFilters = Depends(get_person_filters),
     stage: PersonStage | None = Query(default=None),
-    search: str | None = Query(
-        default=None,
-        max_length=253,
-        description="Substring match on name, title or company domain",
-    ),
     role: PersonRole | None = Query(default=None),
-    company_id: UUID | None = Query(default=None),
-    has_email: bool | None = Query(default=None),
     contacted_before: datetime | None = Query(
         default=None, description="Only people first contacted before this time"
     ),
@@ -53,7 +66,7 @@ async def list_people(
         stage=stage,
         page=page,
         page_size=page_size,
-        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
+        filters=filters,
         role=role,
         contacted_before=contacted_before,
         sort=sort,
@@ -66,21 +79,15 @@ async def list_people(
 async def list_people_by_company(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    search: str | None = Query(
-        default=None,
-        max_length=253,
-        description="Substring match on name, title or company domain",
-    ),
+    filters: PersonFilters = Depends(get_person_filters),
     role: PersonRole | None = Query(default=None),
-    company_id: UUID | None = Query(default=None),
-    has_email: bool | None = Query(default=None),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=10, ge=1, le=50),
+    page_size: int = Query(default=GROUPED_DEFAULT_PAGE_SIZE, ge=1, le=GROUPED_MAX_PAGE_SIZE),
 ) -> PersonCompanyGroupsResponse:
     return await people_records_service.list_people_by_company(
         db,
         user_id=user_id,
-        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
+        filters=filters,
         role=role,
         page=page,
         page_size=page_size,
@@ -91,19 +98,9 @@ async def list_people_by_company(
 async def get_people_summary(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    search: str | None = Query(
-        default=None,
-        max_length=253,
-        description="Substring match on name, title or company domain",
-    ),
-    company_id: UUID | None = Query(default=None),
-    has_email: bool | None = Query(default=None),
+    filters: PersonFilters = Depends(get_person_filters),
 ) -> PersonSummary:
-    return await people_records_service.summarize_people(
-        db,
-        user_id=user_id,
-        filters=PersonFilters(search=search, company_id=company_id, has_email=has_email),
-    )
+    return await people_records_service.summarize_people(db, user_id=user_id, filters=filters)
 
 
 @router.get("/{person_id}", response_model=PersonDetail)

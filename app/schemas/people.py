@@ -5,7 +5,6 @@ stage."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -30,11 +29,11 @@ class PersonSort(StrEnum):
     contacted_asc = "contacted_asc"
 
 
-@dataclass(frozen=True)
-class PersonFilters:
-    """The narrowing every people query shares: free text, one company, and
-    whether an email is known. Kept apart from stage/role so the summary
-    counts can honour these without a selected chip zeroing out the others."""
+class PersonFilters(BaseModel):
+    """The narrowing every people query shares. Kept apart from stage and role
+    so the summary counts can honour it without a chosen chip zeroing the rest."""
+
+    model_config = ConfigDict(frozen=True)
 
     search: str | None = None
     company_id: UUID | None = None
@@ -78,17 +77,13 @@ class PersonListResponse(BaseModel):
 
 
 class PersonSummary(BaseModel):
-    """Head counts for the filter chips. Every role and stage is present,
-    zeros included, so a chip never disappears when its count drops to 0."""
+    """Every role and stage is present, zeros included, so a chip never vanishes."""
 
     by_role: dict[PersonRole, int]
     by_stage: dict[PersonStage, int]
 
 
 class PersonCompanyGroup(BaseModel):
-    """One company and the people at it that match the query - the By
-    company view's row, so the page does not make a request per company."""
-
     company_id: UUID
     company_domain: str
     homepage_title: str | None = None

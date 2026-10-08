@@ -377,6 +377,10 @@ endpoint (wait out the TTL or restart), and the hiring detection is a heuristic
 keyword-matching a careers page, which will miss companies on other ATS
 platforms.
 
+## Contributing
+
+All work goes through `staging`: branch from it and open pull requests into it. `main` is production and only receives merges from `staging`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full flow, branch naming, and the checks to run before you push.
+
 ## Possible next steps
 
 - Stream results back as each tool finishes instead of waiting for all three

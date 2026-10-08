@@ -40,11 +40,26 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-Optional but recommended, install the pre-commit hooks:
+## Git hooks
+
+Install the hooks once after cloning. You need [pre-commit](https://pre-commit.com),
+which you can get with `uv tool install pre-commit`.
 
 ```bash
-pre-commit install --hook-type pre-commit --hook-type pre-push
+pre-commit install
 ```
+
+That one command installs all three hooks:
+
+| Hook         | When it runs | What it does                                                   |
+| ------------ | ------------ | -------------------------------------------------------------- |
+| `pre-commit` | `git commit` | Malware scan, then `ruff check --fix` and `ruff format` on staged files |
+| `commit-msg` | `git commit` | Rejects em dashes, `Co-Authored-By` lines and AI tool mentions |
+| `pre-push`   | `git push`   | Malware scan and `ruff check .` on the whole repo              |
+
+If a hook fails, read the message, fix the problem and commit again. Skipping
+hooks with `--no-verify` is not allowed. CI runs the same checks and will fail
+the pull request anyway.
 
 ## Making a change
 

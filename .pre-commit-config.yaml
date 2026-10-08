@@ -1,3 +1,5 @@
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+
 repos:
   - repo: local
     hooks:
@@ -6,6 +8,26 @@ repos:
         entry: python3 scripts/detect-malware.py
         language: system
         stages: [pre-commit, pre-push]
+        pass_filenames: false
+        always_run: true
+
+      - id: commit-msg-no-em-dash
+        name: commit message has no em dash
+        entry: "\u2014"
+        language: pygrep
+        stages: [commit-msg]
+
+      - id: commit-msg-no-ai-attribution
+        name: commit message has no AI attribution
+        entry: "(?i)co-authored-by|generated with|claude|anthropic"
+        language: pygrep
+        stages: [commit-msg]
+
+      - id: ruff-check-all
+        name: ruff check (whole repo)
+        entry: uv run ruff check .
+        language: system
+        stages: [pre-push]
         pass_filenames: false
         always_run: true
 

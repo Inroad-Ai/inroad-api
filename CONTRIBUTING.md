@@ -7,10 +7,10 @@ machine into production. It is short on purpose, so please read all of it once.
 
 We use two long-lived branches:
 
-| Branch    | Purpose                                                    |
-| --------- | ---------------------------------------------------------- |
-| `staging` | Where all work lands first. This is the default branch.    |
-| `main`    | Production. It only receives merges from `staging`.        |
+| Branch    | Purpose                                                 |
+| --------- | ------------------------------------------------------- |
+| `staging` | Where all work lands first. This is the default branch. |
+| `main`    | Production. It only receives merges from `staging`.     |
 
 The rules:
 

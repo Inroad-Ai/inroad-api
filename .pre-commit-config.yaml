@@ -11,6 +11,14 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: malware-scan-signatures
+        name: malware scan (loader markers, tampered scripts, fake fonts)
+        entry: bash scripts/malware-scan.sh --all
+        language: system
+        stages: [pre-commit, pre-push]
+        pass_filenames: false
+        always_run: true
+
       - id: commit-msg-no-em-dash
         name: commit message has no em dash
         entry: "\u2014"

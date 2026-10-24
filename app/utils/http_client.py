@@ -6,8 +6,10 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
 
 from app.core.config import settings
+from app.utils.safe_transport import PublicOnlyTransport
 
 _client: httpx.AsyncClient | None = None
+_public_web_client: httpx.AsyncClient | None = None
 
 # One retry, short fixed wait: connection-level blips (a dropped connection,
 # a slow DNS resolve) are usually gone half a second later - mozn.ai failed
@@ -27,20 +29,34 @@ retry_on_transient_connection_error = retry(
 )
 
 
-def create_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(
+_LIMITS = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+
+
+def _client_options() -> dict:
+    return {
+        "timeout": httpx.Timeout(
             # The real deadline is the orchestrator's per-service timeout.
             timeout=settings.service_timeout,
             connect=settings.connect_timeout,
         ),
-        follow_redirects=True,
-        headers={
+        "follow_redirects": True,
+        "headers": {
             "User-Agent": settings.user_agent,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         },
-        limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+    }
+
+
+def create_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(limits=_LIMITS, **_client_options())
+
+
+def create_public_web_client() -> httpx.AsyncClient:
+    """For URLs a company or a scraped page controls. trust_env=False because
+    an environment proxy would get its own transport and skip the checks."""
+    return httpx.AsyncClient(
+        transport=PublicOnlyTransport(limits=_LIMITS), trust_env=False, **_client_options()
     )
 
 
@@ -52,12 +68,22 @@ def get_client() -> httpx.AsyncClient:
     return _client
 
 
+def get_public_web_client() -> httpx.AsyncClient:
+    global _public_web_client
+    if _public_web_client is None or _public_web_client.is_closed:
+        _public_web_client = create_public_web_client()
+    return _public_web_client
+
+
 async def startup_http_client() -> None:
     get_client()
+    get_public_web_client()
 
 
 async def shutdown_http_client() -> None:
-    global _client
-    if _client is not None and not _client.is_closed:
-        await _client.aclose()
+    global _client, _public_web_client
+    for client in (_client, _public_web_client):
+        if client is not None and not client.is_closed:
+            await client.aclose()
     _client = None
+    _public_web_client = None

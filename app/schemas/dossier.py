@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -83,10 +84,15 @@ class RolePosting(BaseModel):
     # edit, so it reports every role as days old regardless of age.
     posted_at: datetime | None = None
     apply_url_state: ApplyUrlState = ApplyUrlState.unverified
+    # Sourcing's job availability (listed_in_latest_complete_scan,
+    # listed_in_latest_scan, not_seen_in_latest_scan); None for other sources.
+    availability: str | None = None
 
 
 class HiringResult(BaseModel):
-    is_hiring: bool = False
+    # None: unknown - a careers page was found but nothing said whether roles
+    # are open. Never read as "not hiring".
+    is_hiring: bool | None = False
     # The company name as the source states it, where it states one. Worth
     # more than the name guessed from the domain, and it is what a slug
     # guessed from the domain gets checked against.
@@ -171,8 +177,120 @@ class CompanyProfile(BaseModel):
     why_reach_out_now: str | None = None
 
 
+class SourcedEvidence(BaseModel):
+    """A verbatim excerpt of a fetched page that supports a fact."""
+
+    source_url: str
+    excerpt: str
+
+
+class SourcedFact(BaseModel):
+    fact_type: str
+    value: dict[str, Any]
+    provider: str
+    model: str
+    evidence: list[SourcedEvidence] = Field(default_factory=list)
+
+
+class SourceDocumentRef(BaseModel):
+    url: str
+    page_type: str
+    title: str | None = None
+    # Which provider fetched it: "crawler" or "olostep".
+    acquired_via: str = "crawler"
+
+
+class CompanySignal(BaseModel):
+    """A dated company event from the company's own news, press or blog
+    pages, with the excerpt that states it."""
+
+    signal_type: str
+    title: str
+    description: str | None = None
+    url: str
+    publisher_host: str | None = None
+    date: str | None = None
+    # event_date when the page states one, else the publication date.
+    date_kind: str | None = None
+    claim_source: str | None = None
+    excerpt: str | None = None
+
+
+class SourcedPerson(BaseModel):
+    """A person as listed on the company's own site, and where."""
+
+    name: str
+    title: str | None = None
+    kind: str | None = None
+    page_url: str | None = None
+    excerpt: str | None = None
+
+
+class SourcedProduct(BaseModel):
+    """A product the company's own pages name, with the excerpt."""
+
+    name: str
+    description: str | None = None
+    category: str | None = None
+    url: str | None = None
+    source_url: str | None = None
+    excerpt: str | None = None
+
+
+class SourcedLeader(BaseModel):
+    """A leader named on the company's own site. Public role data only:
+    contact details never come from shared research."""
+
+    name: str
+    title: str | None = None
+    source_url: str | None = None
+    excerpt: str | None = None
+
+
+class ResearchCoverage(BaseModel):
+    """What research did for one category - never a claim about the
+    company. not_found means the pages read said nothing, not "none exist"."""
+
+    # not_researched | not_found | found_verified | found_uncertain |
+    # collection_failed
+    status: str
+    reason: str
+    items: int = 0
+    fresh_until: datetime | None = None
+
+
+class ProviderUsage(BaseModel):
+    provider: str
+    operation: str
+    requests: int
+    retries: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_hits: int | None = None
+
+
 class CompanyDossier(BaseModel):
     domain: str
+    # "legacy" (services/research.py) or "sourcing" (inroad-sourcing). Facts
+    # and sources are only ever filled by the sourcing backend.
+    research_backend: str = "legacy"
+    sourcing_run_id: str | None = None
+    facts: list[SourcedFact] = Field(default_factory=list)
+    sources: list[SourceDocumentRef] = Field(default_factory=list)
+    signals: list[CompanySignal] = Field(default_factory=list)
+    sourced_people: list[SourcedPerson] = Field(default_factory=list)
+    # Wall time of each sourcing stage, milliseconds.
+    stage_ms: dict[str, int] = Field(default_factory=dict)
+    # Sourcing backend only (all optional, so stored legacy dossiers parse).
+    products: list[SourcedProduct] = Field(default_factory=list)
+    leadership: list[SourcedLeader] = Field(default_factory=list)
+    coverage: dict[str, ResearchCoverage] = Field(default_factory=dict)
+    researched_at: datetime | None = None
+    # True when shared research finished earlier was reused (still fresh).
+    research_reused: bool = False
+    provider_usage: list[ProviderUsage] = Field(default_factory=list)
+    # Stage-level problems that left the research partial; generic text.
+    partial_failures: list[str] = Field(default_factory=list)
     homepage: HomepageResult | None = None
     news: NewsResult | None = None
     hiring: HiringResult | None = None
@@ -182,6 +300,13 @@ class CompanyDossier(BaseModel):
     errors: dict[str, str] = Field(
         default_factory=dict,
         description="tool name -> reason, present only for tools that failed",
+    )
+    not_collected: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "source -> reason, for data this research did not gather or found no statement"
+            " of: unknown, not a failure and not a negative finding"
+        ),
     )
     partial: bool = Field(
         default=False, description="True when at least one tool failed or timed out"

@@ -4,17 +4,40 @@ services.research.run_research changes - this is a thin wrapper around it."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+from app.core.settings import settings
 from app.db.session import async_session_factory
 from app.pipelines.state import ResearchCandidateInput, ResearchedCandidate
 from app.pipelines.step_logging import logged_step
 from app.services.research import run_research
+from app.services.sourcing_research import (
+    SYSTEMIC_FAILURES,
+    SourcingError,
+    SourcingResearchFailed,
+    research_via_sourcing,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @logged_step("research_candidate")
 async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
-    dossier = await run_research(state.candidate.domain, provider=state.provider)
+    if settings.research_backend == "sourcing":
+        # Shared public research: reused when fresh, never per-user data.
+        try:
+            dossier = await research_via_sourcing(state.candidate.domain)
+        except SYSTEMIC_FAILURES:
+            raise  # every candidate would fail the same way: fail the run
+        except (SourcingError, SourcingResearchFailed) as exc:
+            # One unreadable domain drops that candidate, not the whole match.
+            logger.warning(
+                "candidate research failed for %s: %s", state.candidate.domain, type(exc).__name__
+            )
+            return {"researched": []}
+    else:
+        dossier = await run_research(state.candidate.domain, provider=state.provider)
     return {"researched": [ResearchedCandidate(candidate=state.candidate, dossier=dossier)]}
 
 

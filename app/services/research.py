@@ -16,7 +16,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.llm.base import BaseLLMProvider
-from app.db.cache import cache
+from app.db.cache import cache, restricted_cache
 from app.db.history import history
 from app.schemas.dossier import CompanyDossier
 from app.services.connectors.enrichment import enrich_missing_contacts
@@ -28,7 +28,7 @@ from app.services.people import find_company_people
 from app.services.sources.registry import capabilities_for_source
 from app.services.sources.verify import verify_apply_urls
 from app.services.synthesis import synthesize_profile
-from app.utils.http_client import get_client
+from app.utils.http_client import get_public_web_client
 
 logger = logging.getLogger(__name__)
 
@@ -119,11 +119,14 @@ async def run_research(
         logger.info("cache hit for %s", domain)
         for source in ("homepage", "news", "hiring"):
             emit({"type": "source", "source": source, "status": "done"})
+        dossier, enrichment_called = await _with_caller_enrichment(
+            cached, user_id=user_id, credentials=enrichment_credentials
+        )
         # Copy, not mutate: the cached object is shared with every future
         # hit and with the history log.
-        return cached.model_copy(
+        return dossier.model_copy(
             update={
-                "from_cache": True,
+                "from_cache": not enrichment_called,
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
             }
         )
@@ -198,6 +201,7 @@ async def run_research(
     # LinkedIn depends on the URL homepage found, so it can't join the group
     # above - it runs after, under its own Olostep budget, and is skipped
     # entirely (not an error) when homepage failed or found no LinkedIn link.
+    web_client = client or get_public_web_client()
     linkedin_url = homepage_result.linkedin_url if homepage_result else None
     if linkedin_url:
         await _run_tool(
@@ -220,31 +224,11 @@ async def run_research(
         await _run_tool(
             "people",
             lambda: find_company_people(
-                domain, company_name_hint, provider, client or get_client(), homepage_result
+                domain, company_name_hint, provider, web_client, homepage_result
             ),
             results,
             errors,
             timeout=settings.people_timeout,
-        )
-
-    # Fills in email for people the LinkedIn-search tier above found but
-    # couldn't get one for - only runs when the caller has at least one
-    # connected enrichment connector. Tries them in priority order (see
-    # connectors/enrichment.py), independent of the LLM provider: this is a
-    # plain lookup, not an LLM call.
-    people_result = results.get("people")
-    if enrichment_credentials and people_result is not None and people_result.people:
-        hiring_for_hint = results.get("hiring")
-        company_name_hint = hiring_for_hint.company_name if hiring_for_hint else None
-        await _run_tool(
-            "contact-enrichment",
-            lambda: enrich_missing_contacts(
-                people_result, domain, company_name_hint, enrichment_credentials
-            ),
-            results,
-            errors,
-            timeout=settings.contact_enrichment_timeout,
-            result_key="people",
         )
 
     # A careers-page hiring source only confirmed a keyword hit, no role
@@ -276,7 +260,7 @@ async def run_research(
         if capabilities is not None:
             await _run_tool(
                 "apply-url-check",
-                lambda: verify_apply_urls(hiring_result, capabilities, client or get_client()),
+                lambda: verify_apply_urls(hiring_result, capabilities, web_client),
                 results,
                 errors,
                 result_key="hiring",
@@ -299,7 +283,7 @@ async def run_research(
             errors["profile"] = _describe(exc)
             logger.warning("profile synthesis failed for %s: %s", domain, exc)
 
-    dossier = CompanyDossier(
+    shared = CompanyDossier(
         domain=domain,
         homepage=results.get("homepage"),
         news=results.get("news"),
@@ -310,16 +294,87 @@ async def run_research(
         errors=errors,
         partial=bool(errors),
         from_cache=False,
-        elapsed_ms=int((time.perf_counter() - started) * 1000),
     )
 
     # Partial dossiers get cached too: retrying a dead site on every request
     # for an hour is worse than serving one with its errors map filled in.
+    # A slower concurrent run that came back partial must not replace a
+    # complete entry another request stored in the meantime.
     if use_cache:
-        cache.set(domain, dossier)
+        current = cache.get(domain)
+        if current is None or current.partial or not shared.partial:
+            cache.set(domain, shared)
+
+    dossier, _ = await _with_caller_enrichment(
+        shared, user_id=user_id, credentials=enrichment_credentials
+    )
+    dossier = dossier.model_copy(update={"elapsed_ms": int((time.perf_counter() - started) * 1000)})
 
     history.add(user_id, dossier)
 
+    return dossier
+
+
+def _restricted_cache_key(
+    user_id: UUID | None, domain: str, credentials: dict[str, str]
+) -> str | None:
+    """Provider names only, never the credential values. No user, no key:
+    without an owner there is nothing to isolate a cached result to."""
+    if user_id is None:
+        return None
+    return f"{user_id}:{domain}:{'+'.join(sorted(credentials))}"
+
+
+async def _with_caller_enrichment(
+    shared: CompanyDossier,
+    *,
+    user_id: UUID | None,
+    credentials: dict[str, str] | None,
+) -> tuple[CompanyDossier, bool]:
+    """Apollo/Hunter results belong to the caller's own provider account, so
+    they are applied on top of the shared public dossier per request and
+    never written into `cache`. Returns (dossier, whether a provider was
+    called). Enrichment reads nothing but `people`, which is why it can run
+    after the shared pipeline instead of inside it."""
+    people = shared.people
+    if not credentials or people is None or all(person.email for person in people.people):
+        return shared, False
+
+    key = _restricted_cache_key(user_id, shared.domain, credentials)
+    entry = restricted_cache.get(key) if key else None
+    # Only reuse an overlay computed against this exact shared entry: a
+    # refreshed entry may list different people.
+    if entry is not None and entry[0] is shared:
+        return shared.model_copy(update={"people": entry[1]}), False
+
+    results: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    company_name_hint = shared.hiring.company_name if shared.hiring else None
+    await _run_tool(
+        "contact-enrichment",
+        lambda: enrich_missing_contacts(people, shared.domain, company_name_hint, credentials),
+        results,
+        errors,
+        timeout=settings.contact_enrichment_timeout,
+        result_key="people",
+    )
+    if "people" in results:
+        if key is not None:
+            restricted_cache.set(key, (shared, results["people"]))
+        return shared.model_copy(update={"people": results["people"]}), True
+
+    merged_errors = {**shared.errors, **errors}
+    return shared.model_copy(update={"errors": merged_errors, "partial": True}), True
+
+
+async def apply_caller_enrichment(
+    shared: CompanyDossier, *, user_id: UUID | None, credentials: dict[str, str] | None
+) -> CompanyDossier:
+    """The per-user Apollo/Hunter overlay on a shared dossier, for callers
+    outside this pipeline (the sourcing backend's people come back shared)."""
+    dossier, _called = await _with_caller_enrichment(
+        shared, user_id=user_id, credentials=credentials
+    )
     return dossier
 
 

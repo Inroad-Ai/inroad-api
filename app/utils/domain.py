@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from urllib.parse import urlsplit
 
@@ -20,7 +21,14 @@ def normalize_domain(raw: str) -> str:
 
 
 def is_valid_domain(domain: str) -> bool:
-    return bool(domain) and len(domain) <= 253 and bool(_VALID.match(domain))
+    if not domain or len(domain) > 253 or not _VALID.match(domain):
+        return False
+    # A dotted quad also matches the hostname pattern; research is by name.
+    try:
+        ipaddress.ip_address(domain)
+    except ValueError:
+        return True
+    return False
 
 
 def homepage_url(domain: str) -> str:

@@ -29,6 +29,7 @@ from app.routers import (
     resume,
 )
 from app.routers import settings as settings_router
+from app.routers.companies import RESUMABLE_HEADER
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
+        expose_headers=[RESUMABLE_HEADER],
     )
     app.add_middleware(RequestLoggingMiddleware)
 

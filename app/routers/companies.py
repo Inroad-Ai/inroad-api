@@ -12,9 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
+from app.core.settings import settings
 from app.db.session import async_session_factory, get_db
 from app.schemas.company import (
     CompanyDetail,
@@ -25,6 +27,7 @@ from app.schemas.company import (
     CompanyUpdate,
     OverviewStats,
     PrimaryContactUpdate,
+    ResearchStatus,
     StageUpdate,
 )
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
@@ -32,13 +35,27 @@ from app.services import companies as companies_service
 from app.services import matching as matching_service
 from app.services import people_records as people_records_service
 from app.services import profile as profile_service
+from app.services import research_jobs
 from app.services.connectors import enrichment as enrichment_service
-from app.services.research import run_research
+from app.services.research import apply_caller_enrichment, run_research
+from app.services.sourcing_research import research_via_sourcing
 from app.utils.domain import is_valid_domain, normalize_domain
 
 router = APIRouter(prefix="/api/companies", tags=["companies"])
+# Set on a stream the browser may re-open: the worker owns the research and
+# the stream only replays it. A legacy stream is never resumable (re-opening
+# would start a second, possibly billable, run).
+RESUMABLE_HEADER = "X-Inroad-Research-Resumable"
 logger = logging.getLogger(__name__)
 _stream_research_tasks: set[asyncio.Task[None]] = set()
+
+
+def get_research_llm_provider() -> BaseLLMProvider | None:
+    """Sourcing-backed research makes no model call here, and building a
+    provider without its key would fail the request before research starts."""
+    if settings.research_backend == "sourcing":
+        return None
+    return get_llm_provider()
 
 
 @router.get("", response_model=CompanyListResponse)
@@ -84,9 +101,12 @@ async def research_domain(
         description="Company domain, e.g. stripe.com. URLs are accepted and normalized.",
         examples=["stripe.com"],
     ),
+    refresh: bool = Query(
+        default=False, description="Research again even if fresh shared research exists."
+    ),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    provider: BaseLLMProvider = Depends(get_llm_provider),
+    provider: BaseLLMProvider | None = Depends(get_research_llm_provider),
 ) -> CompanyOut:
     """Researches the domain and saves it in one call - there is no preview
     step, entering a domain is what puts it in the caller's companies list."""
@@ -94,30 +114,58 @@ async def research_domain(
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     enrichment_credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
-    dossier = await run_research(
-        normalized,
-        user_id=user_id,
-        provider=provider,
-        enrichment_credentials=enrichment_credentials,
-    )
+    if settings.research_backend == "sourcing":
+        dossier = await apply_caller_enrichment(
+            await research_via_sourcing(normalized, refresh=refresh),
+            user_id=user_id,
+            credentials=enrichment_credentials,
+        )
+    else:
+        dossier = await run_research(
+            normalized,
+            use_cache=not refresh,
+            user_id=user_id,
+            provider=provider,
+            enrichment_credentials=enrichment_credentials,
+        )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
+
+
+@router.get("/research/status", response_model=ResearchStatus)
+async def research_status(
+    domain: str = Query(..., min_length=3, max_length=253),
+    user_id: UUID = Depends(require_user_id),
+) -> ResearchStatus:
+    """The caller's latest research of the domain, readable from any API
+    process: what a reconnecting browser checks before re-attaching."""
+    normalized = normalize_domain(domain)
+    state = await research_jobs.status(get_arq_pool(), user_id=user_id, domain=normalized)
+    if state is None:
+        raise HTTPException(status_code=404, detail="No recent research for this domain")
+    return ResearchStatus(domain=normalized, **state)
 
 
 @router.post("/research/stream")
 async def stream_research_domain(
     domain: str = Query(..., min_length=3, max_length=253),
+    refresh: bool = Query(default=False),
     user_id: UUID = Depends(require_user_id),
-    provider: BaseLLMProvider = Depends(get_llm_provider),
+    provider: BaseLLMProvider | None = Depends(get_research_llm_provider),
 ) -> StreamingResponse:
     """Emit actual research phase/source transitions, then the saved company ID.
 
-    The worker owns its DB session so research can finish and save even if the
-    browser closes the progress stream while navigating to another page.
+    On the sourcing backend the API worker does the research and the save
+    (research_jobs); this stream replays its progress, so calling it again
+    for the same domain re-attaches instead of starting over.
     """
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
+    if settings.research_backend == "sourcing" and settings.research_orchestration == "job":
+        return _sse(
+            _job_events(normalized, user_id=user_id, refresh=refresh), {RESUMABLE_HEADER: "1"}
+        )
 
     async def events() -> AsyncIterator[str]:
         queue: asyncio.Queue[dict[str, str] | None] = asyncio.Queue()
@@ -126,13 +174,25 @@ async def stream_research_domain(
             try:
                 async with async_session_factory() as db:
                     credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
-                    dossier = await run_research(
-                        normalized,
-                        user_id=user_id,
-                        provider=provider,
-                        enrichment_credentials=credentials,
-                        on_progress=queue.put_nowait,
-                    )
+                    if settings.research_backend == "sourcing":
+                        # Sourcing's people are shared public data; the
+                        # caller's own Apollo/Hunter overlay is applied here.
+                        dossier = await apply_caller_enrichment(
+                            await research_via_sourcing(
+                                normalized, on_progress=queue.put_nowait, refresh=refresh
+                            ),
+                            user_id=user_id,
+                            credentials=credentials,
+                        )
+                    else:
+                        dossier = await run_research(
+                            normalized,
+                            use_cache=not refresh,
+                            user_id=user_id,
+                            provider=provider,
+                            enrichment_credentials=credentials,
+                            on_progress=queue.put_nowait,
+                        )
                     queue.put_nowait({"type": "phase", "phase": "saving"})
                     company = await companies_service.save_research_result(
                         db, user_id=user_id, dossier=dossier
@@ -164,6 +224,31 @@ async def stream_research_domain(
         events(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _job_events(domain: str, *, user_id: UUID, refresh: bool) -> AsyncIterator[str]:
+    yield f"data: {json.dumps({'type': 'phase', 'phase': 'verified'})}\n\n"
+    redis = get_arq_pool()
+    try:
+        ticket = await research_jobs.start(redis, user_id=user_id, domain=domain, refresh=refresh)
+        async for event in research_jobs.follow(redis, ticket):
+            yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
+    except Exception:  # noqa: BLE001 - the response has started; end it with a terminal event
+        logger.exception("research job stream failed for %s", domain)
+        failed = {"type": "error", "message": "Research could not complete."}
+        yield f"data: {json.dumps(failed)}\n\n"
+
+
+def _sse(events: AsyncIterator[str], extra: dict[str, str] | None = None) -> StreamingResponse:
+    return StreamingResponse(
+        events,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            **(extra or {}),
+        },
     )
 
 

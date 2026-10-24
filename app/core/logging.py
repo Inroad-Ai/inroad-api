@@ -36,6 +36,10 @@ def configure_logging() -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(getattr(logging, settings.log_level.upper(), logging.INFO))
+    # httpx logs every request URL at INFO, query string included, and
+    # Hunter takes its API key as a query parameter.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 access_logger = logging.getLogger("app.access")

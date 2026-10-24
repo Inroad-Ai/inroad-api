@@ -45,4 +45,8 @@ class TTLCache:
         return self.get(key) is not None
 
 
+# Shared across users: public company data only, keyed by domain.
 cache = TTLCache()
+# Per-user Apollo/Hunter overlays, keyed by user, domain and provider names.
+# Never merged back into `cache`.
+restricted_cache = TTLCache()

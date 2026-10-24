@@ -7,8 +7,22 @@ from arq.connections import RedisSettings
 
 from app.core.settings import settings
 from app.jobs.match_companies import match_companies
+from app.services.research_jobs import complete_company_research
+from app.services.sourcing_research import COLLECTION_TIMEOUT_SECONDS
+
+# arq's default (300 s) is shorter than one research wait; a job it kills
+# leaves the user's stream waiting with no terminal event. Room for discovery,
+# the research wait, signals/people collection and the save.
+JOB_TIMEOUT_SECONDS = int(
+    settings.sourcing_discovery_timeout_seconds
+    + settings.sourcing_research_timeout_seconds
+    + COLLECTION_TIMEOUT_SECONDS
+    + 300
+)
 
 
 class WorkerSettings:
-    functions = [match_companies]
+    functions = [match_companies, complete_company_research]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    queue_name = settings.arq_queue_name
+    job_timeout = JOB_TIMEOUT_SECONDS

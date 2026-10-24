@@ -8,7 +8,14 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.settings import settings
 from app.routers import companies
+
+
+@pytest.fixture(autouse=True)
+def legacy_backend(monkeypatch):
+    """These cover the legacy inline stream, now an explicit opt-in."""
+    monkeypatch.setattr(settings, "research_backend", "legacy")
 
 
 class FakeSession:

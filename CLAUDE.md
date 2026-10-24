@@ -10,13 +10,28 @@ rules.
 Inroad. A platform for people job hunting who have decided the job board is a
 dead end: build a profile once, and the platform finds companies that fit,
 researches each one properly, and drafts outreach that sounds like a real
-person did the homework. This repo is the FastAPI backend, one of three
+person did the homework. This repo is the FastAPI backend, one of five
 repos under the `Inroad-Ai` GitHub org:
 
-- `inroad-api` (this repo) — FastAPI backend
-- `inroad-web` — Next.js frontend (App Router)
-- `inroad-docs` — architecture docs, project history, and the enforceable
-  rules this file mirrors
+- `inroad-api` (this repo) — FastAPI backend plus its arq worker: users,
+  auth, profile and resume, personalized workflows (matching and ranking,
+  saved companies, outreach, Gmail, Apollo/Hunter enrichment). The only API
+  the web calls.
+- `inroad-web` — Next.js frontend (App Router). Talks only to `inroad-api`.
+- `inroad-sourcing` — FastAPI service plus its arq worker that reads the
+  outside world: company discovery, crawling, Olostep, LLM extraction with
+  evidence, ATS job boards, public people, news and signals. Owns the
+  `sourcing` Postgres schema. Never holds user data. Called only by this
+  repo, with an Ed25519 service token.
+- `inroad-intelligence` — reserved for scoring and learning; nothing built.
+- `inroad-docs` — architecture docs, project history, local full-stack
+  setup, and the enforceable rules this file mirrors
+
+`inroad-docs`'s `docs/architecture/system-architecture.md` is the
+current-state reference for how the services fit together;
+`docs/architecture/sourcing-migration.md` has the migration detail, flags and
+open gaps. Read them before changing anything that crosses a service
+boundary.
 
 This file is a repo-scoped copy of the canonical `CLAUDE.md` in
 `inroad-docs`. If the two ever drift, `inroad-docs`'s copy is the one to
@@ -76,6 +91,38 @@ If you're unsure which layer something belongs in: does it know about HTTP?
 routers/. Does it know about SQL? db/. Does it define a graph or a node?
 pipelines/. Otherwise, services/.
 
+## Research and matching go through inroad-sourcing
+
+By default this repo does not crawl or extract company data itself:
+
+- `INROAD_RESEARCH_BACKEND=sourcing` (default): company research is a
+  sourcing run (`POST /v1/company-research` with `max_age_seconds` reuse,
+  then `GET .../{id}/dossier`, dossier v2), mapped into the company record,
+  with the user's own Apollo/Hunter overlay applied here.
+  `INROAD_MATCH_DISCOVERY_BACKEND=sourcing` (default): matching Stage A is
+  sourcing's `/v1/company-discovery`; Stage B ranking
+  (`services/match_discovery.py`) stays here. `legacy` on either selects the
+  old in-API Olostep/LLM path. Neither backend falls back to the other.
+- `INROAD_RESEARCH_ORCHESTRATION=job` (default): the streamed research route
+  enqueues `complete_company_research` on this repo's arq queue and replays
+  the job's progress log from Redis, so the browser can reconnect
+  (`X-Inroad-Research-Resumable: 1`). The API worker
+  (`arq app.jobs.worker.WorkerSettings`, running `complete_company_research`
+  and `match_companies`) is therefore required for research as well as
+  matching.
+- `services/sourcing_client.py` is the only way to call sourcing. It signs
+  every call with a short-lived Ed25519 service token
+  (`core/service_tokens.py`), configured by `INROAD_SOURCING_BASE_URL` and
+  `INROAD_SERVICE_TOKEN_ISSUER` / `_KEY_ID` / `_PRIVATE_KEY` /
+  `_LIFETIME_SECONDS` (keypair from `scripts/generate_service_keypair.py`;
+  the public key goes into sourcing's `SERVICE_AUTH_TRUSTED_ISSUERS`). Empty
+  leaves sourcing unconfigured.
+- Only a domain and a request id cross for research; for discovery at most
+  4 target roles, 6 generic skill terms, a city and a remote flag. Never
+  send sourcing a `user_id`, resume or profile text, saved companies, or
+  Apollo/Hunter results; the user's saved companies are filtered out here
+  after discovery.
+
 ## Database rules
 
 - PostgreSQL only, accessed through SQLAlchemy 2.0 async plus asyncpg.
@@ -100,15 +147,24 @@ pipelines/. Otherwise, services/.
 - The JWT signing secret and the Fernet encryption key are two independent
   secrets, generated separately. Never derive one from the other. A leak of
   one must not compromise the other.
+- The Ed25519 service-token signing key (`INROAD_SERVICE_TOKEN_PRIVATE_KEY`;
+  this repo signs, `inroad-sourcing` verifies) is a third independent
+  secret. Never derive it from `JWT_SECRET`. Only this repo holds the
+  private key; `inroad-sourcing` holds only public keys.
 - Real secrets live in `.env` only, never committed. See "What's tracked vs
   local only" below.
 
 ## LLM and pipeline rules
 
-- One interface, `BaseLLMProvider`, for all model calls. Any LangGraph node
-  that needs a model call goes through it. Never call the OpenAI or
-  Anthropic SDKs directly from a node or a service, that's how a codebase
-  ends up with two generations of client code doing the same job.
+- One interface, `BaseLLMProvider`, for all model calls in this repo
+  (resume parsing, outreach drafts, and the legacy research and
+  match-discovery paths). Any LangGraph node that needs a model call goes
+  through it. Never call the OpenAI or Anthropic SDKs directly from a node
+  or a service, that's how a codebase ends up with two generations of
+  client code doing the same job.
+- Research extraction LLM calls live in `inroad-sourcing`, behind its own
+  provider interface and per-run budget. The sourcing-backed research path
+  makes no model call in this repo.
 - Retries on LLM calls go through tenacity with exponential backoff, not a
   hand-rolled retry loop.
 - Long-running pipeline work (research, outreach drafting) runs as an arq
@@ -172,6 +228,15 @@ and pipeline code against a fake socket, `httpx.MockTransport`, never the
 real network and never a manual live-API script run by hand. A test file
 that only works when run manually against a live API key is not part of the
 suite.
+
+Database tests run against `API_TEST_DB_NAME` (default `inroad_test`),
+migrated by Alembic, each test in a rolled-back transaction. `DATABASE_URL`
+and `REDIS_URL` must be set; when another stack shares the machine, use a
+disposable database and a spare Redis DB, e.g.
+`API_TEST_DB_NAME=<disposable db> REDIS_URL=redis://localhost:6379/7 uv run pytest`.
+`tests/conftest.py` blanks every provider key and `INROAD_SOURCING_BASE_URL`
+and refuses any non-loopback DNS lookup or connection, so a missing mock
+fails instead of calling a provider. Never weaken it.
 
 Confirm `/openapi.json` still reflects reality before committing, it's what
 the frontend's typed client is generated from.

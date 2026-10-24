@@ -13,7 +13,10 @@ from app.core.config import settings
 from app.core.llm.base import BaseLLMProvider
 from app.schemas.dossier import HomepageResult
 from app.utils.domain import homepage_url
-from app.utils.http_client import get_client, retry_on_transient_connection_error
+from app.utils.http_client import (
+    get_public_web_client,
+    retry_on_transient_connection_error,
+)
 
 _LINKEDIN_COMPANY_URL = re.compile(
     r"https?://(?:[\w-]+\.)?linkedin\.com/company/[\w-]+/?", re.IGNORECASE
@@ -110,7 +113,7 @@ async def fetch_homepage(domain: str, client: httpx.AsyncClient | None = None) -
     Raises on network failure or a non-2xx status; the orchestrator is the one
     that decides what a failure means for the dossier.
     """
-    client = client or get_client()
+    client = client or get_public_web_client()
     url = homepage_url(domain)
     response = await client.get(url)
     response.raise_for_status()

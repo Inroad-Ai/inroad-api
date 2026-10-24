@@ -11,11 +11,14 @@ import asyncio
 from typing import Any
 
 from app.core.config import settings
+from app.core.settings import settings as api_settings
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
+from app.services import match_discovery
 from app.services import matching as matching_service
 from app.services.olostep_client import OlostepError, SearchHit, search
+from app.services.sourcing_client import SourcingClient
 from app.utils.domain import is_valid_domain, normalize_domain
 
 # Search results on these are never the company's own site - skip them both
@@ -134,8 +137,29 @@ async def _resolve_domain(posting: ExtractedPosting) -> str | None:
     return None
 
 
+async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
+    existing = await matching_service.list_existing_company_domains(state.db, user_id=state.user_id)
+    wanted = settings.match_default_company_count
+    request = match_discovery.discovery_request(
+        state.profile, run_id=state.pipeline_run_id, wanted=wanted
+    )
+    if not request.roles:
+        return {"candidates": []}
+    client = SourcingClient.from_settings()
+    try:
+        found = await match_discovery.discover(client, request)
+    finally:
+        await client.aclose()
+    fresh = [c for c in found if c.domain not in existing]
+    return {"candidates": match_discovery.rank(fresh, state.profile, wanted=wanted)}
+
+
 @logged_step("discover_candidates")
 async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
+    if api_settings.match_discovery_backend == "sourcing":
+        return await _discover_via_sourcing(state)
+    if state.provider is None:
+        raise RuntimeError("legacy match discovery needs an LLM provider")
     hits = await _collect_hits(state.search_queries)
     if not hits:
         return {"candidates": []}

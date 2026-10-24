@@ -46,7 +46,9 @@ class CompanyMatchState(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     db: AsyncSession
-    provider: BaseLLMProvider
+    # None when neither discovery nor research needs a model call here (the
+    # sourcing backends).
+    provider: BaseLLMProvider | None
     pipeline_run_id: UUID
     user_id: UUID
     profile: ProfileSnapshot
@@ -69,6 +71,6 @@ class ResearchCandidateInput(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     db: AsyncSession
-    provider: BaseLLMProvider
+    provider: BaseLLMProvider | None
     pipeline_run_id: UUID
     candidate: MatchCandidate

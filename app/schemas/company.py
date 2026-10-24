@@ -121,3 +121,12 @@ class OverviewStats(BaseModel):
     contacted_within_prior_window: int
     # Oldest first, zero-filled so the chart has no gaps.
     companies_by_week: list[WeeklyCompanyCount]
+
+
+class ResearchStatus(BaseModel):
+    domain: str
+    # queued | running | complete | failed
+    status: str
+    request_id: str | None = None
+    sourcing_run_id: str | None = None
+    company_id: str | None = None

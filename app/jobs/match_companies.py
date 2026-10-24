@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.core.llm.provider import get_llm_provider
+from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import async_session_factory
 from app.pipelines.company_match_graph import build_company_match_graph
@@ -31,6 +32,13 @@ def _profile_snapshot(profile: Any) -> ProfileSnapshot:
     )
 
 
+def _provider_if_needed():
+    """Only the legacy backends make model calls in this graph."""
+    if settings.match_discovery_backend == "sourcing" and settings.research_backend == "sourcing":
+        return None
+    return get_llm_provider()
+
+
 async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> None:
     """Takes the pipeline_runs id the router already created, not a bare
     user_id, so an arq retry of this exact job resumes/no-ops against the
@@ -48,7 +56,7 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> Non
             graph = build_company_match_graph()
             state = CompanyMatchState(
                 db=db,
-                provider=get_llm_provider(),
+                provider=_provider_if_needed(),
                 pipeline_run_id=UUID(run_id),
                 user_id=UUID(user_id),
                 profile=_profile_snapshot(profile),

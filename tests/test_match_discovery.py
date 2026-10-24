@@ -1,0 +1,261 @@
+"""Job matching on the sourcing backends: Stage A (public discovery in
+inroad-sourcing, from a minimized request) and Stage B (personal ranking
+here), end to end through the real graph with sourcing mocked at the HTTP
+boundary. No LLM provider exists in these runs."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+
+from app.core import config as research_config
+from app.core.settings import settings as api_settings
+from app.db import pipeline_run as pipeline_run_db
+from app.pipelines import discover_candidates as discover_candidates_module
+from app.pipelines import research_candidate as research_candidate_module
+from app.pipelines.company_match_graph import build_company_match_graph
+from app.pipelines.state import CompanyMatchState, ProfileSnapshot
+from app.schemas.dossier import CompanyDossier
+from app.schemas.sourcing import SourcingDiscoveredCompany
+from app.services import companies as companies_service
+from app.services import match_discovery as md
+from app.services import sourcing_client as sc
+from tests.helpers import make_user
+
+pytestmark = pytest.mark.asyncio
+
+PROFILE = ProfileSnapshot(
+    target_roles=["Backend Engineer", "jane.doe@example.com"],
+    work_preference=["Remote"],
+    location="Lahore, Punjab, Pakistan",
+    skills=["Python", "PostgreSQL", "https://github.com/jane", "Kafka"],
+    work_history=[{"title": "Engineer", "company": "SecretCorp"}],
+    summary="Private summary that must never leave inroad-api.",
+)
+
+
+def _candidate(domain, titles, *, confidence="high", source="ats_board", snippet=None):
+    return {
+        "domain": domain,
+        "company_name": domain.split(".")[0].title(),
+        "source": source,
+        "resolution": "known_board" if confidence == "high" else "name_search",
+        "confidence": confidence,
+        "role_titles": titles,
+        "evidence": [
+            {
+                "url": f"https://boards.greenhouse.io/{domain}/1",
+                "title": titles[0],
+                "snippet": snippet,
+            }
+        ],
+    }
+
+
+async def test_the_request_carries_only_minimized_criteria():
+    run_id = uuid4()
+    request = md.discovery_request(PROFILE, run_id=run_id, wanted=5)
+    body = json.dumps(request.model_dump())
+    assert request.roles == ["Backend Engineer"]  # the email-shaped role is dropped
+    assert request.keywords == ["Python", "PostgreSQL", "Kafka"]
+    assert request.locations == ["Lahore"]  # city only
+    assert request.remote is True
+    assert request.exclude_domains == []  # saved companies are filtered here, never sent
+    assert request.request_id == f"match:{run_id}"
+    for private in ("SecretCorp", "Private summary", "jane", "Punjab"):
+        assert private not in body
+
+
+async def test_ranking_is_personal_and_explainable():
+    candidates = [
+        SourcingDiscoveredCompany.model_validate(c)
+        for c in (
+            _candidate("sales.com", ["Account Executive"]),
+            _candidate("weak.com", ["Backend Engineer"], confidence="medium", source="job_board"),
+            _candidate(
+                "best.com", ["Senior Backend Engineer"], snippet="Python and Kafka at scale"
+            ),
+        )
+    ]
+    ranked = md.rank(candidates, PROFILE, wanted=2)
+    assert [c.domain for c in ranked] == ["best.com", "weak.com"]
+    assert ranked[0].matched_role_title == "Senior Backend Engineer"
+    assert ranked[0].matched_role_url == "https://boards.greenhouse.io/best.com/1"
+
+
+class Discovery:
+    """Sourcing's discovery endpoints: pending once, then completed."""
+
+    def __init__(self, candidates, *, status="completed", error=None):
+        self.candidates = candidates
+        self.status = status
+        self.error = error
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        body = {"id": str(RUN), "request_id": "", "status": "pending", "candidates": []}
+        if request.method == "POST":
+            body["request_id"] = json.loads(request.content)["request_id"]
+            return httpx.Response(202, json=body)
+        body.update(status=self.status, candidates=self.candidates)
+        if self.error:
+            body["error"] = {"code": self.error, "message": "generic"}
+        return httpx.Response(200, json=body)
+
+
+RUN = uuid4()
+
+
+@pytest.fixture
+def sourcing_backends(monkeypatch, db_session):
+    monkeypatch.setattr(api_settings, "match_discovery_backend", "sourcing")
+    monkeypatch.setattr(api_settings, "research_backend", "sourcing")
+    researched: list[str] = []
+
+    async def fake_research(domain, **_kwargs):
+        researched.append(domain)
+        return CompanyDossier(domain=domain, research_backend="sourcing")
+
+    monkeypatch.setattr(research_candidate_module, "research_via_sourcing", fake_research)
+
+    @asynccontextmanager
+    async def factory():
+        yield db_session
+
+    monkeypatch.setattr(research_candidate_module, "async_session_factory", factory)
+    return researched
+
+
+def _use(monkeypatch, discovery: Discovery) -> None:
+    async def tokens(*, audience, scope):
+        return "t"
+
+    async def no_sleep(_):
+        return None
+
+    client = sc.SourcingClient(
+        "http://127.0.0.1:8001",
+        tokens,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(discovery)),
+        sleep=no_sleep,
+    )
+    monkeypatch.setattr(discover_candidates_module.SourcingClient, "from_settings", lambda: client)
+
+
+async def _run_graph(db_session, owner: UUID):
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    state = CompanyMatchState(
+        db=db_session, provider=None, pipeline_run_id=run.id, user_id=owner, profile=PROFILE
+    )
+    return await build_company_match_graph().ainvoke(state)
+
+
+async def test_matching_end_to_end_without_an_llm(db_session, monkeypatch, sourcing_backends):
+    owner = await make_user(db_session, "match-sourcing@pipeline.test")
+    discovery = Discovery(
+        [
+            _candidate("acme.com", ["Backend Engineer"], snippet="Python"),
+            _candidate("beta.com", ["Backend Engineer II"]),
+        ]
+    )
+    _use(monkeypatch, discovery)
+    # One company: Stage B has to choose (and the test's one session cannot
+    # serve concurrent research branches).
+    monkeypatch.setattr(research_config.settings, "match_default_company_count", 1)
+
+    result = await _run_graph(db_session, owner)
+
+    assert sourcing_backends == ["acme.com"]  # Python in its listing: ranked first
+    assert len(result["saved_company_ids"]) == 1
+    assert result["candidates"][0].matched_role_title == "Backend Engineer"
+    sent = json.loads(discovery.requests[0].content)
+    assert sent["roles"] == ["Backend Engineer"]
+    assert "summary" not in sent and "work_history" not in sent
+
+
+async def test_a_users_saved_companies_are_excluded_for_that_user_only(
+    db_session, monkeypatch, sourcing_backends
+):
+    alice = await make_user(db_session, "alice-match@pipeline.test")
+    bob = await make_user(db_session, "bob-match@pipeline.test")
+    await companies_service.save_research_result(
+        db_session, user_id=alice, dossier=CompanyDossier(domain="acme.com")
+    )
+    alice_discovery = Discovery([_candidate("acme.com", ["Backend Engineer"])])
+    _use(monkeypatch, alice_discovery)
+    alice_result = await _run_graph(db_session, alice)
+    assert alice_result["candidates"] == []
+    # Filtered in the API: Alice's saved list never reaches sourcing.
+    assert json.loads(alice_discovery.requests[0].content)["exclude_domains"] == []
+
+    discovery = Discovery([_candidate("acme.com", ["Backend Engineer"])])
+    _use(monkeypatch, discovery)
+    bob_result = await _run_graph(db_session, bob)
+    assert [c.domain for c in bob_result["candidates"]] == ["acme.com"]
+    assert json.loads(discovery.requests[0].content)["exclude_domains"] == []
+
+
+async def test_disabled_discovery_fails_the_run_instead_of_falling_back(
+    db_session, monkeypatch, sourcing_backends
+):
+    owner = await make_user(db_session, "match-off@pipeline.test")
+    _use(monkeypatch, Discovery([], status="failed", error="collection_disabled"))
+
+    async def legacy_search(*_args, **_kwargs):
+        raise AssertionError("the legacy Olostep path must not run")
+
+    monkeypatch.setattr(discover_candidates_module, "search", legacy_search)
+    with pytest.raises(md.DiscoveryFailed, match="collection_disabled"):
+        await _run_graph(db_session, owner)
+    assert sourcing_backends == []
+
+
+async def test_one_unreadable_candidate_does_not_fail_the_match(monkeypatch):
+    from uuid import uuid4
+
+    from app.pipelines import research_candidate as node
+    from app.pipelines.state import MatchCandidate, ResearchCandidateInput
+    from app.services.sourcing_client import SourcingNotConfigured
+    from app.services.sourcing_research import SourcingResearchFailed
+
+    monkeypatch.setattr(node.settings, "research_backend", "sourcing")
+    state = ResearchCandidateInput.model_construct(
+        db=None, provider=None, pipeline_run_id=uuid4(), candidate=MatchCandidate(domain="a.com")
+    )
+
+    async def failed(domain):
+        raise SourcingResearchFailed("no_pages")
+
+    monkeypatch.setattr(node, "research_via_sourcing", failed)
+    assert await node._research_candidate.__wrapped__(state) == {"researched": []}
+
+    async def unconfigured(domain):
+        raise SourcingNotConfigured("no url")
+
+    monkeypatch.setattr(node, "research_via_sourcing", unconfigured)
+    with pytest.raises(SourcingNotConfigured):
+        await node._research_candidate.__wrapped__(state)
+
+
+async def test_profile_links_and_phone_numbers_never_leave_as_criteria():
+    values = [
+        "linkedin.com/in/jane-doe",
+        "github.com/janedoe",
+        "(415) 555-0134",
+        "415-555-0134",
+        "Node.js",
+        "ASP.NET",
+        "CI/CD",
+        "ISO 27001",
+    ]
+    assert md._generic(values, limit=10, max_chars=40) == [
+        "Node.js",
+        "ASP.NET",
+        "CI/CD",
+        "ISO 27001",
+    ]

@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.config import settings
+from app.core.settings import settings as api_settings
 from app.pipelines.state import CompanyMatchState, ProfileSnapshot
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import SearchQueries
@@ -66,5 +67,8 @@ def _build_prompt(profile: ProfileSnapshot) -> str:
 
 @logged_step("build_search_queries")
 async def build_search_queries(state: CompanyMatchState) -> dict[str, Any]:
+    if api_settings.match_discovery_backend == "sourcing" or state.provider is None:
+        # Sourcing builds its own queries from a structured request.
+        return {"search_queries": []}
     result = await state.provider.generate_structured(_build_prompt(state.profile), SearchQueries)
     return {"search_queries": result.queries[: settings.match_max_target_roles]}

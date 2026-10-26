@@ -165,6 +165,13 @@ By default this repo does not crawl or extract company data itself:
 - Research extraction LLM calls live in `inroad-sourcing`, behind its own
   provider interface and per-run budget. The sourcing-backed research path
   makes no model call in this repo.
+- Resume parsing and outreach drafting resolve a provider per request via
+  `services/llm_resolver.require_llm_provider(purpose)`: a user's own
+  assigned key (stored encrypted in `connections`, mapped per purpose in
+  `llm_assignments`) overrides the platform default for that user only. A
+  missing key falls back to the default; a rejected key fails clearly and is
+  never silently replaced by the platform key. Shared sourcing research
+  never holds a user key.
 - Retries on LLM calls go through tenacity with exponential backoff, not a
   hand-rolled retry loop.
 - Long-running pipeline work (research, outreach drafting) runs as an arq

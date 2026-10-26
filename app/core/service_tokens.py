@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -31,6 +32,13 @@ _KID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SCOPE = re.compile(r"^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$")
 # Reissue this long before expiry, so a token never arrives already stale.
 _REFRESH_MARGIN = timedelta(seconds=30)
+
+
+class ServiceTokenProvider(Protocol):
+    """What a service client needs: a bearer token for one audience and
+    scope. ServiceTokenSigner in production, a stub in tests."""
+
+    async def __call__(self, *, audience: str, scope: str) -> str: ...
 
 
 class ServiceTokensNotConfigured(RuntimeError):
@@ -69,9 +77,9 @@ class _Cached:
 
 
 class ServiceTokenSigner:
-    """Matches the sourcing client's ServiceTokenProvider protocol. Tokens
-    are cached per (audience, scope) and reissued shortly before expiry;
-    each carries a fresh jti for the callee's audit log."""
+    """A ServiceTokenProvider. Tokens are cached per (audience, scope) and
+    reissued shortly before expiry; each carries a fresh jti for the
+    callee's audit log."""
 
     def __init__(
         self,

@@ -2,6 +2,7 @@ from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
+from app.models.llm_assignment import LLMAssignment
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
@@ -16,6 +17,7 @@ __all__ = [
     "Base",
     "Company",
     "Connection",
+    "LLMAssignment",
     "OutreachDraft",
     "Person",
     "PipelineRun",

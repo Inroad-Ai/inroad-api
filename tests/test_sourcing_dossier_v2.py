@@ -65,6 +65,8 @@ class Sourcing:
                     "error": {"code": "collection_disabled", "message": "off"},
                 },
             )
+        if collection and path.startswith("/v1/company-signals"):
+            return httpx.Response(200, json={"domain": "stripe.com", "signals": []})
         return httpx.Response(404, json={"error": {"code": "not_found"}})
 
     def client(self) -> sc.SourcingClient:

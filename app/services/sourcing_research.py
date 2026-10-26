@@ -15,6 +15,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -89,6 +90,12 @@ SIGNAL_LABELS = {
     "layoff": "Layoff",
 }
 HIRING_NOT_STATED = "no hiring statement found on the pages fetched"
+HN_PROVIDER = "hn_hiring"
+# English on purpose: strftime("%B") follows the process locale.
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
 _NOT_HIRING = re.compile(r"\b(not (currently )?hiring|no (open|current) (roles|positions))\b", re.I)
 
 
@@ -202,24 +209,46 @@ async def _collect(
     started = time.monotonic()
     try:
         return await work()
-    except SourcingDisabled:
-        what = "company news" if stage == "signals" else stage
-        return ("not_collected", f"{what} collection is turned off")
     except SourcingError as exc:
-        logger.warning("sourcing %s collection failed: %s", stage, type(exc).__name__)
-        return ("error", f"{stage} collection failed ({type(exc).__name__})")
+        return _outcome_for(stage, exc)
     finally:
         dossier.stage_ms[stage] = int((time.monotonic() - started) * 1000)
+
+
+def _outcome_for(stage: str, exc: SourcingError) -> _Outcome:
+    if isinstance(exc, SourcingDisabled):
+        what = "company news" if stage == "signals" else stage
+        return ("not_collected", f"{what} collection is turned off")
+    logger.warning("sourcing %s collection failed: %s", stage, type(exc).__name__)
+    return ("error", f"{stage} collection failed ({type(exc).__name__})")
+
+
+@dataclass(frozen=True)
+class _SignalsRead:
+    collected: _Outcome  # this company's own news collection
+    listing: SourcingSignalList
 
 
 async def _signals(
     client: SourcingClient, domain: str, request_id: str, poll: float, timeout: float
 ) -> _Outcome:
-    run = await client.submit_signals(domain, request_id)
-    run = await _finish(client.get_signal_run, client, run, poll, timeout)
+    # Signals from feeds read for every company (Hacker News) are stored
+    # whether or not this company's own news could be collected now.
+    collected = await _signal_run(client, domain, request_id, poll, timeout)
+    return ("ok", _SignalsRead(collected, await client.list_signals(domain)))
+
+
+async def _signal_run(
+    client: SourcingClient, domain: str, request_id: str, poll: float, timeout: float
+) -> _Outcome:
+    try:
+        run = await client.submit_signals(domain, request_id)
+        run = await _finish(client.get_signal_run, client, run, poll, timeout)
+    except SourcingError as exc:
+        return _outcome_for("signals", exc)
     if run.status is SourcingRunStatus.failed:
         return _failed_run("company news", run)
-    return ("ok", await client.list_signals(domain))
+    return ("ok", None)
 
 
 async def _people(
@@ -257,18 +286,15 @@ def _failed_run(what: str, run: SourcingCollectionRun) -> _Outcome:
 
 
 def apply_signals(dossier: CompanyDossier, outcome: _Outcome) -> None:
-    kind, data = outcome
     dossier.not_collected.pop("news", None)
-    if kind == "error":
-        dossier.errors["news"] = data
+    if not _record_outcome(dossier, "news", outcome):
         return
-    if kind == "not_collected":
-        dossier.not_collected["news"] = data
-        return
-    listing: SourcingSignalList = data
-    signals = [_signal(signal) for signal in listing.signals]
+    read: _SignalsRead = outcome[1]
+    _record_outcome(dossier, "news", read.collected)
+    signals = [_signal(signal) for signal in read.listing.signals]
     signals.sort(key=lambda s: s.date or "", reverse=True)
     dossier.signals = signals
+    _apply_why_now(dossier, signals)
     dossier.news = NewsResult(
         query=dossier.domain,
         count=len(signals),
@@ -288,12 +314,14 @@ def _signal(signal: SourcingSignal) -> CompanySignal:
     dates = signal.dates or {}
     event = dates.get("event_date") or {}
     published = dates.get("published_at") or {}
-    date, kind = (
-        (event.get("start"), "event")
+    date, kind, precision = (
+        (event.get("start"), "event", event.get("precision"))
         if event.get("start")
-        else (published.get("value"), "published")
+        else (published.get("value"), "published", "day")
     )
     excerpt = next((e.excerpt for e in signal.evidence if e.excerpt), None)
+    provenance = signal.provenance or {}
+    current = (signal.currency or {}).get("is_current")
     return CompanySignal(
         signal_type=signal.signal_type,
         title=signal.title,
@@ -302,20 +330,53 @@ def _signal(signal: SourcingSignal) -> CompanySignal:
         publisher_host=signal.source.publisher_host,
         date=str(date)[:10] if date else None,
         date_kind=kind if date else None,
-        claim_source=(signal.provenance or {}).get("claim_source"),
+        date_precision=precision if date else None,
+        provider=provenance.get("provider"),
+        claim_source=provenance.get("claim_source"),
+        is_current=current if isinstance(current, bool) else None,
         excerpt=excerpt,
     )
 
 
-def apply_people(dossier: CompanyDossier, outcome: _Outcome) -> None:
+def _apply_why_now(dossier: CompanyDossier, signals: list[CompanySignal]) -> None:
+    """The newest current Hacker News hiring post, as the outreach hook. Said
+    as where it was posted, not as a verified fact; never replaces a hook
+    research already gave."""
+    if dossier.profile is not None and dossier.profile.why_reach_out_now:
+        return
+    dates = [
+        s.date
+        for s in signals
+        if s.provider == HN_PROVIDER
+        and s.signal_type == "hiring_announcement"
+        and s.is_current
+        and s.date
+    ]
+    if not dates:
+        return
+    newest = max(dates)
+    month = f"{_MONTHS[int(newest[5:7]) - 1]} {newest[:4]}"
+    hook = f'Hiring: posted in the Hacker News "Who is hiring?" thread for {month}.'
+    if dossier.profile is None:
+        dossier.profile = CompanyProfile(why_reach_out_now=hook)
+    else:
+        dossier.profile.why_reach_out_now = hook
+
+
+def _record_outcome(dossier: CompanyDossier, key: str, outcome: _Outcome) -> bool:
+    """Record a failed or skipped collection under `key`; True when it ran."""
     kind, data = outcome
     if kind == "error":
-        dossier.errors["people"] = data
+        dossier.errors[key] = data
+    elif kind == "not_collected":
+        dossier.not_collected[key] = data
+    return kind == "ok"
+
+
+def apply_people(dossier: CompanyDossier, outcome: _Outcome) -> None:
+    if not _record_outcome(dossier, "people", outcome):
         return
-    if kind == "not_collected":
-        dossier.not_collected["people"] = data
-        return
-    listing: SourcingPeopleList = data
+    listing: SourcingPeopleList = outcome[1]
     people: list[Person] = []
     sourced: list[SourcedPerson] = []
     for person in listing.people:

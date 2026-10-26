@@ -201,8 +201,9 @@ class SourceDocumentRef(BaseModel):
 
 
 class CompanySignal(BaseModel):
-    """A dated company event from the company's own news, press or blog
-    pages, with the excerpt that states it."""
+    """A dated company event - from the company's own news, press or blog
+    pages, or a hiring post the company made on Hacker News - with the
+    excerpt that states it."""
 
     signal_type: str
     title: str
@@ -210,9 +211,15 @@ class CompanySignal(BaseModel):
     url: str
     publisher_host: str | None = None
     date: str | None = None
-    # event_date when the page states one, else the publication date.
+    # event_date when the source dates the event, else the publication date.
     date_kind: str | None = None
+    # "day" or "month": a month-precise date is the first of the month.
+    date_precision: str | None = None
+    # first_party (the company's own pages) or hn_hiring.
+    provider: str | None = None
     claim_source: str | None = None
+    # Whether sourcing counts it as current today; None when not reported.
+    is_current: bool | None = None
     excerpt: str | None = None
 
 

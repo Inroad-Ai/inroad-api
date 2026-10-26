@@ -35,6 +35,7 @@ class ModelScopeProvider(ChatCompletionProvider):
         client: AsyncOpenAI | None = None,
         max_output_tokens: int | None = None,
         disable_thinking: bool | None = None,
+        api_key: str | None = None,
     ) -> None:
         if disable_thinking is None:
             disable_thinking = settings.modelscope_disable_thinking
@@ -45,17 +46,19 @@ class ModelScopeProvider(ChatCompletionProvider):
         super().__init__(
             provider_name="modelscope",
             model=model or settings.modelscope_model,
-            client=client or self._build_client(),
+            client=client or self._build_client(api_key),
             max_output_tokens=max_output_tokens or settings.llm_max_output_tokens,
             sdk_errors=_SDK_ERRORS,
         )
 
     @staticmethod
-    def _build_client() -> AsyncOpenAI:
-        if not settings.modelscope_api_key:
+    def _build_client(api_key: str | None = None) -> AsyncOpenAI:
+        key = api_key or settings.modelscope_api_key
+        if not key:
             raise LLMAuthenticationError("MODELSCOPE_API_KEY is not set")
         return AsyncOpenAI(
-            api_key=settings.modelscope_api_key,
+            api_key=key,
+            # Fixed per-provider base URL from settings, never user input.
             base_url=settings.modelscope_base_url,
             timeout=settings.llm_timeout_seconds,
             # See ChatCompletionProvider._build_client's docstring: tenacity

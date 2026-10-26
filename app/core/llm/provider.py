@@ -28,3 +28,24 @@ def get_llm_provider() -> BaseLLMProvider:
     except KeyError as exc:
         raise LLMError(f"Unknown LLM_PROVIDER {settings.llm_provider!r}") from exc
     return provider()
+
+
+# Providers a user may bring their own key for. A subset of _PROVIDERS:
+# claude has no per-user path yet, so it isn't offered for assignment.
+_USER_KEY_PROVIDERS = {
+    "openai": OpenAIProvider,
+    "groq": GroqProvider,
+    "modelscope": ModelScopeProvider,
+    "gemini": GeminiProvider,
+}
+
+
+def build_llm_provider(*, provider: str, api_key: str, model: str) -> BaseLLMProvider:
+    """A provider bound to one user's key and model. Never cached, unlike the
+    platform singleton above: a user secret must not outlive the request it
+    came in on. The caller closes it (aclose) when the request ends."""
+    try:
+        provider_cls = _USER_KEY_PROVIDERS[provider]
+    except KeyError as exc:
+        raise LLMError(f"Unknown LLM provider {provider!r}") from exc
+    return provider_cls(api_key=api_key, model=model)

@@ -43,6 +43,7 @@ from app.core.llm.base import (
     LLMRateLimitError,
     LLMTimeoutError,
     SchemaT,
+    aclose_client,
 )
 
 usage_logger = logging.getLogger("app.llm.usage")
@@ -244,13 +245,17 @@ class ChatCompletionProvider(BaseLLMProvider):
 
     @staticmethod
     @abstractmethod
-    def _build_client() -> Any:
-        """Construct this provider's SDK client. Must raise
-        LLMAuthenticationError if the provider's API key isn't set, and must
-        disable the SDK's own built-in retries (max_retries=0): tenacity,
-        driven from this class, is the only retry layer this project uses.
-        A second, hidden retry loop underneath it turns one tenacity attempt
-        into several real requests without anything here knowing it happened."""
+    def _build_client(api_key: str | None = None) -> Any:
+        """Construct this provider's SDK client, using `api_key` when given
+        and the configured platform key otherwise. Must raise
+        LLMAuthenticationError if no key is available, and must disable the
+        SDK's own built-in retries (max_retries=0): tenacity, driven from
+        this class, is the only retry layer this project uses. A second,
+        hidden retry loop underneath it turns one tenacity attempt into
+        several real requests without anything here knowing it happened."""
+
+    async def aclose(self) -> None:
+        await aclose_client(self._client)
 
 
 # completion objects come from three different SDKs (openai's, groq's,

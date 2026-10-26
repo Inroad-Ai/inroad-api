@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,6 +107,19 @@ async def upsert_oauth_connection(
     result = await db.execute(statement, execution_options={"populate_existing": True})
     await db.commit()
     return result.scalar_one()
+
+
+async def set_connection_status(
+    db: AsyncSession, *, user_id: UUID, provider: str, status: str
+) -> None:
+    """Flip a connection's status (e.g. to 'invalid' after the provider
+    rejects its key mid-request). Scoped to the caller's own row."""
+    await db.execute(
+        update(Connection)
+        .where(Connection.user_id == user_id, Connection.provider == provider)
+        .values(status=status, updated_at=func.now())
+    )
+    await db.commit()
 
 
 async def delete_connection(db: AsyncSession, *, user_id: UUID, provider: str) -> bool:

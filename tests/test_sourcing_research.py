@@ -16,7 +16,8 @@ import pytest
 
 from app.core.settings import settings
 from app.routers import companies
-from app.schemas.dossier import CompanyDossier
+from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.sourcing import SourcingSignalList
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
 
@@ -644,6 +645,31 @@ def signal(signal_type, title, *, event=None, published=None, excerpt="quoted te
     }
 
 
+def hn_post(title, *, month, current=True):
+    """A Hacker News hiring post as sourcing lists it: dated by its thread."""
+    return {
+        "id": str(uuid4()),
+        "signal_type": "hiring_announcement",
+        "title": title,
+        "description": None,
+        "provenance": {"claim_source": "self_posted_third_party_site", "provider": "hn_hiring"},
+        "dates": {
+            "event_date": {"start": month, "precision": "month", "basis": "thread_month"},
+            "published_at": {"value": f"{month}T14:00:00Z", "source": "provider_item_time"},
+        },
+        "source": {
+            "url": "https://news.ycombinator.com/item?id=4000",
+            "publisher_host": "news.ycombinator.com",
+        },
+        "evidence": [{"kind": "body_text", "excerpt": title}],
+        "currency": {"is_current": current},
+    }
+
+
+def listed(*signals):
+    return httpx.Response(200, json={"domain": "stripe.com", "signals": list(signals)})
+
+
 def completed_research():
     return (
         httpx.Response(202, json=run_body("completed")),
@@ -686,7 +712,8 @@ async def test_switched_off_signals_are_not_covered_not_failed():
         signals=[
             httpx.Response(
                 202, json=collection_run(SIGNALS_RUN_ID, "failed", error="collection_disabled")
-            )
+            ),
+            httpx.Response(200, json={"domain": "stripe.com", "signals": []}),
         ],
     )
 
@@ -702,7 +729,8 @@ async def test_a_signals_failure_is_recorded_and_the_dossier_stands():
         signals=[
             httpx.Response(
                 202, json=collection_run(SIGNALS_RUN_ID, "failed", error="run_abandoned")
-            )
+            ),
+            httpx.Response(200, json={"domain": "stripe.com", "signals": []}),
         ],
     )
 
@@ -716,7 +744,8 @@ async def test_a_signals_failure_is_recorded_and_the_dossier_stands():
 async def test_an_unreachable_signals_service_does_not_fail_the_dossier():
     sourcing = Sourcing(
         *completed_research(),
-        signals=[httpx.Response(503, json={"error": {"code": "service_auth_unavailable"}})] * 3,
+        # Three tries to collect, then three to read what is stored.
+        signals=[httpx.Response(503, json={"error": {"code": "service_auth_unavailable"}})] * 6,
     )
 
     dossier = await research(sourcing)
@@ -727,14 +756,91 @@ async def test_an_unreachable_signals_service_does_not_fail_the_dossier():
 async def test_collection_turned_off_in_sourcing_is_not_collected_and_not_retried():
     sourcing = Sourcing(
         *completed_research(),
-        # Exactly one response: a retry would run out of canned answers.
-        signals=[httpx.Response(503, json={"error": {"code": "signal_collection_disabled"}})],
+        # One response to collect (a retry would run out of canned answers),
+        # then what is stored is still read.
+        signals=[
+            httpx.Response(503, json={"error": {"code": "signal_collection_disabled"}}),
+            httpx.Response(200, json={"domain": "stripe.com", "signals": []}),
+        ],
     )
 
     dossier = await research(sourcing)
 
     assert dossier.not_collected["news"] == "company news collection is turned off"
     assert "news" not in dossier.errors
+
+
+async def test_stored_signals_are_read_even_when_company_news_is_off():
+    sourcing = Sourcing(
+        *completed_research(),
+        signals=[
+            httpx.Response(503, json={"error": {"code": "signal_collection_disabled"}}),
+            listed(hn_post("Stripe | Backend Engineer | Remote", month="2026-10-01")),
+        ],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.not_collected["news"] == "company news collection is turned off"
+    (post,) = dossier.signals
+    assert (post.provider, post.claim_source, post.is_current) == (
+        "hn_hiring",
+        "self_posted_third_party_site",
+        True,
+    )
+    assert (post.date, post.date_kind, post.date_precision) == ("2026-10-01", "event", "month")
+
+
+async def test_a_current_hn_hiring_post_becomes_the_outreach_hook():
+    sourcing = Sourcing(
+        *completed_research(),
+        signals=[
+            httpx.Response(202, json=collection_run(SIGNALS_RUN_ID)),
+            listed(
+                hn_post("Stripe | Engineer", month="2026-09-01"),
+                hn_post("Stripe | Engineer, Designer", month="2026-10-01"),
+            ),
+        ],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.profile is not None
+    assert dossier.profile.why_reach_out_now == (
+        'Hiring: posted in the Hacker News "Who is hiring?" thread for October 2026.'
+    )
+
+
+@pytest.mark.parametrize(
+    "signals",
+    [
+        [hn_post("Stripe | Engineer", month="2026-07-01", current=False)],
+        [signal("hiring_announcement", "We are hiring 200 engineers", event="2026-10-01")],
+        [],
+    ],
+)
+async def test_no_hook_without_a_current_hn_hiring_post(signals):
+    sourcing = Sourcing(
+        *completed_research(),
+        signals=[httpx.Response(202, json=collection_run(SIGNALS_RUN_ID)), listed(*signals)],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.profile is None or dossier.profile.why_reach_out_now is None
+
+
+async def test_a_hook_research_already_gave_is_kept():
+    dossier = CompanyDossier(domain="stripe.com")
+    dossier.profile = CompanyProfile(why_reach_out_now="Opened a Lisbon office.")
+    listing = SourcingSignalList.model_validate(
+        {"domain": "stripe.com", "signals": [hn_post("Stripe | Engineer", month="2026-10-01")]}
+    )
+
+    sr.apply_signals(dossier, ("ok", sr._SignalsRead(("ok", None), listing)))
+
+    assert dossier.profile.why_reach_out_now == "Opened a Lisbon office."
+    assert len(dossier.signals) == 1
 
 
 def person(name, title, *, seniority="individual", function="engineering", channels=()):

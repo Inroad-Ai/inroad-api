@@ -22,6 +22,7 @@ from app.routers import (
     companies,
     connections,
     health,
+    notifications,
     outreach,
     people,
     profile,
@@ -78,6 +79,7 @@ def create_app() -> FastAPI:
     app.include_router(resume.router)
     app.include_router(connections.router)
     app.include_router(settings_router.router)
+    app.include_router(notifications.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

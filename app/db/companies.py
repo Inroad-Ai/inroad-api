@@ -45,6 +45,19 @@ async def list_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
     return set(result.scalars().all())
 
 
+async def followed_domains(db: AsyncSession, *, user_id: UUID, limit: int) -> list[str]:
+    """The user's saved companies still in play: closed and rejected ones are
+    not followed for opportunity alerts."""
+    result = await db.execute(
+        select(Company.domain)
+        .where(Company.user_id == user_id, Company.stage.not_in(("closed", "rejected")))
+        .distinct()
+        .order_by(Company.domain)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
 async def list_companies(
     db: AsyncSession,
     *,

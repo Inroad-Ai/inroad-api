@@ -14,9 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.llm.base import LLMError
-from app.core.llm.provider import get_llm_provider
 from app.core.security import create_access_token
 from app.main import app
+from app.routers.resume import _resume_provider
 from app.schemas.resume import ResumeParseResult
 from app.utils.resume_text import DOCX_CONTENT_TYPE, MAX_RESUME_BYTES, PDF_CONTENT_TYPE
 from tests.test_resume_parse import (
@@ -41,7 +41,9 @@ def client(request):
     marker carries what the fake should return, so a test that wants a
     failing provider doesn't need its own fixture."""
     result = getattr(request, "param", PARSED)
-    app.dependency_overrides[get_llm_provider] = lambda: FakeProvider(result)
+    # The route resolves a per-user provider; override that dependency so the
+    # test injects a fake and never touches the DB or a real key.
+    app.dependency_overrides[_resume_provider] = lambda: FakeProvider(result)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

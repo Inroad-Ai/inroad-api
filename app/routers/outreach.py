@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
-from app.core.llm.provider import get_llm_provider
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
@@ -22,12 +21,17 @@ from app.schemas.outreach import (
 )
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail as outreach_gmail_service
+from app.services.llm_resolver import require_llm_provider
 
 router = APIRouter(prefix="/api/people/{person_id}/outreach", tags=["outreach"])
 
 _OUTREACH_CLOSED_RESPONSE = {
     409: {"description": "Outreach is closed for this contact."},
 }
+
+# Built once at import, not per request: the dependency does the per-user
+# resolution; this just binds it to the outreach_draft purpose.
+_outreach_provider = require_llm_provider("outreach_draft")
 
 
 @router.get("", response_model=list[OutreachDraftOut])
@@ -51,7 +55,7 @@ async def draft_outreach(
     sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    provider: BaseLLMProvider = Depends(get_llm_provider),
+    provider: BaseLLMProvider = Depends(_outreach_provider),
 ) -> list[OutreachDraftOut]:
     """sequence_index 0 is the initial message; higher is a follow-up,
     drafted with the earlier steps in the sequence as context."""

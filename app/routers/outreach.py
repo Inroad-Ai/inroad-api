@@ -10,8 +10,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
-from app.core.llm.base import BaseLLMProvider
-from app.core.llm.provider import get_llm_provider
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
@@ -19,7 +17,9 @@ from app.schemas.outreach import (
     OutreachChannel,
     OutreachDraftEdit,
     OutreachDraftOut,
+    OutreachDraftRunResult,
 )
+from app.schemas.pipeline import PipelineRunOut
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail as outreach_gmail_service
 
@@ -44,21 +44,42 @@ async def list_outreach_drafts(
 
 
 @router.post(
-    "/{sequence_index}", response_model=list[OutreachDraftOut], responses=_OUTREACH_CLOSED_RESPONSE
+    "/{sequence_index}",
+    response_model=PipelineRunOut,
+    status_code=202,
+    responses=_OUTREACH_CLOSED_RESPONSE,
 )
 async def draft_outreach(
     person_id: UUID,
     sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    provider: BaseLLMProvider = Depends(get_llm_provider),
-) -> list[OutreachDraftOut]:
-    """sequence_index 0 is the initial message; higher is a follow-up,
-    drafted with the earlier steps in the sequence as context."""
-    drafts = await outreach_service.draft_outreach(
-        db, user_id=user_id, person_id=person_id, provider=provider, sequence_index=sequence_index
+) -> PipelineRunOut:
+    """Enqueues the draft and returns the run immediately; the model call runs
+    on the worker. Poll GET .../runs/{run_id} for the drafts. Cheap
+    preconditions (person open to outreach, follow-up ordering) are checked
+    here so a bad request still fails fast with a 404/409/400.
+
+    sequence_index 0 is the initial message; higher is a follow-up, drafted
+    with the earlier steps in the sequence as context."""
+    run = await outreach_service.start_outreach_draft_run(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
-    return [OutreachDraftOut.model_validate(draft) for draft in drafts]
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/runs/{run_id}", response_model=OutreachDraftRunResult)
+async def get_outreach_draft_run(
+    person_id: UUID,
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachDraftRunResult:
+    """Poll target for a draft run: the run status, plus the drafts once it
+    has completed."""
+    return await outreach_service.get_outreach_draft_run(
+        db, user_id=user_id, person_id=person_id, run_id=run_id
+    )
 
 
 @router.patch(

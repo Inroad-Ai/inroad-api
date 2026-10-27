@@ -6,6 +6,7 @@ from __future__ import annotations
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
+from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.match_companies import match_companies
 from app.services.research_jobs import complete_company_research
 from app.services.sourcing_research import COLLECTION_TIMEOUT_SECONDS
@@ -22,7 +23,7 @@ JOB_TIMEOUT_SECONDS = int(
 
 
 class WorkerSettings:
-    functions = [match_companies, complete_company_research]
+    functions = [match_companies, complete_company_research, draft_outreach_job]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     job_timeout = JOB_TIMEOUT_SECONDS

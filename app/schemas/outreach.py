@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.pipeline import PipelineRunOut
+
 
 class OutreachChannel(StrEnum):
     email = "email"
@@ -40,6 +42,12 @@ class OutreachDraftOut(BaseModel):
     sent_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class OutreachDraftRunResult(PipelineRunOut):
+    # Empty until the run completes; a completed draft run always carries
+    # both channel rows at the sequence position it drafted.
+    drafts: list[OutreachDraftOut] = Field(default_factory=list)
 
 
 class OutreachDraftEdit(BaseModel):

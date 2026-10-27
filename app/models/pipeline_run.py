@@ -9,9 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
 
-# One value today (company_match); typed as a list so outreach drafting has
-# somewhere to add a second kind later without a column-shape change.
-PIPELINE_RUN_KINDS = ("company_match",)
+PIPELINE_RUN_KINDS = ("company_match", "outreach_draft")
 PIPELINE_RUN_STATUSES = ("pending", "running", "completed", "failed")
 
 

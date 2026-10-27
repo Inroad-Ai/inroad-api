@@ -7,6 +7,8 @@ at the BaseLLMProvider boundary, same as test_synthesis.py.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from pydantic import BaseModel, ValidationError
 
@@ -585,3 +587,129 @@ async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):
     )
 
     assert saved.subject is None
+
+
+# --------------------------------------------------------------------------
+# enqueue and poll (the run moves the model call onto the worker)
+# --------------------------------------------------------------------------
+
+
+class FakePool:
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[str, tuple]] = []
+
+    async def enqueue_job(self, function: str, *args) -> None:
+        self.enqueued.append((function, args))
+
+
+def _patch_pool(monkeypatch) -> FakePool:
+    pool = FakePool()
+    monkeypatch.setattr(outreach_service, "get_arq_pool", lambda: pool)
+    return pool
+
+
+async def test_start_run_creates_pending_run_and_enqueues(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startrun@outreach.test")
+
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    assert run.status == "pending"
+    assert run.kind == "outreach_draft"
+    assert pool.enqueued == [("draft_outreach_job", (str(run.id), str(user_id), str(person.id), 0))]
+
+
+async def test_start_run_rejects_a_closed_contact_before_enqueuing(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startclosed@outreach.test")
+    await people_records_service.update_person_stage(
+        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id
+        )
+
+    assert exc_info.value.code == "outreach_closed"
+    assert pool.enqueued == []
+
+
+async def test_start_run_rejects_a_skipped_follow_up_before_enqueuing(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startskip@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id, sequence_index=2
+        )
+
+    assert exc_info.value.code == "previous_follow_up_missing"
+    assert pool.enqueued == []
+
+
+async def test_get_run_404s_for_another_users_run(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runowner@outreach.test")
+    stranger = await make_user(db_session, "runstranger@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    with pytest.raises(AppError):
+        await outreach_service.get_outreach_draft_run(
+            db_session, user_id=stranger, person_id=person.id, run_id=run.id
+        )
+    with pytest.raises(AppError):
+        await outreach_service.get_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id, run_id=uuid.uuid4()
+        )
+
+
+async def test_get_run_has_no_drafts_until_completed(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runpending@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    result = await outreach_service.get_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+    )
+
+    assert result.status.value == "pending"
+    assert result.drafts == []
+
+
+async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+    from app.db import pipeline_step as pipeline_step_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runcomplete@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    # Stand in for the worker: draft, record the step, mark the run done.
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    step = await pipeline_step_db.start_step(
+        db_session, pipeline_run_id=run.id, step_name="draft_outreach"
+    )
+    await pipeline_step_db.finish_step(
+        db_session, step_id=step.id, status="succeeded", output={"sequence_index": 0}
+    )
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+
+    result = await outreach_service.get_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+    )
+
+    assert result.status.value == "completed"
+    assert {draft.channel for draft in result.drafts} == {
+        OutreachChannel.email,
+        OutreachChannel.linkedin,
+    }

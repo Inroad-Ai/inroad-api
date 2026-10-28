@@ -97,11 +97,14 @@ def create_app() -> FastAPI:
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        # "input" is dropped: it echoes back what was submitted, which can be a
+        # pasted API key or a password.
+        errors = [
+            {key: value for key, value in error.items() if key != "input"} for error in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
-            content=error_body(
-                "validation_error", "Request validation failed", {"errors": exc.errors()}
-            ),
+            content=error_body("validation_error", "Request validation failed", {"errors": errors}),
         )
 
     @app.exception_handler(Exception)

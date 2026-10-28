@@ -33,12 +33,13 @@ class OAuthTokens:
     expires_at: datetime
 
 
-def create_connect_state(user_id: UUID, *, provider: str) -> str:
+def create_connect_state(user_id: UUID, *, provider: str, return_to: str = "integrations") -> str:
     now = datetime.now(UTC)
     return jwt.encode(
         {
             "type": f"{provider}_connect_state",
             "sub": str(user_id),
+            "return_to": return_to,
             "iat": now,
             "exp": now + _CONNECT_STATE_TTL,
         },
@@ -47,7 +48,7 @@ def create_connect_state(user_id: UUID, *, provider: str) -> str:
     )
 
 
-def verify_connect_state(state: str, *, provider: str) -> UUID:
+def _decode_connect_state(state: str, *, provider: str) -> dict:
     """The type claim is checked against the provider, so a state minted for
     one connector can't be replayed against another's callback."""
     try:
@@ -56,7 +57,23 @@ def verify_connect_state(state: str, *, provider: str) -> UUID:
         raise INVALID_STATE from exc
     if claims.get("type") != f"{provider}_connect_state":
         raise INVALID_STATE
+    return claims
+
+
+def verify_connect_state(state: str, *, provider: str) -> UUID:
+    claims = _decode_connect_state(state, provider=provider)
     try:
         return UUID(claims["sub"])
     except (KeyError, ValueError) as exc:
         raise INVALID_STATE from exc
+
+
+def connect_state_return_to(state: str | None, *, provider: str) -> str | None:
+    """Where the browser should land after the callback. None for a missing
+    or bad state; the caller picks the default page rather than trusting it."""
+    if not state:
+        return None
+    try:
+        return _decode_connect_state(state, provider=provider).get("return_to")
+    except AppError:
+        return None

@@ -2,6 +2,7 @@ from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
+from app.models.llm_assignment import LLMAssignment
 from app.models.notification import Notification
 from app.models.opportunity_sync import OpportunitySnapshot, SyncCursor
 from app.models.outreach_draft import OutreachDraft
@@ -19,6 +20,7 @@ __all__ = [
     "Base",
     "Company",
     "Connection",
+    "LLMAssignment",
     "Notification",
     "OpportunitySnapshot",
     "OutreachDraft",

@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
-from app.core.llm.base import BaseLLMProvider
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
@@ -18,20 +17,17 @@ from app.schemas.outreach import (
     OutreachChannel,
     OutreachDraftEdit,
     OutreachDraftOut,
+    OutreachDraftRunResult,
 )
+from app.schemas.pipeline import PipelineRunOut
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail as outreach_gmail_service
-from app.services.llm_resolver import require_llm_provider
 
 router = APIRouter(prefix="/api/people/{person_id}/outreach", tags=["outreach"])
 
 _OUTREACH_CLOSED_RESPONSE = {
     409: {"description": "Outreach is closed for this contact."},
 }
-
-# Built once at import, not per request: the dependency does the per-user
-# resolution; this just binds it to the outreach_draft purpose.
-_outreach_provider = require_llm_provider("outreach_draft")
 
 
 @router.get("", response_model=list[OutreachDraftOut])
@@ -48,21 +44,49 @@ async def list_outreach_drafts(
 
 
 @router.post(
-    "/{sequence_index}", response_model=list[OutreachDraftOut], responses=_OUTREACH_CLOSED_RESPONSE
+    "/{sequence_index}",
+    response_model=PipelineRunOut,
+    status_code=202,
+    responses=_OUTREACH_CLOSED_RESPONSE,
 )
 async def draft_outreach(
     person_id: UUID,
     sequence_index: int,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-    provider: BaseLLMProvider = Depends(_outreach_provider),
-) -> list[OutreachDraftOut]:
-    """sequence_index 0 is the initial message; higher is a follow-up,
-    drafted with the earlier steps in the sequence as context."""
-    drafts = await outreach_service.draft_outreach(
-        db, user_id=user_id, person_id=person_id, provider=provider, sequence_index=sequence_index
+) -> PipelineRunOut:
+    """Queues the draft and returns the run; poll GET .../runs/{run_id} for
+    the drafts. A run already in flight for this position is returned instead
+    of a second one. sequence_index 0 is the initial message; higher is a
+    follow-up, drafted with the earlier steps as context."""
+    run = await outreach_service.start_outreach_draft_run(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
-    return [OutreachDraftOut.model_validate(draft) for draft in drafts]
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/runs", response_model=list[OutreachDraftRunResult])
+async def list_active_outreach_draft_runs(
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[OutreachDraftRunResult]:
+    """Draft runs still pending or running for this person, newest first."""
+    return await outreach_service.list_active_draft_runs(db, user_id=user_id, person_id=person_id)
+
+
+@router.get("/runs/{run_id}", response_model=OutreachDraftRunResult)
+async def get_outreach_draft_run(
+    person_id: UUID,
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachDraftRunResult:
+    """Poll target for a draft run: the run status, plus the drafts once it
+    has completed."""
+    return await outreach_service.get_outreach_draft_run(
+        db, user_id=user_id, person_id=person_id, run_id=run_id
+    )
 
 
 @router.patch(

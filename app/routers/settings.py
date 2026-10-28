@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.db.session import get_db
+from app.schemas.llm import LLMAssignmentOut, LLMAssignmentUpsert, LLMPurpose
 from app.schemas.settings import UserSettingsOut, UserSettingsUpdate
+from app.services import llm_assignments as llm_assignments_service
 from app.services import settings as settings_service
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -31,5 +33,39 @@ async def put_settings(
     db: AsyncSession = Depends(get_db),
 ) -> UserSettingsOut:
     return await settings_service.update_settings(
-        db, user_id=user_id, follow_up_cadence=body.follow_up_cadence
+        db,
+        user_id=user_id,
+        follow_up_cadence=body.follow_up_cadence,
+        opportunity_alerts_enabled=body.opportunity_alerts_enabled,
     )
+
+
+@router.get("/llm", response_model=list[LLMAssignmentOut])
+async def list_llm_assignments(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[LLMAssignmentOut]:
+    assignments = await llm_assignments_service.list_assignments(db, user_id=user_id)
+    return [LLMAssignmentOut.model_validate(assignment) for assignment in assignments]
+
+
+@router.put("/llm/{purpose}", response_model=LLMAssignmentOut)
+async def put_llm_assignment(
+    purpose: LLMPurpose,
+    body: LLMAssignmentUpsert,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> LLMAssignmentOut:
+    assignment = await llm_assignments_service.set_assignment(
+        db, user_id=user_id, purpose=purpose, provider=body.provider, model=body.model
+    )
+    return LLMAssignmentOut.model_validate(assignment)
+
+
+@router.delete("/llm/{purpose}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_llm_assignment(
+    purpose: LLMPurpose,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await llm_assignments_service.clear_assignment(db, user_id=user_id, purpose=purpose)

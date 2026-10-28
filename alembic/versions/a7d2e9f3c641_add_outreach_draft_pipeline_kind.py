@@ -1,7 +1,7 @@
 """allow outreach_draft as a pipeline_runs kind
 
 Revision ID: a7d2e9f3c641
-Revises: 6a9c3d7e2f10
+Revises: b4f1a2c7d9e0
 Create Date: 2026-10-27 04:30:00.000000
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'a7d2e9f3c641'
-down_revision: Union[str, Sequence[str], None] = '6a9c3d7e2f10'
+down_revision: Union[str, Sequence[str], None] = 'b4f1a2c7d9e0'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

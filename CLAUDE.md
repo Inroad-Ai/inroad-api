@@ -21,9 +21,14 @@ repos under the `Inroad-Ai` GitHub org:
 - `inroad-sourcing` — FastAPI service plus its arq worker that reads the
   outside world: company discovery, crawling, Olostep, LLM extraction with
   evidence, ATS job boards, public people, news and signals. Owns the
-  `sourcing` Postgres schema. Never holds user data. Called only by this
-  repo, with an Ed25519 service token.
-- `inroad-intelligence` — reserved for scoring and learning; nothing built.
+  `sourcing` Postgres schema. Never holds user data. Called by this repo,
+  and by `inroad-intelligence` for the signal feed only, with an Ed25519
+  service token.
+- `inroad-intelligence` — FastAPI service plus its arq worker, port 8002:
+  matching and recommendation. Today the opportunity feed: reads sourcing's
+  public signal feed, scores it against opted-in users' profile snapshots,
+  keeps matches with their reasons. Owns the `intel` schema. Called only by
+  `inroad-api`; calls only `inroad-sourcing`.
 - `inroad-docs` — architecture docs, project history, local full-stack
   setup, and the enforceable rules this file mirrors
 
@@ -123,6 +128,29 @@ By default this repo does not crawl or extract company data itself:
   Apollo/Hunter results; the user's saved companies are filtered out here
   after discovery.
 
+## Opportunity alerts go through inroad-intelligence
+
+`inroad-docs`'s `docs/architecture/opportunity-feed.md` is the design. Here:
+
+- `user_settings.opportunity_alerts_enabled` (default false) is the opt-in.
+  While it is false nothing about the user crosses to intelligence.
+- `jobs/sync_opportunities.py` (cron, every 10 minutes, fixed job id) runs
+  `services/opportunity_sync.py`: pushes each opted-in user's snapshot when
+  its hash changes (`opportunity_snapshots`, no foreign key to users, so a
+  deleted account still gets its copy deleted there), deletes the copy of
+  anyone no longer opted in, pulls new matches into `notifications` from the
+  cursor in `sync_cursors`, and forwards what users did with them
+  (`feedback_version` ahead of `feedback_synced_version`).
+- The snapshot is target roles, skills, location, work preference and saved
+  company domains (`services/opportunity_sync.py`'s `build_profile`). Never
+  resume text, work history, name or contact details.
+- `services/intelligence_client.py` is the only way to call intelligence,
+  signed with the same A-03 key as sourcing calls
+  (`INROAD_INTELLIGENCE_BASE_URL`; empty makes the sync a no-op).
+- `/api/notifications` (list with cursor, unread count, mark seen, actions)
+  reads only this repo's tables, so the list works while intelligence is
+  down.
+
 ## Database rules
 
 - PostgreSQL only, accessed through SQLAlchemy 2.0 async plus asyncpg.
@@ -150,7 +178,8 @@ By default this repo does not crawl or extract company data itself:
 - The Ed25519 service-token signing key (`INROAD_SERVICE_TOKEN_PRIVATE_KEY`;
   this repo signs, `inroad-sourcing` verifies) is a third independent
   secret. Never derive it from `JWT_SECRET`. Only this repo holds the
-  private key; `inroad-sourcing` holds only public keys.
+  private key; `inroad-sourcing` and `inroad-intelligence` hold only its
+  public key.
 - Real secrets live in `.env` only, never committed. See "What's tracked vs
   local only" below.
 
@@ -165,6 +194,18 @@ By default this repo does not crawl or extract company data itself:
 - Research extraction LLM calls live in `inroad-sourcing`, behind its own
   provider interface and per-run budget. The sourcing-backed research path
   makes no model call in this repo.
+- Resume parsing always runs on the platform key, on
+  `RESUME_PARSE_LLM_PROVIDER` (default `gemini`, so `GEMINI_API_KEY` must be
+  set). It is never routed to a user's key.
+- Outreach drafting resolves a provider per request via
+  `services/llm_resolver.require_llm_provider(purpose)`: a user's own
+  assigned key (stored encrypted in `connections`, mapped per purpose in
+  `llm_assignments`) overrides the platform default for that user only. A
+  deleted key falls back to the default. A rejected key is marked `invalid`
+  and every later call fails with `llm_user_key_rejected` until the user
+  updates it or clears the assignment; rate limits and refused requests on a
+  user key get their own codes. None of these ever retry on the platform
+  key. Shared sourcing research never holds a user key.
 - Retries on LLM calls go through tenacity with exponential backoff, not a
   hand-rolled retry loop.
 - Long-running pipeline work (research, outreach drafting) runs as an arq

@@ -34,21 +34,23 @@ class GroqProvider(ChatCompletionProvider):
         model: str | None = None,
         client: AsyncGroq | None = None,
         max_output_tokens: int | None = None,
+        api_key: str | None = None,
     ) -> None:
         super().__init__(
             provider_name="groq",
             model=model or settings.groq_model,
-            client=client or self._build_client(),
+            client=client or self._build_client(api_key),
             max_output_tokens=max_output_tokens or settings.llm_max_output_tokens,
             sdk_errors=_SDK_ERRORS,
         )
 
     @staticmethod
-    def _build_client() -> AsyncGroq:
-        if not settings.groq_api_key:
+    def _build_client(api_key: str | None = None) -> AsyncGroq:
+        key = api_key or settings.groq_api_key
+        if not key:
             raise LLMAuthenticationError("GROQ_API_KEY is not set")
         return AsyncGroq(
-            api_key=settings.groq_api_key,
+            api_key=key,
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )

@@ -29,7 +29,6 @@ _OUTREACH_CLOSED_RESPONSE = {
     409: {"description": "Outreach is closed for this contact."},
 }
 
-
 @router.get("", response_model=list[OutreachDraftOut])
 async def list_outreach_drafts(
     person_id: UUID,

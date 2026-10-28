@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.llm.base import LLMError
-from app.core.llm.provider import get_llm_provider
+from app.core.llm.provider import get_resume_parse_llm_provider
 from app.core.security import create_access_token
 from app.main import app
 from app.schemas.resume import ResumeParseResult
@@ -41,7 +41,7 @@ def client(request):
     marker carries what the fake should return, so a test that wants a
     failing provider doesn't need its own fixture."""
     result = getattr(request, "param", PARSED)
-    app.dependency_overrides[get_llm_provider] = lambda: FakeProvider(result)
+    app.dependency_overrides[get_resume_parse_llm_provider] = lambda: FakeProvider(result)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

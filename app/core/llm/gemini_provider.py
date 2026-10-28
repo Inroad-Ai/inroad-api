@@ -36,12 +36,14 @@ from tenacity import (
 from app.core.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMBadRequestError,
     LLMError,
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
     LLMRateLimitError,
     LLMTimeoutError,
     SchemaT,
+    aclose_client,
 )
 from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
 from app.core.settings import settings
@@ -69,23 +71,28 @@ class GeminiProvider(BaseLLMProvider):
         model: str | None = None,
         client: genai.Client | None = None,
         max_output_tokens: int | None = None,
+        api_key: str | None = None,
     ) -> None:
         self._model = model or settings.gemini_model
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
-        self._client = client or self._build_client()
+        self._client = client or self._build_client(api_key)
 
     @staticmethod
-    def _build_client() -> genai.Client:
-        if not settings.gemini_api_key:
+    def _build_client(api_key: str | None = None) -> genai.Client:
+        key = api_key or settings.gemini_api_key
+        if not key:
             raise LLMAuthenticationError("GEMINI_API_KEY is not set")
         # google-genai does not retry anything on its own unless told to
         # (unlike the OpenAI-family SDKs, whose default is to retry).
         # retry_options is left unset here on purpose, so there's nothing to
         # turn off: tenacity below is already the only retry layer.
         return genai.Client(
-            api_key=settings.gemini_api_key,
+            api_key=key,
             http_options=types.HttpOptions(timeout=int(settings.llm_timeout_seconds * 1000)),
         )
+
+    async def aclose(self) -> None:
+        await aclose_client(self._client)
 
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
         retrying = AsyncRetrying(
@@ -204,7 +211,7 @@ class GeminiProvider(BaseLLMProvider):
             # what's actually confirmed rather than guessed.
             if exc.code in (401, 403):
                 return LLMAuthenticationError("Model provider rejected the credential")
-            return LLMError(
+            return LLMBadRequestError(
                 "Model provider rejected the request",
                 details={"status_code": exc.code},
             )

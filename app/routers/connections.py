@@ -20,12 +20,18 @@ from app.schemas.connection import (
     ConnectionProvider,
     ConnectionUpsert,
     OAuthProvider,
+    OAuthReturnTo,
     OAuthStartOut,
 )
 from app.services.connectors import connections as connections_service
 from app.utils.http_client import get_client
 
 router = APIRouter(prefix="/api/connections", tags=["connections"])
+
+_RETURN_PAGES: dict[str, str] = {
+    "integrations": "/integrations",
+    "onboarding": "/onboarding/connect",
+}
 
 
 @router.get("", response_model=list[ConnectionOut])
@@ -62,12 +68,15 @@ async def delete_connection(
 @router.post("/{provider}/oauth/start", response_model=OAuthStartOut)
 async def start_oauth(
     provider: OAuthProvider,
+    return_to: OAuthReturnTo = Query(default="integrations"),
     user_id: UUID = Depends(require_user_id),
 ) -> OAuthStartOut:
     """Authenticated, unlike the callback below. Returns the URL rather than
     redirecting itself, since the caller is a fetch, not a browser
     navigation - the frontend does the navigation once it has this."""
-    return OAuthStartOut(authorize_url=connections_service.start_oauth(provider, user_id))
+    return OAuthStartOut(
+        authorize_url=connections_service.start_oauth(provider, user_id, return_to=return_to)
+    )
 
 
 @router.get("/{provider}/oauth/callback")
@@ -81,14 +90,16 @@ async def oauth_callback(
     """No Authorization header on this request - it's the provider
     redirecting the user's browser, not a fetch - so state is what says
     which Inroad user this is for (see services/connectors/oauth.py)."""
-    integrations_page = f"{settings.app_url.rstrip('/')}/integrations"
+    return_to = connections_service.oauth_return_to(state, provider=provider)
+    return_page = _RETURN_PAGES.get(return_to or "", _RETURN_PAGES["integrations"])
+    landing_page = f"{settings.app_url.rstrip('/')}{return_page}"
 
     # urlencode, not an f-string: `error` is whatever the provider put in
     # the callback, and an unescaped `&` in it would let a crafted callback
     # add query params of its own - `connected=gmail` among them, which the
-    # integrations page reads as a successful connect.
+    # landing page reads as a successful connect.
     def _back(**params: str) -> RedirectResponse:
-        return RedirectResponse(f"{integrations_page}?{urlencode(params)}")
+        return RedirectResponse(f"{landing_page}?{urlencode(params)}")
 
     if error or not code or not state:
         return _back(connect_error=error or "cancelled", provider=provider)

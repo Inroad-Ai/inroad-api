@@ -32,21 +32,23 @@ class OpenAIProvider(ChatCompletionProvider):
         model: str | None = None,
         client: AsyncOpenAI | None = None,
         max_output_tokens: int | None = None,
+        api_key: str | None = None,
     ) -> None:
         super().__init__(
             provider_name="openai",
             model=model or settings.openai_model,
-            client=client or self._build_client(),
+            client=client or self._build_client(api_key),
             max_output_tokens=max_output_tokens or settings.llm_max_output_tokens,
             sdk_errors=_SDK_ERRORS,
         )
 
     @staticmethod
-    def _build_client() -> AsyncOpenAI:
-        if not settings.openai_api_key:
+    def _build_client(api_key: str | None = None) -> AsyncOpenAI:
+        key = api_key or settings.openai_api_key
+        if not key:
             raise LLMAuthenticationError("OPENAI_API_KEY is not set")
         return AsyncOpenAI(
-            api_key=settings.openai_api_key,
+            api_key=key,
             timeout=settings.llm_timeout_seconds,
             # See ChatCompletionProvider._build_client's docstring: tenacity
             # is the one retry layer this project uses.

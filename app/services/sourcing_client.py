@@ -11,7 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol, TypeVar
+from typing import Any, TypeVar
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -24,7 +24,11 @@ from tenacity import (
     wait_exponential,
 )
 
-from app.core.service_tokens import ServiceTokenSigner, ServiceTokensNotConfigured
+from app.core.service_tokens import (
+    ServiceTokenProvider,
+    ServiceTokenSigner,
+    ServiceTokensNotConfigured,
+)
 from app.core.settings import settings
 from app.schemas.sourcing import (
     SourcingCollectionRun,
@@ -64,10 +68,6 @@ _DISABLED_CODES = frozenset(
 )
 # The structured research result version this service maps.
 DOSSIER_SCHEMA_VERSION = 2
-
-
-class ServiceTokenProvider(Protocol):
-    async def __call__(self, *, audience: str, scope: str) -> str: ...
 
 
 class SourcingError(Exception):

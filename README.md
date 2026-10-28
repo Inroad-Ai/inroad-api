@@ -15,7 +15,8 @@ Repos under the `Inroad-Ai` GitHub org:
   company data (discovery, crawling, Olostep, LLM extraction with evidence,
   ATS boards, public people, news and signals). Holds no user data; called
   only by this repo, with a service token
-- `inroad-intelligence` — reserved; nothing built yet
+- `inroad-intelligence` — FastAPI service plus arq worker, port 8002:
+  matching for opportunity alerts. Called only by this repo
 - `inroad-docs` — architecture docs, rules, local full-stack setup
 
 The current-state architecture, with diagrams, is `inroad-docs`'s

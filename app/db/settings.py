@@ -3,6 +3,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -18,18 +19,20 @@ async def get_settings_by_user_id(db: AsyncSession, *, user_id: UUID) -> UserSet
 
 
 async def upsert_settings(
-    db: AsyncSession, *, user_id: UUID, follow_up_cadence: str
+    db: AsyncSession, *, user_id: UUID, values: dict[str, Any]
 ) -> UserSettings:
+    """Sets only the given columns; the rest keep their stored or default
+    values."""
     # ON CONFLICT targets the unique user_id, which is also what scopes the
     # update - a caller can only ever touch their own row.
     # updated_at is set by hand because onupdate=now() never fires on the DO
     # UPDATE arm of an upsert.
     statement = (
         insert(UserSettings)
-        .values(user_id=user_id, follow_up_cadence=follow_up_cadence)
+        .values(user_id=user_id, **values)
         .on_conflict_do_update(
             index_elements=[UserSettings.user_id],
-            set_={"follow_up_cadence": follow_up_cadence, "updated_at": func.now()},
+            set_={**values, "updated_at": func.now()},
         )
         .returning(UserSettings)
     )

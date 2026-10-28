@@ -2,6 +2,8 @@ from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
+from app.models.notification import Notification
+from app.models.opportunity_sync import OpportunitySnapshot, SyncCursor
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
@@ -10,12 +12,15 @@ from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
 from app.models.user import User
+from app.models.user_settings import UserSettings
 
 __all__ = [
     "AuthToken",
     "Base",
     "Company",
     "Connection",
+    "Notification",
+    "OpportunitySnapshot",
     "OutreachDraft",
     "Person",
     "PipelineRun",
@@ -23,5 +28,7 @@ __all__ = [
     "Profile",
     "RefreshToken",
     "ResearchRun",
+    "SyncCursor",
     "User",
+    "UserSettings",
 ]

@@ -79,6 +79,7 @@ def no_paid_providers(monkeypatch):
     ):
         monkeypatch.setattr(pg_settings, name, "")
     monkeypatch.setattr(pg_settings, "sourcing_base_url", "")
+    monkeypatch.setattr(pg_settings, "intelligence_base_url", "")
     # The shared object, not the module attribute: modules hold a reference.
     monkeypatch.setattr(research_config.settings, "olostep_api_key", "")
 

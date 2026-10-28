@@ -33,7 +33,10 @@ async def put_settings(
     db: AsyncSession = Depends(get_db),
 ) -> UserSettingsOut:
     return await settings_service.update_settings(
-        db, user_id=user_id, follow_up_cadence=body.follow_up_cadence
+        db,
+        user_id=user_id,
+        follow_up_cadence=body.follow_up_cadence,
+        opportunity_alerts_enabled=body.opportunity_alerts_enabled,
     )
 
 

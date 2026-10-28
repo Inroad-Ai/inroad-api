@@ -6,7 +6,7 @@ that user only. Created lazily on first assignment, not backfilled - absent
 means the platform default.
 
 Revision ID: b4f1a2c7d9e0
-Revises: 6a9c3d7e2f10
+Revises: 8c2f6d4b1e57
 Create Date: 2026-09-02 09:00:00.000000
 
 """
@@ -20,7 +20,7 @@ from app.models.llm_assignment import PURPOSE_VALUES
 
 # revision identifiers, used by Alembic.
 revision: str = 'b4f1a2c7d9e0'
-down_revision: Union[str, Sequence[str], None] = '6a9c3d7e2f10'
+down_revision: Union[str, Sequence[str], None] = '8c2f6d4b1e57'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

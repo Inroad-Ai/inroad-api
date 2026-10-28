@@ -1,5 +1,6 @@
-"""Follow-up cadence: how many follow-up drafts a user's outreach sequence
-gets, on top of the initial message."""
+"""Per-user settings: follow-up cadence (how many follow-up drafts a user's
+outreach sequence gets, on top of the initial message) and opportunity
+alerts."""
 
 from __future__ import annotations
 
@@ -27,7 +28,11 @@ class UserSettingsOut(BaseModel):
     # Derived from FOLLOW_UP_COUNTS so the frontend never hardcodes a count
     # that could drift from the backend's own limit.
     max_sequence_index: int
+    opportunity_alerts_enabled: bool
 
 
 class UserSettingsUpdate(BaseModel):
-    follow_up_cadence: FollowUpCadence
+    """Only the fields sent are changed."""
+
+    follow_up_cadence: FollowUpCadence | None = None
+    opportunity_alerts_enabled: bool | None = None

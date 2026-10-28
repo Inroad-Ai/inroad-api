@@ -1,32 +1,47 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import settings as settings_db
+from app.models.user_settings import UserSettings
 from app.schemas.settings import FOLLOW_UP_COUNTS, FollowUpCadence, UserSettingsOut
 
 _DEFAULT_CADENCE = FollowUpCadence.standard
 
 
-def _to_out(cadence: FollowUpCadence) -> UserSettingsOut:
-    return UserSettingsOut(follow_up_cadence=cadence, max_sequence_index=FOLLOW_UP_COUNTS[cadence])
+def _to_out(row: UserSettings | None) -> UserSettingsOut:
+    cadence = FollowUpCadence(row.follow_up_cadence) if row else _DEFAULT_CADENCE
+    return UserSettingsOut(
+        follow_up_cadence=cadence,
+        max_sequence_index=FOLLOW_UP_COUNTS[cadence],
+        opportunity_alerts_enabled=row.opportunity_alerts_enabled if row else False,
+    )
 
 
 async def get_settings(db: AsyncSession, *, user_id: UUID) -> UserSettingsOut:
     """No row needs to exist until the user changes something - a fresh
-    account reads as the default cadence rather than requiring a write on
-    first GET."""
-    row = await settings_db.get_settings_by_user_id(db, user_id=user_id)
-    cadence = FollowUpCadence(row.follow_up_cadence) if row else _DEFAULT_CADENCE
-    return _to_out(cadence)
+    account reads as the defaults rather than requiring a write on first
+    GET."""
+    return _to_out(await settings_db.get_settings_by_user_id(db, user_id=user_id))
 
 
 async def update_settings(
-    db: AsyncSession, *, user_id: UUID, follow_up_cadence: FollowUpCadence
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    follow_up_cadence: FollowUpCadence | None = None,
+    opportunity_alerts_enabled: bool | None = None,
 ) -> UserSettingsOut:
-    row = await settings_db.upsert_settings(
-        db, user_id=user_id, follow_up_cadence=follow_up_cadence.value
-    )
-    return _to_out(FollowUpCadence(row.follow_up_cadence))
+    """Changes only what is given. Turning opportunity alerts on or off takes
+    effect at the next opportunity sync (jobs/sync_opportunities.py)."""
+    values: dict[str, Any] = {}
+    if follow_up_cadence is not None:
+        values["follow_up_cadence"] = follow_up_cadence.value
+    if opportunity_alerts_enabled is not None:
+        values["opportunity_alerts_enabled"] = opportunity_alerts_enabled
+    if not values:
+        return await get_settings(db, user_id=user_id)
+    return _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))

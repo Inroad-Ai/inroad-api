@@ -11,8 +11,9 @@ from app.models.base import Base
 
 # The request-scoped per-user LLM calls a user may redirect to their own key.
 # A fixed set, enforced by a CHECK: adding one is a code change here plus a
-# migration, not a silent widening.
-PURPOSE_VALUES = ("resume_parse", "outreach_draft")
+# migration, not a silent widening. Resume parsing is not one of them: it
+# always runs on the platform key (settings.resume_parse_llm_provider).
+PURPOSE_VALUES = ("outreach_draft",)
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:

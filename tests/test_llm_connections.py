@@ -125,3 +125,15 @@ async def test_a_rate_limited_key_is_reported_as_rate_limited_not_rejected(db_se
     assert exc_info.value.code == "connection_rate_limited"
     assert exc_info.value.status_code == 429
     assert await connections_service.list_connection_status(db_session, user_id=user_id) == []
+
+
+async def test_a_gemini_key_is_sent_in_a_header_never_the_url(db_session):
+    user_id = await make_user(db_session, "gemini-header@example.com")
+    client, seen = _client_returning(200)
+
+    await connections_service.save_connection(
+        db_session, user_id=user_id, provider="gemini", api_key="AIza-secret", client=client
+    )
+
+    assert "AIza-secret" not in str(seen[0].url)
+    assert seen[0].headers["x-goog-api-key"] == "AIza-secret"

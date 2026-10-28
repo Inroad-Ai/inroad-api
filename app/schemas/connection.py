@@ -17,8 +17,16 @@ ConnectionProvider = Literal["apollo", "gmail", "hunter", "openai", "groq", "mod
 # KeyError inside the service.
 OAuthProvider = Literal["apollo", "gmail"]
 
+# Where an OAuth connect lands afterwards. A fixed set, never a URL from the
+# request, so the callback can't be turned into an open redirect.
+OAuthReturnTo = Literal["integrations", "onboarding"]
+
 
 class ConnectionUpsert(BaseModel):
+    # Stripped first: a key pasted with a trailing newline would otherwise be
+    # rejected by the provider and look like a bad key.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     api_key: str = Field(min_length=1, max_length=500)
 
 

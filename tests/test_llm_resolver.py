@@ -19,10 +19,15 @@ from app.core.llm.base import (
     LLMUserKeyRejectedError,
     LLMUserRequestRejectedError,
 )
+from app.core.llm.gemini_provider import GeminiProvider
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
 from app.core.llm.openai_provider import OpenAIProvider
-from app.core.llm.provider import build_llm_provider
+from app.core.llm.provider import (
+    _platform_provider,
+    build_llm_provider,
+    get_resume_parse_llm_provider,
+)
 from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
 from app.services import llm_resolver
@@ -89,6 +94,15 @@ async def test_build_llm_provider_rejects_an_unknown_name():
         build_llm_provider(provider="nope", api_key="k", model="m")
 
 
+async def test_resume_parsing_runs_on_the_configured_platform_provider(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "platform-gemini-key")
+    _platform_provider.cache_clear()
+    try:
+        assert isinstance(get_resume_parse_llm_provider(), GeminiProvider)
+    finally:
+        _platform_provider.cache_clear()
+
+
 # --- resolution order ---
 
 
@@ -98,7 +112,7 @@ async def test_no_assignment_resolves_to_the_platform_default(db_session, monkey
     user_id = await make_user(db_session, "u@example.com")
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
 
     assert resolved.provider is default
@@ -109,13 +123,17 @@ async def test_an_assigned_connected_key_resolves_to_the_user_provider(db_sessio
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     built = FakeProvider("user")
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: built)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
 
     assert resolved.owns_client is True
@@ -127,13 +145,17 @@ async def test_an_assignment_whose_key_was_deleted_falls_back_to_default(db_sess
     user_id = await make_user(db_session, "u@example.com")
     # Assignment exists, but no connection row -> no key.
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     default = FakeProvider("default")
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: default)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
 
     assert resolved.provider is default
@@ -146,13 +168,17 @@ async def test_a_rejected_user_key_raises_a_distinct_error_and_marks_it_invalid(
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     rejecting = FakeProvider("user", raises=LLMAuthenticationError("bad key"))
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: rejecting)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
     with pytest.raises(LLMUserKeyRejectedError) as exc_info:
         await resolved.provider.generate_structured("x", Extraction)
@@ -168,7 +194,11 @@ async def test_a_key_marked_invalid_keeps_failing_instead_of_using_the_default(
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     await connections_service.mark_connection_invalid(
         db_session, user_id=user_id, provider="openai"
@@ -176,7 +206,7 @@ async def test_a_key_marked_invalid_keeps_failing_instead_of_using_the_default(
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider("default"))
 
     with pytest.raises(LLMUserKeyRejectedError):
-        await llm_resolver.resolve_provider(db_session, user_id=user_id, purpose="resume_parse")
+        await llm_resolver.resolve_provider(db_session, user_id=user_id, purpose="outreach_draft")
 
 
 async def test_a_rate_limited_user_key_raises_its_own_error_and_stays_connected(
@@ -185,13 +215,17 @@ async def test_a_rate_limited_user_key_raises_its_own_error_and_stays_connected(
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     limited = FakeProvider("user", raises=LLMRateLimitError("slow down"))
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: limited)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
     with pytest.raises(LLMUserKeyRateLimitedError) as exc_info:
         await resolved.provider.generate_structured("x", Extraction)
@@ -205,7 +239,7 @@ async def test_a_refused_request_on_a_user_key_names_the_model(db_session, monke
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-nope"
+        db_session, user_id=user_id, purpose="outreach_draft", provider="openai", model="gpt-nope"
     )
     refusing = FakeProvider(
         "user", raises=LLMBadRequestError("rejected", details={"status_code": 404})
@@ -213,7 +247,7 @@ async def test_a_refused_request_on_a_user_key_names_the_model(db_session, monke
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: refusing)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
     with pytest.raises(LLMUserRequestRejectedError) as exc_info:
         await resolved.provider.generate_structured("x", Extraction)
@@ -228,14 +262,14 @@ async def test_resolution_is_scoped_to_the_caller(db_session, monkeypatch):
     user_b = await make_user(db_session, "b@example.com")
     await _connect(db_session, user_a, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_a, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session, user_id=user_a, purpose="outreach_draft", provider="openai", model="gpt-4o-mini"
     )
     default = FakeProvider("default")
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: default)
 
     # User B has no assignment, so A's assignment must not leak into B's resolve.
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_b, purpose="resume_parse"
+        db_session, user_id=user_b, purpose="outreach_draft"
     )
 
     assert resolved.provider is default
@@ -245,13 +279,17 @@ async def test_the_resolved_user_provider_closes_its_client(db_session, monkeypa
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     built = FakeProvider("user")
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: built)
 
     resolved = await llm_resolver.resolve_provider(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
     await resolved.aclose()
 

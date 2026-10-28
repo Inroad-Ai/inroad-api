@@ -14,8 +14,8 @@ from app.core.settings import settings
 # 401/403 means it isn't. GET /models is free on all three.
 _OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 _GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
-# Gemini authenticates by query param, not a Bearer header, and lists models
-# under its own versioned path.
+# Gemini lists models under its own versioned path and takes the key in its
+# own header. Never the ?key= query param: URLs end up in proxy and access logs.
 _GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -51,5 +51,5 @@ async def validate_modelscope(api_key: str, client: httpx.AsyncClient) -> bool:
 
 
 async def validate_gemini(api_key: str, client: httpx.AsyncClient) -> bool:
-    response = await client.get(_GEMINI_MODELS_URL, params={"key": api_key})
+    response = await client.get(_GEMINI_MODELS_URL, headers={"x-goog-api-key": api_key})
     return _accepted(response, "gemini")

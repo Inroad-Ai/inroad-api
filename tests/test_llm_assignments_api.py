@@ -25,7 +25,7 @@ pytestmark = pytest.mark.asyncio
 
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 _ASSIGNMENTS_REVISION = "b4f1a2c7d9e0"
-_PREVIOUS_REVISION = "6a9c3d7e2f10"
+_PREVIOUS_REVISION = "8c2f6d4b1e57"
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +50,7 @@ async def test_assigning_an_unconnected_provider_is_rejected(db_session):
         await llm_assignments_service.set_assignment(
             db_session,
             user_id=user_id,
-            purpose="resume_parse",
+            purpose="outreach_draft",
             provider="openai",
             model="gpt-4o-mini",
         )
@@ -64,7 +64,11 @@ async def test_set_then_list_then_update(db_session):
     await _connect(db_session, user_id, "openai")
 
     created = await llm_assignments_service.set_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
     assert created.provider == "openai"
     assert created.model == "gpt-4o-mini"
@@ -72,27 +76,45 @@ async def test_set_then_list_then_update(db_session):
     # Re-setting the same purpose updates in place, not a second row.
     await _connect(db_session, user_id, "groq")
     updated = await llm_assignments_service.set_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="groq", model="gpt-oss-20b"
+        db_session, user_id=user_id, purpose="outreach_draft", provider="groq", model="gpt-oss-20b"
     )
     assert updated.provider == "groq"
     assignments = await llm_assignments_service.list_assignments(db_session, user_id=user_id)
     assert len(assignments) == 1
 
 
+async def test_an_omitted_model_defaults_to_the_platform_model_for_that_provider(
+    db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "groq_model", "platform-groq-model")
+    user_id = await make_user(db_session, "u@example.com")
+    await _connect(db_session, user_id, "groq")
+
+    assignment = await llm_assignments_service.set_assignment(
+        db_session, user_id=user_id, purpose="outreach_draft", provider="groq", model=None
+    )
+
+    assert assignment.model == "platform-groq-model"
+
+
 async def test_clear_then_clear_again_404s(db_session):
     user_id = await make_user(db_session, "u@example.com")
     await _connect(db_session, user_id, "openai")
     await llm_assignments_service.set_assignment(
-        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session,
+        user_id=user_id,
+        purpose="outreach_draft",
+        provider="openai",
+        model="gpt-4o-mini",
     )
 
     await llm_assignments_service.clear_assignment(
-        db_session, user_id=user_id, purpose="resume_parse"
+        db_session, user_id=user_id, purpose="outreach_draft"
     )
 
     with pytest.raises(AppError) as exc_info:
         await llm_assignments_service.clear_assignment(
-            db_session, user_id=user_id, purpose="resume_parse"
+            db_session, user_id=user_id, purpose="outreach_draft"
         )
     assert exc_info.value.code == "assignment_not_found"
 
@@ -102,14 +124,14 @@ async def test_assignments_are_scoped_to_the_caller(db_session):
     user_b = await make_user(db_session, "b@example.com")
     await _connect(db_session, user_a, "openai")
     await llm_assignments_service.set_assignment(
-        db_session, user_id=user_a, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+        db_session, user_id=user_a, purpose="outreach_draft", provider="openai", model="gpt-4o-mini"
     )
 
     assert await llm_assignments_service.list_assignments(db_session, user_id=user_b) == []
     # User B cannot clear user A's assignment.
     with pytest.raises(AppError):
         await llm_assignments_service.clear_assignment(
-            db_session, user_id=user_b, purpose="resume_parse"
+            db_session, user_id=user_b, purpose="outreach_draft"
         )
     assert len(await llm_assignments_service.list_assignments(db_session, user_id=user_a)) == 1
 

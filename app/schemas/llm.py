@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # The request-scoped purposes a user may redirect to their own key. Matches
 # the CHECK in models/llm_assignment.py.
-LLMPurpose = Literal["resume_parse", "outreach_draft"]
+LLMPurpose = Literal["outreach_draft"]
 
 # Providers a user may bring a key for. A subset of the platform providers:
 # claude has no per-user path yet.
@@ -21,8 +21,9 @@ LLMAssignmentProvider = Literal["openai", "groq", "modelscope", "gemini"]
 class LLMAssignmentUpsert(BaseModel):
     provider: LLMAssignmentProvider
     # Free text, not an allowlist: a user picks a model their own key can
-    # reach. The provider rejects an unknown model at call time.
-    model: str = Field(min_length=1, max_length=200)
+    # reach. The provider rejects an unknown model at call time. Omitted means
+    # the model the platform itself runs on that provider.
+    model: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class LLMAssignmentOut(BaseModel):

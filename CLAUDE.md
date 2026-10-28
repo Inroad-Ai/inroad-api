@@ -194,7 +194,10 @@ By default this repo does not crawl or extract company data itself:
 - Research extraction LLM calls live in `inroad-sourcing`, behind its own
   provider interface and per-run budget. The sourcing-backed research path
   makes no model call in this repo.
-- Resume parsing and outreach drafting resolve a provider per request via
+- Resume parsing always runs on the platform key, on
+  `RESUME_PARSE_LLM_PROVIDER` (default `gemini`, so `GEMINI_API_KEY` must be
+  set). It is never routed to a user's key.
+- Outreach drafting resolves a provider per request via
   `services/llm_resolver.require_llm_provider(purpose)`: a user's own
   assigned key (stored encrypted in `connections`, mapped per purpose in
   `llm_assignments`) overrides the platform default for that user only. A

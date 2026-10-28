@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.llm.provider import default_model_for
 from app.db import llm_assignments as llm_assignments_db
 from app.models.llm_assignment import LLMAssignment
 from app.services.connectors import connections as connections_service
@@ -19,7 +20,7 @@ async def list_assignments(db: AsyncSession, *, user_id: UUID) -> list[LLMAssign
 
 
 async def set_assignment(
-    db: AsyncSession, *, user_id: UUID, purpose: str, provider: str, model: str
+    db: AsyncSession, *, user_id: UUID, purpose: str, provider: str, model: str | None
 ) -> LLMAssignment:
     """Refuses an assignment to a provider the user hasn't connected: an
     assignment pointing at a key that isn't there would just fall back to the
@@ -32,7 +33,11 @@ async def set_assignment(
             status_code=422,
         )
     return await llm_assignments_db.upsert_assignment(
-        db, user_id=user_id, purpose=purpose, provider=provider, model=model
+        db,
+        user_id=user_id,
+        purpose=purpose,
+        provider=provider,
+        model=model or default_model_for(provider),
     )
 
 

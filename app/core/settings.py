@@ -123,6 +123,9 @@ class Settings(BaseSettings):
 
     # openai | modelscope | groq | gemini | claude
     llm_provider: str = "modelscope"
+    # Resume parsing always runs on the platform key, never a user's own, on
+    # this provider (it gave the best parses). Needs that provider's key set.
+    resume_parse_llm_provider: str = "gemini"
 
     # Every completion sets this explicitly. Relying on a provider default is
     # how a resume comes back truncated but still valid JSON.

@@ -15,7 +15,9 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-from app.models.llm_assignment import PURPOSE_VALUES
+# Inlined, not imported from the model: a migration must keep meaning what
+# it meant when it ran, whatever the model's list later becomes.
+PURPOSE_VALUES = ("outreach_draft",)
 
 
 # revision identifiers, used by Alembic.

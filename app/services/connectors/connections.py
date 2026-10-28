@@ -24,7 +24,12 @@ from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
 from app.services.connectors import apollo_oauth, gmail_oauth, hunter, llm_keys
-from app.services.connectors.oauth import OAuthTokens, create_connect_state, verify_connect_state
+from app.services.connectors.oauth import (
+    OAuthTokens,
+    connect_state_return_to,
+    create_connect_state,
+    verify_connect_state,
+)
 
 _VALIDATORS = {
     "hunter": hunter.validate_key,
@@ -156,7 +161,7 @@ async def get_valid_oauth_access_token(
     return tokens.access_token
 
 
-def start_oauth(provider: str, user_id: UUID) -> str:
+def start_oauth(provider: str, user_id: UUID, *, return_to: str) -> str:
     """The authorize URL to send the browser at, not a redirect: the caller
     is a fetch from an authenticated page, and only an already-signed-in
     Inroad user can start a connect."""
@@ -167,7 +172,13 @@ def start_oauth(provider: str, user_id: UUID) -> str:
             f"Connecting {provider} isn't configured on this server",
             status_code=503,
         )
-    return module.authorize_url(create_connect_state(user_id, provider=provider))
+    return module.authorize_url(
+        create_connect_state(user_id, provider=provider, return_to=return_to)
+    )
+
+
+def oauth_return_to(state: str | None, *, provider: str) -> str | None:
+    return connect_state_return_to(state, provider=provider)
 
 
 async def complete_oauth(db: AsyncSession, *, provider: str, code: str, state: str) -> Connection:

@@ -1,0 +1,77 @@
+"""FastAPI dependencies for the private administrator API."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+import jwt
+from fastapi import Depends, Header, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.admin_permissions import AdminPermission, has_permission
+from app.core.admin_security import decode_admin_session_token
+from app.core.errors import AppError
+from app.db.session import get_db
+from app.models.admin_user import AdminUser
+from app.services.admin import auth as admin_auth_service
+
+_INVALID_ADMIN_SESSION = AppError(
+    "invalid_admin_session", "Admin session is invalid or expired", status_code=401
+)
+
+
+@dataclass(frozen=True)
+class AdminActor:
+    user: AdminUser
+    session_id: UUID
+    session_expires_at: datetime
+
+
+async def require_admin(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> AdminActor:
+    """Verify an admin token and its server-side, revocable session record."""
+    if authorization is None:
+        raise _INVALID_ADMIN_SESSION
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise _INVALID_ADMIN_SESSION
+    try:
+        claims = decode_admin_session_token(token)
+        admin_user_id = UUID(claims["sub"])
+        session_id = UUID(claims["sid"])
+    except (jwt.PyJWTError, KeyError, ValueError) as exc:
+        raise _INVALID_ADMIN_SESSION from exc
+
+    active_session = await admin_auth_service.get_active_session(
+        db, admin_user_id=admin_user_id, session_id=session_id
+    )
+    if active_session is None:
+        raise _INVALID_ADMIN_SESSION
+
+    request.state.admin_user_id = str(admin_user_id)
+    request.state.admin_session_id = str(session_id)
+    return AdminActor(
+        user=active_session.user,
+        session_id=session_id,
+        session_expires_at=active_session.expires_at,
+    )
+
+
+def require_admin_permission(permission: AdminPermission):
+    async def dependency(actor: AdminActor = Depends(require_admin)) -> AdminActor:
+        if not has_permission(actor.user.role, permission):
+            raise AppError(
+                "admin_permission_denied", "You do not have access to this", status_code=403
+            )
+        return actor
+
+    # Kept on the dependency itself so the Phase 0 route-policy test can
+    # prove that every non-auth admin route declares a central permission.
+    # This is metadata only; authorization remains enforced at request time.
+    dependency.admin_permission = permission  # type: ignore[attr-defined]
+    return dependency

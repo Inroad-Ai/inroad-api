@@ -58,31 +58,31 @@ def is_configured() -> bool:
     return bool(settings.google_client_id and settings.google_client_secret)
 
 
-def create_state() -> str:
+def create_state(*, state_type: str = "oauth_state", secret: str | None = None) -> str:
     """A short signed JWT rather than a server-side session: the state only
     has to prove this callback answers a request this backend started, and a
     signature does that without anything to store or expire."""
     now = datetime.now(UTC)
     return jwt.encode(
-        {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL},
-        settings.jwt_secret,
+        {"type": state_type, "iat": now, "exp": now + _STATE_TTL},
+        secret or settings.jwt_secret,
         algorithm="HS256",
     )
 
 
-def verify_state(state: str) -> None:
+def verify_state(state: str, *, state_type: str = "oauth_state", secret: str | None = None) -> None:
     try:
-        claims = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
+        claims = jwt.decode(state, secret or settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
         raise _INVALID_STATE from exc
-    if claims.get("type") != "oauth_state":
+    if claims.get("type") != state_type:
         raise _INVALID_STATE
 
 
-def authorize_url(state: str) -> str:
+def authorize_url(state: str, *, redirect_uri: str | None = None) -> str:
     params = {
         "client_id": settings.google_client_id,
-        "redirect_uri": settings.google_redirect_uri,
+        "redirect_uri": redirect_uri or settings.google_redirect_uri,
         "response_type": "code",
         "scope": "openid email profile",
         "state": state,
@@ -95,7 +95,7 @@ def authorize_url(state: str) -> str:
     return f"{_AUTHORIZE_URL}?{urlencode(params)}"
 
 
-async def exchange_code(code: str) -> GoogleIdentity:
+async def exchange_code(code: str, *, redirect_uri: str | None = None) -> GoogleIdentity:
     async with _client() as client:
         try:
             response = await client.post(
@@ -104,7 +104,7 @@ async def exchange_code(code: str) -> GoogleIdentity:
                     "code": code,
                     "client_id": settings.google_client_id,
                     "client_secret": settings.google_client_secret,
-                    "redirect_uri": settings.google_redirect_uri,
+                    "redirect_uri": redirect_uri or settings.google_redirect_uri,
                     "grant_type": "authorization_code",
                 },
             )

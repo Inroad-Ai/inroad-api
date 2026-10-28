@@ -4,3 +4,8 @@
 /scripts/detect-malware.py @Abdul-Moiz31
 /.vscode/ @Abdul-Moiz31
 /pyproject.toml @Abdul-Moiz31
+/app/core/admin_*.py @Abdul-Moiz31
+/app/routers/admin/ @Abdul-Moiz31
+/app/services/admin/ @Abdul-Moiz31
+/app/db/admin/ @Abdul-Moiz31
+/alembic/versions/*admin*.py @Abdul-Moiz31

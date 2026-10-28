@@ -17,6 +17,7 @@ from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.settings import settings as api_settings
 from app.routers import (
     auth,
     companies,
@@ -30,6 +31,7 @@ from app.routers import (
     resume,
 )
 from app.routers import settings as settings_router
+from app.routers.admin import build_admin_router
 from app.routers.companies import RESUMABLE_HEADER
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
@@ -49,6 +51,12 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    # The admin deployment must accept requests only from its independently
+    # configured frontend. ``admin_app_url`` is required and validated when
+    # the admin router is enabled, unlike the public API's generic CORS value.
+    allowed_origin = (
+        api_settings.admin_app_url if api_settings.admin_enabled else settings.allowed_origin
+    )
     app = FastAPI(
         title="Inroad API",
         description="Concurrent, timeout-safe company research. One domain in, one dossier out.",
@@ -59,7 +67,7 @@ def create_app() -> FastAPI:
     # For the separately-hosted frontend; the bundled UI is same-origin.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.allowed_origin],
+        allow_origins=[allowed_origin],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
@@ -80,6 +88,12 @@ def create_app() -> FastAPI:
     app.include_router(connections.router)
     app.include_router(settings_router.router)
     app.include_router(notifications.router)
+    # The public image starts with this disabled. Admin routes only exist in
+    # the separate admin deployment, so they cannot leak through the public
+    # hostname or its OpenAPI document.
+    logger.info("admin_router_enabled=%s", api_settings.admin_enabled)
+    if api_settings.admin_enabled:
+        app.include_router(build_admin_router())
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

@@ -1,3 +1,7 @@
+from app.models.admin_audit_event import AdminAuditEvent
+from app.models.admin_login_code import AdminLoginCode
+from app.models.admin_session import AdminSession
+from app.models.admin_user import AdminUser
 from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
@@ -17,6 +21,10 @@ from app.models.user_settings import UserSettings
 
 __all__ = [
     "AuthToken",
+    "AdminAuditEvent",
+    "AdminLoginCode",
+    "AdminSession",
+    "AdminUser",
     "Base",
     "Company",
     "Connection",

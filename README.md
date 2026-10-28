@@ -339,6 +339,19 @@ command:
 (`scripts/dev.sh` does not start `inroad-sourcing`; use
 `inroad-docs/local/inroad-local.sh` for the full stack.)
 
+For the admin panel, keep `INROAD_ADMIN_ENABLED=false` in `.env` and start
+the feature-gated admin API plus its dedicated worker together:
+
+```bash
+./scripts/admin-dev.sh
+```
+
+This one command runs migrations and owns both processes on the admin side.
+The public API remains a separate deployment with no `/admin/*` routes.
+For this dedicated deployment, CORS is derived from the validated
+`INROAD_ADMIN_APP_URL`; do not set the public API's `ALLOWED_ORIGIN` to make
+the admin panel work.
+
 Then hit the API directly:
 
 ```bash

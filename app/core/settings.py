@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -91,6 +91,38 @@ class Settings(BaseSettings):
     fernet_key: str = ""
     env: str = "development"
 
+    # The public API never exposes the admin router. A second deployment of
+    # this same image opts in explicitly and uses an independent session
+    # secret. Keeping this false by default makes an accidental public admin
+    # surface impossible through ordinary configuration drift.
+    admin_enabled: bool = Field(default=False, validation_alias="INROAD_ADMIN_ENABLED")
+    admin_jwt_secret: str = Field(default="", validation_alias="INROAD_ADMIN_JWT_SECRET")
+    admin_app_url: str = Field(default="", validation_alias="INROAD_ADMIN_APP_URL")
+    admin_google_redirect_uri: str = Field(
+        default="", validation_alias="INROAD_ADMIN_GOOGLE_REDIRECT_URI"
+    )
+    admin_arq_queue_name: str = Field(
+        default="arq:admin", validation_alias="INROAD_ADMIN_ARQ_QUEUE_NAME"
+    )
+    # Reserved for the admin deployment's Phase 3 service-to-service calls.
+    # Keeping it separate now prevents the public API's signing identity from
+    # ever gaining admin scopes later.
+    admin_service_token_key_id: str = Field(
+        default="", validation_alias="INROAD_ADMIN_SERVICE_TOKEN_KEY_ID"
+    )
+    admin_service_token_private_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY"
+    )
+    # The unprivileged runtime database role. A migration may revoke mutation
+    # rights on the audit table from this role; migrations run as an owner.
+    admin_db_role: str = Field(default="", validation_alias="INROAD_ADMIN_DB_ROLE")
+    # Optional Phase 0 audit-alert destination. It is deliberately not
+    # required for local development and remains unused until sensitive
+    # operational action routes are introduced.
+    admin_slack_webhook_url: SecretStr = Field(
+        default=SecretStr(""), validation_alias="INROAD_ADMIN_SLACK_WEBHOOK_URL"
+    )
+
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.
     app_url: str = "http://localhost:3000"
@@ -165,6 +197,46 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    @model_validator(mode="after")
+    def validate_admin_settings(self) -> Settings:
+        """Fail closed only for the dedicated admin deployment.
+
+        The public deployment intentionally has no admin secret at all. Once
+        an operator enables the router, partial configuration must be a boot
+        failure rather than an accidentally weakened sign-in flow.
+        """
+        if not self.admin_enabled:
+            return self
+        required = {
+            "INROAD_ADMIN_JWT_SECRET": self.admin_jwt_secret,
+            "INROAD_ADMIN_APP_URL": self.admin_app_url,
+            "INROAD_ADMIN_GOOGLE_REDIRECT_URI": self.admin_google_redirect_uri,
+            "INROAD_ADMIN_SERVICE_TOKEN_KEY_ID": self.admin_service_token_key_id,
+            "INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY": (
+                self.admin_service_token_private_key.get_secret_value()
+            ),
+        }
+        missing = ", ".join(name for name, value in required.items() if not value)
+        if missing:
+            raise ValueError(f"admin deployment is missing: {missing}")
+        if not self.google_client_id or not self.google_client_secret:
+            raise ValueError("admin deployment requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+        if self.admin_jwt_secret == self.jwt_secret:
+            raise ValueError("INROAD_ADMIN_JWT_SECRET must differ from JWT_SECRET")
+        if (
+            self.admin_service_token_private_key.get_secret_value()
+            == self.service_token_private_key.get_secret_value()
+        ):
+            raise ValueError(
+                "INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY must differ from "
+                "INROAD_SERVICE_TOKEN_PRIVATE_KEY"
+            )
+        if self.admin_service_token_key_id == self.service_token_key_id:
+            raise ValueError(
+                "INROAD_ADMIN_SERVICE_TOKEN_KEY_ID must differ from INROAD_SERVICE_TOKEN_KEY_ID"
+            )
+        return self
 
 
 settings = Settings()

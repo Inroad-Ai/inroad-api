@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from typing import Any
+from uuid import uuid4
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -48,10 +49,14 @@ access_logger = logging.getLogger("app.access")
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         started = time.perf_counter()
+        # Generated server-side rather than accepting a caller-controlled
+        # correlation value. Audit rows can safely reference this ID.
+        request.state.request_id = uuid4().hex
         response = await call_next(request)
         duration_ms = (time.perf_counter() - started) * 1000
 
         fields: dict[str, Any] = {
+            "request_id": request.state.request_id,
             "method": request.method,
             "path": request.url.path,
             "status_code": response.status_code,
@@ -63,4 +68,5 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             fields["user_id"] = user_id
 
         access_logger.info("request", extra={"extra_fields": fields})
+        response.headers["X-Request-Id"] = request.state.request_id
         return response

@@ -12,8 +12,12 @@ from pydantic import BaseModel
 from app.core.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMBadRequestError,
     LLMError,
+    LLMRateLimitError,
+    LLMUserKeyRateLimitedError,
     LLMUserKeyRejectedError,
+    LLMUserRequestRejectedError,
 )
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
@@ -156,6 +160,67 @@ async def test_a_rejected_user_key_raises_a_distinct_error_and_marks_it_invalid(
     assert exc_info.value.code == "llm_user_key_rejected"
     [connection] = await connections_service.list_connection_status(db_session, user_id=user_id)
     assert connection.status == "invalid"
+
+
+async def test_a_key_marked_invalid_keeps_failing_instead_of_using_the_default(
+    db_session, monkeypatch
+):
+    user_id = await make_user(db_session, "u@example.com")
+    await _connect(db_session, user_id, "openai")
+    await llm_assignments_db.upsert_assignment(
+        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+    )
+    await connections_service.mark_connection_invalid(
+        db_session, user_id=user_id, provider="openai"
+    )
+    monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider("default"))
+
+    with pytest.raises(LLMUserKeyRejectedError):
+        await llm_resolver.resolve_provider(db_session, user_id=user_id, purpose="resume_parse")
+
+
+async def test_a_rate_limited_user_key_raises_its_own_error_and_stays_connected(
+    db_session, monkeypatch
+):
+    user_id = await make_user(db_session, "u@example.com")
+    await _connect(db_session, user_id, "openai")
+    await llm_assignments_db.upsert_assignment(
+        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-4o-mini"
+    )
+    limited = FakeProvider("user", raises=LLMRateLimitError("slow down"))
+    monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: limited)
+
+    resolved = await llm_resolver.resolve_provider(
+        db_session, user_id=user_id, purpose="resume_parse"
+    )
+    with pytest.raises(LLMUserKeyRateLimitedError) as exc_info:
+        await resolved.provider.generate_structured("x", Extraction)
+
+    assert exc_info.value.status_code == 429
+    [connection] = await connections_service.list_connection_status(db_session, user_id=user_id)
+    assert connection.status == "connected"
+
+
+async def test_a_refused_request_on_a_user_key_names_the_model(db_session, monkeypatch):
+    user_id = await make_user(db_session, "u@example.com")
+    await _connect(db_session, user_id, "openai")
+    await llm_assignments_db.upsert_assignment(
+        db_session, user_id=user_id, purpose="resume_parse", provider="openai", model="gpt-nope"
+    )
+    refusing = FakeProvider(
+        "user", raises=LLMBadRequestError("rejected", details={"status_code": 404})
+    )
+    monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: refusing)
+
+    resolved = await llm_resolver.resolve_provider(
+        db_session, user_id=user_id, purpose="resume_parse"
+    )
+    with pytest.raises(LLMUserRequestRejectedError) as exc_info:
+        await resolved.provider.generate_structured("x", Extraction)
+
+    assert "gpt-nope" in exc_info.value.message
+    [connection] = await connections_service.list_connection_status(db_session, user_id=user_id)
+    assert connection.status == "connected"
 
 
 async def test_resolution_is_scoped_to_the_caller(db_session, monkeypatch):

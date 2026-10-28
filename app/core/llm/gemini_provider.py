@@ -36,6 +36,7 @@ from tenacity import (
 from app.core.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMBadRequestError,
     LLMError,
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
@@ -210,7 +211,7 @@ class GeminiProvider(BaseLLMProvider):
             # what's actually confirmed rather than guessed.
             if exc.code in (401, 403):
                 return LLMAuthenticationError("Model provider rejected the credential")
-            return LLMError(
+            return LLMBadRequestError(
                 "Model provider rejected the request",
                 details={"status_code": exc.code},
             )

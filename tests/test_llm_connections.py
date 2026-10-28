@@ -110,3 +110,18 @@ async def test_mark_connection_invalid_flips_status(db_session):
         await connections_service.get_decrypted_key(db_session, user_id=user_id, provider="openai")
         is None
     )
+
+
+@pytest.mark.parametrize("provider", ["openai", "groq", "modelscope", "gemini"])
+async def test_a_rate_limited_key_is_reported_as_rate_limited_not_rejected(db_session, provider):
+    user_id = await make_user(db_session, f"{provider}-429@example.com")
+    client, _ = _client_returning(429)
+
+    with pytest.raises(AppError) as exc_info:
+        await connections_service.save_connection(
+            db_session, user_id=user_id, provider=provider, api_key="sk-live-key", client=client
+        )
+
+    assert exc_info.value.code == "connection_rate_limited"
+    assert exc_info.value.status_code == 429
+    assert await connections_service.list_connection_status(db_session, user_id=user_id) == []

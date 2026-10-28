@@ -37,6 +37,7 @@ from tenacity import (
 from app.core.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMBadRequestError,
     LLMError,
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
@@ -237,7 +238,7 @@ class ChatCompletionProvider(BaseLLMProvider):
         if isinstance(exc, errors.authentication):
             return LLMAuthenticationError("Model provider rejected the credential")
         if isinstance(exc, errors.bad_request):
-            return LLMError(
+            return LLMBadRequestError(
                 "Model provider rejected the request",
                 details={"status_code": getattr(exc, "status_code", None)},
             )

@@ -56,13 +56,32 @@ class LLMInvalidResponseError(LLMError):
     status_code = 502
 
 
+class LLMBadRequestError(LLMError):
+    """The provider refused the request itself (bad model, bad parameter).
+    Same code and status as LLMError so the platform path is unchanged."""
+
+
 class LLMUserKeyRejectedError(LLMError):
-    """The user's own provider key was rejected, rate limited, or exhausted.
-    Its own code so the UI can tell it from a platform failure and point the
-    user at their key rather than at us. Never falls back to the platform
-    key: the user opted into their own bill and quota."""
+    """The user's own key was rejected, now or on an earlier call. Never
+    falls back to the platform key: the user opted into their own bill."""
 
     code = "llm_user_key_rejected"
+    status_code = 400
+
+
+class LLMUserKeyRateLimitedError(LLMError):
+    """The user's own key hit its rate limit or quota. The key still works,
+    so it isn't marked invalid."""
+
+    code = "llm_user_key_rate_limited"
+    status_code = 429
+
+
+class LLMUserRequestRejectedError(LLMError):
+    """The user's key was accepted but the request wasn't, usually a model
+    name that key can't reach."""
+
+    code = "llm_user_request_rejected"
     status_code = 400
 
 

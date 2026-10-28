@@ -115,6 +115,11 @@ async def delete_connection(db: AsyncSession, *, user_id: UUID, provider: str) -
         )
 
 
+async def get_connection_status(db: AsyncSession, *, user_id: UUID, provider: str) -> str | None:
+    connection = await connections_db.get_connection(db, user_id=user_id, provider=provider)
+    return connection.status if connection is not None else None
+
+
 async def get_decrypted_key(db: AsyncSession, *, user_id: UUID, provider: str) -> str | None:
     """Internal only - never exposed by the router. The research pipeline
     calls this directly to fetch a user's own key before enrichment."""

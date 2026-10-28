@@ -1,7 +1,6 @@
 """Resolves which LLM provider a request should use for a given purpose:
 the user's own key when they've assigned one, the platform default
-otherwise. Resolution order is explicit and tested - assigned user key first,
-platform default second - and a missing key never crashes the request."""
+otherwise. A deleted key falls back to the default; a rejected one fails."""
 
 from __future__ import annotations
 
@@ -16,7 +15,11 @@ from app.core.auth import require_user_id
 from app.core.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMBadRequestError,
+    LLMRateLimitError,
+    LLMUserKeyRateLimitedError,
     LLMUserKeyRejectedError,
+    LLMUserRequestRejectedError,
     SchemaT,
 )
 from app.core.llm.provider import build_llm_provider, get_llm_provider
@@ -26,11 +29,8 @@ from app.services.connectors import connections as connections_service
 
 
 class _UserKeyProvider(BaseLLMProvider):
-    """Wraps a provider built from a user's own key so that a rejection
-    surfaces as a distinct error the UI can act on, and the stored key is
-    marked invalid. No silent fallback to the platform key: the user chose
-    their own bill and quota, so a dead key is their problem to fix, not a
-    reason to quietly charge us."""
+    """Wraps a provider built from a user's own key so its failures surface
+    as errors that point the user at their key, never at the platform."""
 
     def __init__(
         self,
@@ -39,11 +39,13 @@ class _UserKeyProvider(BaseLLMProvider):
         db: AsyncSession,
         user_id: UUID,
         provider: str,
+        model: str,
     ) -> None:
         self._inner = inner
         self._db = db
         self._user_id = user_id
         self._provider = provider
+        self._model = model
 
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
         try:
@@ -52,12 +54,27 @@ class _UserKeyProvider(BaseLLMProvider):
             await connections_service.mark_connection_invalid(
                 self._db, user_id=self._user_id, provider=self._provider
             )
-            raise LLMUserKeyRejectedError(
-                f"Your {self._provider} API key was rejected. Update it in settings."
+            raise _rejected(self._provider) from exc
+        except LLMRateLimitError as exc:
+            raise LLMUserKeyRateLimitedError(
+                f"Your {self._provider} API key hit its rate limit or quota. Try again later."
+            ) from exc
+        except LLMBadRequestError as exc:
+            raise LLMUserRequestRejectedError(
+                f"{self._provider} refused the request. Check that model {self._model!r} "
+                "is available to your key.",
+                details=exc.details,
             ) from exc
 
     async def aclose(self) -> None:
         await self._inner.aclose()
+
+
+def _rejected(provider: str) -> LLMUserKeyRejectedError:
+    return LLMUserKeyRejectedError(
+        f"Your {provider} API key was rejected. Update it in Integrations, "
+        "or switch this feature back to the platform default."
+    )
 
 
 @dataclass
@@ -74,18 +91,34 @@ class ResolvedLLM:
 
 async def resolve_provider(db: AsyncSession, *, user_id: UUID, purpose: str) -> ResolvedLLM:
     assignment = await llm_assignments_db.get_assignment(db, user_id=user_id, purpose=purpose)
-    if assignment is not None:
-        api_key = await connections_service.get_decrypted_key(
-            db, user_id=user_id, provider=assignment.provider
-        )
-        # A missing key means the user deleted the connection but left the
-        # assignment: fall back to the platform default rather than crash.
-        if api_key:
-            inner = build_llm_provider(
-                provider=assignment.provider, api_key=api_key, model=assignment.model
-            )
-            wrapped = _UserKeyProvider(inner, db=db, user_id=user_id, provider=assignment.provider)
-            return ResolvedLLM(provider=wrapped, owns_client=True)
+    if assignment is None:
+        return _platform_default()
+    connection_status = await connections_service.get_connection_status(
+        db, user_id=user_id, provider=assignment.provider
+    )
+    if connection_status is None:
+        # The user deleted the key but left the assignment.
+        return _platform_default()
+    api_key = await connections_service.get_decrypted_key(
+        db, user_id=user_id, provider=assignment.provider
+    )
+    if not api_key:
+        # Present but marked invalid: keep failing until the user fixes it.
+        raise _rejected(assignment.provider)
+    inner = build_llm_provider(
+        provider=assignment.provider, api_key=api_key, model=assignment.model
+    )
+    wrapped = _UserKeyProvider(
+        inner,
+        db=db,
+        user_id=user_id,
+        provider=assignment.provider,
+        model=assignment.model,
+    )
+    return ResolvedLLM(provider=wrapped, owns_client=True)
+
+
+def _platform_default() -> ResolvedLLM:
     return ResolvedLLM(provider=get_llm_provider(), owns_client=False)
 
 

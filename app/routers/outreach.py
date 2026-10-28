@@ -29,6 +29,7 @@ _OUTREACH_CLOSED_RESPONSE = {
     409: {"description": "Outreach is closed for this contact."},
 }
 
+
 @router.get("", response_model=list[OutreachDraftOut])
 async def list_outreach_drafts(
     person_id: UUID,
@@ -54,17 +55,24 @@ async def draft_outreach(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
-    """Enqueues the draft and returns the run immediately; the model call runs
-    on the worker. Poll GET .../runs/{run_id} for the drafts. Cheap
-    preconditions (person open to outreach, follow-up ordering) are checked
-    here so a bad request still fails fast with a 404/409/400.
-
-    sequence_index 0 is the initial message; higher is a follow-up, drafted
-    with the earlier steps in the sequence as context."""
+    """Queues the draft and returns the run; poll GET .../runs/{run_id} for
+    the drafts. A run already in flight for this position is returned instead
+    of a second one. sequence_index 0 is the initial message; higher is a
+    follow-up, drafted with the earlier steps as context."""
     run = await outreach_service.start_outreach_draft_run(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
     return PipelineRunOut.model_validate(run)
+
+
+@router.get("/runs", response_model=list[OutreachDraftRunResult])
+async def list_active_outreach_draft_runs(
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[OutreachDraftRunResult]:
+    """Draft runs still pending or running for this person, newest first."""
+    return await outreach_service.list_active_draft_runs(db, user_id=user_id, person_id=person_id)
 
 
 @router.get("/runs/{run_id}", response_model=OutreachDraftRunResult)

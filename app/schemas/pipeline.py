@@ -1,4 +1,5 @@
-"""Response shapes for the company-match run endpoints."""
+"""Response shapes for pipeline run endpoints (company matching, outreach
+drafting)."""
 
 from __future__ import annotations
 
@@ -21,7 +22,9 @@ class PipelineRunOut(BaseModel):
 
     id: UUID
     status: PipelineRunStatus
+    # A message written for the user, and a code to branch on.
     error: str | None = None
+    error_code: str | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None

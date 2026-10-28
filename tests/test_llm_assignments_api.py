@@ -24,7 +24,6 @@ from tests.helpers import make_user
 pytestmark = pytest.mark.asyncio
 
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
-_ASSIGNMENTS_REVISION = "b4f1a2c7d9e0"
 _PREVIOUS_REVISION = "8c2f6d4b1e57"
 
 
@@ -159,5 +158,5 @@ async def test_migration_down_and_up(test_database_url):
     await asyncio.to_thread(command.downgrade, config, _PREVIOUS_REVISION)
     assert await _has_table() is False
 
-    await asyncio.to_thread(command.upgrade, config, _ASSIGNMENTS_REVISION)
+    await asyncio.to_thread(command.upgrade, config, "head")
     assert await _has_table() is True

@@ -25,6 +25,7 @@ from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 from app.schemas.settings import FollowUpCadence
 from app.services import outreach as outreach_service
 from app.services import people_records as people_records_service
+from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from tests.helpers import make_user
@@ -604,7 +605,7 @@ class FakePool:
 
 def _patch_pool(monkeypatch) -> FakePool:
     pool = FakePool()
-    monkeypatch.setattr(outreach_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
     return pool
 
 
@@ -693,14 +694,17 @@ async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch
         db_session, user_id=user_id, person_id=person.id
     )
     # Stand in for the worker: draft, record the step, mark the run done.
-    await outreach_service.draft_outreach(
+    drafts = await outreach_service.draft_outreach(
         db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
     )
     step = await pipeline_step_db.start_step(
         db_session, pipeline_run_id=run.id, step_name="draft_outreach"
     )
     await pipeline_step_db.finish_step(
-        db_session, step_id=step.id, status="succeeded", output={"sequence_index": 0}
+        db_session,
+        step_id=step.id,
+        status="succeeded",
+        output={"sequence_index": 0, "draft_ids": [str(draft.id) for draft in drafts]},
     )
     await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
 
@@ -713,3 +717,102 @@ async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch
         OutreachChannel.email,
         OutreachChannel.linkedin,
     }
+
+
+async def test_a_second_click_reuses_the_run_in_flight(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="reuse@outreach.test")
+
+    first = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    second = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    assert second.id == first.id
+    assert len(pool.enqueued) == 1
+
+
+async def test_drafts_for_different_people_run_side_by_side(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="sidebyside@outreach.test")
+    other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
+
+    first = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    second = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=other.id
+    )
+
+    assert first.id != second.id
+    assert len(pool.enqueued) == 2
+
+
+async def test_polling_a_run_under_another_person_404s(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="wrongperson@outreach.test")
+    other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    match_run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user_id, kind="company_match"
+    )
+
+    for run_id, person_id in ((run.id, other.id), (match_run.id, person.id)):
+        with pytest.raises(AppError) as exc_info:
+            await outreach_service.get_outreach_draft_run(
+                db_session, user_id=user_id, person_id=person_id, run_id=run_id
+            )
+        assert exc_info.value.code == "outreach_draft_run_not_found"
+
+
+async def test_active_runs_list_only_what_is_still_in_flight(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="active@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    [active] = await outreach_service.list_active_draft_runs(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    assert (active.id, active.sequence_index) == (run.id, 0)
+
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+    assert (
+        await outreach_service.list_active_draft_runs(
+            db_session, user_id=user_id, person_id=person.id
+        )
+        == []
+    )
+
+
+async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_session, monkeypatch):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.db import pipeline_run as pipeline_run_db
+
+    class DownPool:
+        async def enqueue_job(self, function: str, *args) -> None:
+            raise RedisConnectionError("redis is down")
+
+    monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: DownPool())
+    user_id, person = await _setup(db_session, email="queuedown@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id
+        )
+
+    assert (exc_info.value.code, exc_info.value.status_code) == ("queue_unavailable", 503)
+    assert (
+        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="outreach_draft")
+        is None
+    )

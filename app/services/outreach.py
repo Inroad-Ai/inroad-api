@@ -1,18 +1,19 @@
 """Drafting an email and a LinkedIn DM for one person, from that person's
 company dossier and the sender's own profile. One LLM call, both channels.
 
-The model call runs on the arq worker, not in the request: start_outreach_draft_run
-validates the cheap preconditions and enqueues draft_outreach_job, which calls
-draft_outreach here. Callers poll get_outreach_draft_run for the result.
+The model call runs on the arq worker, not in the request:
+start_outreach_draft_run checks the cheap preconditions and queues
+draft_outreach_job, which calls draft_outreach here. Callers poll
+get_outreach_draft_run for the result.
 """
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError
 from app.db import companies as companies_db
@@ -34,11 +35,12 @@ from app.schemas.outreach import (
 )
 from app.schemas.resume import ResumeParseResult
 from app.services import people_records
+from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 
 _DRAFT_KIND = "outreach_draft"
-_DRAFT_STEP_NAME = "draft_outreach"
+DRAFT_STEP_NAME = "draft_outreach"
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _RUN_NOT_FOUND = AppError(
@@ -265,16 +267,17 @@ def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
 
 async def _ensure_can_draft(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int
-) -> list[OutreachDraft]:
+) -> tuple[Person, list[OutreachDraft]]:
     """The cheap, non-model preconditions: the person exists and is open to
     outreach, and a follow-up is only draftable once the step before it
-    exists for both channels. Returns the earlier drafts a follow-up builds
-    on. Runs both at enqueue time (for an immediate error) and in the job."""
+    exists for both channels. Returns the person and the earlier drafts a
+    follow-up builds on. Runs at enqueue time (for an immediate error) and
+    again in the job."""
     person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     people_records.ensure_outreach_open(person)
 
     if sequence_index == 0:
-        return []
+        return person, []
 
     user_settings = await settings_service.get_settings(db, user_id=user_id)
     if sequence_index > user_settings.max_sequence_index:
@@ -287,7 +290,7 @@ async def _ensure_can_draft(
     required_channels = {OutreachChannel.email.value, OutreachChannel.linkedin.value}
     if not required_channels <= previous_step_channels:
         raise _PREVIOUS_FOLLOW_UP_MISSING
-    return prior
+    return person, prior
 
 
 async def draft_outreach(
@@ -308,11 +311,10 @@ async def draft_outreach(
     once the step before it exists for both channels - follow-ups draft in
     order, one at a time, on demand.
     """
-    prior = await _ensure_can_draft(
+    person, prior = await _ensure_can_draft(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
 
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
         raise _PERSON_NOT_FOUND
@@ -354,50 +356,72 @@ async def draft_outreach(
     )
 
 
+def _run_params(person_id: UUID, sequence_index: int) -> dict[str, Any]:
+    return {"person_id": str(person_id), "sequence_index": sequence_index}
+
+
 async def start_outreach_draft_run(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> PipelineRun:
-    """Validates the cheap preconditions now so the caller gets an immediate
-    404/409/400, then hands the model call to the worker. The company-context
-    and model-validation failures surface on the run, read back by polling.
-
-    No active-run reuse: unlike company matching, a user can draft for several
-    people at once, so two runs for different people must both proceed. A
-    repeated click for the same person redrafts over the same rows."""
+    """Checks the cheap preconditions now, so a bad request fails with an
+    immediate 404/409/400, then hands the model call to the worker. A second
+    click for the same person and position gets the run already in flight,
+    so the model is never called twice for one draft."""
     await _ensure_can_draft(db, user_id=user_id, person_id=person_id, sequence_index=sequence_index)
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, kind=_DRAFT_KIND)
-    await get_arq_pool().enqueue_job(
-        "draft_outreach_job", str(run.id), str(user_id), str(person_id), sequence_index
+    return await pipeline_runs_service.start_run(
+        db,
+        user_id=user_id,
+        kind=_DRAFT_KIND,
+        job_name="draft_outreach_job",
+        job_args=(str(user_id), str(person_id), sequence_index),
+        params=_run_params(person_id, sequence_index),
     )
-    return run
+
+
+async def _run_result(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID, run: PipelineRun
+) -> OutreachDraftRunResult:
+    drafts: list[OutreachDraft] = []
+    if run.status == "completed":
+        step = await pipeline_step_db.get_latest_step(
+            db, pipeline_run_id=run.id, step_name=DRAFT_STEP_NAME
+        )
+        draft_ids = set((step.output or {}).get("draft_ids", [])) if step else set()
+        rows = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+        drafts = [row for row in rows if str(row.id) in draft_ids]
+    return OutreachDraftRunResult.model_validate(run).model_copy(
+        update={
+            "sequence_index": (run.params or {}).get("sequence_index", 0),
+            "drafts": [OutreachDraftOut.model_validate(row) for row in drafts],
+        }
+    )
 
 
 async def get_outreach_draft_run(
     db: AsyncSession, *, user_id: UUID, person_id: UUID, run_id: UUID
 ) -> OutreachDraftRunResult:
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
-    if run is None:
+    # The run must be a draft run for this person, not just one of this
+    # user's runs: otherwise a match run's id would read back as drafts.
+    if (
+        run is None
+        or run.kind != _DRAFT_KIND
+        or (run.params or {}).get("person_id") != str(person_id)
+    ):
         raise _RUN_NOT_FOUND
+    return await _run_result(db, user_id=user_id, person_id=person_id, run=run)
 
-    drafts: list[OutreachDraft] = []
-    if run.status == "completed":
-        step = await pipeline_step_db.get_latest_step(
-            db, pipeline_run_id=run.id, step_name=_DRAFT_STEP_NAME
-        )
-        if step is not None and step.output:
-            sequence_index = step.output.get("sequence_index", 0)
-            rows = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
-            drafts = [row for row in rows if row.sequence_index == sequence_index]
 
-    return OutreachDraftRunResult(
-        id=run.id,
-        status=run.status,
-        error=run.error,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        drafts=[OutreachDraftOut.model_validate(row) for row in drafts],
+async def list_active_draft_runs(
+    db: AsyncSession, *, user_id: UUID, person_id: UUID
+) -> list[OutreachDraftRunResult]:
+    """Draft runs still in flight for this person, so a page opened (or
+    reloaded) mid-draft can pick up where the last one left off."""
+    await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    runs = await pipeline_run_db.list_active_runs(
+        db, user_id=user_id, kind=_DRAFT_KIND, params={"person_id": str(person_id)}
     )
+    return [await _run_result(db, user_id=user_id, person_id=person_id, run=run) for run in runs]
 
 
 async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:

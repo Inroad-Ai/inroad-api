@@ -9,7 +9,6 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
@@ -17,6 +16,7 @@ from app.db import pipeline_step as pipeline_step_db
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.schemas.pipeline import MatchRunResult
+from app.services import pipeline_runs as pipeline_runs_service
 
 _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
@@ -25,13 +25,9 @@ _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_c
 async def start_match_run(db: AsyncSession, *, user_id: UUID) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
     same run rather than queueing a duplicate."""
-    active = await pipeline_run_db.find_active_run(db, user_id=user_id, kind=_KIND)
-    if active is not None:
-        return active
-
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, kind=_KIND)
-    await get_arq_pool().enqueue_job("match_companies", str(run.id), str(user_id))
-    return run
+    return await pipeline_runs_service.start_run(
+        db, user_id=user_id, kind=_KIND, job_name="match_companies", job_args=(str(user_id),)
+    )
 
 
 async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MatchRunResult:
@@ -49,14 +45,8 @@ async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Mat
                 UUID(company_id) for company_id in step.output.get("saved_company_ids", [])
             ]
 
-    return MatchRunResult(
-        id=run.id,
-        status=run.status,
-        error=run.error,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        matched_company_ids=matched_company_ids,
+    return MatchRunResult.model_validate(run).model_copy(
+        update={"matched_company_ids": matched_company_ids}
     )
 
 

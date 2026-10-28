@@ -45,6 +45,7 @@ class OutreachDraftOut(BaseModel):
 
 
 class OutreachDraftRunResult(PipelineRunOut):
+    sequence_index: int = 0
     # Empty until the run completes; a completed draft run always carries
     # both channel rows at the sequence position it drafted.
     drafts: list[OutreachDraftOut] = Field(default_factory=list)

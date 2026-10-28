@@ -12,6 +12,7 @@ import pytest
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.services import matching as matching_service
+from app.services import pipeline_runs as pipeline_runs_service
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -27,7 +28,7 @@ class FakePool:
 
 def _patch_pool(monkeypatch) -> FakePool:
     pool = FakePool()
-    monkeypatch.setattr(matching_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
     return pool
 
 

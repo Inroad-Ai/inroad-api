@@ -1,0 +1,32 @@
+"""Job time limits, shared by the worker settings and the stale-run sweep."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
+from app.core.settings import settings
+from app.services.sourcing_research import COLLECTION_TIMEOUT_SECONDS
+
+# arq's default (300 s) is shorter than one research wait; a job it kills
+# leaves the user's stream waiting with no terminal event. Room for discovery,
+# the research wait, signals/people collection and the save.
+JOB_TIMEOUT_SECONDS = int(
+    settings.sourcing_discovery_timeout_seconds
+    + settings.sourcing_research_timeout_seconds
+    + COLLECTION_TIMEOUT_SECONDS
+    + 300
+)
+
+# One model call: every attempt at its full timeout plus the longest waits
+# between them, and a minute for the reads and the save around it.
+OUTREACH_DRAFT_TIMEOUT_SECONDS = int(
+    MAX_ATTEMPTS * (settings.llm_timeout_seconds + MAX_WAIT_SECONDS) + 60
+)
+
+# How long a run may stay pending or running before the sweep fails it: its
+# job's own limit plus room for a queue backlog.
+STALE_RUN_AFTER = {
+    "company_match": timedelta(seconds=JOB_TIMEOUT_SECONDS + 600),
+    "outreach_draft": timedelta(seconds=OUTREACH_DRAFT_TIMEOUT_SECONDS + 300),
+}

@@ -32,7 +32,7 @@ async def test_revoked_and_disabled_admin_sessions_are_refused(db_session, monke
     )
     code = await admin_auth.issue_login_code(db_session, email=owner.email)
     token, _, _ = await admin_auth.exchange_login_code(
-        db_session, code=code, ip_address="127.0.0.1", user_agent="pytest"
+        db_session, code=code, user_agent="pytest"
     )
     actor = await require_admin(_request(), authorization=f"Bearer {token}", db=db_session)
     assert actor.user.id == owner.id
@@ -43,7 +43,7 @@ async def test_revoked_and_disabled_admin_sessions_are_refused(db_session, monke
 
     code = await admin_auth.issue_login_code(db_session, email=owner.email)
     active_token, _, _ = await admin_auth.exchange_login_code(
-        db_session, code=code, ip_address="127.0.0.1", user_agent="pytest"
+        db_session, code=code, user_agent="pytest"
     )
     owner.status = "disabled"
     await db_session.flush()
@@ -153,7 +153,6 @@ async def test_expired_login_code_is_refused_and_auth_events_store_request_ids(
         await admin_auth.exchange_login_code(
             db_session,
             code=code,
-            ip_address="unavailable",
             user_agent="browser-test",
             request_id="request-exchange",
         )

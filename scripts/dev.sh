@@ -11,7 +11,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-docker compose up -d postgres redis
+docker compose -f ../docker-compose.yml up -d postgres redis
 
 source .venv/bin/activate
 

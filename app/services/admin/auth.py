@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +17,6 @@ from app.core.admin_security import (
 )
 from app.core.errors import AppError
 from app.core.security import hash_opaque_token
-from app.core.settings import settings
 from app.db.admin import admin_sessions, admin_users, audit_events, login_codes
 from app.models.admin_user import AdminUser
 
@@ -73,16 +71,10 @@ async def issue_login_code(db: AsyncSession, *, email: str, request_id: str | No
     return code
 
 
-def hash_ip_address(ip_address: str) -> str:
-    """Store a keyed one-way IP fingerprint, never a raw client IP."""
-    return sha256(f"{settings.admin_jwt_secret}:{ip_address}".encode()).hexdigest()
-
-
 async def exchange_login_code(
     db: AsyncSession,
     *,
     code: str,
-    ip_address: str,
     user_agent: str,
     request_id: str | None = None,
 ) -> tuple[str, datetime, AdminUser]:
@@ -101,7 +93,6 @@ async def exchange_login_code(
         db,
         admin_user_id=admin.id,
         expires_at=expires_at,
-        ip_hash=hash_ip_address(ip_address),
         user_agent=user_agent,
     )
     token, token_expires_at = create_admin_session_token(

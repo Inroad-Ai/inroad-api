@@ -100,7 +100,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        settings = cls(
+        return cls(
             service_timeout=_float_env("SERVICE_TIMEOUT", 5.0),
             # Raised from 12.0: hiring now also runs Olostep probes under
             # OLOSTEP_TIMEOUT_SECONDS (15s default), and this has to stay
@@ -147,7 +147,6 @@ class Settings:
             match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
             match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
         )
-        return settings
 
 
 settings = Settings.from_env()

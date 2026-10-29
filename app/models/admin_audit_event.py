@@ -42,7 +42,7 @@ class AdminAuditEvent(Base):
     )
     admin_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("admin_users.id", ondelete="SET NULL"),
+        ForeignKey("admin_users.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )

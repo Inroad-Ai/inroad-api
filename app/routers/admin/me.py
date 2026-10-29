@@ -4,17 +4,14 @@ from datetime import UTC
 
 from fastapi import APIRouter, Depends
 
-from app.core.admin_auth import AdminActor, require_admin_permission
-from app.core.admin_permissions import AdminPermission, permissions_for
+from app.core.admin_auth import AdminActor, require_admin
+from app.core.admin_permissions import permissions_for
 from app.schemas.admin.auth import AdminMeResponse
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-_require_me = require_admin_permission(AdminPermission.ADMIN_ME_READ)
-
-
 @router.get("/me", response_model=AdminMeResponse)
 async def me(
-    actor: AdminActor = Depends(_require_me),
+    actor: AdminActor = Depends(require_admin),
 ) -> AdminMeResponse:
     return AdminMeResponse(
         id=actor.user.id,

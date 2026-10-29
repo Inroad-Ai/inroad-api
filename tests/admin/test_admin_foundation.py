@@ -69,7 +69,7 @@ async def test_login_code_is_single_use_and_session_is_revocable(db_session, mon
 
     code = await admin_auth.issue_login_code(db_session, email="OWNER@example.com")
     token, _, admin = await admin_auth.exchange_login_code(
-        db_session, code=code, ip_address="127.0.0.1", user_agent="pytest"
+        db_session, code=code, user_agent="pytest"
     )
     claims = admin_security.decode_admin_session_token(token)
 
@@ -77,7 +77,7 @@ async def test_login_code_is_single_use_and_session_is_revocable(db_session, mon
     assert admin.id == owner.id
     with pytest.raises(AppError, match="invalid or expired"):
         await admin_auth.exchange_login_code(
-            db_session, code=code, ip_address="127.0.0.1", user_agent="pytest"
+            db_session, code=code, user_agent="pytest"
         )
 
 

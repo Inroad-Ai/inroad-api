@@ -89,9 +89,6 @@ async def exchange(
     token, expires_at, _ = await admin_auth.exchange_login_code(
         db,
         code=body.code,
-        # The API only sees the Next.js server. Store an explicit sentinel
-        # rather than a misleading proxy address or an untrusted forwarded IP.
-        ip_address="unavailable",
         user_agent=user_agent,
         request_id=getattr(request.state, "request_id", None),
     )

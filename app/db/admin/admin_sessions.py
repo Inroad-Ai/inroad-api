@@ -14,13 +14,11 @@ async def create(
     *,
     admin_user_id: UUID,
     expires_at: datetime,
-    ip_hash: str,
     user_agent: str,
 ) -> AdminSession:
     row = AdminSession(
         admin_user_id=admin_user_id,
         expires_at=expires_at,
-        ip_hash=ip_hash,
         user_agent=user_agent[:300],
     )
     db.add(row)

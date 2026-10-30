@@ -10,6 +10,11 @@ class AdminAuditAction(StrEnum):
     LOGIN_CODE_ISSUED = "admin.login_code_issued"
     LOGIN_SUCCEEDED = "admin.login_succeeded"
     LOGOUT = "admin.logout"
+    USERS_VIEW = "users.view"
+    USERS_REVEAL_PII = "users.reveal_pii"
+    RUNS_VIEW = "runs.view"
+    FAILURES_VIEW = "failures.view"
+    AUDIT_VIEW = "audit.view"
 
 
 class AdminAuditOutcome(StrEnum):

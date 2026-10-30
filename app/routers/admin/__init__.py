@@ -2,11 +2,14 @@
 
 from fastapi import APIRouter
 
-from app.routers.admin import auth, me
+from app.routers.admin import audit, auth, me, runs, users
 
 
 def build_admin_router() -> APIRouter:
     router = APIRouter()
     router.include_router(auth.router)
     router.include_router(me.router)
+    router.include_router(users.router)
+    router.include_router(runs.router)
+    router.include_router(audit.router)
     return router

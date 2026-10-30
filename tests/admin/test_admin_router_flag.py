@@ -25,6 +25,9 @@ ADMIN_PATHS = (
     "/admin/runs",
     "/admin/failures",
     "/admin/audit",
+    "/admin/stats/overview",
+    "/admin/stats/timeseries",
+    "/admin/stats/funnel",
 )
 
 _PHASE_ONE_READ_PATHS = (
@@ -112,6 +115,104 @@ async def test_phase_one_routes_reject_missing_admin_credentials(
             response = await client.get(path)
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "invalid_admin_session"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel")
+)
+async def test_phase_two_stats_routes_reject_missing_admin_credentials(
+    monkeypatch, db_session, path: str
+):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    app = create_app()
+
+    async def test_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.get(path)
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "invalid_admin_session"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel")
+)
+async def test_phase_two_stats_routes_allow_viewers_at_http_boundary(
+    monkeypatch, db_session, path: str
+):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    admin = AdminUser(email="viewer@example.test", name="Viewer", role="viewer", status="active")
+    db_session.add(admin)
+    await db_session.flush()
+    session_id = uuid4()
+    token, expires_at = create_admin_session_token(admin_user_id=admin.id, session_id=session_id)
+    db_session.add(
+        AdminSession(
+            id=session_id,
+            admin_user_id=admin.id,
+            expires_at=expires_at,
+            user_agent="test",
+        )
+    )
+    await db_session.flush()
+    app = create_app()
+
+    async def test_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.get(path, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "params"),
+    (
+        ("/admin/stats/overview", {"range": "365d"}),
+        ("/admin/stats/timeseries", {"metric": "everything"}),
+        ("/admin/stats/timeseries", {"bucket": "month"}),
+        ("/admin/stats/funnel", {"range": "yesterday"}),
+    ),
+)
+async def test_phase_two_stats_routes_reject_values_outside_the_fixed_contract(
+    monkeypatch, db_session, path: str, params: dict[str, str]
+):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    token, _ = await _token_for_role(db_session, role="viewer")
+    app = create_app()
+
+    async def test_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.get(
+                path,
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert response.status_code == 422
     finally:
         app.dependency_overrides.clear()
 

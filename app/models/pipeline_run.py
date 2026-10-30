@@ -46,4 +46,5 @@ class PipelineRun(Base):
         # The idempotency check (arq job's "is one already pending/running
         # for this user+kind") is exactly this index's shape.
         Index("pipeline_runs_user_kind_status_idx", "user_id", "kind", "status"),
+        Index("ix_pipeline_runs_finished_at", "finished_at"),
     )

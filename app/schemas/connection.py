@@ -9,7 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field
 # don't need a migration when this grows, only this literal. The LLM
 # providers (openai/groq/modelscope/gemini) store a key here too, for the
 # bring-your-own-key feature; they validate at save time like hunter.
+LLMConnectionProvider = Literal["openai", "groq", "modelscope", "gemini"]
 ConnectionProvider = Literal["apollo", "gmail", "hunter", "openai", "groq", "modelscope", "gemini"]
+
+# Keep the BYOK statistics definition beside the connection-provider contract.
+# Statistics bind this value as a SQL parameter rather than carrying a second,
+# easy-to-forget provider list in an aggregate query.
+LLM_CONNECTION_PROVIDERS = ("openai", "groq", "modelscope", "gemini")
 
 # The subset that connects by redirect rather than a pasted key. Narrower
 # than ConnectionProvider on purpose: it's the path param on the OAuth

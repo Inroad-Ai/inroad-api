@@ -9,13 +9,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.connection import LLMConnectionProvider
+
 # The request-scoped purposes a user may redirect to their own key. Matches
 # the CHECK in models/llm_assignment.py.
 LLMPurpose = Literal["outreach_draft"]
 
 # Providers a user may bring a key for. A subset of the platform providers:
 # claude has no per-user path yet.
-LLMAssignmentProvider = Literal["openai", "groq", "modelscope", "gemini"]
+LLMAssignmentProvider = LLMConnectionProvider
 
 
 class LLMAssignmentUpsert(BaseModel):

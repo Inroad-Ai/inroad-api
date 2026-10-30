@@ -71,4 +71,5 @@ class OutreachDraft(Base):
         CheckConstraint(_in_list("channel", CHANNEL_VALUES), name="outreach_drafts_channel_check"),
         CheckConstraint("sequence_index >= 0", name="outreach_drafts_sequence_index_check"),
         Index("outreach_drafts_user_person_idx", "user_id", "person_id"),
+        Index("ix_outreach_drafts_sent_at", "sent_at"),
     )

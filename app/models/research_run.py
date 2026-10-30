@@ -35,6 +35,7 @@ class ResearchRun(Base):
     )
 
     __table_args__ = (
+        Index("ix_research_runs_created_at", "created_at"),
         Index(
             "research_runs_company_created_at_idx",
             "company_id",

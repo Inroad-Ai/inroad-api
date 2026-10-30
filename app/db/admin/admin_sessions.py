@@ -15,8 +15,10 @@ async def create(
     admin_user_id: UUID,
     expires_at: datetime,
     user_agent: str,
+    session_id: UUID | None = None,
 ) -> AdminSession:
     row = AdminSession(
+        id=session_id,
         admin_user_id=admin_user_id,
         expires_at=expires_at,
         user_agent=user_agent[:300],

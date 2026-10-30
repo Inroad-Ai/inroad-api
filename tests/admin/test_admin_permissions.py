@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi.routing import APIRoute
 
+from app.core.admin_auth import require_admin
 from app.core.admin_permissions import MIN_ROLE, AdminPermission, AdminRole, has_permission
 from app.routers.admin import build_admin_router
 
@@ -48,5 +49,13 @@ def test_every_protected_admin_route_declares_a_central_permission() -> None:
     ]
 
     assert protected_routes
-    missing = [route.path for route in protected_routes if _declared_permission(route) is None]
+    auth_only_paths = {"/admin/me"}
+    missing = [
+        route.path
+        for route in protected_routes
+        if route.path not in auth_only_paths and _declared_permission(route) is None
+    ]
     assert missing == []
+
+    me_route = next(route for route in protected_routes if route.path == "/admin/me")
+    assert any(dependency.call is require_admin for dependency in me_route.dependant.dependencies)

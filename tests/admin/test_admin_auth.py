@@ -31,9 +31,7 @@ async def test_revoked_and_disabled_admin_sessions_are_refused(db_session, monke
         db_session, email="owner@example.com", name="Owner Example"
     )
     code = await admin_auth.issue_login_code(db_session, email=owner.email)
-    token, _, _ = await admin_auth.exchange_login_code(
-        db_session, code=code, user_agent="pytest"
-    )
+    token, _, _ = await admin_auth.exchange_login_code(db_session, code=code, user_agent="pytest")
     actor = await require_admin(_request(), authorization=f"Bearer {token}", db=db_session)
     assert actor.user.id == owner.id
 
@@ -71,6 +69,26 @@ def test_admin_jwt_requires_expected_audience_and_type(monkeypatch):
             admin_security.decode_admin_session_token(token)
 
 
+@pytest.mark.parametrize("missing_claim", ("sub", "sid", "aud", "type", "iat", "exp"))
+def test_admin_jwt_requires_every_session_claim(monkeypatch, missing_claim: str):
+    monkeypatch.setattr(settings, "admin_jwt_secret", "a" * 48)
+    import jwt
+
+    claims = {
+        "sub": str(uuid4()),
+        "sid": str(uuid4()),
+        "aud": admin_security.ADMIN_AUDIENCE,
+        "type": admin_security.ADMIN_SESSION_TYPE,
+        "iat": datetime.now(UTC),
+        "exp": datetime.now(UTC) + timedelta(minutes=5),
+    }
+    del claims[missing_claim]
+    token = jwt.encode(claims, settings.admin_jwt_secret, algorithm="HS256")
+
+    with pytest.raises(jwt.PyJWTError):
+        admin_security.decode_admin_session_token(token)
+
+
 def test_expired_admin_jwt_is_refused(monkeypatch):
     monkeypatch.setattr(settings, "admin_jwt_secret", "a" * 48)
     import jwt
@@ -81,6 +99,7 @@ def test_expired_admin_jwt_is_refused(monkeypatch):
             "sid": str(uuid4()),
             "aud": "inroad-admin",
             "type": "admin_session",
+            "iat": datetime.now(UTC) - timedelta(minutes=1),
             "exp": datetime.now(UTC) - timedelta(seconds=1),
         },
         settings.admin_jwt_secret,

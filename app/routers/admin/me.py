@@ -9,6 +9,8 @@ from app.core.admin_permissions import permissions_for
 from app.schemas.admin.auth import AdminMeResponse
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
 @router.get("/me", response_model=AdminMeResponse)
 async def me(
     actor: AdminActor = Depends(require_admin),

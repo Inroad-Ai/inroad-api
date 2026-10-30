@@ -76,9 +76,7 @@ async def test_login_code_is_single_use_and_session_is_revocable(db_session, mon
     assert claims["sub"] == str(owner.id)
     assert admin.id == owner.id
     with pytest.raises(AppError, match="invalid or expired"):
-        await admin_auth.exchange_login_code(
-            db_session, code=code, user_agent="pytest"
-        )
+        await admin_auth.exchange_login_code(db_session, code=code, user_agent="pytest")
 
 
 @pytest.mark.asyncio

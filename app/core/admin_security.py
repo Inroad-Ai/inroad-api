@@ -49,9 +49,15 @@ def decode_admin_session_token(token: str) -> dict[str, Any]:
         settings.admin_jwt_secret,
         algorithms=["HS256"],
         audience=ADMIN_AUDIENCE,
+        options={"require": ["sub", "sid", "aud", "type", "iat", "exp"]},
     )
     if claims.get("type") != ADMIN_SESSION_TYPE:
         raise jwt.InvalidTokenError("wrong token type")
+    try:
+        UUID(str(claims["sub"]))
+        UUID(str(claims["sid"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise jwt.InvalidTokenError("invalid admin session identity") from exc
     return claims
 
 

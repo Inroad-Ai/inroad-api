@@ -135,7 +135,11 @@ def _trim(step_name: str, output: dict[str, Any]) -> dict[str, Any]:
     if step_name == "discover_candidates":
         return {
             "timings": output.get("timings", []),
-            "candidates": [c.get("domain") for c in output.get("candidates", [])],
+            "rejected": output.get("rejected", {}),
+            "candidates": [
+                {"domain": c.get("domain"), "fit_reason": c.get("fit_reason")}
+                for c in output.get("candidates", [])
+            ],
         }
     if step_name == "research_candidate":
         researched = output.get("researched") or [{}]

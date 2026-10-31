@@ -52,6 +52,7 @@ def score(observation: Observation, labels: Labels) -> dict[str, Any]:
         "research_failed": len(research_steps) - len(research),
         "olostep_calls": sum(1 for t in searches if t.get("outcome") == "live")
         + sum(_olostep_requests(r) for r in research),
+        "rejected": (discover or {}).get("output", {}).get("rejected", {}),
         "marked": len(complete),
         "unmarked": len(o["companies"]) - len(complete),
         "good": sum(1 for m in complete if m.good),
@@ -61,7 +62,12 @@ def score(observation: Observation, labels: Labels) -> dict[str, Any]:
 
 def summarize(scores: list[dict[str, Any]]) -> dict[str, Any]:
     marked = sum(s["marked"] for s in scores)
+    rejected: dict[str, int] = {}
+    for s in scores:
+        for reason, count in s.get("rejected", {}).items():
+            rejected[reason] = rejected.get(reason, 0) + count
     summary: dict[str, Any] = {
+        "rejected": dict(sorted(rejected.items(), key=lambda item: -item[1])),
         "profiles": len(scores),
         "failed": sum(1 for s in scores if s["status"] != "completed"),
         "companies": sum(s["companies"] for s in scores),
@@ -100,6 +106,13 @@ def render_markdown(
         f"{summary['marked']}, precision {_pct(summary['precision'])}, domain correct "
         f"{_pct(summary['domain_correct_rate'])}, location fits "
         f"{_pct(summary['location_fits_rate'])}.",
+        "",
+        "Dropped: "
+        + (
+            ", ".join(f"{reason} {count}" for reason, count in summary["rejected"].items())
+            or "none"
+        )
+        + ".",
         "",
         "| Profile | Status | Cos | First | All | Discovery | Src queue | Searches"
         " (sum / max) | Research max (queue) | Olostep | Good / marked |",

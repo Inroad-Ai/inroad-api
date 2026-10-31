@@ -38,6 +38,18 @@ class WorkPreferenceOption(StrEnum):
     relocation = "relocation"
 
 
+class RegionOption(StrEnum):
+    pakistan = "pakistan"
+    middle_east = "middle_east"
+    gulf_saudi = "gulf_saudi"
+    uae = "uae"
+    europe = "europe"
+    uk = "uk"
+    us = "us"
+    canada = "canada"
+    worldwide = "worldwide"
+
+
 class ProfileUpsert(BaseModel):
     first_name: str = Field(min_length=1, max_length=200)
     last_name: str = Field(min_length=1, max_length=200)
@@ -49,6 +61,9 @@ class ProfileUpsert(BaseModel):
     portfolio_url: str | None = Field(default=None, max_length=500)
     x_url: str | None = Field(default=None, max_length=500)
     work_preference: list[WorkPreferenceOption] = Field(default_factory=list)
+    # Where someone open to relocation would move. Only meaningful with
+    # "relocation" in work_preference.
+    regions: list[RegionOption] = Field(default_factory=list, max_length=9)
     target_roles: list[str] = Field(default_factory=list)
     # None and [] mean different things here, which is why these don't default
     # to empty lists like the two above.
@@ -82,6 +97,7 @@ class ProfileOut(BaseModel):
     resume_parsed_json: dict[str, Any] | None
     career_arc_parsed_json: dict[str, Any] | None
     work_preference: list[WorkPreferenceOption]
+    regions: list[RegionOption] = Field(default_factory=list)
     target_roles: list[str]
     summary: str | None = None
     skills: list[str] = Field(default_factory=list)

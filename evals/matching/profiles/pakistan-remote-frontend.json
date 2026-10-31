@@ -1,0 +1,26 @@
+{
+  "id": "pakistan-remote-frontend",
+  "case": "Frontend engineer in Karachi who only wants remote work. A remote role limited to the US or EU is a miss; it has to accept candidates in Pakistan.",
+  "location": "Karachi, Pakistan",
+  "work_preference": ["remote"],
+  "target_roles": ["Frontend Engineer", "React Developer"],
+  "skills": ["React", "TypeScript", "Next.js", "Tailwind CSS", "GraphQL", "Jest", "Figma"],
+  "work_history": [
+    {
+      "company": "Fictional SaaS Studio",
+      "title": "Frontend Engineer",
+      "start_date": "Mar 2022",
+      "end_date": "Present",
+      "description": "Next.js and TypeScript dashboards for B2B SaaS clients; component library and performance work."
+    },
+    {
+      "company": "Fictional Agency",
+      "title": "Junior Web Developer",
+      "start_date": "Jun 2020",
+      "end_date": "Feb 2022",
+      "description": "React marketing sites and landing pages."
+    }
+  ],
+  "projects": [],
+  "summary": "Frontend engineer with about 4 years of React, now mostly Next.js and TypeScript, looking for a fully remote role open to Pakistan."
+}

@@ -1,0 +1,198 @@
+"""Stage B's fit check: where the person can work, their seniority and their
+role, against the facts sourcing read from the posting's own board. Cases
+are the ones the 2026-10-31 baseline got wrong."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from app.pipelines.state import ProfileSnapshot
+from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
+from app.services.match_fit import experience_years, fit
+
+PK_REMOTE = ProfileSnapshot(
+    target_roles=["Frontend Engineer"],
+    work_preference=["remote"],
+    location="Karachi, Pakistan",
+    work_history=[{"start_date": "Jun 2020", "end_date": "Present"}],
+)
+
+
+def _posting(title="Frontend Engineer", locations=("Remote",), **fields):
+    return SourcingDiscoveredPosting(
+        title=title, url="https://x/1", locations=list(locations), **fields
+    )
+
+
+@pytest.mark.parametrize(
+    ("posting", "ok"),
+    [
+        # Lever's country says where a "Remote" role may be done.
+        (_posting(country="US", workplace_type="remote"), False),
+        (_posting(locations=["Wroclaw"], country="PL", workplace_type="remote"), False),
+        (_posting(locations=["Remote - Worldwide"], workplace_type="remote"), True),
+        (_posting(locations=["Remote (APAC)"], workplace_type="remote"), True),
+        (_posting(locations=["Remote, EMEA"], workplace_type="remote"), False),
+        (_posting(locations=["Lahore, Pakistan"], workplace_type="remote"), True),
+        # Remote with no place at all is not "open to Pakistan".
+        (_posting(locations=["Remote"]), False),
+        (_posting(locations=["Karachi, Pakistan"], workplace_type="onsite"), False),
+    ],
+)
+def test_remote_means_open_to_the_persons_country(posting, ok):
+    assert fit(PK_REMOTE, posting).ok is ok
+
+
+def test_onsite_means_the_persons_country_and_not_remote_elsewhere():
+    uae = ProfileSnapshot(
+        target_roles=["Data Analyst"], work_preference=["onsite"], location="Dubai, UAE"
+    )
+    hybrid = _posting("Product Analyst", ["Dubai"], country="AE", workplace_type="hybrid")
+    assert fit(uae, hybrid).ok and fit(uae, hybrid).reason == "Hybrid in Dubai"
+    assert not fit(uae, _posting("Data Analyst", ["London"], country="GB")).ok
+    assert not fit(
+        uae, _posting("Data Analyst", ["Dubai"], country="AE", workplace_type="remote")
+    ).ok
+
+
+def test_relocation_needs_a_stated_offer():
+    moving = ProfileSnapshot(
+        target_roles=["Senior DevOps Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        work_history=[{"start_date": "2016", "end_date": "Present"}],
+    )
+    toronto = dict(title="Senior DevOps Engineer", locations=["Toronto, Canada"], country="CA")
+    assert fit(moving, _posting(**toronto, visa_sponsorship="offered")).ok
+    assert fit(moving, _posting(**toronto, relocation_support="offered")).ok
+    assert not fit(moving, _posting(**toronto)).ok
+    assert not fit(moving, _posting(**toronto, visa_sponsorship="not_offered")).ok
+
+
+def test_relocation_stays_inside_the_chosen_regions():
+    moving = ProfileSnapshot(
+        target_roles=["Senior DevOps Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["canada", "uk"],
+        work_history=[{"start_date": "2016", "end_date": "Present"}],
+    )
+    offer = dict(title="Senior DevOps Engineer", relocation_support="offered")
+    assert fit(moving, _posting(**offer, locations=["Toronto, Canada"], country="CA")).ok
+    assert fit(moving, _posting(**offer, locations=["London"], country="GB")).ok
+    # The 2026-10-31 eval matched these while no regions were stored.
+    assert not fit(moving, _posting(**offer, locations=["Berlin"], country="DE")).ok
+    assert not fit(moving, _posting(**offer, locations=["Durham, NC"], country="US")).ok
+    anywhere = moving.model_copy(update={"regions": ["worldwide"]})
+    assert fit(anywhere, _posting(**offer, locations=["Berlin"], country="DE")).ok
+
+
+@pytest.mark.parametrize(
+    ("title", "ok"),
+    [
+        ("Junior Frontend Developer", False),  # 6 years of experience
+        ("Staff Frontend Engineer", False),
+        ("Senior Frontend Engineer", True),
+        ("Frontend Engineer", True),
+    ],
+)
+def test_seniority(title, ok):
+    posting = _posting(title, ["Remote - Worldwide"], workplace_type="remote")
+    assert fit(PK_REMOTE, posting).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("roles", "title", "ok"),
+    [
+        (
+            ["Software Engineer", "Full Stack Engineer"],
+            "Mobile Device RE / Software Engineer",
+            False,
+        ),
+        (["Software Engineer"], "Senior Backend Engineer", True),
+        (["Full Stack Engineer"], "Frontend Engineer", True),
+        (["Frontend Engineer"], "QA Automation Engineer", False),
+        (["Data Analyst"], "Product Analyst", True),
+        (["Data Analyst"], "Account Executive", False),
+        (["Machine Learning Engineer"], "Software Engineer", False),
+        (["Backend Engineer"], "Software Engineer", True),
+    ],
+)
+def test_role_family(roles, title, ok):
+    profile = PK_REMOTE.model_copy(update={"target_roles": roles})
+    assert fit(profile, _posting(title, ["Remote - Worldwide"], workplace_type="remote")).ok is ok
+
+
+def test_experience_from_free_text_dates():
+    profile = ProfileSnapshot(
+        work_history=[
+            {"start_date": "Jul 2021", "end_date": "Dec 2022"},
+            {"start_date": "Jan 2023", "end_date": "Present"},
+        ]
+    )
+    assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.0
+    assert experience_years(ProfileSnapshot()) is None
+
+
+def test_a_company_offer_counts_unless_the_posting_says_no():
+    moving = ProfileSnapshot(
+        target_roles=["Backend Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["uk"],
+        work_history=[{"start_date": "2020", "end_date": "Present"}],
+    )
+    london = dict(title="Backend Engineer", locations=["London"], country="GB")
+    sponsors = SourcingCompanyEvidence(visa_sponsorship="offered", uk_licensed_sponsor=True)
+    verdict = fit(moving, _posting(**london), sponsors)
+    assert verdict.ok
+    assert verdict.reason == "London, with visa sponsorship (company); UK licensed sponsor"
+    assert not fit(moving, _posting(**london, visa_sponsorship="not_offered"), sponsors).ok
+    # The register alone is a label, never an offer.
+    assert not fit(moving, _posting(**london), SourcingCompanyEvidence(uk_licensed_sponsor=True)).ok
+
+
+def test_relocation_help_does_not_outweigh_an_explicit_no_visa():
+    moving = ProfileSnapshot(
+        target_roles=["Backend Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["europe"],
+        work_history=[{"start_date": "2020", "end_date": "Present"}],
+    )
+    amsterdam = dict(title="Backend Engineer", locations=["Amsterdam"])
+    no_visa = SourcingCompanyEvidence(visa_sponsorship="not_offered", relocation_support="offered")
+    assert not fit(moving, _posting(**amsterdam), no_visa).ok
+    helps = SourcingCompanyEvidence(relocation_support="offered")
+    # A hub city alone places the posting in the chosen region.
+    assert fit(moving, _posting(**amsterdam), helps).ok
+
+
+@pytest.mark.parametrize(
+    ("roles", "skills", "title", "ok"),
+    [
+        (
+            ["Software Engineer", "Full Stack Engineer"],
+            ["React"],
+            "Technical Support Engineer II",
+            False,
+        ),
+        (["Data Analyst", "Analytics Engineer"], ["SQL"], "IT Support Engineer", False),
+        (["Backend Engineer", "Python Developer"], ["Python", "Django"], "PHP Developer", False),
+        (
+            ["Frontend Engineer"],
+            ["React", "TypeScript"],
+            "Web Frontend Engineer - JS, CSS, React",
+            True,
+        ),
+        (["Backend Engineer"], ["Python"], "Senior Backend Engineer", True),
+        (["Backend Engineer"], ["C#", ".NET"], "Backend Engineer (.NET)", True),
+        (["Backend Engineer"], ["Python"], "Senior .NET Developer", False),
+    ],
+)
+def test_support_roles_and_other_stacks_are_not_matches(roles, skills, title, ok):
+    profile = PK_REMOTE.model_copy(update={"target_roles": roles, "skills": skills})
+    posting = _posting(title, ["Remote - Worldwide"], workplace_type="remote")
+    assert fit(profile, posting).ok is ok

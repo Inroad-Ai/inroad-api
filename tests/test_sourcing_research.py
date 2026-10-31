@@ -253,7 +253,9 @@ async def test_submit_poll_fetch_results_and_map():
     sourcing = Sourcing(
         httpx.Response(202, json=run_body("pending")),
         httpx.Response(200, json=run_body("running")),
-        httpx.Response(200, json=run_body("completed")),
+        httpx.Response(
+            200, json={**run_body("completed"), "started_at": "2026-10-23T14:05:02.500Z"}
+        ),
         httpx.Response(200, json=results_body()),
     )
     events: list = []
@@ -292,7 +294,8 @@ async def test_submit_poll_fetch_results_and_map():
     ]
     scopes = {r.url.path: r.headers["Authorization"] for r in sourcing.requests}
     assert scopes["/v1/company-signals"].endswith(("signals:collect", "signals:read"))
-    assert set(dossier.stage_ms) == {"research", "signals", "people"}
+    assert set(dossier.stage_ms) == {"research", "research_queue", "signals", "people"}
+    assert dossier.stage_ms["research_queue"] == 2500
 
 
 async def test_the_mapping_keeps_evidence_and_invents_nothing():

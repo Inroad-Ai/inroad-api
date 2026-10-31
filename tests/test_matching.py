@@ -6,6 +6,7 @@ creation/reuse/read logic, not arq's own enqueue mechanics."""
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
 
@@ -79,7 +80,9 @@ async def test_get_match_run_404s_for_another_users_run(db_session, monkeypatch)
         await matching_service.get_match_run(db_session, user_id=owner, run_id=uuid.uuid4())
 
 
-async def test_get_match_run_has_no_matched_companies_until_completed(db_session, monkeypatch):
+async def test_get_match_run_has_no_matched_companies_before_they_are_saved(
+    db_session, monkeypatch
+):
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "pending-read@matching.test")
     run = await matching_service.start_match_run(db_session, user_id=owner)
@@ -110,3 +113,47 @@ async def test_get_match_run_reads_matched_companies_from_the_save_step(db_sessi
 
     assert result.status.value == "completed"
     assert result.matched_company_ids == [uuid.UUID(company_id)]
+
+
+async def test_matches_show_while_their_research_is_still_running(db_session, monkeypatch):
+    from app.db import pipeline_step as pipeline_step_db
+
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, "running-read@matching.test")
+    run = await matching_service.start_match_run(db_session, user_id=owner)
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+
+    async def step(name, output):
+        row = await pipeline_step_db.start_step(db_session, pipeline_run_id=run.id, step_name=name)
+        await pipeline_step_db.finish_step(
+            db_session, step_id=row.id, status="succeeded", output=output
+        )
+
+    await step("save_matches", {"saved_company_ids": [first, second]})
+    await step("research_candidate", {"researched_company_ids": [second]})
+
+    result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+
+    assert result.status.value == "running"
+    assert result.matched_company_ids == [uuid.UUID(first), uuid.UUID(second)]
+    assert result.researched_company_ids == [uuid.UUID(second)]
+
+
+async def test_the_latest_match_run_is_the_callers_newest(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, "latest@matching.test")
+    other = await make_user(db_session, "latest-other@matching.test")
+    with pytest.raises(AppError):
+        await matching_service.get_latest_match_run(db_session, user_id=owner)
+
+    first = await matching_service.start_match_run(db_session, user_id=owner)
+    await pipeline_run_db.mark_finished(db_session, run_id=first.id, status="completed")
+    # One test transaction gives every row the same now(): age the first.
+    first.created_at = first.created_at - timedelta(minutes=5)
+    await db_session.commit()
+    newest = await matching_service.start_match_run(db_session, user_id=owner)
+    await matching_service.start_match_run(db_session, user_id=other)
+
+    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    assert latest.id == newest.id

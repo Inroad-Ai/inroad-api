@@ -55,6 +55,7 @@ from app.schemas.sourcing import (
     SourcingSignalList,
 )
 from app.services.sourcing_client import (
+    POLL_INTERVAL_SECONDS,
     SourcingAuthError,
     SourcingClient,
     SourcingConflict,
@@ -63,6 +64,7 @@ from app.services.sourcing_client import (
     SourcingNotConfigured,
     SourcingRunNotFound,
 )
+from app.utils.timing import elapsed_ms
 
 # Failures that are the deployment's, not one domain's (pipelines re-raise these).
 SYSTEMIC_FAILURES = (SourcingNotConfigured, SourcingAuthError)
@@ -124,7 +126,7 @@ async def run_sourcing_research(
     client: SourcingClient,
     on_progress: ProgressCallback | None = None,
     timeout: float = 420.0,
-    poll_interval: float = 2.0,
+    poll_interval: float = POLL_INTERVAL_SECONDS,
     collect_timeout: float = COLLECTION_TIMEOUT_SECONDS,
     now: datetime | None = None,
     refresh: bool = False,
@@ -160,6 +162,8 @@ async def run_sourcing_research(
 
     dossier = await _fetch_dossier(client, domain, run)
     dossier.research_reused = run.reused
+    if run.started_at and not run.reused:
+        dossier.stage_ms["research_queue"] = elapsed_ms(run.created_at, run.started_at)
     dossier.stage_ms["research"] = int((time.monotonic() - started) * 1000)
     for source in ("homepage", "hiring"):
         _emit_source(emit, dossier, source)

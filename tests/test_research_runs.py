@@ -183,29 +183,29 @@ async def test_re_researching_upserts_people_without_duplicating_or_resetting_st
     assert redetail.people[0].stage == "contacted"
 
 
-async def test_matched_role_fields_round_trip_through_company_out(db_session):
-    """Regression test: set_matched_role wrote the three columns correctly
-    from day one, but CompanyOut never declared them, so every API response
-    silently showed null regardless of what was in Postgres. Caught by hand
-    against a real company-match run before this test existed."""
+async def test_a_matched_company_is_saved_before_research_and_research_fills_it(db_session):
+    """The match pipeline saves a company the moment it is found; research
+    lands on the same row later and keeps the matched role. CompanyOut must
+    declare the matched_role_* fields (they once silently read as null)."""
     owner = await make_user(db_session, "matched-role@runs.test")
-    company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
-    )
-
-    updated = await companies_service.set_matched_role(
+    saved = await companies_service.save_matched_company(
         db_session,
         user_id=owner,
-        company_id=company.id,
+        domain=_dossier().domain,
         matched_role_title="Remote Backend Engineer",
         matched_role_url="https://acme.com/jobs/backend",
-        matched_posted_text="2 days ago",
+        matched_posted_text="2026-10-30",
     )
+    assert CompanyOut.model_validate(saved).homepage_title is None
 
-    out = CompanyOut.model_validate(updated)
+    researched = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier()
+    )
+    assert researched.id == saved.id
+    out = CompanyOut.model_validate(researched)
     assert out.matched_role_title == "Remote Backend Engineer"
     assert out.matched_role_url == "https://acme.com/jobs/backend"
-    assert out.matched_posted_text == "2 days ago"
+    assert out.matched_posted_text == "2026-10-30"
 
 
 async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(db_session):

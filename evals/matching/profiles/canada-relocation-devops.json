@@ -1,0 +1,27 @@
+{
+  "id": "canada-relocation-devops",
+  "case": "Senior DevOps engineer in Lahore who wants to move to Canada. Tests seniority (junior roles are a miss) and relocation with a visa offer.",
+  "location": "Lahore, Pakistan",
+  "work_preference": ["relocation"],
+  "regions": ["canada"],
+  "target_roles": ["Senior DevOps Engineer", "Site Reliability Engineer"],
+  "skills": ["Kubernetes", "Terraform", "AWS", "GCP", "CI/CD", "Prometheus", "Go", "Linux"],
+  "work_history": [
+    {
+      "company": "Fictional Cloud Consultancy",
+      "title": "Lead DevOps Engineer",
+      "start_date": "Apr 2020",
+      "end_date": "Present",
+      "description": "Led a team of four running Kubernetes platforms on AWS and GCP; Terraform, GitOps and on-call."
+    },
+    {
+      "company": "Fictional Hosting Provider",
+      "title": "Systems Engineer",
+      "start_date": "Jun 2016",
+      "end_date": "Mar 2020",
+      "description": "Linux fleet automation, monitoring with Prometheus, CI/CD pipelines."
+    }
+  ],
+  "projects": [],
+  "summary": "DevOps and SRE engineer with about 8 years, the last 4 leading platform work on Kubernetes, looking to relocate to Canada with a work permit or visa sponsorship."
+}

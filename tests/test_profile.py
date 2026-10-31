@@ -328,3 +328,16 @@ async def test_get_user_rejects_an_unknown_id(db_session):
         await auth_service.get_user(db_session, user_id=uuid.uuid4())
 
     assert exc_info.value.status_code == 401
+
+
+async def test_relocation_regions_are_saved_once_each_and_only_from_the_list(db_session):
+    user_id = await make_user(db_session, "regions@profile.test")
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(work_preference=["relocation"], regions=["canada", "uk", "canada"]),
+    )
+    assert ProfileOut.from_profile(saved).regions == ["canada", "uk"]
+
+    with pytest.raises(ValueError):
+        _submission(regions=["mars"])

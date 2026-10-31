@@ -37,6 +37,7 @@ async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:
 async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) -> Profile:
     values = data.model_dump(exclude=_RESUME_FIELDS)
     values["work_preference"] = [option.value for option in data.work_preference]
+    values["regions"] = list(dict.fromkeys(option.value for option in data.regions))
 
     provided_resume_fields = _RESUME_FIELDS.intersection(data.model_fields_set)
     if provided_resume_fields:

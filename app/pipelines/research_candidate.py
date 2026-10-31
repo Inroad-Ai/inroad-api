@@ -1,6 +1,7 @@
-"""Node: one candidate researched via the existing per-domain pipeline, run
-once per candidate through LangGraph's Send fan-out. Nothing about
-services.research.run_research changes - this is a thin wrapper around it."""
+"""Node: one saved match researched via the existing per-domain pipeline and
+saved onto its company, run once per company through LangGraph's Send
+fan-out. Each company fills in as its own research finishes, independent of
+the others."""
 
 from __future__ import annotations
 
@@ -9,8 +10,9 @@ from typing import Any
 
 from app.core.settings import settings
 from app.db.session import async_session_factory
-from app.pipelines.state import ResearchCandidateInput, ResearchedCandidate
+from app.pipelines.state import ResearchCandidateInput
 from app.pipelines.step_logging import logged_step
+from app.services import companies as companies_service
 from app.services.research import run_research
 from app.services.sourcing_research import (
     SYSTEMIC_FAILURES,
@@ -35,10 +37,18 @@ async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
             logger.warning(
                 "candidate research failed for %s: %s", state.candidate.domain, type(exc).__name__
             )
-            return {"researched": []}
+            return {"researched_company_ids": []}
     else:
         dossier = await run_research(state.candidate.domain, provider=state.provider)
-    return {"researched": [ResearchedCandidate(candidate=state.candidate, dossier=dossier)]}
+    await companies_service.save_research_result(state.db, user_id=state.user_id, dossier=dossier)
+    report = {
+        "domain": dossier.domain,
+        "elapsed_ms": dossier.elapsed_ms,
+        "stage_ms": dossier.stage_ms,
+        "research_reused": dossier.research_reused,
+        "provider_usage": [u.model_dump() for u in dossier.provider_usage],
+    }
+    return {"researched_company_ids": [state.company_id], "research_reports": [report]}
 
 
 async def research_candidate(raw: dict[str, Any]) -> dict[str, Any]:

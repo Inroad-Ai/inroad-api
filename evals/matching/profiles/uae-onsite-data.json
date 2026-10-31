@@ -1,0 +1,26 @@
+{
+  "id": "uae-onsite-data",
+  "case": "Data analyst already living in Dubai who wants an office role in the UAE. Tests a non-Pakistan location and a non-engineering role.",
+  "location": "Dubai, United Arab Emirates",
+  "work_preference": ["onsite"],
+  "target_roles": ["Data Analyst", "Analytics Engineer"],
+  "skills": ["SQL", "Python", "Power BI", "dbt", "Airflow", "Snowflake", "Excel"],
+  "work_history": [
+    {
+      "company": "Fictional Retail Group",
+      "title": "Data Analyst",
+      "start_date": "Feb 2022",
+      "end_date": "Present",
+      "description": "Sales and inventory reporting in Power BI on Snowflake; dbt models and Airflow schedules."
+    },
+    {
+      "company": "Fictional Logistics",
+      "title": "Business Analyst",
+      "start_date": "Jan 2021",
+      "end_date": "Jan 2022",
+      "description": "SQL reporting and Excel models for operations."
+    }
+  ],
+  "projects": [],
+  "summary": "Data analyst with about 3 years of SQL, Power BI and dbt, looking for an onsite analytics role in Dubai or elsewhere in the UAE."
+}

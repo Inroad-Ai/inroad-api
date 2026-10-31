@@ -45,6 +45,7 @@ from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+_Run = TypeVar("_Run", SourcingResearchRun, SourcingCollectionRun, SourcingDiscoveryRun)
 
 SOURCING_AUDIENCE = "inroad-sourcing"
 SCOPE_RESEARCH_COLLECT = "research:collect"
@@ -54,6 +55,11 @@ SCOPE_SIGNALS_READ = "signals:read"
 SCOPE_PEOPLE_COLLECT = "people:collect"
 SCOPE_PEOPLE_READ = "people:read"
 
+# Status reads start fast and back off: a fixed 2 s cost every short stage up
+# to 2 s (2026-10-31 matching baseline), a fixed short one multiplies the read
+# load by every run a match waits on at once.
+POLL_START_SECONDS = 0.25
+POLL_INTERVAL_SECONDS = 2.0
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 # 503s that mean "turned off", not "try again".
 _DISABLED_CODES = frozenset(
@@ -270,18 +276,17 @@ class SourcingClient:
         self,
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 180.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> SourcingDiscoveryRun:
-        deadline = clock() + timeout
-        while True:
-            run = await self.get_discovery(run_id)
-            if run.is_terminal:
-                return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"discovery still {run.status.value}")
-            await self._sleep(poll_interval)
+        return await self._poll(
+            lambda: self.get_discovery(run_id),
+            "discovery",
+            max_interval=poll_interval,
+            timeout=timeout,
+            clock=clock,
+        )
 
     async def retry_run(self, run_id: UUID) -> SourcingResearchRun:
         """Re-offers a run that failed for a retryable reason, under the same
@@ -342,18 +347,13 @@ class SourcingClient:
         get: Callable[[UUID], Awaitable[SourcingCollectionRun]],
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 180.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> SourcingCollectionRun:
-        deadline = clock() + timeout
-        while True:
-            run = await get(run_id)
-            if run.is_terminal:
-                return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"run still {run.status.value}")
-            await self._sleep(poll_interval)
+        return await self._poll(
+            lambda: get(run_id), "run", max_interval=poll_interval, timeout=timeout, clock=clock
+        )
 
     async def _submit_collection(
         self, path: str, scope: str, domain: str, request_id: str
@@ -391,20 +391,41 @@ class SourcingClient:
         self,
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 420.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> SourcingResearchRun:
         """Polls until the run is completed or failed and returns it either
         way; a failed run is a result to inspect, not an exception."""
+        return await self._poll(
+            lambda: self.get_run(run_id),
+            "run",
+            max_interval=poll_interval,
+            timeout=timeout,
+            clock=clock,
+        )
+
+    async def _poll(
+        self,
+        read: Callable[[], Awaitable[_Run]],
+        what: str,
+        *,
+        max_interval: float,
+        timeout: float,
+        clock: Callable[[], float],
+    ) -> _Run:
+        """Reads until terminal, waiting POLL_START_SECONDS first and doubling
+        up to max_interval."""
         deadline = clock() + timeout
+        interval = min(POLL_START_SECONDS, max_interval)
         while True:
-            run = await self.get_run(run_id)
+            run = await read()
             if run.is_terminal:
                 return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"run still {run.status.value}")
-            await self._sleep(poll_interval)
+            if clock() + interval > deadline:
+                raise SourcingWaitTimeout(f"{what} still {run.status.value}")
+            await self._sleep(interval)
+            interval = min(interval * 2, max_interval)
 
     async def _send(
         self,

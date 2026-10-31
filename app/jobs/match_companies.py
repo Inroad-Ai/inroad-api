@@ -22,6 +22,7 @@ def _profile_snapshot(profile: Any) -> ProfileSnapshot:
     return ProfileSnapshot(
         target_roles=profile.target_roles,
         work_preference=profile.work_preference,
+        regions=profile.regions,
         location=profile.location,
         skills=resume.get("skills") or [],
         work_history=resume.get("work_history") or [],

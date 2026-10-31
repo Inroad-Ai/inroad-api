@@ -1,0 +1,26 @@
+{
+  "id": "lahore-onsite-backend",
+  "case": "Mid-level backend engineer who wants to work from an office in Lahore. Jobs outside Pakistan, and remote-only roles, should not appear.",
+  "location": "Lahore, Pakistan",
+  "work_preference": ["onsite", "hybrid"],
+  "target_roles": ["Backend Engineer", "Python Developer"],
+  "skills": ["Python", "Django", "FastAPI", "PostgreSQL", "Redis", "Docker", "AWS", "REST APIs"],
+  "work_history": [
+    {
+      "company": "Fictional Payments Co",
+      "title": "Software Engineer",
+      "start_date": "Jan 2023",
+      "end_date": "Present",
+      "description": "Built Django and FastAPI services for a payments product; owned PostgreSQL schema changes and Celery jobs."
+    },
+    {
+      "company": "Fictional Software House",
+      "title": "Associate Software Engineer",
+      "start_date": "Jul 2021",
+      "end_date": "Dec 2022",
+      "description": "REST APIs for client e-commerce projects in Python."
+    }
+  ],
+  "projects": [],
+  "summary": "Backend engineer with about 3.5 years of Python, mostly Django and FastAPI on PostgreSQL, looking for an onsite or hybrid role in Lahore."
+}

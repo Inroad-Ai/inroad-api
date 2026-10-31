@@ -20,6 +20,7 @@ from app.services import matching as matching_service
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
 from app.utils.domain import is_valid_domain, normalize_domain
+from app.utils.timing import StageTimings
 
 # Search results on these are never the company's own site - skip them both
 # when resolving "{company_name} official website" and when deciding
@@ -145,13 +146,21 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     )
     if not request.roles:
         return {"candidates": []}
+    timings = StageTimings()
     client = SourcingClient.from_settings()
     try:
-        found = await match_discovery.discover(client, request)
+        with timings.stage("sourcing_discovery"):
+            run = await match_discovery.discover(client, request)
     finally:
         await client.aclose()
-    fresh = [c for c in found if c.domain not in existing]
-    return {"candidates": match_discovery.rank(fresh, state.profile, wanted=wanted)}
+    fresh = [c for c in run.candidates if c.domain not in existing]
+    ranked = match_discovery.rank(fresh, state.profile, wanted=wanted)
+    return {
+        "candidates": ranked.candidates,
+        "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
+        | {f"fit.{k}": v for k, v in ranked.rejected.items()},
+        "timings": timings.stages + match_discovery.sourcing_timings(run),
+    }
 
 
 @logged_step("discover_candidates")

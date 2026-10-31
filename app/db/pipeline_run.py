@@ -60,6 +60,16 @@ async def get_pipeline_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> 
     return result.scalar_one_or_none()
 
 
+async def get_latest_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun | None:
+    result = await db.execute(
+        select(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
 async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
     """Atomically pending -> running. Returns False if the row was not
     pending - that's the arq-retry-idempotency guarantee itself, not just a

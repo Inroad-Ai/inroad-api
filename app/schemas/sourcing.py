@@ -401,6 +401,19 @@ class SourcingDiscoveredPosting(BaseModel):
     relocation_support: str = "not_stated"
 
 
+class SourcingCompanyEvidence(BaseModel):
+    """What the company says beyond one posting (its other postings, its
+    Hacker News hiring posts, its careers page), and whether it is on the UK
+    register of licensed sponsors. Sent for relocation requests only."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+    url: str | None = None
+    uk_licensed_sponsor: bool | None = None
+
+
 class SourcingDiscoveredCompany(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -414,6 +427,7 @@ class SourcingDiscoveredCompany(BaseModel):
     role_titles: list[str] = Field(default_factory=list)
     posting: SourcingDiscoveredPosting | None = None
     alternatives: list[SourcingDiscoveredPosting] = Field(default_factory=list)
+    company_evidence: SourcingCompanyEvidence | None = None
     evidence: list[SourcingDiscoveryEvidence] = Field(default_factory=list)
 
 

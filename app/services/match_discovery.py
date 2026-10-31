@@ -160,7 +160,10 @@ def rank(
         # The searched posting first, then the board's other postings for the
         # same roles: the first that fits is the match.
         options = [candidate.posting, *candidate.alternatives]
-        verdicts = [(option, match_fit.fit(profile, option)) for option in options]
+        verdicts = [
+            (option, match_fit.fit(profile, option, candidate.company_evidence))
+            for option in options
+        ]
         posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
         if not verdict.ok:
             # "location ... does not fit ..." varies by posting: count it once.

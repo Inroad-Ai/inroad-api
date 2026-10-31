@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.pipelines.state import ProfileSnapshot
-from app.schemas.sourcing import SourcingDiscoveredPosting
+from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
 from app.services.match_fit import experience_years, fit
 
 PK_REMOTE = ProfileSnapshot(
@@ -134,3 +134,37 @@ def test_experience_from_free_text_dates():
     )
     assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.0
     assert experience_years(ProfileSnapshot()) is None
+
+
+def test_a_company_offer_counts_unless_the_posting_says_no():
+    moving = ProfileSnapshot(
+        target_roles=["Backend Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["uk"],
+        work_history=[{"start_date": "2020", "end_date": "Present"}],
+    )
+    london = dict(title="Backend Engineer", locations=["London"], country="GB")
+    sponsors = SourcingCompanyEvidence(visa_sponsorship="offered", uk_licensed_sponsor=True)
+    verdict = fit(moving, _posting(**london), sponsors)
+    assert verdict.ok
+    assert verdict.reason == "London, with visa sponsorship (company); UK licensed sponsor"
+    assert not fit(moving, _posting(**london, visa_sponsorship="not_offered"), sponsors).ok
+    # The register alone is a label, never an offer.
+    assert not fit(moving, _posting(**london), SourcingCompanyEvidence(uk_licensed_sponsor=True)).ok
+
+
+def test_relocation_help_does_not_outweigh_an_explicit_no_visa():
+    moving = ProfileSnapshot(
+        target_roles=["Backend Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["europe"],
+        work_history=[{"start_date": "2020", "end_date": "Present"}],
+    )
+    amsterdam = dict(title="Backend Engineer", locations=["Amsterdam"])
+    no_visa = SourcingCompanyEvidence(visa_sponsorship="not_offered", relocation_support="offered")
+    assert not fit(moving, _posting(**amsterdam), no_visa).ok
+    helps = SourcingCompanyEvidence(relocation_support="offered")
+    # A hub city alone places the posting in the chosen region.
+    assert fit(moving, _posting(**amsterdam), helps).ok

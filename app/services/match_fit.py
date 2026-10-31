@@ -9,7 +9,10 @@ Location, per work preference (matching v2 design, section 4):
   country, or a region or "worldwide" that includes it. A remote posting
   that names only other countries, or no place at all, does not fit;
 - relocation: a posting in one of the person's chosen regions (anywhere
-  when none is chosen) that states visa sponsorship or relocation support."""
+  when none is chosen) with a stated visa or relocation offer: the
+  posting's own, else the company's (its other postings, Hacker News hiring
+  posts, careers page). A posting that says no outweighs the company. The UK
+  register of licensed sponsors is a label in the reason, never an offer."""
 
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.pipelines.state import ProfileSnapshot
-from app.schemas.sourcing import SourcingDiscoveredPosting
+from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
 from app.utils.countries import country_code, country_name
 
 
@@ -113,9 +116,13 @@ class Fit:
     reason: str
 
 
-def fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+def fit(
+    profile: ProfileSnapshot,
+    posting: SourcingDiscoveredPosting,
+    company: SourcingCompanyEvidence | None = None,
+) -> Fit:
     """The location verdict carries the reason shown for a match."""
-    where = location_fit(profile, posting)
+    where = location_fit(profile, posting, company)
     if not where.ok:
         return where
     for check in (seniority_fit, role_fit):
@@ -125,7 +132,11 @@ def fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
     return where
 
 
-def location_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+def location_fit(
+    profile: ProfileSnapshot,
+    posting: SourcingDiscoveredPosting,
+    company: SourcingCompanyEvidence | None = None,
+) -> Fit:
     home = country_code(profile.location or "")
     preferences = {p.lower() for p in profile.work_preference}
     countries = _posting_countries(posting)
@@ -138,15 +149,10 @@ def location_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -
         return Fit(True, f"{_mode(posting)} in {place}")
     if "remote" in preferences and remote and home and _open_to(posting, countries, home):
         return Fit(True, f"Remote, open to {country_name(home)} ({place})")
-    if (
-        "relocation" in preferences
-        and (posting.visa_sponsorship == "offered" or posting.relocation_support == "offered")
-        and _in_regions(countries, profile.regions)
-    ):
-        offer = (
-            "visa sponsorship" if posting.visa_sponsorship == "offered" else "relocation support"
-        )
-        return Fit(True, f"{place}, with {offer}")
+    offer = _relocation_offer(posting, company)
+    if "relocation" in preferences and offer and _in_regions(countries, profile.regions):
+        label = "; UK licensed sponsor" if company and company.uk_licensed_sponsor else ""
+        return Fit(True, f"{place}, with {offer}{label}")
     return Fit(False, f"location {place} does not fit {', '.join(sorted(preferences)) or 'any'}")
 
 
@@ -230,6 +236,27 @@ def _open_to(posting: SourcingDiscoveredPosting, countries: set[str], home: str)
     if _EVERYWHERE.search(text):
         return True
     return any(pattern.search(text) and home in members for pattern, members in _REGIONS)
+
+
+def _relocation_offer(
+    posting: SourcingDiscoveredPosting, company: SourcingCompanyEvidence | None
+) -> str | None:
+    """Moving countries needs a visa: an explicit "no visa sponsorship", the
+    posting's or the company's, outweighs any relocation help."""
+    if posting.visa_sponsorship == "offered":
+        return "visa sponsorship"
+    if posting.visa_sponsorship == "not_offered":
+        return None
+    company_visa = company.visa_sponsorship if company else "not_stated"
+    if company_visa == "not_offered":
+        return None
+    if posting.relocation_support == "offered":
+        return "relocation support"
+    if company_visa == "offered":
+        return "visa sponsorship (company)"
+    if company and company.relocation_support == "offered":
+        return "relocation support (company)"
+    return None
 
 
 def _in_regions(countries: set[str], regions: list[str]) -> bool:

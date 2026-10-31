@@ -366,6 +366,8 @@ class SourcingDiscoveryRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=255)
     roles: list[str] = Field(min_length=1, max_length=4)
     keywords: list[str] = Field(default_factory=list, max_length=6)
+    # The skills each role's search carries, aligned with `roles`.
+    role_skills: list[list[str]] = Field(default_factory=list, max_length=4)
     # The city, then the country.
     locations: list[str] = Field(default_factory=list, max_length=2)
     remote: bool = False

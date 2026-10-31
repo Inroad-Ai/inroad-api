@@ -24,6 +24,7 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRun,
 )
 from app.services import match_fit
+from app.services.skill_selection import skills_for_roles
 from app.services.sourcing_client import SourcingClient
 from app.utils.countries import country_code, country_name
 from app.utils.timing import elapsed_ms
@@ -77,10 +78,17 @@ def discovery_request(
     code = country_code(profile.location or "")
     country = country_name(code) if code else None
     preferences = {pref.lower() for pref in profile.work_preference}
+    roles = _generic(profile.target_roles, limit=4, max_chars=80)
+    role_skills = [
+        _generic(skills, limit=2, max_chars=40) for skills in skills_for_roles(profile, roles)
+    ]
     return SourcingDiscoveryRequest(
         request_id=f"match:{run_id}",
-        roles=_generic(profile.target_roles, limit=4, max_chars=80),
-        keywords=_generic(profile.skills, limit=6, max_chars=40),
+        roles=roles,
+        keywords=_generic(
+            [s for skills in role_skills for s in skills] + profile.skills, limit=6, max_chars=40
+        ),
+        role_skills=role_skills,
         locations=_generic([city, country or ""], limit=2, max_chars=60),
         remote="remote" in preferences,
         onsite=bool(preferences & {"onsite", "hybrid"}),

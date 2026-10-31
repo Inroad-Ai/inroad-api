@@ -218,6 +218,11 @@ def _years(value: object) -> list[int]:
     return [int(y) for y in _YEAR.findall(str(value))] if value else []
 
 
+def role_families(text: str) -> set[str]:
+    """Role families a title or target role names (frontend, data_analysis...)."""
+    return _families(text)
+
+
 def _families(text: str) -> set[str]:
     return {name for name, pattern in _FAMILIES.items() if pattern.search(text)}
 

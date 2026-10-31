@@ -60,6 +60,8 @@ class CompanyMatchState(BaseModel):
     # overwriting the shared list - that's what makes the fan-out safe.
     researched: Annotated[list[ResearchedCandidate], operator.add] = Field(default_factory=list)
     saved_company_ids: list[UUID] = Field(default_factory=list)
+    # utils.timing entries: {stage, ms, ...}. Kept in each step's output.
+    timings: Annotated[list[dict[str, Any]], operator.add] = Field(default_factory=list)
 
 
 class ResearchCandidateInput(BaseModel):

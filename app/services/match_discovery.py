@@ -11,12 +11,18 @@ stays personal and never goes to sourcing."""
 from __future__ import annotations
 
 import re
+from typing import Any
 from uuid import UUID
 
 from app.core.settings import settings as api_settings
 from app.pipelines.state import MatchCandidate, ProfileSnapshot
-from app.schemas.sourcing import SourcingDiscoveredCompany, SourcingDiscoveryRequest
+from app.schemas.sourcing import (
+    SourcingDiscoveredCompany,
+    SourcingDiscoveryRequest,
+    SourcingDiscoveryRun,
+)
 from app.services.sourcing_client import SourcingClient
+from app.utils.timing import elapsed_ms
 
 _GENERIC = re.compile(r"^[\w .,'/&()+#-]+$")
 _IDENTIFYING = re.compile(
@@ -66,7 +72,7 @@ def discovery_request(
 
 async def discover(
     client: SourcingClient, request: SourcingDiscoveryRequest
-) -> list[SourcingDiscoveredCompany]:
+) -> SourcingDiscoveryRun:
     run = await client.submit_discovery(request)
     if not run.is_terminal:
         run = await client.wait_for_discovery(
@@ -74,7 +80,17 @@ async def discover(
         )
     if run.status.value == "failed":
         raise DiscoveryFailed(run.error.code if run.error else "unknown")
-    return run.candidates
+    return run
+
+
+def sourcing_timings(run: SourcingDiscoveryRun) -> list[dict[str, Any]]:
+    """Sourcing's own stages, prefixed, after the time its job sat queued."""
+    queued = (
+        [{"stage": "sourcing.queue", "ms": elapsed_ms(run.created_at, run.started_at)}]
+        if run.created_at and run.started_at
+        else []
+    )
+    return queued + [{**t, "stage": f"sourcing.{t.get('stage')}"} for t in run.timings]
 
 
 def _words(text: str) -> set[str]:

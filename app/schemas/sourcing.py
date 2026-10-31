@@ -399,11 +399,14 @@ class SourcingDiscoveryRun(BaseModel):
     id: UUID
     request_id: str
     status: SourcingRunStatus
+    created_at: datetime | None = None
+    started_at: datetime | None = None
     error: SourcingRunError | None = None
     candidates: list[SourcingDiscoveredCompany] = Field(default_factory=list)
     rejected: dict[str, int] = Field(default_factory=dict)
     usage: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list)
+    timings: list[dict[str, Any]] = Field(default_factory=list)
 
     @property
     def is_terminal(self) -> bool:

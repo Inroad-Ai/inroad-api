@@ -102,7 +102,13 @@ class Discovery:
         if request.method == "POST":
             body["request_id"] = json.loads(request.content)["request_id"]
             return httpx.Response(202, json=body)
-        body.update(status=self.status, candidates=self.candidates)
+        body.update(
+            status=self.status,
+            candidates=self.candidates,
+            created_at="2026-10-31T10:00:00Z",
+            started_at="2026-10-31T10:00:04Z",
+            timings=[{"stage": "queries", "at_ms": 0, "ms": 900}],
+        )
         if self.error:
             body["error"] = {"code": self.error, "message": "generic"}
         return httpx.Response(200, json=body)
@@ -176,6 +182,10 @@ async def test_matching_end_to_end_without_an_llm(db_session, monkeypatch, sourc
     sent = json.loads(discovery.requests[0].content)
     assert sent["roles"] == ["Backend Engineer"]
     assert "summary" not in sent and "work_history" not in sent
+    stages = {t["stage"]: t for t in result["timings"]}
+    assert set(stages) == {"sourcing_discovery", "sourcing.queue", "sourcing.queries"}
+    assert stages["sourcing.queue"]["ms"] == 4000
+    assert stages["sourcing.queries"]["ms"] == 900
 
 
 async def test_a_users_saved_companies_are_excluded_for_that_user_only(

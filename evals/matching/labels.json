@@ -1,4 +1,13 @@
 {
+  "canada-relocation-devops": {
+    "helsing.ai": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    }
+  },
   "europe-relocation-ml": {
     "covar.com": {
       "domain_correct": null,
@@ -17,6 +26,13 @@
       "note": ""
     },
     "masterborn.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    },
+    "remotepeople.com": {
       "domain_correct": null,
       "role_relevant": null,
       "location_fits": null,

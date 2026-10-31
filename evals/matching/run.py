@@ -142,12 +142,7 @@ def _trim(step_name: str, output: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     if step_name == "research_candidate":
-        researched = output.get("researched") or [{}]
-        dossier = researched[0].get("dossier", {})
-        return {
-            key: dossier.get(key)
-            for key in ("domain", "elapsed_ms", "stage_ms", "research_reused", "provider_usage")
-        }
+        return (output.get("research_reports") or [{}])[0]
     return output
 
 

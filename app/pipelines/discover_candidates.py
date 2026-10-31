@@ -154,8 +154,11 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     finally:
         await client.aclose()
     fresh = [c for c in run.candidates if c.domain not in existing]
+    ranked = match_discovery.rank(fresh, state.profile, wanted=wanted)
     return {
-        "candidates": match_discovery.rank(fresh, state.profile, wanted=wanted),
+        "candidates": ranked.candidates,
+        "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
+        | {f"fit.{k}": v for k, v in ranked.rejected.items()},
         "timings": timings.stages + match_discovery.sourcing_timings(run),
     }
 

@@ -11,6 +11,8 @@ stays personal and never goes to sourcing."""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +23,9 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
 )
+from app.services import match_fit
 from app.services.sourcing_client import SourcingClient
+from app.utils.countries import country_code, country_name
 from app.utils.timing import elapsed_ms
 
 _GENERIC = re.compile(r"^[\w .,'/&()+#-]+$")
@@ -56,17 +60,23 @@ def _generic(values: list[str], *, limit: int, max_chars: int) -> list[str]:
 def discovery_request(
     profile: ProfileSnapshot, *, run_id: UUID, wanted: int
 ) -> SourcingDiscoveryRequest:
-    city = (profile.location or "").split(",")[0]
+    city = (profile.location or "").split(",")[0].strip()
+    code = country_code(profile.location or "")
+    country = country_name(code) if code else None
+    preferences = {pref.lower() for pref in profile.work_preference}
     return SourcingDiscoveryRequest(
         request_id=f"match:{run_id}",
         roles=_generic(profile.target_roles, limit=4, max_chars=80),
         keywords=_generic(profile.skills, limit=6, max_chars=40),
-        locations=_generic([city], limit=1, max_chars=60),
-        remote=any("remote" in pref.lower() for pref in profile.work_preference),
-        # Room for Stage B to choose from.
-        # The user's saved companies are filtered out here, after discovery:
-        # which companies someone is pursuing is theirs, not sourcing's.
-        max_candidates=min(15, wanted * 2),
+        locations=_generic([city, country or ""], limit=2, max_chars=60),
+        remote="remote" in preferences,
+        onsite=bool(preferences & {"onsite", "hybrid"}),
+        relocation="relocation" in preferences,
+        # Room for Stage B's fit check, which rejects most of what the open
+        # web offers (2026-10-31 baseline). The user's saved companies are
+        # filtered out here, after discovery: which companies someone is
+        # pursuing is theirs, not sourcing's.
+        max_candidates=min(15, wanted * 3),
     )
 
 
@@ -110,35 +120,63 @@ def _role_score(titles: list[str], roles: list[str]) -> tuple[float, str | None]
     return best, best_title
 
 
+@dataclass(frozen=True)
+class Ranked:
+    candidates: list[MatchCandidate]
+    # Why the rest were dropped, by reason: kept in the step output.
+    rejected: dict[str, int]
+
+
 def rank(
     candidates: list[SourcingDiscoveredCompany], profile: ProfileSnapshot, *, wanted: int
-) -> list[MatchCandidate]:
-    """Deterministic and explainable: how well a listed role matches a
-    target role, how many of the user's skills the listing mentions, and
-    how sure discovery is of the company's domain."""
+) -> Ranked:
+    """Only postings that fit the person (match_fit) are kept, never padded.
+    Among them, deterministic and explainable: how well the posting's title
+    matches a target role, how many of the person's skills it names, and how
+    recently it was posted."""
     skills = [s.lower() for s in profile.skills if s]
+    rejected: dict[str, int] = {}
     scored: list[tuple[float, MatchCandidate]] = []
     for candidate in candidates:
-        role_score, title = _role_score(candidate.role_titles, profile.target_roles)
+        if candidate.posting is None:
+            rejected["no_posting"] = rejected.get("no_posting", 0) + 1
+            continue
+        # The searched posting first, then the board's other postings for the
+        # same roles: the first that fits is the match.
+        options = [candidate.posting, *candidate.alternatives]
+        verdicts = [(option, match_fit.fit(profile, option)) for option in options]
+        posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
+        if not verdict.ok:
+            # "location ... does not fit ..." varies by posting: count it once.
+            key = "location" if verdict.reason.startswith("location") else verdict.reason
+            rejected[key] = rejected.get(key, 0) + 1
+            continue
+        role_score, _ = _role_score([posting.title], profile.target_roles)
         text = " ".join(
-            filter(None, [*candidate.role_titles, *(e.snippet for e in candidate.evidence)])
+            filter(None, [posting.title, *(e.snippet for e in candidate.evidence)])
         ).lower()
         skill_hits = sum(1 for skill in skills if skill in text)
-        score = (
-            3 * role_score
-            + min(skill_hits, 3)
-            + (1 if candidate.confidence == "high" else 0)
-            + (0.5 if candidate.source == "ats_board" else 0)
-        )
+        score = 3 * role_score + min(skill_hits, 3) + _recency(posting.posted_at)
         scored.append(
             (
                 score,
                 MatchCandidate(
                     domain=candidate.domain,
-                    matched_role_title=title or next(iter(candidate.role_titles), None),
-                    matched_role_url=candidate.evidence[0].url if candidate.evidence else None,
+                    matched_role_title=posting.title,
+                    matched_role_url=posting.url,
+                    matched_posted_text=(
+                        posting.posted_at.date().isoformat() if posting.posted_at else None
+                    ),
+                    fit_reason=verdict.reason,
                 ),
             )
         )
     scored.sort(key=lambda item: (-item[0], item[1].domain))
-    return [candidate for _, candidate in scored[:wanted]]
+    return Ranked([candidate for _, candidate in scored[:wanted]], rejected)
+
+
+def _recency(posted_at: datetime | None) -> float:
+    if posted_at is None:
+        return 0.0
+    age_days = (datetime.now(UTC) - posted_at).days
+    return 1.0 if age_days <= 30 else 0.5 if age_days <= 90 else 0.0

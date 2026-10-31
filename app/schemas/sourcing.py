@@ -366,8 +366,11 @@ class SourcingDiscoveryRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=255)
     roles: list[str] = Field(min_length=1, max_length=4)
     keywords: list[str] = Field(default_factory=list, max_length=6)
+    # The city, then the country.
     locations: list[str] = Field(default_factory=list, max_length=2)
     remote: bool = False
+    onsite: bool = False
+    relocation: bool = False
     max_candidates: int = Field(default=10, ge=1, le=15)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
@@ -380,6 +383,22 @@ class SourcingDiscoveryEvidence(BaseModel):
     snippet: str | None = None
 
 
+class SourcingDiscoveredPosting(BaseModel):
+    """Public facts sourcing read from the company's own ATS board."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    url: str
+    locations: list[str] = Field(default_factory=list)
+    country: str | None = None
+    workplace_type: str | None = None
+    employment_type: str | None = None
+    posted_at: datetime | None = None
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+
+
 class SourcingDiscoveredCompany(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -389,7 +408,10 @@ class SourcingDiscoveredCompany(BaseModel):
     resolution: str
     confidence: str
     ats_provider: str | None = None
+    proof_url: str | None = None
     role_titles: list[str] = Field(default_factory=list)
+    posting: SourcingDiscoveredPosting | None = None
+    alternatives: list[SourcingDiscoveredPosting] = Field(default_factory=list)
     evidence: list[SourcingDiscoveryEvidence] = Field(default_factory=list)
 
 

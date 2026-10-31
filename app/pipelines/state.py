@@ -35,6 +35,8 @@ class MatchCandidate(BaseModel):
     matched_role_title: str | None = None
     matched_role_url: str | None = None
     matched_posted_text: str | None = None
+    # Why the posting fits the person (location rule), from match_fit.
+    fit_reason: str | None = None
 
 
 class ResearchedCandidate(BaseModel):
@@ -62,6 +64,9 @@ class CompanyMatchState(BaseModel):
     saved_company_ids: list[UUID] = Field(default_factory=list)
     # utils.timing entries: {stage, ms, ...}. Kept in each step's output.
     timings: Annotated[list[dict[str, Any]], operator.add] = Field(default_factory=list)
+    # Candidates dropped, by "sourcing.<reason>" (Stage A) and "fit.<reason>"
+    # (Stage B). Kept in the discover step's output.
+    rejected: dict[str, int] = Field(default_factory=dict)
 
 
 class ResearchCandidateInput(BaseModel):

@@ -38,14 +38,22 @@ PROFILE = ProfileSnapshot(
 )
 
 
-def _candidate(domain, titles, *, confidence="high", source="ats_board", snippet=None):
+def _candidate(domain, titles, *, snippet=None, locations=("Remote - Worldwide",), posting=True):
     return {
         "domain": domain,
         "company_name": domain.split(".")[0].title(),
-        "source": source,
-        "resolution": "known_board" if confidence == "high" else "name_search",
-        "confidence": confidence,
+        "source": "ats_board",
+        "resolution": "board_site_link",
+        "confidence": "high",
         "role_titles": titles,
+        "posting": {
+            "title": titles[0],
+            "url": f"https://boards.greenhouse.io/{domain}/1",
+            "locations": list(locations),
+            "workplace_type": "remote",
+        }
+        if posting
+        else None,
         "evidence": [
             {
                 "url": f"https://boards.greenhouse.io/{domain}/1",
@@ -62,29 +70,41 @@ async def test_the_request_carries_only_minimized_criteria():
     body = json.dumps(request.model_dump())
     assert request.roles == ["Backend Engineer"]  # the email-shaped role is dropped
     assert request.keywords == ["Python", "PostgreSQL", "Kafka"]
-    assert request.locations == ["Lahore"]  # city only
-    assert request.remote is True
+    assert request.locations == ["Lahore", "Pakistan"]  # city and country only
+    assert (request.remote, request.onsite, request.relocation) == (True, False, False)
     assert request.exclude_domains == []  # saved companies are filtered here, never sent
     assert request.request_id == f"match:{run_id}"
     for private in ("SecretCorp", "Private summary", "jane", "Punjab"):
         assert private not in body
 
 
-async def test_ranking_is_personal_and_explainable():
+async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     candidates = [
         SourcingDiscoveredCompany.model_validate(c)
         for c in (
             _candidate("sales.com", ["Account Executive"]),
-            _candidate("weak.com", ["Backend Engineer"], confidence="medium", source="job_board"),
-            _candidate(
-                "best.com", ["Senior Backend Engineer"], snippet="Python and Kafka at scale"
-            ),
+            _candidate("us-only.com", ["Backend Engineer"], locations=["Remote - United States"]),
+            _candidate("unproven.com", ["Backend Engineer"], posting=False),
+            _candidate("plain.com", ["Backend Engineer"]),
+            _candidate("best.com", ["Backend Engineer II"], snippet="Python and Kafka at scale"),
         )
     ]
-    ranked = md.rank(candidates, PROFILE, wanted=2)
-    assert [c.domain for c in ranked] == ["best.com", "weak.com"]
-    assert ranked[0].matched_role_title == "Senior Backend Engineer"
-    assert ranked[0].matched_role_url == "https://boards.greenhouse.io/best.com/1"
+    elsewhere = _candidate("other.com", ["Backend Engineer"], locations=["Remote - United States"])
+    elsewhere["alternatives"] = [
+        {
+            "title": "Backend Engineer",
+            "url": "https://other/2",
+            "locations": ["Home based - Worldwide"],
+        }
+    ]
+    candidates.append(SourcingDiscoveredCompany.model_validate(elsewhere))
+    ranked = md.rank(candidates, PROFILE, wanted=5)
+    assert [c.domain for c in ranked.candidates] == ["best.com", "other.com", "plain.com"]
+    # The board's other posting fit where the searched one did not.
+    assert ranked.candidates[1].matched_role_url == "https://other/2"
+    assert ranked.candidates[0].matched_role_url == "https://boards.greenhouse.io/best.com/1"
+    assert ranked.candidates[0].fit_reason.startswith("Remote, open to Pakistan")
+    assert ranked.rejected == {"sales role": 1, "location": 1, "no_posting": 1}
 
 
 class Discovery:

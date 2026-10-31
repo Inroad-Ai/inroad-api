@@ -8,3 +8,6 @@ venv/
 .mypy_cache/
 *.egg-info/
 .DS_Store
+
+# Real profiles and their marks for the matching eval set.
+evals/matching/private/

@@ -1,0 +1,27 @@
+{
+  "id": "europe-relocation-ml",
+  "case": "ML engineer in Islamabad who wants to move to Europe or the UK. Only roles there with a stated visa or relocation offer count.",
+  "location": "Islamabad, Pakistan",
+  "work_preference": ["relocation"],
+  "regions": ["europe", "uk"],
+  "target_roles": ["Machine Learning Engineer", "MLOps Engineer"],
+  "skills": ["Python", "PyTorch", "NLP", "MLOps", "Kubernetes", "AWS SageMaker", "SQL"],
+  "work_history": [
+    {
+      "company": "Fictional AI Lab",
+      "title": "Machine Learning Engineer",
+      "start_date": "Aug 2021",
+      "end_date": "Present",
+      "description": "Trained and deployed NLP models with PyTorch; built the model serving and monitoring pipeline on Kubernetes."
+    },
+    {
+      "company": "Fictional Telecom",
+      "title": "Data Scientist",
+      "start_date": "Sep 2019",
+      "end_date": "Jul 2021",
+      "description": "Churn and usage models in Python and SQL."
+    }
+  ],
+  "projects": [],
+  "summary": "ML engineer with about 5 years across NLP modelling and MLOps, looking to relocate to Europe or the UK with visa sponsorship."
+}

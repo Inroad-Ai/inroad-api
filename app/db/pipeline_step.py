@@ -47,6 +47,15 @@ async def get_latest_step(
     return result.scalar_one_or_none()
 
 
+async def list_steps(db: AsyncSession, *, pipeline_run_id: UUID) -> list[PipelineStep]:
+    result = await db.execute(
+        select(PipelineStep)
+        .where(PipelineStep.pipeline_run_id == pipeline_run_id)
+        .order_by(PipelineStep.started_at)
+    )
+    return list(result.scalars().all())
+
+
 async def finish_step(
     db: AsyncSession,
     *,

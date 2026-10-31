@@ -1,0 +1,41 @@
+{
+  "pakistan-remote-frontend": {
+    "masterborn.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    },
+    "ttecdigital.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    }
+  },
+  "uae-onsite-data": {
+    "easygenerator.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    },
+    "hirehangar.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    },
+    "taptapsend.com": {
+      "domain_correct": null,
+      "role_relevant": null,
+      "location_fits": null,
+      "seniority_fits": null,
+      "note": ""
+    }
+  }
+}

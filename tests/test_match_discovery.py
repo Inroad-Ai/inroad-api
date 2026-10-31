@@ -73,6 +73,13 @@ async def test_the_request_carries_only_minimized_criteria():
     assert request.keywords == ["Python", "PostgreSQL", "Kafka"]
     assert request.locations == ["Lahore", "Pakistan"]  # city and country only
     assert (request.remote, request.onsite, request.relocation) == (True, False, False)
+    moving = PROFILE.model_copy(
+        update={"work_preference": ["relocation"], "regions": ["canada", "worldwide", "uk"]}
+    )
+    assert md.discovery_request(moving, run_id=run_id, wanted=5).relocation_places == [
+        "Canada",
+        "UK",
+    ]
     assert request.exclude_domains == []  # saved companies are filtered here, never sent
     assert request.request_id == f"match:{run_id}"
     for private in ("SecretCorp", "Private summary", "jane", "Punjab"):

@@ -8,21 +8,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
+from app.schemas.profile import ProfileUpsert, RegionOption, WorkPreferenceOption
 from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 
 ROOT = Path(__file__).parent
 PRIVATE = ROOT / "private"
 LABELS_FILE = "labels.json"
 
-# The onboarding region list agreed for relocation (plan section 6, phase 3).
-Region = Literal[
-    "pakistan", "middle_east", "gulf_saudi", "uae", "europe", "uk", "us", "canada", "worldwide"
-]
 LABEL_FIELDS = ("domain_correct", "role_relevant", "location_fits", "seniority_fits")
 
 
@@ -33,7 +28,7 @@ class EvalProfile(BaseModel):
     case: str = Field(min_length=1)
     location: str
     work_preference: list[WorkPreferenceOption] = Field(min_length=1)
-    regions: list[Region] = Field(default_factory=list)
+    regions: list[RegionOption] = Field(default_factory=list)
     target_roles: list[str] = Field(min_length=1)
     skills: list[str] = Field(min_length=1)
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)
@@ -47,7 +42,7 @@ class EvalProfile(BaseModel):
             last_name=self.id,
             email=f"eval+{self.id}@example.com",
             phone="0",
-            **self.model_dump(exclude={"id", "case", "regions"}),
+            **self.model_dump(exclude={"id", "case"}),
         )
 
     def location_rule(self) -> str:

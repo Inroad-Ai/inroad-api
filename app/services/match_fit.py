@@ -8,8 +8,8 @@ Location, per work preference (matching v2 design, section 4):
 - remote: a remote posting open to the person's country - it names that
   country, or a region or "worldwide" that includes it. A remote posting
   that names only other countries, or no place at all, does not fit;
-- relocation: a posting anywhere that states visa sponsorship or relocation
-  support. Region choices arrive with onboarding regions (phase 3)."""
+- relocation: a posting in one of the person's chosen regions (anywhere
+  when none is chosen) that states visa sponsorship or relocation support."""
 
 from __future__ import annotations
 
@@ -40,6 +40,19 @@ _APAC = _codes(
 )
 _LATAM = _codes("MX GT BZ HN SV NI CR PA CU DO HT JM PR CO VE EC PE BO PY UY AR CL BR")
 _NORTH_AMERICA = frozenset({"US", "CA"})
+_GULF = _codes("SA AE QA KW BH OM")
+# Onboarding's region codes (models/profile.REGION_VALUES); None is anywhere.
+REGION_COUNTRIES: dict[str, frozenset[str] | None] = {
+    "pakistan": frozenset({"PK"}),
+    "middle_east": _MIDDLE_EAST,
+    "gulf_saudi": _GULF,
+    "uae": frozenset({"AE"}),
+    "europe": _EUROPE,
+    "uk": frozenset({"GB"}),
+    "us": frozenset({"US"}),
+    "canada": frozenset({"CA"}),
+    "worldwide": None,
+}
 _EVERYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
 _REGIONS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"\bemea\b", re.I), _EUROPE | _MIDDLE_EAST | _AFRICA),
@@ -125,8 +138,10 @@ def location_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -
         return Fit(True, f"{_mode(posting)} in {place}")
     if "remote" in preferences and remote and home and _open_to(posting, countries, home):
         return Fit(True, f"Remote, open to {country_name(home)} ({place})")
-    if "relocation" in preferences and (
-        posting.visa_sponsorship == "offered" or posting.relocation_support == "offered"
+    if (
+        "relocation" in preferences
+        and (posting.visa_sponsorship == "offered" or posting.relocation_support == "offered")
+        and _in_regions(countries, profile.regions)
     ):
         offer = (
             "visa sponsorship" if posting.visa_sponsorship == "offered" else "relocation support"
@@ -215,6 +230,16 @@ def _open_to(posting: SourcingDiscoveredPosting, countries: set[str], home: str)
     if _EVERYWHERE.search(text):
         return True
     return any(pattern.search(text) and home in members for pattern, members in _REGIONS)
+
+
+def _in_regions(countries: set[str], regions: list[str]) -> bool:
+    allowed: set[str] = set()
+    for region in regions:
+        members = REGION_COUNTRIES.get(region)
+        if members is None:
+            return True
+        allowed |= members
+    return not regions or bool(countries & allowed)
 
 
 def _mode(posting: SourcingDiscoveredPosting) -> str:

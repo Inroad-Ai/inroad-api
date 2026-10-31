@@ -71,6 +71,24 @@ def test_relocation_needs_a_stated_offer():
     assert not fit(moving, _posting(**toronto, visa_sponsorship="not_offered")).ok
 
 
+def test_relocation_stays_inside_the_chosen_regions():
+    moving = ProfileSnapshot(
+        target_roles=["Senior DevOps Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["canada", "uk"],
+        work_history=[{"start_date": "2016", "end_date": "Present"}],
+    )
+    offer = dict(title="Senior DevOps Engineer", relocation_support="offered")
+    assert fit(moving, _posting(**offer, locations=["Toronto, Canada"], country="CA")).ok
+    assert fit(moving, _posting(**offer, locations=["London"], country="GB")).ok
+    # The 2026-10-31 eval matched these while no regions were stored.
+    assert not fit(moving, _posting(**offer, locations=["Berlin"], country="DE")).ok
+    assert not fit(moving, _posting(**offer, locations=["Durham, NC"], country="US")).ok
+    anywhere = moving.model_copy(update={"regions": ["worldwide"]})
+    assert fit(anywhere, _posting(**offer, locations=["Berlin"], country="DE")).ok
+
+
 @pytest.mark.parametrize(
     ("title", "ok"),
     [

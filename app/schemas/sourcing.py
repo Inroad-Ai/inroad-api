@@ -371,6 +371,8 @@ class SourcingDiscoveryRequest(BaseModel):
     remote: bool = False
     onsite: bool = False
     relocation: bool = False
+    # Region names a relocation search asks for ("Canada", "Europe").
+    relocation_places: list[str] = Field(default_factory=list, max_length=4)
     max_candidates: int = Field(default=10, ge=1, le=15)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 

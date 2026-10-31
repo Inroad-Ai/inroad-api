@@ -25,6 +25,10 @@ def _float_env(name: str, default: float) -> float:
         return default
 
 
+# A match run never lists more companies than this, whatever the env says.
+MAX_MATCHED_COMPANIES = 5
+
+
 def _int_env(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -144,7 +148,13 @@ class Settings:
             apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
             contact_enrichment_timeout=_float_env("CONTACT_ENRICHMENT_TIMEOUT_SECONDS", 15.0),
             match_max_target_roles=_int_env("MATCH_MAX_TARGET_ROLES", 5),
-            match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
+            match_default_company_count=max(
+                1,
+                min(
+                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", MAX_MATCHED_COMPANIES),
+                    MAX_MATCHED_COMPANIES,
+                ),
+            ),
             match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
         )
 

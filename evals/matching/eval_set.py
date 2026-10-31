@@ -65,10 +65,13 @@ class EvalProfile(BaseModel):
 
 
 class CompanyLabel(BaseModel):
-    """None is "not marked yet"."""
+    """None is "not marked yet". The marks are for the posting named by
+    `role_title`: when a later run matches the same company through another
+    posting, they no longer apply and the company counts as unmarked."""
 
     model_config = ConfigDict(extra="forbid")
 
+    role_title: str | None = None
     domain_correct: bool | None = None
     role_relevant: bool | None = None
     location_fits: bool | None = None
@@ -78,6 +81,9 @@ class CompanyLabel(BaseModel):
     @property
     def complete(self) -> bool:
         return all(getattr(self, field) is not None for field in LABEL_FIELDS)
+
+    def applies_to(self, role_title: str | None) -> bool:
+        return self.role_title is None or self.role_title == role_title
 
     @property
     def good(self) -> bool:

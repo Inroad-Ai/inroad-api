@@ -38,6 +38,7 @@ from app.services import profile as profile_service
 from evals.matching.eval_set import (
     CompanyLabel,
     EvalProfile,
+    Labels,
     load_labels,
     load_profiles,
     save_labels,
@@ -156,7 +157,7 @@ def write_report(run_dir: Path) -> str:
         f" - {c['matched_role_title'] or 'no role title'} {c['matched_role_url'] or ''}".rstrip()
         for o in observations
         for c in o["companies"]
-        if not labels.get(o["profile_id"], {}).get(c["domain"], CompanyLabel()).complete
+        if not _marked(labels, o["profile_id"], c)
     ]
     markdown = render_markdown(run_dir.name, scores, summary, to_mark)
     (run_dir / "scores.json").write_text(
@@ -170,13 +171,25 @@ def write_report(run_dir: Path) -> str:
 _MOCK_DOMAINS = frozenset({"example.com", "example.net", "example.org"})
 
 
+def _marked(labels: Labels, profile_id: str, company: dict[str, Any]) -> bool:
+    label = labels.get(profile_id, {}).get(company["domain"])
+    return label is not None and label.complete and label.applies_to(company["matched_role_title"])
+
+
 def _add_blank_labels(observations: list[Observation]) -> None:
+    """A company matched through a posting other than the marked one gets
+    blank marks for that posting; the old marks are replaced."""
     labels = load_labels()
     for o in observations:
         for company in o["companies"]:
-            if company["domain"] in _MOCK_DOMAINS:
+            existing = labels.get(o["profile_id"], {}).get(company["domain"])
+            if company["domain"] in _MOCK_DOMAINS or (
+                existing is not None and existing.applies_to(company["matched_role_title"])
+            ):
                 continue
-            labels.setdefault(o["profile_id"], {}).setdefault(company["domain"], CompanyLabel())
+            labels.setdefault(o["profile_id"], {})[company["domain"]] = CompanyLabel(
+                role_title=company["matched_role_title"]
+            )
     save_labels(labels)
 
 

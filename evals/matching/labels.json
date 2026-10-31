@@ -1,82 +1,92 @@
 {
   "canada-relocation-devops": {
     "helsing.ai": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Site Reliability Engineer",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": false,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: SRE in Berlin/London/Munich/Paris with relocation support; profile wants Canada (matched before regions were stored)"
     }
   },
   "europe-relocation-ml": {
     "covar.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Machine Learning Engineer",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": false,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: ML Engineer in Durham, NC; profile wants Europe/UK"
     }
   },
   "lahore-onsite-backend": {
     "techleadz.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "PHP Developer",
+      "domain_correct": true,
+      "role_relevant": false,
+      "location_fits": true,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: PHP Developer in Lahore from its careers page; profile is Python/Django backend, wrong stack"
     }
   },
   "pakistan-remote-frontend": {
     "canonical.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Web Frontend Engineer - JS, CSS, React, Flutter",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": true,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: Web Frontend Engineer (JS, React), Home based - Worldwide"
     },
     "masterborn.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Junior Frontend Developer",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": false,
+      "seniority_fits": false,
+      "note": "Proposed from evidence, not yet confirmed: Junior Frontend Developer, remote within Poland (Wroclaw); profile has 4 years"
     },
     "remotepeople.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Full Stack Engineer (APAC)",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": true,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: Full Stack Engineer (APAC), remote; full stack fits a frontend profile; Pakistan counted as APAC"
     },
     "ttecdigital.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Senior Frontend Engineer (React + Chrome Extension)",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": false,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: Senior Frontend Engineer, hybrid in Hyderabad, India"
     }
   },
   "uae-onsite-data": {
     "easygenerator.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Product Analyst",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": true,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: Product Analyst, hybrid in Dubai"
     },
     "hirehangar.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "Junior Data Analyst",
+      "domain_correct": true,
+      "role_relevant": true,
+      "location_fits": false,
+      "seniority_fits": false,
+      "note": "Proposed from evidence, not yet confirmed: Junior Data Analyst, remote for Latin America list (Panama); profile has 3 years"
     },
     "taptapsend.com": {
-      "domain_correct": null,
-      "role_relevant": null,
-      "location_fits": null,
-      "seniority_fits": null,
-      "note": ""
+      "role_title": "IT Support Engineer",
+      "domain_correct": true,
+      "role_relevant": false,
+      "location_fits": true,
+      "seniority_fits": true,
+      "note": "Proposed from evidence, not yet confirmed: IT Support Engineer in Dubai: not a data role (role-fit bug, support titles passed)"
     }
   }
 }

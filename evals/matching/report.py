@@ -28,7 +28,11 @@ def score(observation: Observation, labels: Labels) -> dict[str, Any]:
     research = [r for r in research_steps if r and r.get("domain")]
     company_times = [c["created_at"] for c in o["companies"]]
     marks = labels.get(o["profile_id"], {})
-    marked = [marks[c["domain"]] for c in o["companies"] if c["domain"] in marks]
+    marked = [
+        marks[c["domain"]]
+        for c in o["companies"]
+        if c["domain"] in marks and marks[c["domain"]].applies_to(c.get("matched_role_title"))
+    ]
     complete = [m for m in marked if m.complete]
 
     return {

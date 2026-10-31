@@ -131,3 +131,11 @@ def test_markdown_lists_what_still_needs_marking():
     text = render_markdown("run-1", [s], summarize([s]), ["- p: acme.com - Backend Engineer"])
     assert "| First company | 69.0s | 69.0s |" in text
     assert "## To mark" in text and "acme.com" in text
+
+
+def test_marks_for_another_posting_of_the_same_company_do_not_count():
+    stale = GOOD.model_copy(update={"role_title": "Technical Support Engineer II"})
+    s = score(_observation(), {"p": {"acme.com": stale}})
+    assert (s["marked"], s["unmarked"]) == (0, 2)
+    current = GOOD.model_copy(update={"role_title": "Backend Engineer"})
+    assert score(_observation(), {"p": {"acme.com": current}})["good"] == 1

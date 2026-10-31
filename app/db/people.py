@@ -135,3 +135,25 @@ async def update_person(
     person = result.scalar_one_or_none()
     await db.commit()
     return person
+
+
+async def set_contact_picks(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, picks: list[tuple[UUID, str]]
+) -> None:
+    """Replaces the company's picks: ranked 1.. in the order given, everyone
+    else cleared. Does not commit, like upsert_people."""
+    await db.execute(
+        update(PersonModel)
+        .where(PersonModel.user_id == user_id, PersonModel.company_id == company_id)
+        .values(contact_rank=None, contact_reason=None)
+    )
+    for rank, (person_id, reason) in enumerate(picks, start=1):
+        await db.execute(
+            update(PersonModel)
+            .where(
+                PersonModel.id == person_id,
+                PersonModel.user_id == user_id,
+                PersonModel.company_id == company_id,
+            )
+            .values(contact_rank=rank, contact_reason=reason)
+        )

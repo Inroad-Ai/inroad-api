@@ -32,12 +32,13 @@ from app.schemas.company import (
 )
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
+from app.services import contacts as contacts_service
 from app.services import matching as matching_service
 from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services import research_jobs
 from app.services.connectors import enrichment as enrichment_service
-from app.services.research import apply_caller_enrichment, run_research
+from app.services.research import run_research
 from app.services.sourcing_research import research_via_sourcing
 from app.utils.domain import is_valid_domain, normalize_domain
 
@@ -113,20 +114,17 @@ async def research_domain(
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    enrichment_credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
     if settings.research_backend == "sourcing":
-        dossier = await apply_caller_enrichment(
-            await research_via_sourcing(normalized, refresh=refresh),
-            user_id=user_id,
-            credentials=enrichment_credentials,
-        )
+        dossier = await research_via_sourcing(normalized, refresh=refresh)
     else:
         dossier = await run_research(
             normalized,
             use_cache=not refresh,
             user_id=user_id,
             provider=provider,
-            enrichment_credentials=enrichment_credentials,
+            enrichment_credentials=await enrichment_service.resolve_credentials(
+                db, user_id=user_id
+            ),
         )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
@@ -173,16 +171,11 @@ async def stream_research_domain(
         async def work() -> None:
             try:
                 async with async_session_factory() as db:
-                    credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
-                        # caller's own Apollo/Hunter overlay is applied here.
-                        dossier = await apply_caller_enrichment(
-                            await research_via_sourcing(
-                                normalized, on_progress=queue.put_nowait, refresh=refresh
-                            ),
-                            user_id=user_id,
-                            credentials=credentials,
+                        # caller's own Apollo/Hunter lookup runs on save.
+                        dossier = await research_via_sourcing(
+                            normalized, on_progress=queue.put_nowait, refresh=refresh
                         )
                     else:
                         dossier = await run_research(
@@ -190,7 +183,9 @@ async def stream_research_domain(
                             use_cache=not refresh,
                             user_id=user_id,
                             provider=provider,
-                            enrichment_credentials=credentials,
+                            enrichment_credentials=await enrichment_service.resolve_credentials(
+                                db, user_id=user_id
+                            ),
                             on_progress=queue.put_nowait,
                         )
                     queue.put_nowait({"type": "phase", "phase": "saving"})
@@ -318,6 +313,18 @@ async def update_primary_contact(
         db, user_id=user_id, company_id=company_id, person_id=body.person_id
     )
     return CompanyOut.model_validate(company)
+
+
+@router.post("/{company_id}/contacts/search", response_model=CompanyDetail)
+async def search_more_contacts(
+    company_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyDetail:
+    """One Hunter domain search with the caller's own key, then who to
+    contact is chosen again. Spends the caller's Hunter credits."""
+    await contacts_service.find_more_contacts(db, user_id=user_id, company_id=company_id)
+    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)

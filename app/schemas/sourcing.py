@@ -251,6 +251,16 @@ class DossierLeaderV2(BaseModel):
     evidence: list[DossierEvidenceV2] = Field(default_factory=list)
 
 
+class DossierPostingContactV2(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class DossierJobOpeningV2(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -265,7 +275,9 @@ class DossierJobOpeningV2(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     availability: str
+    country: str | None = None
     description_excerpt: str | None = None
+    contacts: list[DossierPostingContactV2] = Field(default_factory=list)
 
 
 class DossierJobBoardV2(BaseModel):

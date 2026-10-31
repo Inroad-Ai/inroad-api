@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -68,6 +69,9 @@ class Person(Base):
     # so finding the same person again updates this row instead of
     # duplicating it. Computed by the persistence layer, not by the model.
     dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    # Who to contact about the role, 1 first (services/contact_picker.py); null otherwise.
+    contact_rank: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    contact_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'found'"))
     # First transition into 'contacted' only, same rule as companies.contacted_at.
     contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -82,5 +86,9 @@ class Person(Base):
         UniqueConstraint("company_id", "dedup_key", name="people_company_dedup_key_key"),
         CheckConstraint(_in_list("role_category", ROLE_VALUES), name="people_role_category_check"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="people_stage_check"),
+        CheckConstraint(
+            "contact_rank is null or contact_rank between 1 and 3",
+            name="people_contact_rank_check",
+        ),
         Index("people_user_company_idx", "user_id", "company_id"),
     )

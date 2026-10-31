@@ -36,6 +36,7 @@ def _posting(title="Frontend Engineer", locations=("Remote",), **fields):
         (_posting(locations=["Remote (APAC)"], workplace_type="remote"), True),
         (_posting(locations=["Remote, EMEA"], workplace_type="remote"), False),
         (_posting(locations=["Lahore, Pakistan"], workplace_type="remote"), True),
+        (_posting(locations=["Remote - Islamabad & Lahore"]), True),
         # Remote with no place at all is not "open to Pakistan".
         (_posting(locations=["Remote"]), False),
         (_posting(locations=["Karachi, Pakistan"], workplace_type="onsite"), False),

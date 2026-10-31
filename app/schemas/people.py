@@ -32,6 +32,8 @@ class PersonOut(BaseModel):
     email: str | None = None
     linkedin_url: str | None = None
     source: str | None = None
+    contact_rank: int | None = None
+    contact_reason: str | None = None
     stage: PersonStage
     contacted_at: datetime | None = None
     created_at: datetime

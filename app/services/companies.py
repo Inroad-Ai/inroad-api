@@ -131,8 +131,8 @@ async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
     """Upserts the company on (user_id, domain), its found people, and
-    appends its research_runs row, all in one transaction. The only place a
-    company is created."""
+    appends its research_runs row, all in one transaction. One of two places
+    a company is created; the other is save_matched_company."""
     company = await companies_db.upsert_company(
         db,
         user_id=user_id,
@@ -191,32 +191,30 @@ async def update_notes(
     return updated
 
 
-async def set_matched_role(
+async def save_matched_company(
     db: AsyncSession,
     *,
     user_id: UUID,
-    company_id: UUID,
+    domain: str,
     matched_role_title: str | None,
     matched_role_url: str | None,
     matched_posted_text: str | None,
 ) -> Company:
-    """Stamps the three fields that distinguish a company the company-match
-    pipeline found from one manually researched by URL. Called once, right
-    after the company itself is saved - not part of save_research_result,
-    since a manual domain research save has no matched role to record."""
-    updated = await companies_db.update_company(
+    """A company the match pipeline found, saved before its research so the
+    person sees it at once: no research run yet, which the company page
+    already shows as not researched. Research saves onto the same row."""
+    company = await companies_db.upsert_company(
         db,
         user_id=user_id,
-        company_id=company_id,
+        domain=domain,
         values={
             "matched_role_title": matched_role_title,
             "matched_role_url": matched_role_url,
             "matched_posted_text": matched_posted_text,
         },
     )
-    if updated is None:
-        raise _COMPANY_NOT_FOUND
-    return updated
+    await db.commit()
+    return company
 
 
 async def get_overview_stats(

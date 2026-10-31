@@ -23,6 +23,7 @@ from app.schemas.dossier import CompanyDossier
 from app.schemas.sourcing import SourcingDiscoveredCompany
 from app.services import companies as companies_service
 from app.services import match_discovery as md
+from app.services import matching as matching_service
 from app.services import sourcing_client as sc
 from tests.helpers import make_user
 
@@ -207,6 +208,16 @@ async def test_matching_end_to_end_without_an_llm(db_session, monkeypatch, sourc
     assert stages["sourcing.queue"]["ms"] == 4000
     assert stages["sourcing.queries"]["ms"] == 900
 
+    # The match run shows the saved company and, once its research step has
+    # saved onto it, the company as researched.
+    [company_id] = result["saved_company_ids"]
+    assert result["researched_company_ids"] == [company_id]
+    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    assert (latest.matched_company_ids, latest.researched_company_ids) == (
+        [company_id],
+        [company_id],
+    )
+
 
 async def test_a_users_saved_companies_are_excluded_for_that_user_only(
     db_session, monkeypatch, sourcing_backends
@@ -255,14 +266,20 @@ async def test_one_unreadable_candidate_does_not_fail_the_match(monkeypatch):
 
     monkeypatch.setattr(node.settings, "research_backend", "sourcing")
     state = ResearchCandidateInput.model_construct(
-        db=None, provider=None, pipeline_run_id=uuid4(), candidate=MatchCandidate(domain="a.com")
+        db=None,
+        provider=None,
+        pipeline_run_id=uuid4(),
+        user_id=uuid4(),
+        company_id=uuid4(),
+        candidate=MatchCandidate(domain="a.com"),
     )
 
     async def failed(domain):
         raise SourcingResearchFailed("no_pages")
 
     monkeypatch.setattr(node, "research_via_sourcing", failed)
-    assert await node._research_candidate.__wrapped__(state) == {"researched": []}
+    # The company stays saved, unresearched; the other matches go on.
+    assert await node._research_candidate.__wrapped__(state) == {"researched_company_ids": []}
 
     async def unconfigured(domain):
         raise SourcingNotConfigured("no url")

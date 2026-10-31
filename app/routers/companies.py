@@ -266,6 +266,16 @@ async def start_match(
     return PipelineRunOut.model_validate(run)
 
 
+@router.get("/match/latest", response_model=MatchRunResult)
+async def get_latest_match(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MatchRunResult:
+    """The caller's most recent match run: its saved matches and how many
+    are researched. 404 when they have never run one."""
+    return await matching_service.get_latest_match_run(db, user_id=user_id)
+
+
 @router.get("/match/{run_id}", response_model=MatchRunResult)
 async def get_match(
     run_id: UUID,

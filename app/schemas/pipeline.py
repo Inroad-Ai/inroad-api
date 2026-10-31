@@ -31,6 +31,9 @@ class PipelineRunOut(BaseModel):
 
 
 class MatchRunResult(PipelineRunOut):
-    # Empty until status is completed - and stays empty on a completed run
-    # that matched nothing, which is a valid, honest outcome, not a failure.
+    # Filled as soon as the matches are saved, while their research is still
+    # running; empty on a run that matched nothing, which is a valid, honest
+    # outcome, not a failure.
     matched_company_ids: list[UUID] = Field(default_factory=list)
+    # The matched companies whose research has finished so far.
+    researched_company_ids: list[UUID] = Field(default_factory=list)

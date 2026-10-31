@@ -34,19 +34,33 @@ async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Mat
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
     if run is None:
         raise _RUN_NOT_FOUND
+    return await _result(db, run)
 
-    matched_company_ids: list[UUID] = []
-    if run.status == "completed":
-        step = await pipeline_step_db.get_latest_step(
-            db, pipeline_run_id=run.id, step_name="save_matches"
-        )
-        if step is not None and step.output:
-            matched_company_ids = [
-                UUID(company_id) for company_id in step.output.get("saved_company_ids", [])
-            ]
 
+async def get_latest_match_run(db: AsyncSession, *, user_id: UUID) -> MatchRunResult:
+    """The caller's most recent match run, so a page can follow one it did
+    not start (the dashboard after onboarding)."""
+    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, kind=_KIND)
+    if run is None:
+        raise _RUN_NOT_FOUND
+    return await _result(db, run)
+
+
+async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
+    """Matches appear once save_matches has finished, before their research;
+    each research step that saved its company adds to the researched list."""
+    steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
+    matched: list[UUID] = []
+    researched: list[UUID] = []
+    for step in steps:
+        if step.status != "succeeded" or not step.output:
+            continue
+        if step.step_name == "save_matches":
+            matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
+        elif step.step_name == "research_candidate":
+            researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
     return MatchRunResult.model_validate(run).model_copy(
-        update={"matched_company_ids": matched_company_ids}
+        update={"matched_company_ids": matched, "researched_company_ids": researched}
     )
 
 

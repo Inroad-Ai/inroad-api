@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.llm.base import BaseLLMProvider
-from app.schemas.dossier import CompanyDossier
 
 
 class ProfileSnapshot(BaseModel):
@@ -39,11 +38,6 @@ class MatchCandidate(BaseModel):
     fit_reason: str | None = None
 
 
-class ResearchedCandidate(BaseModel):
-    candidate: MatchCandidate
-    dossier: CompanyDossier
-
-
 class CompanyMatchState(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -57,11 +51,14 @@ class CompanyMatchState(BaseModel):
 
     search_queries: list[str] = Field(default_factory=list)
     candidates: list[MatchCandidate] = Field(default_factory=list)
-    # operator.add: parallel research_candidate branches (one per candidate,
-    # fanned out via Send) each append their own result here rather than
-    # overwriting the shared list - that's what makes the fan-out safe.
-    researched: Annotated[list[ResearchedCandidate], operator.add] = Field(default_factory=list)
     saved_company_ids: list[UUID] = Field(default_factory=list)
+    # operator.add: parallel research_candidate branches (one per saved
+    # company, fanned out via Send) each append their own result here rather
+    # than overwriting the shared list - that's what makes the fan-out safe.
+    researched_company_ids: Annotated[list[UUID], operator.add] = Field(default_factory=list)
+    # {domain, elapsed_ms, stage_ms, research_reused, provider_usage} per
+    # researched company, kept in each research step's output.
+    research_reports: Annotated[list[dict[str, Any]], operator.add] = Field(default_factory=list)
     # utils.timing entries: {stage, ms, ...}. Kept in each step's output.
     timings: Annotated[list[dict[str, Any]], operator.add] = Field(default_factory=list)
     # Candidates dropped, by "sourcing.<reason>" (Stage A) and "fit.<reason>"
@@ -80,4 +77,6 @@ class ResearchCandidateInput(BaseModel):
     db: AsyncSession
     provider: BaseLLMProvider | None
     pipeline_run_id: UUID
+    user_id: UUID
+    company_id: UUID
     candidate: MatchCandidate

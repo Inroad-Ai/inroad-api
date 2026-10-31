@@ -168,3 +168,31 @@ def test_relocation_help_does_not_outweigh_an_explicit_no_visa():
     helps = SourcingCompanyEvidence(relocation_support="offered")
     # A hub city alone places the posting in the chosen region.
     assert fit(moving, _posting(**amsterdam), helps).ok
+
+
+@pytest.mark.parametrize(
+    ("roles", "skills", "title", "ok"),
+    [
+        (
+            ["Software Engineer", "Full Stack Engineer"],
+            ["React"],
+            "Technical Support Engineer II",
+            False,
+        ),
+        (["Data Analyst", "Analytics Engineer"], ["SQL"], "IT Support Engineer", False),
+        (["Backend Engineer", "Python Developer"], ["Python", "Django"], "PHP Developer", False),
+        (
+            ["Frontend Engineer"],
+            ["React", "TypeScript"],
+            "Web Frontend Engineer - JS, CSS, React",
+            True,
+        ),
+        (["Backend Engineer"], ["Python"], "Senior Backend Engineer", True),
+        (["Backend Engineer"], ["C#", ".NET"], "Backend Engineer (.NET)", True),
+        (["Backend Engineer"], ["Python"], "Senior .NET Developer", False),
+    ],
+)
+def test_support_roles_and_other_stacks_are_not_matches(roles, skills, title, ok):
+    profile = PK_REMOTE.model_copy(update={"target_roles": roles, "skills": skills})
+    posting = _posting(title, ["Remote - Worldwide"], workplace_type="remote")
+    assert fit(profile, posting).ok is ok

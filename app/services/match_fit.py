@@ -97,7 +97,23 @@ _FAMILIES: dict[str, re.Pattern[str]] = {
     "design": re.compile(r"designer|\bux\b|ui/ux", re.I),
     "product": re.compile(r"product manager|product owner", re.I),
     "sales": re.compile(r"\bsales\b|account executive|business development", re.I),
+    # "Technical Support Engineer" shares a word with engineering roles and
+    # is not one (2026-10-31 marks: Samsara, TaptapSend).
+    "support": re.compile(
+        r"\bsupport (engineer|specialist|analyst|agent)|technical support|it support|"
+        r"customer (support|success)|help ?desk|service desk",
+        re.I,
+    ),
 }
+# Languages and frameworks a title can name. A title that names some, none
+# of which the person lists, is a different stack ("PHP Developer" for a
+# Python profile, 2026-10-31 marks).
+_STACK = re.compile(
+    r"(?<![\w.+#])(php|laravel|java|kotlin|scala|\.net|c#|ruby|rails|golang|go|python|"
+    r"django|node\.?js|react|angular|vue|swift|flutter|salesforce|sap|wordpress|magento|"
+    r"c\+\+|rust|elixir)(?![\w+#])",
+    re.I,
+)
 _COMPATIBLE = {
     "fullstack": {"frontend", "backend"},
     "frontend": {"fullstack"},
@@ -169,6 +185,10 @@ def seniority_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) 
 
 
 def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+    stack = {match.lower() for match in _STACK.findall(posting.title)}
+    known = " ".join(profile.skills).lower()
+    if stack and not any(re.search(rf"(?<![\w+#.]){re.escape(s)}(?![\w+#])", known) for s in stack):
+        return Fit(False, "different stack")
     title_families = _families(posting.title)
     target_families: set[str] = set()
     generic_target = False

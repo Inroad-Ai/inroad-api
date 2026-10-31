@@ -82,6 +82,13 @@ class ResearchRunSummary(BaseModel):
     elapsed_ms: int
 
 
+class FittingRoleOut(BaseModel):
+    title: str
+    url: str | None = None
+    # Why it fits, e.g. "remote, open to Pakistan".
+    reason: str
+
+
 class CompanyDetail(CompanyOut):
     latest_research: CompanyDossier | None = None
     research_run_count: int = 0
@@ -91,6 +98,10 @@ class CompanyDetail(CompanyOut):
     # same "derived onto Detail" treatment as latest_research.
     people: list[PersonOut] = Field(default_factory=list)
     primary_contact: PersonOut | None = None
+    # Open jobs here that fit the person, by matching's rules, on read.
+    fitting_roles: list[FittingRoleOut] = Field(default_factory=list)
+    # What to search LinkedIn for when nobody listed fits (never fetched here).
+    contact_search_title: str | None = None
 
 
 class PrimaryContactUpdate(BaseModel):

@@ -954,34 +954,3 @@ async def test_a_suppressed_domain_lists_no_people():
     assert dossier.people is None
     # Not researched, not "nothing stated": the company's pages were never read for people.
     assert dossier.coverage["people"].status == "not_researched"
-
-
-async def test_the_stream_applies_the_callers_own_enrichment(monkeypatch, sourcing_backend):
-    seen = {}
-
-    async def research_via_sourcing(domain, *, on_progress=None, refresh=False):
-        return CompanyDossier(domain=domain, research_backend="sourcing")
-
-    async def credentials(_db, *, user_id):
-        return {"hunter": "user-key"}
-
-    async def overlay(dossier, *, user_id, credentials):
-        seen.update(user_id=user_id, credentials=credentials)
-        return dossier
-
-    async def fake_save(_db, *, user_id, dossier):
-        return SimpleNamespace(id=uuid4())
-
-    monkeypatch.setattr(companies, "async_session_factory", FakeSession)
-    monkeypatch.setattr(companies, "research_via_sourcing", research_via_sourcing)
-    monkeypatch.setattr(companies, "apply_caller_enrichment", overlay)
-    monkeypatch.setattr(companies.enrichment_service, "resolve_credentials", credentials)
-    monkeypatch.setattr(companies.companies_service, "save_research_result", fake_save)
-    user_id = uuid4()
-
-    response = await companies.stream_research_domain(
-        domain="stripe.com", user_id=user_id, provider=None
-    )
-    await read_events(response)
-
-    assert seen == {"user_id": user_id, "credentials": {"hunter": "user-key"}}

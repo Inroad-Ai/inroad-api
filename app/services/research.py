@@ -367,17 +367,6 @@ async def _with_caller_enrichment(
     return shared.model_copy(update={"errors": merged_errors, "partial": True}), True
 
 
-async def apply_caller_enrichment(
-    shared: CompanyDossier, *, user_id: UUID | None, credentials: dict[str, str] | None
-) -> CompanyDossier:
-    """The per-user Apollo/Hunter overlay on a shared dossier, for callers
-    outside this pipeline (the sourcing backend's people come back shared)."""
-    dossier, _called = await _with_caller_enrichment(
-        shared, user_id=user_id, credentials=credentials
-    )
-    return dossier
-
-
 def get_recent_history(user_id: UUID) -> list[CompanyDossier]:
     """Newest first, in-memory only, so this empties on restart. Scoped to one
     user: history is user data and there is no other authorization boundary."""

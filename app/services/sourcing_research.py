@@ -32,6 +32,7 @@ from app.schemas.dossier import (
     PeopleResult,
     Person,
     PersonRole,
+    PostingContact,
     ProviderUsage,
     ResearchCoverage,
     RolePosting,
@@ -666,6 +667,9 @@ def _posting(opening) -> RolePosting:
         # A posting read from the company's own ATS board, linked from its site.
         apply_url_state=ApplyUrlState.board,
         availability=opening.availability,
+        country=opening.country,
+        workplace_type=opening.workplace_type,
+        contacts=[PostingContact(**contact.model_dump()) for contact in opening.contacts],
     )
 
 

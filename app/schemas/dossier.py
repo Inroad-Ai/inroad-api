@@ -60,6 +60,17 @@ class NewsResult(BaseModel):
     items: list[NewsItem] = Field(default_factory=list)
 
 
+class PostingContact(BaseModel):
+    """Someone a posting itself names: who the role reports to
+    (relation "reports_to"), or who to contact about it ("hiring_contact")."""
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class RolePosting(BaseModel):
     """One open role with its own application link, when the source hands
     one back. careers-page extraction only sees titles in scraped markdown,
@@ -87,6 +98,10 @@ class RolePosting(BaseModel):
     # Sourcing's job availability (listed_in_latest_complete_scan,
     # listed_in_latest_scan, not_seen_in_latest_scan); None for other sources.
     availability: str | None = None
+    # ISO country code from the ATS, where it gives one.
+    country: str | None = None
+    workplace_type: str | None = None
+    contacts: list[PostingContact] = Field(default_factory=list)
 
 
 class HiringResult(BaseModel):
@@ -153,7 +168,10 @@ class Person(BaseModel):
     title: str | None = None
     linkedin_url: str | None = None
     email: str | None = None
-    source: str = Field(description="team-page | linkedin-search, possibly suffixed +apollo")
+    source: str = Field(
+        description="company-site | job-posting | team-page | linkedin-search, possibly suffixed "
+        "+apollo or +hunter"
+    )
 
 
 class PeopleResult(BaseModel):

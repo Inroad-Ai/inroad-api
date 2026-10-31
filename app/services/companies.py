@@ -20,12 +20,16 @@ from app.schemas.company import (
     CompanyOut,
     CompanySort,
     CompanyStage,
+    FittingRoleOut,
     OverviewStats,
     ResearchRunSummary,
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
+from app.services import contacts as contacts_service
+from app.services import role_fit
+from app.services.profile import find_snapshot
 
 # Display caps for the profile history list and the Overview trend chart.
 # Not query limits callers tune.
@@ -90,6 +94,11 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
         (person for person in people if person.id == company.primary_contact_id), None
     )
 
+    latest = CompanyDossier.model_validate(runs[0].raw_response) if runs else None
+    profile = await find_snapshot(db, user_id=user_id)
+    postings = latest.hiring.role_postings if latest and latest.hiring else []
+    fitting = role_fit.fitting_roles(profile, postings) if profile else []
+
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
     # model_dump() keys by field name ("profile"), but that field reads via
     # validation_alias="profile_json", so re-validating that dict through
@@ -97,13 +106,15 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     # alias only matches the ORM attribute, not the dumped dict's key.
     return CompanyDetail.model_validate(company).model_copy(
         update={
-            "latest_research": (
-                CompanyDossier.model_validate(runs[0].raw_response) if runs else None
-            ),
+            "latest_research": latest,
             "research_run_count": run_count,
             "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
             "people": people,
             "primary_contact": primary_contact,
+            "fitting_roles": [
+                FittingRoleOut(title=f.title, url=f.url, reason=f.reason) for f in fitting
+            ],
+            "contact_search_title": contacts_service.search_title(company, latest, profile),
         }
     )
 
@@ -130,9 +141,11 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
-    """Upserts the company on (user_id, domain), its found people, and
-    appends its research_runs row, all in one transaction. One of two places
-    a company is created; the other is save_matched_company."""
+    """Upserts the company on (user_id, domain), its found people and who to
+    contact, and appends its research_runs row, all in one transaction. One
+    of two places a company is created; the other is save_matched_company.
+    After the commit, the first pick's email is looked up with the user's
+    own Hunter or Apollo key, if they connected one."""
     company = await companies_db.upsert_company(
         db,
         user_id=user_id,
@@ -143,6 +156,7 @@ async def save_research_result(
         await people_db.upsert_people(
             db, user_id=user_id, company_id=company.id, people=dossier.people.people
         )
+    await contacts_service.choose_contacts(db, user_id=user_id, company=company, dossier=dossier)
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,
@@ -153,6 +167,7 @@ async def save_research_result(
         elapsed_ms=dossier.elapsed_ms,
     )
     await db.commit()
+    await contacts_service.enrich_first_pick(db, user_id=user_id, company_id=company.id)
     return company
 
 

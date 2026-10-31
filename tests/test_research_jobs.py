@@ -71,20 +71,12 @@ def stubs(monkeypatch):
         on_progress({"type": "phase", "phase": "creating_brief"})
         return CompanyDossier(domain=domain, research_backend="sourcing")
 
-    async def fake_credentials(_db, *, user_id):
-        return {}
-
-    async def fake_enrich(dossier, *, user_id, credentials):
-        return dossier
-
     async def fake_save(_db, *, user_id, dossier):
         saved.append((user_id, dossier.domain))
         return SimpleNamespace(id=f"company-of-{user_id}")
 
     monkeypatch.setattr(rj, "research_via_sourcing", fake_research)
     monkeypatch.setattr(rj, "async_session_factory", FakeSession)
-    monkeypatch.setattr(rj.enrichment_service, "resolve_credentials", fake_credentials)
-    monkeypatch.setattr(rj, "apply_caller_enrichment", fake_enrich)
     monkeypatch.setattr(rj.companies_service, "save_research_result", fake_save)
     return SimpleNamespace(saved=saved, calls=calls)
 

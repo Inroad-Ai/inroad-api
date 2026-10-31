@@ -13,22 +13,8 @@ from app.core.llm.provider import get_llm_provider
 from app.core.settings import settings
 from app.jobs.pipeline_job import run_pipeline_job
 from app.pipelines.company_match_graph import build_company_match_graph
-from app.pipelines.state import CompanyMatchState, ProfileSnapshot
-from app.services.profile import get_profile
-
-
-def _profile_snapshot(profile: Any) -> ProfileSnapshot:
-    resume = profile.resume_parsed_json or {}
-    return ProfileSnapshot(
-        target_roles=profile.target_roles,
-        work_preference=profile.work_preference,
-        regions=profile.regions,
-        location=profile.location,
-        skills=resume.get("skills") or [],
-        work_history=resume.get("work_history") or [],
-        projects=resume.get("projects") or [],
-        summary=resume.get("summary"),
-    )
+from app.pipelines.state import CompanyMatchState
+from app.services.profile import get_profile, snapshot
 
 
 def _provider_if_needed():
@@ -46,7 +32,7 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> Non
             provider=_provider_if_needed(),
             pipeline_run_id=UUID(run_id),
             user_id=UUID(user_id),
-            profile=_profile_snapshot(profile),
+            profile=snapshot(profile),
         )
         await build_company_match_graph().ainvoke(state)
 

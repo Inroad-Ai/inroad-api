@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
 from app.models.profile import Profile
+from app.pipelines.state import ProfileSnapshot
 from app.schemas.profile import ProfileUpsert
 
 _PROFILE_NOT_FOUND = AppError(
@@ -32,6 +33,25 @@ async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:
     if profile is None:
         raise _PROFILE_NOT_FOUND
     return profile
+
+
+def snapshot(profile: Profile) -> ProfileSnapshot:
+    resume = profile.resume_parsed_json or {}
+    return ProfileSnapshot(
+        target_roles=profile.target_roles,
+        work_preference=profile.work_preference,
+        regions=profile.regions,
+        location=profile.location,
+        skills=resume.get("skills") or [],
+        work_history=resume.get("work_history") or [],
+        projects=resume.get("projects") or [],
+        summary=resume.get("summary"),
+    )
+
+
+async def find_snapshot(db: AsyncSession, *, user_id: UUID) -> ProfileSnapshot | None:
+    profile = await profiles_db.get_profile_by_user_id(db, user_id=user_id)
+    return snapshot(profile) if profile is not None else None
 
 
 async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) -> Profile:

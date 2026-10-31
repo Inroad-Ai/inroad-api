@@ -11,3 +11,13 @@ from dataclasses import dataclass
 class ContactMatch:
     email: str | None
     linkedin_url: str | None
+
+
+@dataclass(frozen=True)
+class FoundContact:
+    """A person a connector found at a domain, not looked up by name."""
+
+    name: str
+    title: str | None
+    email: str
+    linkedin_url: str | None

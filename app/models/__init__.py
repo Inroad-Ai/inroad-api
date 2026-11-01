@@ -16,6 +16,7 @@ from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
+from app.models.service_health_sample import ServiceHealthSample
 from app.models.user import User
 from app.models.user_settings import UserSettings
 
@@ -38,6 +39,7 @@ __all__ = [
     "Profile",
     "RefreshToken",
     "ResearchRun",
+    "ServiceHealthSample",
     "SyncCursor",
     "User",
     "UserSettings",

@@ -26,4 +26,5 @@ class WorkerSettings:
     cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron()]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
+    health_check_interval = 60
     job_timeout = JOB_TIMEOUT_SECONDS

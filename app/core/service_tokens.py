@@ -124,6 +124,25 @@ class ServiceTokenSigner:
             lifetime=timedelta(seconds=settings.service_token_lifetime_seconds),
         )
 
+    @classmethod
+    def from_admin_settings(cls) -> ServiceTokenSigner:
+        """Signer used only by the private admin deployment.
+
+        Admin-to-service calls need a distinct key so compromising the public
+        API identity cannot grant the privileged ``admin:*`` scopes.
+        """
+        if not settings.admin_service_token_key_id:
+            raise ServiceTokensNotConfigured("INROAD_ADMIN_SERVICE_TOKEN_KEY_ID is not set")
+        encoded = settings.admin_service_token_private_key.get_secret_value()
+        if not encoded:
+            raise ServiceTokensNotConfigured("INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY is not set")
+        return cls(
+            issuer="inroad-admin",
+            key_id=settings.admin_service_token_key_id,
+            private_key=load_private_key(encoded),
+            lifetime=timedelta(seconds=settings.service_token_lifetime_seconds),
+        )
+
     async def __call__(self, *, audience: str, scope: str) -> str:
         if not _NAME.match(audience) or not _SCOPE.match(scope):
             raise ValueError("audience and scope must be service and scope names")

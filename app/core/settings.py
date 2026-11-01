@@ -122,6 +122,18 @@ class Settings(BaseSettings):
     admin_slack_webhook_url: SecretStr = Field(
         default=SecretStr(""), validation_alias="INROAD_ADMIN_SLACK_WEBHOOK_URL"
     )
+    admin_api_base_url: str = Field(
+        default="http://127.0.0.1:8003", validation_alias="INROAD_ADMIN_API_BASE_URL"
+    )
+    admin_health_timeout_seconds: float = Field(
+        default=3.0, gt=0, le=10, validation_alias="INROAD_ADMIN_HEALTH_TIMEOUT_SECONDS"
+    )
+    sourcing_queue_name: str = Field(
+        default="arq:sourcing", validation_alias="INROAD_SOURCING_ARQ_QUEUE_NAME"
+    )
+    intelligence_queue_name: str = Field(
+        default="arq:intelligence", validation_alias="INROAD_INTELLIGENCE_ARQ_QUEUE_NAME"
+    )
 
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.

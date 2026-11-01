@@ -12,8 +12,11 @@ class AdminAuditAction(StrEnum):
     LOGOUT = "admin.logout"
     USERS_VIEW = "users.view"
     USERS_REVEAL_PII = "users.reveal_pii"
+    COMPANIES_VIEW = "companies.view"
     RUNS_VIEW = "runs.view"
     FAILURES_VIEW = "failures.view"
+    SOURCING_VIEW = "sourcing.view"
+    INTEL_VIEW = "intel.view"
     AUDIT_VIEW = "audit.view"
 
 

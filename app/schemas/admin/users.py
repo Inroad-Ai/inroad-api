@@ -20,7 +20,7 @@ class CursorPage(BaseModel):
 class AdminUserListItem(BaseModel):
     id: UUID
     email: MaskedValue
-    status: Literal["active", "unverified"]
+    status: Literal["active", "disabled", "unverified"]
     created_at: datetime
 
 
@@ -149,3 +149,9 @@ class RevealUserFieldIn(BaseModel):
 class RevealUserFieldOut(BaseModel):
     field: str
     value: str | dict[str, Any] | None
+
+
+class AdminUserActionIn(BaseModel):
+    reason: AdminReason
+    note: str | None = Field(default=None, max_length=500)
+    confirm: str | None = Field(default=None, max_length=320)

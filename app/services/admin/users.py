@@ -36,6 +36,7 @@ from app.schemas.admin.users import (
 )
 from app.services.admin.masking import mask_email, mask_phone, mask_text
 from app.services.admin.pagination import decode_cursor, encode_cursor
+from app.services.admin.slack_notify import notify
 
 _USER_NOT_FOUND = AppError("admin_user_not_found", "User was not found", status_code=404)
 
@@ -61,10 +62,16 @@ async def _audit_view(
 
 
 def _list_item(row: User) -> AdminUserListItem:
+    if row.disabled_at is not None:
+        status = "disabled"
+    elif row.email_verified:
+        status = "active"
+    else:
+        status = "unverified"
     return AdminUserListItem(
         id=row.id,
         email=MaskedValue(masked=mask_email(row.email) or "***"),
-        status="active" if row.email_verified else "unverified",
+        status=status,
         created_at=row.created_at,
     )
 
@@ -123,6 +130,7 @@ async def get_user_detail(
         email=MaskedValue(masked=mask_email(row.email) or "***"),
         created_at=row.created_at,
         email_verified=row.email_verified,
+        disabled=row.disabled_at is not None,
         last_activity_at=last_activity_at,
         company_count=company_count,
         people_count=people_count,
@@ -409,4 +417,5 @@ async def reveal(
         request_id=request_id,
     )
     await db.commit()
+    await notify("Inroad admin action completed: users.reveal_pii.")
     return RevealUserFieldOut(field=body.field, value=value)

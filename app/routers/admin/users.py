@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_auth import AdminActor, require_admin_permission
+from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
 from app.core.admin_permissions import AdminPermission
 from app.db.session import get_db
 from app.schemas.admin.runs import AdminRunPage
@@ -18,17 +18,23 @@ from app.schemas.admin.users import (
     AdminOutreachPage,
     AdminPersonPage,
     AdminProfileOut,
+    AdminUserActionIn,
     AdminUserDetail,
     AdminUserListPage,
     RevealUserFieldIn,
     RevealUserFieldOut,
 )
 from app.services.admin import runs as runs_service
+from app.services.admin import user_actions
 from app.services.admin import users as users_service
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
 _read = require_admin_permission(AdminPermission.USERS_READ)
 _reveal = require_admin_permission(AdminPermission.USERS_REVEAL_PII)
+_force_logout = require_admin_permission(AdminPermission.USERS_FORCE_LOGOUT)
+_mark_verified = require_admin_permission(AdminPermission.USERS_MARK_VERIFIED)
+_disable = require_admin_permission(AdminPermission.USERS_DISABLE)
+_enable = require_admin_permission(AdminPermission.USERS_ENABLE)
 
 
 def _request_id(request: Request) -> str | None:
@@ -223,8 +229,89 @@ async def reveal(
     user_id: UUID,
     body: RevealUserFieldIn,
     actor: AdminActor = Depends(_reveal),
+    _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> RevealUserFieldOut:
     return await users_service.reveal(
         db, actor=actor, user_id=user_id, body=body, request_id=_request_id(request)
+    )
+
+
+@router.post("/{user_id}/force-logout", status_code=204)
+async def force_logout(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_force_logout),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await user_actions.force_logout(
+        db,
+        actor=actor,
+        user_id=user_id,
+        reason=body.reason,
+        note=body.note,
+        request_id=_request_id(request),
+    )
+
+
+@router.post("/{user_id}/mark-verified", status_code=204)
+async def mark_verified(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_mark_verified),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await user_actions.mark_verified(
+        db,
+        actor=actor,
+        user_id=user_id,
+        reason=body.reason,
+        note=body.note,
+        request_id=_request_id(request),
+    )
+
+
+@router.post("/{user_id}/disable", status_code=204)
+async def disable(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_disable),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await user_actions.set_disabled(
+        db,
+        actor=actor,
+        user_id=user_id,
+        disabled=True,
+        reason=body.reason,
+        note=body.note,
+        confirm=body.confirm,
+        request_id=_request_id(request),
+    )
+
+
+@router.post("/{user_id}/enable", status_code=204)
+async def enable(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_enable),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await user_actions.set_disabled(
+        db,
+        actor=actor,
+        user_id=user_id,
+        disabled=False,
+        reason=body.reason,
+        note=body.note,
+        confirm=None,
+        request_id=_request_id(request),
     )

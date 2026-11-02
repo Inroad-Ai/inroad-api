@@ -18,6 +18,10 @@ class AdminAuditAction(StrEnum):
     SOURCING_VIEW = "sourcing.view"
     INTEL_VIEW = "intel.view"
     AUDIT_VIEW = "audit.view"
+    USERS_FORCE_LOGOUT = "users.force_logout"
+    USERS_MARK_VERIFIED = "users.mark_verified"
+    USERS_DISABLE = "users.disable"
+    USERS_ENABLE = "users.enable"
 
 
 class AdminAuditOutcome(StrEnum):

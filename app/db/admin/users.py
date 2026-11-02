@@ -39,11 +39,11 @@ async def list_users_page(
     if status == "unverified":
         statement = statement.where(User.email_verified_at.is_(None))
     if status == "active":
-        statement = statement.where(User.email_verified_at.is_not(None))
-    # Account disabling is Phase 4.  The status is still accepted now so the
-    # contract does not change later; no current row can match it.
+        statement = statement.where(
+            User.email_verified_at.is_not(None), User.disabled_at.is_(None)
+        )
     if status == "disabled":
-        return []
+        statement = statement.where(User.disabled_at.is_not(None))
     if created_from:
         statement = statement.where(User.created_at >= created_from)
     if created_to:

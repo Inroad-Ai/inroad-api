@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_permissions import AdminPermission, has_permission
 from app.core.admin_security import decode_admin_session_token
+from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db.session import get_db
 from app.models.admin_user import AdminUser
@@ -75,3 +76,19 @@ def require_admin_permission(permission: AdminPermission):
     # This is metadata only; authorization remains enforced at request time.
     dependency.admin_permission = permission  # type: ignore[attr-defined]
     return dependency
+
+
+async def require_admin_write(actor: AdminActor = Depends(require_admin)) -> AdminActor:
+    """Redis fixed-window guard for every state-changing admin route."""
+    window_seconds = 600
+    bucket = int(datetime.now().timestamp() // window_seconds)
+    key = f"inroad:admin:writes:{actor.user.id}:{bucket}"
+    redis = get_arq_pool()
+    count = int(await redis.incr(key))
+    if count == 1:
+        await redis.expire(key, window_seconds)
+    if count > 30:
+        raise AppError(
+            "admin_write_rate_limited", "Too many admin actions. Try again later.", status_code=429
+        )
+    return actor

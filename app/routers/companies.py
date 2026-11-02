@@ -25,6 +25,7 @@ from app.schemas.company import (
     CompanySort,
     CompanyStage,
     CompanyUpdate,
+    OverviewInsights,
     OverviewStats,
     PrimaryContactUpdate,
     ResearchStatus,
@@ -34,6 +35,7 @@ from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import matching as matching_service
+from app.services import overview_insights as overview_insights_service
 from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services import research_jobs
@@ -80,6 +82,16 @@ async def list_companies(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/insights", response_model=OverviewInsights)
+async def overview_insights(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OverviewInsights:
+    """The Overview's view of the caller's companies: next steps, roles that
+    fit, hiring momentum and skills in demand."""
+    return await overview_insights_service.overview(db, user_id=user_id)
 
 
 @router.get("/overview", response_model=OverviewStats)

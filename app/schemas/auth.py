@@ -64,3 +64,12 @@ class CurrentUser(BaseModel):
     id: uuid.UUID
     email: str
     email_verified: bool
+    # False for an account that has only signed in with Google so far.
+    has_password: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    # Required once the account has a password; a Google-only account sets
+    # its first one without it.
+    current_password: str | None = None
+    new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)

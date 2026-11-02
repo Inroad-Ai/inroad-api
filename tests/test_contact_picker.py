@@ -181,3 +181,27 @@ def test_a_co_founder_cto_counts_as_the_engineering_chief():
     )
 
     assert choice.picks[0].reason.startswith("Runs engineering")
+
+
+def test_many_executives_rule_out_a_small_company_when_size_is_unsaid():
+    assert company_size(None, executives=7) == CompanySize.LARGE
+    assert company_size(None, executives=4) == CompanySize.MID
+    assert company_size(None, executives=2) == CompanySize.UNKNOWN
+
+
+def test_a_company_with_many_executives_gets_its_engineering_chief_not_its_ceo():
+    leaders = [
+        SourcedLeader(name="Alex", title="Co-founder and CEO"),
+        SourcedLeader(name="Yaron", title="Chief Technology Officer"),
+        SourcedLeader(name="Dan", title="Chief Operating Officer"),
+        SourcedLeader(name="Joe", title="President and CFO"),
+        SourcedLeader(name="Shuo", title="Co-founder and CRO"),
+        SourcedLeader(name="Harish", title="Chief Risk Officer"),
+    ]
+
+    choice = choose(
+        role="Backend Engineer", people=[], leaders=leaders, postings=[], size_text=None
+    )
+
+    assert [pick.person.name for pick in choice.picks] == ["Yaron"]
+    assert choice.search_title == "Technical Recruiter"

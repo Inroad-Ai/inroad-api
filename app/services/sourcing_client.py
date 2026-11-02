@@ -394,15 +394,18 @@ class SourcingClient:
         poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 420.0,
         clock: Callable[[], float] = time.monotonic,
+        on_update: Callable[[SourcingResearchRun], None] | None = None,
     ) -> SourcingResearchRun:
         """Polls until the run is completed or failed and returns it either
-        way; a failed run is a result to inspect, not an exception."""
+        way; a failed run is a result to inspect, not an exception.
+        `on_update` sees every read, for live progress."""
         return await self._poll(
             lambda: self.get_run(run_id),
             "run",
             max_interval=poll_interval,
             timeout=timeout,
             clock=clock,
+            on_read=on_update,
         )
 
     async def _poll(
@@ -413,6 +416,7 @@ class SourcingClient:
         max_interval: float,
         timeout: float,
         clock: Callable[[], float],
+        on_read: Callable[[_Run], None] | None = None,
     ) -> _Run:
         """Reads until terminal, waiting POLL_START_SECONDS first and doubling
         up to max_interval."""
@@ -420,6 +424,8 @@ class SourcingClient:
         interval = min(POLL_START_SECONDS, max_interval)
         while True:
             run = await read()
+            if on_read is not None:
+                on_read(run)
             if run.is_terminal:
                 return run
             if clock() + interval > deadline:

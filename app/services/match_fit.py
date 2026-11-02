@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
 from app.utils.countries import country_code, country_name
+from app.utils.skills import skill_key
 
 
 def _codes(codes: str) -> frozenset[str]:
@@ -119,11 +120,19 @@ _COMPATIBLE = {
     "frontend": {"fullstack"},
     "backend": {"fullstack"},
 }
-# What a generic "Software Engineer / Developer" target takes.
+# Families that a plain "Software Engineer" title can mean.
 _GENERIC_SOFTWARE = {"frontend", "backend", "fullstack", "data_engineering", "devops"}
+# What a generic "Software Engineer / Developer" target takes: product
+# engineering, not platform, DevOps or data work (2026-10-31 marks: Samsara;
+# 2026-11-02: 26 of Supabase's 68 roles "fit" a backend profile).
+_GENERIC_TARGET_TAKES = {"frontend", "backend", "fullstack"}
 _HEADS = re.compile(
     r"\b(engineer|developer|analyst|scientist|designer|manager|architect|programmer)\b", re.I
 )
+
+
+# Below this, a posting's named skills are too thin to rule it out.
+_MIN_NAMED_SKILLS = 3
 
 
 @dataclass(frozen=True)
@@ -141,7 +150,7 @@ def fit(
     where = location_fit(profile, posting, company)
     if not where.ok:
         return where
-    for check in (seniority_fit, role_fit):
+    for check in (seniority_fit, role_fit, skills_fit):
         verdict = check(profile, posting)
         if not verdict.ok:
             return verdict
@@ -172,6 +181,17 @@ def location_fit(
     return Fit(False, f"location {place} does not fit {', '.join(sorted(preferences)) or 'any'}")
 
 
+def skills_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+    """A posting that names several technologies, none of them the person's,
+    is a different job whatever its title. Too few named, or no skills on the
+    profile, says nothing."""
+    named = {skill_key(skill) for skill in posting.skills}
+    own = {skill_key(skill) for skill in profile.skills}
+    if len(named) >= _MIN_NAMED_SKILLS and own and not named & own:
+        return Fit(False, "none of the skills it asks for")
+    return Fit(True, "")
+
+
 def seniority_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
     years = experience_years(profile)
     title = posting.title
@@ -200,7 +220,7 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
     for family in target_families:
         allowed |= _COMPATIBLE.get(family, set())
     if generic_target:
-        allowed |= _GENERIC_SOFTWARE
+        allowed |= _GENERIC_TARGET_TAKES
     if title_families:
         if title_families & allowed:
             return Fit(True, "")

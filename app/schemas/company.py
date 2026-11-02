@@ -89,6 +89,23 @@ class FittingRoleOut(BaseModel):
     reason: str
 
 
+class SkillMatchOut(BaseModel):
+    """How the person's own skills meet the role's (or the company's stack)."""
+
+    role_title: str | None = None
+    matched: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+    basis: str
+
+
+class RoleTeamOut(BaseModel):
+    role_title: str
+    department: str | None = None
+    reports_to: str | None = None
+    # People the company's own pages list in the role's function.
+    team_size: int = 0
+
+
 class CompanyDetail(CompanyOut):
     latest_research: CompanyDossier | None = None
     research_run_count: int = 0
@@ -102,6 +119,8 @@ class CompanyDetail(CompanyOut):
     fitting_roles: list[FittingRoleOut] = Field(default_factory=list)
     # What to search LinkedIn for when nobody listed fits (never fetched here).
     contact_search_title: str | None = None
+    skill_match: SkillMatchOut | None = None
+    role_team: RoleTeamOut | None = None
 
 
 class PrimaryContactUpdate(BaseModel):
@@ -141,3 +160,61 @@ class ResearchStatus(BaseModel):
     request_id: str | None = None
     sourcing_run_id: str | None = None
     company_id: str | None = None
+
+
+class NextStepContact(BaseModel):
+    person_id: UUID
+    name: str
+    title: str | None = None
+    has_email: bool = False
+    reason: str | None = None
+
+
+class NextStep(BaseModel):
+    """One company on the Overview's "what to do next" list."""
+
+    company_id: UUID
+    domain: str
+    homepage_title: str | None = None
+    logo_url: str | None = None
+    stage: str
+    role_title: str | None = None
+    role_url: str | None = None
+    fit_reason: str | None = None
+    fitting_roles: int = 0
+    skills_matched: int | None = None
+    skills_total: int | None = None
+    new_roles_30d: int = 0
+    contact: NextStepContact | None = None
+    # The one thing to do: "Write to Sara Ahmed", "Find a Technical Recruiter".
+    action: str
+
+
+class HiringPoint(BaseModel):
+    company_id: UUID
+    domain: str
+    homepage_title: str | None = None
+    # Open roles the board says were posted in the last 30 days.
+    new_roles_30d: int
+    open_roles: int | None = None
+
+
+class SkillDemand(BaseModel):
+    skill: str
+    # How many of the roles that fit the person name it.
+    roles: int
+    have: bool
+
+
+class OverviewInsights(BaseModel):
+    """What the Overview shows about the person's companies, from their
+    latest research."""
+
+    next_steps: list[NextStep] = Field(default_factory=list)
+    companies_considered: int = 0
+    companies_with_fit: int = 0
+    fitting_roles: int = 0
+    contacts_ready: int = 0
+    contacts_with_email: int = 0
+    hiring: list[HiringPoint] = Field(default_factory=list)
+    skills: list[SkillDemand] = Field(default_factory=list)

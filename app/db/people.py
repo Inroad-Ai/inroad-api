@@ -157,3 +157,19 @@ async def set_contact_picks(
             )
             .values(contact_rank=rank, contact_reason=reason)
         )
+
+
+async def first_picks(
+    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+) -> dict[UUID, PersonModel]:
+    """Each company's first person to contact (contact_rank 1), if any."""
+    if not company_ids:
+        return {}
+    result = await db.execute(
+        select(PersonModel).where(
+            PersonModel.user_id == user_id,
+            PersonModel.company_id.in_(company_ids),
+            PersonModel.contact_rank == 1,
+        )
+    )
+    return {person.company_id: person for person in result.scalars().all()}

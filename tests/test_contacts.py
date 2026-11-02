@@ -57,7 +57,7 @@ def _dossier(*, size: str = "11-50 employees", postings=None) -> CompanyDossier:
     )
 
 
-async def _owner(db_session, email: str):
+async def _owner(db_session, email: str, *, skills: tuple[str, ...] = ()):
     owner = await make_user(db_session, email)
     await profiles_db.upsert_profile(
         db_session,
@@ -70,6 +70,7 @@ async def _owner(db_session, email: str):
             "target_roles": ["Backend Engineer"],
             "work_preference": ["remote"],
             "location": "Lahore, Pakistan",
+            "resume_parsed_json": {"skills": list(skills)},
         },
     )
     return owner

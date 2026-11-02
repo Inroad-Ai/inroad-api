@@ -15,6 +15,7 @@ from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.session import get_db
 from app.schemas.auth import (
+    ChangePasswordRequest,
     CurrentUser,
     ForgotPasswordRequest,
     LoginRequest,
@@ -123,6 +124,21 @@ async def me(
 ) -> CurrentUser:
     user = await auth_service.get_user(db, user_id=user_id)
     return CurrentUser.model_validate(user)
+
+
+@router.post("/password", response_model=TokenPair)
+async def change_password(
+    body: ChangePasswordRequest,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> TokenPair:
+    """Signs out every other session; the pair returned keeps this one."""
+    return await auth_service.change_password(
+        db,
+        user_id=user_id,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
 
 
 @router.post("/refresh", response_model=RefreshResponse)

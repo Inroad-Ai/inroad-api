@@ -97,16 +97,8 @@ def target_role(
         return None
     fitting = role_fit.fitting_roles(profile, postings)
     if fitting:
-        return max(fitting, key=lambda role: _closeness(role.title, profile.target_roles)).title
+        return fitting[0].title
     return profile.target_roles[0] if profile.target_roles else None
-
-
-def _closeness(title: str, targets: list[str]) -> float:
-    words = set(title.lower().split())
-    return max(
-        (len(words & set(t.lower().split())) / len(t.split()) for t in targets if t.split()),
-        default=0.0,
-    )
 
 
 def search_title(
@@ -118,8 +110,8 @@ def search_title(
         return None
     return contact_picker.choose(
         role=role,
-        people=[],
-        leaders=[],
+        people=dossier.people.people if dossier and dossier.people else [],
+        leaders=dossier.leadership if dossier else [],
         postings=postings,
         size_text=dossier.profile.company_size if dossier and dossier.profile else None,
         open_roles=dossier.hiring.open_roles if dossier and dossier.hiring else None,

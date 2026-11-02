@@ -29,6 +29,7 @@ REQUEST_ID = "company-research:stripe.com:2026102314"
 HOME_ID, ABOUT_ID, CAREERS_ID = uuid4(), uuid4(), uuid4()
 
 # What the frontend's parser accepts (inroad-web lib/api-client/client.ts).
+STEPS = {"site", "jobs", "facts", "news", "people"}
 PHASES = {"verified", "gathering", "creating_brief", "saving"}
 SOURCES = {"homepage", "news", "hiring", "people"}
 
@@ -277,6 +278,15 @@ async def test_submit_poll_fetch_results_and_map():
     assert sourcing.requests[0].headers["Authorization"] == "Bearer token-for-research:collect"
     assert sourcing.requests[1].headers["Authorization"] == "Bearer token-for-research:read"
     assert (dossier.research_backend, dossier.sourcing_run_id) == ("sourcing", str(RUN_ID))
+    steps = [e for e in events if e["type"] == "step"]
+    events = [e for e in events if e["type"] != "step"]
+    assert {(e["step"], e["status"]) for e in steps} >= {
+        ("site", "done"),
+        ("jobs", "done"),
+        ("facts", "done"),
+        ("news", "done"),
+        ("people", "done"),
+    }
     assert events == [
         {"type": "phase", "phase": "gathering"},
         {"type": "source", "source": "homepage", "status": "done"},
@@ -573,6 +583,8 @@ async def test_the_stream_on_sourcing_speaks_the_frontend_contract(monkeypatch, 
     for event in events[:-1]:
         if event["type"] == "phase":
             assert event["phase"] in PHASES
+        elif event["type"] == "step":
+            assert event["step"] in STEPS and event["status"] in {"running", "done"}
         else:
             assert event["type"] == "source" and event["source"] in SOURCES
             assert event["status"] in {"done", "failed", "not_collected"}
@@ -954,3 +966,30 @@ async def test_a_suppressed_domain_lists_no_people():
     assert dossier.people is None
     # Not researched, not "nothing stated": the company's pages were never read for people.
     assert dossier.coverage["people"].status == "not_researched"
+
+
+async def test_each_progress_change_becomes_one_step_event():
+    events = []
+    relay = sr._step_relay(events.append)
+
+    def run(progress):
+        return sr.SourcingResearchRun.model_validate(
+            {
+                "id": str(RUN_ID),
+                "request_id": REQUEST_ID,
+                "domain": "stripe.com",
+                "status": "running",
+                "created_at": "2026-11-02T09:00:00Z",
+                "progress": progress,
+            }
+        )
+
+    relay(run({"site": {"status": "running"}}))
+    relay(run({"site": {"status": "running"}}))
+    relay(run({"site": {"status": "done", "count": 8}, "jobs": {"status": "running"}}))
+
+    assert events == [
+        {"type": "step", "step": "site", "status": "running"},
+        {"type": "step", "step": "site", "status": "done", "count": 8},
+        {"type": "step", "step": "jobs", "status": "running"},
+    ]

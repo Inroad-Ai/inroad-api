@@ -54,6 +54,8 @@ class SourcingResearchRun(BaseModel):
     jobs: dict[str, Any] | None = None
     # True when sourcing answered with an earlier run (freshness reuse).
     reused: bool = False
+    # Step by step while running ({"site": {"status": "done", "count": 8}}).
+    progress: dict[str, Any] | None = None
 
     @property
     def is_terminal(self) -> bool:
@@ -278,6 +280,7 @@ class DossierJobOpeningV2(BaseModel):
     country: str | None = None
     description_excerpt: str | None = None
     contacts: list[DossierPostingContactV2] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
 
 
 class DossierJobBoardV2(BaseModel):
@@ -356,6 +359,7 @@ class SourcingResearchDossier(BaseModel):
     requested_at: datetime
     researched_at: datetime | None = None
     company_name: str | None = None
+    logo_url: str | None = None
     homepage_url: str | None = None
     overview: list[DossierFactV2] = Field(default_factory=list)
     products: list[DossierProductV2] = Field(default_factory=list)
@@ -413,6 +417,8 @@ class SourcingDiscoveredPosting(BaseModel):
     posted_at: datetime | None = None
     visa_sponsorship: str = "not_stated"
     relocation_support: str = "not_stated"
+    # Technologies the posting names; filled for researched postings.
+    skills: list[str] = Field(default_factory=list)
 
 
 class SourcingCompanyEvidence(BaseModel):

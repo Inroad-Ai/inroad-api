@@ -3,6 +3,7 @@ Postgres."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -23,12 +24,14 @@ from app.schemas.company import (
     FittingRoleOut,
     OverviewStats,
     ResearchRunSummary,
+    RoleTeamOut,
+    SkillMatchOut,
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
+from app.services import company_insights
 from app.services import contacts as contacts_service
-from app.services import role_fit
 from app.services.profile import find_snapshot
 
 # Display caps for the profile history list and the Overview trend chart.
@@ -95,9 +98,7 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     )
 
     latest = CompanyDossier.model_validate(runs[0].raw_response) if runs else None
-    profile = await find_snapshot(db, user_id=user_id)
-    postings = latest.hiring.role_postings if latest and latest.hiring else []
-    fitting = role_fit.fitting_roles(profile, postings) if profile else []
+    found = company_insights.insights(company, latest, await find_snapshot(db, user_id=user_id))
 
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
     # model_dump() keys by field name ("profile"), but that field reads via
@@ -112,9 +113,13 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
             "people": people,
             "primary_contact": primary_contact,
             "fitting_roles": [
-                FittingRoleOut(title=f.title, url=f.url, reason=f.reason) for f in fitting
+                FittingRoleOut(title=f.title, url=f.url, reason=f.reason) for f in found.fitting
             ],
-            "contact_search_title": contacts_service.search_title(company, latest, profile),
+            "contact_search_title": found.search_title,
+            "skill_match": SkillMatchOut(**asdict(found.skill_match))
+            if found.skill_match
+            else None,
+            "role_team": RoleTeamOut(**asdict(found.role_team)) if found.role_team else None,
         }
     )
 

@@ -73,7 +73,7 @@ SYSTEMIC_FAILURES = (SourcingNotConfigured, SourcingAuthError)
 
 logger = logging.getLogger(__name__)
 
-ProgressCallback = Callable[[dict[str, str]], None]
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 # Sourcing's retryable failures (its RETRYABLE_ERROR_CODES): the run was
 # interrupted, not refused, so asking again under the same id is safe.
@@ -149,48 +149,112 @@ async def run_sourcing_research(
         else (settings.research_max_age_seconds if max_age_seconds is None else max_age_seconds)
     )
     request_id = request_id or request_id_for(domain, now=now, refresh=refresh)
-    run = await client.submit_research(domain, request_id, max_age_seconds=max_age)
-    if on_run is not None:
-        await on_run(str(run.id))
-    if run.status is SourcingRunStatus.failed:
-        run = await _retry_if_allowed(client, run)
-    if not run.is_terminal:
-        run = await client.wait_for_run(run.id, poll_interval=poll_interval, timeout=timeout)
-    if run.status is SourcingRunStatus.failed:
-        code = run.error.code if run.error else "unknown"
-        logger.warning("sourcing research %s failed: %s", run.id, code)
-        raise SourcingResearchFailed(code)
-
-    dossier = await _fetch_dossier(client, domain, run)
-    dossier.research_reused = run.reused
-    if run.started_at and not run.reused:
-        dossier.stage_ms["research_queue"] = elapsed_ms(run.created_at, run.started_at)
+    # News and people are their own sourcing runs and need nothing from the
+    # research run: started now, they finish while it does.
+    collect_ms: dict[str, int] = {}
+    for step in ("news", "people"):
+        emit({"type": "step", "step": step, "status": "running"})
+    signals_task = asyncio.create_task(
+        _collect(
+            "signals",
+            lambda: _signals(client, domain, request_id, poll_interval, collect_timeout),
+            collect_ms,
+        )
+    )
+    people_task = asyncio.create_task(
+        _collect(
+            "people",
+            lambda: _people(client, domain, request_id, poll_interval, collect_timeout),
+            collect_ms,
+        )
+    )
+    for step, task in (("news", signals_task), ("people", people_task)):
+        task.add_done_callback(
+            lambda _task, step=step: emit({"type": "step", "step": step, "status": "done"})
+        )
+    try:
+        dossier = await _research_dossier(
+            client, domain, request_id, max_age, on_run, poll_interval, timeout, emit
+        )
+    except BaseException:
+        signals_task.cancel()
+        people_task.cancel()
+        raise
     dossier.stage_ms["research"] = int((time.monotonic() - started) * 1000)
     for source in ("homepage", "hiring"):
         _emit_source(emit, dossier, source)
 
-    signals, people = await asyncio.gather(
-        _collect(
-            "signals",
-            lambda: _signals(client, domain, request_id, poll_interval, collect_timeout),
-            dossier,
-        ),
-        _collect(
-            "people",
-            lambda: _people(client, domain, request_id, poll_interval, collect_timeout),
-            dossier,
-        ),
-    )
-    apply_signals(dossier, signals)
+    apply_signals(dossier, await signals_task)
     _emit_source(emit, dossier, "news")
-    apply_people(dossier, people)
+    emit({"type": "step", "step": "news", "status": "done", "count": len(dossier.signals)})
+    apply_people(dossier, await people_task)
     _emit_source(emit, dossier, "people")
+    people_found = len(dossier.people.people) if dossier.people else 0
+    emit({"type": "step", "step": "people", "status": "done", "count": people_found})
+    dossier.stage_ms.update(collect_ms)
     _collection_coverage(dossier)
 
     dossier.partial = bool(dossier.errors or dossier.partial_failures)
     dossier.elapsed_ms = int((time.monotonic() - started) * 1000)
     emit({"type": "phase", "phase": "creating_brief"})
     return dossier
+
+
+async def _research_dossier(
+    client: SourcingClient,
+    domain: str,
+    request_id: str,
+    max_age: int,
+    on_run: Callable[[str], Awaitable[None]] | None,
+    poll_interval: float,
+    timeout: float,
+    emit: ProgressCallback,
+) -> CompanyDossier:
+    relay = _step_relay(emit)
+    run = await client.submit_research(domain, request_id, max_age_seconds=max_age)
+    relay(run)
+    if on_run is not None:
+        await on_run(str(run.id))
+    if run.status is SourcingRunStatus.failed:
+        run = await _retry_if_allowed(client, run)
+    if not run.is_terminal:
+        run = await client.wait_for_run(
+            run.id, poll_interval=poll_interval, timeout=timeout, on_update=relay
+        )
+    if run.status is SourcingRunStatus.failed:
+        code = run.error.code if run.error else "unknown"
+        logger.warning("sourcing research %s failed: %s", run.id, code)
+        raise SourcingResearchFailed(code)
+
+    dossier = await _fetch_dossier(client, domain, run)
+    # A reused run reports no steps of its own: say what it holds.
+    for step, count in (
+        ("site", len(dossier.sources)),
+        ("jobs", len(dossier.hiring.role_postings) if dossier.hiring else 0),
+        ("facts", len(dossier.facts)),
+    ):
+        emit({"type": "step", "step": step, "status": "done", "count": count})
+    dossier.research_reused = run.reused
+    if run.started_at and not run.reused:
+        dossier.stage_ms["research_queue"] = elapsed_ms(run.created_at, run.started_at)
+    return dossier
+
+
+def _step_relay(emit: ProgressCallback) -> Callable[[SourcingResearchRun], None]:
+    """Turns each read of the run's `progress` into step events, once per
+    change: polling re-reads the same state many times."""
+    sent: dict[str, tuple[Any, Any]] = {}
+
+    def relay(run: SourcingResearchRun) -> None:
+        for step, state in (run.progress or {}).items():
+            if not isinstance(state, dict):
+                continue
+            current = (state.get("status"), state.get("count"))
+            if sent.get(step) != current:
+                sent[step] = current
+                emit({"type": "step", "step": step, **state})
+
+    return relay
 
 
 def _emit_source(emit: ProgressCallback, dossier: CompanyDossier, source: str) -> None:
@@ -209,7 +273,7 @@ _Outcome = tuple[str, Any]  # ("ok", data) | ("error", reason) | ("not_collected
 
 
 async def _collect(
-    stage: str, work: Callable[[], Awaitable[_Outcome]], dossier: CompanyDossier
+    stage: str, work: Callable[[], Awaitable[_Outcome]], stage_ms: dict[str, int]
 ) -> _Outcome:
     started = time.monotonic()
     try:
@@ -217,7 +281,7 @@ async def _collect(
     except SourcingError as exc:
         return _outcome_for(stage, exc)
     finally:
-        dossier.stage_ms[stage] = int((time.monotonic() - started) * 1000)
+        stage_ms[stage] = int((time.monotonic() - started) * 1000)
 
 
 def _outcome_for(stage: str, exc: SourcingError) -> _Outcome:
@@ -477,7 +541,9 @@ async def _fetch_dossier(
         return dossier_from_results(domain, run, await client.get_results(run.id))
 
 
-_CURRENT = frozenset({"listed_in_latest_complete_scan", "listed_in_latest_scan"})
+_CURRENT = frozenset(
+    {"listed_in_latest_complete_scan", "listed_in_latest_scan", "listed_on_careers_page"}
+)
 _FOUND = frozenset({"found_verified", "found_uncertain"})
 
 
@@ -528,8 +594,10 @@ def dossier_from_v2(
             is_hiring=is_hiring,
             company_name=v2.company_name,
             # Openings are capped; past the cap the board's own count is the honest one.
+            # Without a board, the careers page's own list is the count;
+            # without either, it could not be counted.
             open_roles=(
-                None
+                (len(current) or None)
                 if board is None
                 else v2.hiring.open_postings
                 if v2.hiring.openings_truncated
@@ -548,13 +616,18 @@ def dossier_from_v2(
     homepage = None
     if home is not None:
         homepage = HomepageResult(
-            url=f"https://{domain}", final_url=home.url, status_code=200, title=home.title
+            url=f"https://{domain}",
+            final_url=home.url,
+            status_code=200,
+            title=home.title,
+            logo_url=v2.logo_url,
         )
     profile = CompanyProfile(
         what_it_does=_first(by_type, "company_description"),
         problem_solved=_first(by_type, "business_model"),
         introduction=_first(by_type, "mission"),
         tech_stack=sorted(set(by_type.get("technology", []))),
+        company_size=_first(by_type, "company_size"),
     )
     all_facts = [*v2.overview, *v2.engineering, *v2.hiring.statements]
     all_facts += [
@@ -670,6 +743,7 @@ def _posting(opening) -> RolePosting:
         country=opening.country,
         workplace_type=opening.workplace_type,
         contacts=[PostingContact(**contact.model_dump()) for contact in opening.contacts],
+        skills=opening.skills,
     )
 
 
@@ -741,6 +815,7 @@ def dossier_from_results(
         problem_solved=_first(by_type, "business_model"),
         introduction=_first(by_type, "mission"),
         tech_stack=sorted(set(by_type.get("technology", []))),
+        company_size=_first(by_type, "company_size"),
     )
     return CompanyDossier(
         domain=domain,

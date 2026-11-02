@@ -129,18 +129,24 @@ _WEIGHT: dict[_Rank, dict[CompanySize, int]] = {
 # Open roles that say a company is past the startup stage when no size is stated.
 _MID_OPENINGS = 15
 _LARGE_OPENINGS = 50
+# A startup has a founder or two and a CTO; a page listing a COO, CFO, CRO,
+# general counsel and more is a company with layers (Deel lists 7).
+_MID_EXECUTIVES = 4
+_LARGE_EXECUTIVES = 6
 _NAMED_BY_POSTING = 100
 _REPORTS_TO_MATCH = 90
 
 
-def company_size(text: str | None, open_roles: int | None = None) -> CompanySize:
+def company_size(
+    text: str | None, open_roles: int | None = None, executives: int = 0
+) -> CompanySize:
     """The largest number said ("11-50 employees", "1,000+"). Unsaid, a long
-    list of openings still rules out a small company."""
+    list of openings or of executives still rules out a small company."""
     numbers = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text or "")]
     if not numbers:
-        if open_roles is not None and open_roles >= _LARGE_OPENINGS:
+        if (open_roles or 0) >= _LARGE_OPENINGS or executives >= _LARGE_EXECUTIVES:
             return CompanySize.LARGE
-        if open_roles is not None and open_roles >= _MID_OPENINGS:
+        if (open_roles or 0) >= _MID_OPENINGS or executives >= _MID_EXECUTIVES:
             return CompanySize.MID
         return CompanySize.UNKNOWN
     size = max(numbers)
@@ -174,13 +180,14 @@ def choose(
     open_roles: int | None = None,
     excluded_names: frozenset[str] = frozenset(),
 ) -> ContactChoice:
-    size = company_size(size_text, open_roles)
     department_name = department(role)
-    posting = _posting_for(role, postings)
+    posting = posting_for(role, postings)
     reports_to = [
         c.title for c in (posting.contacts if posting else []) if c.relation == "reports_to"
     ]
     candidates = _candidates(people, leaders, posting, excluded_names)
+    executives = sum(1 for person, _ in candidates if _is_executive(person.title))
+    size = company_size(size_text, open_roles, executives)
 
     scored: list[tuple[int, int, ContactPick]] = []
     for order, (person, named_reason) in enumerate(candidates):
@@ -248,7 +255,7 @@ def _candidates(
     return found
 
 
-def _posting_for(role: str, postings: list[RolePosting]) -> RolePosting | None:
+def posting_for(role: str, postings: list[RolePosting]) -> RolePosting | None:
     """The posting with this exact title, else the one sharing most of its words."""
     wanted = role.strip().lower()
     exact = next((p for p in postings if p.title.strip().lower() == wanted), None)
@@ -298,6 +305,10 @@ def _rank(person: Person, department: str) -> _Rank:
     return _Rank.OTHER
 
 
+def in_department(title: str | None, department: str) -> bool:
+    return _in_department(_words(title), department)
+
+
 def _in_department(words: set[str], department: str) -> bool:
     accepted = _DEPARTMENT_WORDS[department]
     # Engineering leaders run data teams at most companies, and the reverse.
@@ -321,6 +332,11 @@ def _reason(rank: _Rank, size: CompanySize, department: str) -> str:
         _Rank.RECRUITER: f"Recruiter {at}, handles hiring for roles like this.",
         _Rank.PEOPLE: f"People team {at}, can point you to the right person.",
     }[rank]
+
+
+def _is_executive(title: str | None) -> bool:
+    words = _words(title)
+    return bool(words & {"chief", "president", "vp", "ceo", "cto", "coo", "cfo", "cro", "cpo"})
 
 
 def _usual_contact(size: CompanySize, department: str) -> str:

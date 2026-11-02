@@ -102,6 +102,8 @@ class RolePosting(BaseModel):
     country: str | None = None
     workplace_type: str | None = None
     contacts: list[PostingContact] = Field(default_factory=list)
+    # Technologies the posting names, canonical names from sourcing.
+    skills: list[str] = Field(default_factory=list)
 
 
 class HiringResult(BaseModel):

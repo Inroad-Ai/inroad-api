@@ -10,7 +10,7 @@ import pytest
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
-from app.services.match_fit import experience_years, fit
+from app.services.match_fit import experience_years, fit, role_fit, skills_fit
 
 PK_REMOTE = ProfileSnapshot(
     target_roles=["Frontend Engineer"],
@@ -197,3 +197,33 @@ def test_support_roles_and_other_stacks_are_not_matches(roles, skills, title, ok
     profile = PK_REMOTE.model_copy(update={"target_roles": roles, "skills": skills})
     posting = _posting(title, ["Remote - Worldwide"], workplace_type="remote")
     assert fit(profile, posting).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("title", "ok"),
+    [
+        ("Backend Engineer", True),
+        ("Full Stack Developer", True),
+        ("Software Engineer", True),
+        ("Site Reliability Engineer", False),
+        ("Cloud Platform Engineer", False),
+        ("Data Engineer", False),
+    ],
+)
+def test_a_generic_software_target_takes_product_engineering_only(title, ok):
+    profile = ProfileSnapshot(target_roles=["Software Engineer"], skills=["Python"])
+
+    assert role_fit(profile, _posting(title=title)).ok is ok
+
+
+def test_a_posting_naming_none_of_the_persons_skills_does_not_fit():
+    profile = ProfileSnapshot(target_roles=["Software Engineer"], skills=["python", "React"])
+
+    java = _posting(title="Software Engineer", skills=["Java", "Spring", "Kafka"])
+    python = _posting(title="Software Engineer", skills=["Java", "Python", "Kafka"])
+    thin = _posting(title="Software Engineer", skills=["Java", "Kafka"])
+
+    assert skills_fit(profile, java).reason == "none of the skills it asks for"
+    assert skills_fit(profile, python).ok
+    assert skills_fit(profile, thin).ok
+    assert skills_fit(ProfileSnapshot(), java).ok

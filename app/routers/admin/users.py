@@ -3,12 +3,18 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome
 from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
 from app.core.admin_permissions import AdminPermission
+from app.core.errors import AppError
+from app.core.settings import settings
+from app.db.admin import audit_events
 from app.db.session import get_db
+from app.models.user import User
+from app.schemas.admin.jobs import AdminJobAccepted
 from app.schemas.admin.runs import AdminRunPage
 from app.schemas.admin.users import (
     AdminCompanyPage,
@@ -24,9 +30,12 @@ from app.schemas.admin.users import (
     RevealUserFieldIn,
     RevealUserFieldOut,
 )
+from app.services.admin import jobs as jobs_service
 from app.services.admin import runs as runs_service
 from app.services.admin import user_actions
 from app.services.admin import users as users_service
+from app.services.admin.service_client import AdminPeerClient, AdminPeerError
+from app.services.admin.slack_notify import notify
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
 _read = require_admin_permission(AdminPermission.USERS_READ)
@@ -35,6 +44,9 @@ _force_logout = require_admin_permission(AdminPermission.USERS_FORCE_LOGOUT)
 _mark_verified = require_admin_permission(AdminPermission.USERS_MARK_VERIFIED)
 _disable = require_admin_permission(AdminPermission.USERS_DISABLE)
 _enable = require_admin_permission(AdminPermission.USERS_ENABLE)
+_export = require_admin_permission(AdminPermission.USERS_EXPORT)
+_delete = require_admin_permission(AdminPermission.USERS_DELETE)
+_rebuild_feed = require_admin_permission(AdminPermission.INTEL_REBUILD_FEED)
 
 
 def _request_id(request: Request) -> str | None:
@@ -315,3 +327,103 @@ async def enable(
         confirm=None,
         request_id=_request_id(request),
     )
+
+
+@router.post(
+    "/{user_id}/export", response_model=AdminJobAccepted, status_code=status.HTTP_202_ACCEPTED
+)
+async def export_user(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_export),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> AdminJobAccepted:
+    job = await jobs_service.create_export(
+        db,
+        actor=actor,
+        user_id=user_id,
+        reason=body.reason,
+        note=body.note,
+        request_id=_request_id(request),
+    )
+    return AdminJobAccepted(job_id=job.id, status=job.status)
+
+
+@router.post(
+    "/{user_id}/delete", response_model=AdminJobAccepted, status_code=status.HTTP_202_ACCEPTED
+)
+async def delete_user(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_delete),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> AdminJobAccepted:
+    job = await jobs_service.create_delete(
+        db,
+        actor=actor,
+        user_id=user_id,
+        reason=body.reason,
+        note=body.note,
+        confirm=body.confirm,
+        request_id=_request_id(request),
+    )
+    return AdminJobAccepted(job_id=job.id, status=job.status)
+
+
+@router.post("/{user_id}/rebuild-feed", status_code=status.HTTP_202_ACCEPTED)
+async def rebuild_feed(
+    request: Request,
+    user_id: UUID,
+    body: AdminUserActionIn,
+    actor: AdminActor = Depends(_rebuild_feed),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    if await db.get(User, user_id) is None:
+        raise AppError("admin_user_not_found", "User was not found.", status_code=404)
+    await audit_events.record(
+        db,
+        action=AdminAuditAction.INTEL_REBUILD_FEED,
+        admin_user_id=actor.user.id,
+        target_user_id=user_id,
+        target_type="user",
+        target_id=str(user_id),
+        reason=body.reason,
+        note=body.note,
+        request_id=_request_id(request),
+        details={"operation": "rebuild_feed"},
+    )
+    await db.commit()
+    try:
+        await AdminPeerClient(
+            base_url=settings.intelligence_base_url, audience="inroad-intelligence"
+        ).request(
+            "POST",
+            f"/internal/admin/users/{user_id}/rebuild",
+            scope="admin:write",
+            actor_id=str(actor.user.id),
+            reason=body.reason.value,
+        )
+    except AdminPeerError as exc:
+        await audit_events.record(
+            db,
+            action=AdminAuditAction.INTEL_REBUILD_FEED,
+            outcome=AdminAuditOutcome.FAILED,
+            admin_user_id=actor.user.id,
+            target_user_id=user_id,
+            target_type="user",
+            target_id=str(user_id),
+            reason=body.reason,
+            note=body.note,
+            request_id=_request_id(request),
+            details={"operation": "rebuild_feed", "error_code": exc.code},
+        )
+        await db.commit()
+        raise AppError(
+            exc.code, "The intelligence service is unavailable.", status_code=exc.status_code
+        ) from None
+    await notify("Inroad admin action completed: intel.rebuild_feed.")

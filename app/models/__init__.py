@@ -1,4 +1,5 @@
 from app.models.admin_audit_event import AdminAuditEvent
+from app.models.admin_job import AdminJob
 from app.models.admin_login_code import AdminLoginCode
 from app.models.admin_session import AdminSession
 from app.models.admin_user import AdminUser
@@ -24,6 +25,7 @@ __all__ = [
     "AuthToken",
     "AdminAuditEvent",
     "AdminLoginCode",
+    "AdminJob",
     "AdminSession",
     "AdminUser",
     "Base",

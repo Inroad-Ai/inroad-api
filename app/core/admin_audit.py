@@ -22,6 +22,17 @@ class AdminAuditAction(StrEnum):
     USERS_MARK_VERIFIED = "users.mark_verified"
     USERS_DISABLE = "users.disable"
     USERS_ENABLE = "users.enable"
+    USERS_EXPORT = "users.export"
+    USERS_DELETE = "users.delete"
+    ADMINS_INVITE = "admins.invite"
+    ADMINS_UPDATE = "admins.update"
+    RUNS_RETRY = "runs.retry"
+    RUNS_CANCEL = "runs.cancel"
+    COMPANIES_RERUN_RESEARCH = "companies.rerun_research"
+    INTEL_REBUILD_FEED = "intel.rebuild_feed"
+    SOURCING_PAUSE_SOURCE = "sourcing.pause_source"
+    SOURCING_RESUME_SOURCE = "sourcing.resume_source"
+    SOURCING_TRIGGER_SCAN = "sourcing.trigger_scan"
 
 
 class AdminAuditOutcome(StrEnum):

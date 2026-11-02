@@ -60,6 +60,14 @@ def _registered_paths(routes: object) -> set[str]:
     return paths
 
 
+def test_disabled_admin_feature_exposes_no_admin_route_or_openapi_path(monkeypatch):
+    monkeypatch.setattr(settings, "admin_enabled", False)
+    public_app = create_app()
+
+    assert not any(path.startswith("/admin") for path in public_app.openapi()["paths"])
+    assert not any(path.startswith("/admin") for path in _registered_paths(public_app.routes))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ADMIN_PATHS)
 async def test_every_phase_zero_admin_path_returns_404_when_disabled(monkeypatch, path: str):
@@ -226,6 +234,15 @@ async def test_pii_reveal_route_enforces_role_at_http_boundary(
     monkeypatch, db_session, role: str, expected: int
 ):
     monkeypatch.setattr(settings, "admin_enabled", True)
+
+    class RateLimitRedis:
+        async def incr(self, _key: str) -> int:
+            return 1
+
+        async def expire(self, _key: str, _seconds: int) -> bool:
+            return True
+
+    monkeypatch.setattr("app.core.admin_auth.get_arq_pool", lambda: RateLimitRedis())
     admin = AdminUser(email=f"{role}@example.test", name=role.title(), role=role, status="active")
     user = User(email="user@example.test")
     db_session.add_all((admin, user))

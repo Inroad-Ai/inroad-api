@@ -25,6 +25,15 @@ async def create_owner(db: AsyncSession, *, email: str, name: str) -> AdminUser:
     return row
 
 
+async def create(
+    db: AsyncSession, *, email: str, name: str, role: str, created_by: UUID
+) -> AdminUser:
+    row = AdminUser(email=email, name=name, role=role, status="active", created_by=created_by)
+    db.add(row)
+    await db.flush()
+    return row
+
+
 async def active_owner_count(db: AsyncSession) -> int:
     result = await db.execute(
         select(func.count())
@@ -32,3 +41,29 @@ async def active_owner_count(db: AsyncSession) -> int:
         .where(AdminUser.role == "owner", AdminUser.status == "active")
     )
     return int(result.scalar_one())
+
+
+async def list_all(db: AsyncSession) -> list[AdminUser]:
+    return list(
+        (await db.scalars(select(AdminUser).order_by(AdminUser.created_at, AdminUser.id))).all()
+    )
+
+
+async def lock_all(db: AsyncSession) -> list[AdminUser]:
+    return list(
+        (await db.scalars(select(AdminUser).order_by(AdminUser.id).with_for_update())).all()
+    )
+
+
+async def revoke_sessions(db: AsyncSession, *, admin_user_id: UUID) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from app.models.admin_session import AdminSession
+
+    await db.execute(
+        update(AdminSession)
+        .where(AdminSession.admin_user_id == admin_user_id, AdminSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+    )

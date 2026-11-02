@@ -3,17 +3,26 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_auth import AdminActor, require_admin_permission
+from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
 from app.core.admin_permissions import AdminPermission
 from app.db.session import get_db
-from app.schemas.admin.runs import AdminFailurePage, AdminRunDetail, AdminRunPage
+from app.schemas.admin.runs import (
+    AdminFailurePage,
+    AdminRunActionIn,
+    AdminRunActionOut,
+    AdminRunCancelIn,
+    AdminRunDetail,
+    AdminRunPage,
+)
 from app.services.admin import runs as runs_service
 
 router = APIRouter(prefix="/admin", tags=["admin-runs"])
 _read = require_admin_permission(AdminPermission.RUNS_READ)
+_retry = require_admin_permission(AdminPermission.RUNS_RETRY)
+_cancel = require_admin_permission(AdminPermission.RUNS_CANCEL)
 
 
 def _request_id(request: Request) -> str | None:
@@ -70,3 +79,48 @@ async def failures(
     return await runs_service.list_failures(
         db, actor=actor, request_id=_request_id(request), cursor=cursor, limit=limit
     )
+
+
+@router.post(
+    "/runs/{run_id}/retry",
+    response_model=AdminRunActionOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def retry_run(
+    request: Request,
+    run_id: UUID,
+    body: AdminRunActionIn,
+    actor: AdminActor = Depends(_retry),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> AdminRunActionOut:
+    retry = await runs_service.retry_run(
+        db,
+        actor=actor,
+        run_id=run_id,
+        reason=body.reason,
+        note=body.note,
+        request_id=_request_id(request),
+    )
+    return AdminRunActionOut(run_id=retry.id, status=retry.status)
+
+
+@router.post("/runs/{run_id}/cancel", response_model=AdminRunActionOut)
+async def cancel_run(
+    request: Request,
+    run_id: UUID,
+    body: AdminRunCancelIn,
+    actor: AdminActor = Depends(_cancel),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> AdminRunActionOut:
+    run = await runs_service.cancel_run(
+        db,
+        actor=actor,
+        run_id=run_id,
+        reason=body.reason,
+        note=body.note,
+        confirm=body.confirm,
+        request_id=_request_id(request),
+    )
+    return AdminRunActionOut(run_id=run.id, status=run.status)

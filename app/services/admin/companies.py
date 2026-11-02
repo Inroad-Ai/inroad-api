@@ -5,8 +5,9 @@ import base64
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_audit import AdminAuditAction
+from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome, AdminReason
 from app.core.admin_auth import AdminActor
+from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db.admin import audit_events
 from app.models.company import Company
@@ -16,6 +17,8 @@ from app.schemas.admin.phase3 import (
     AdminGlobalCompanyItem,
     AdminGlobalCompanyPage,
 )
+from app.services.admin.slack_notify import notify
+from app.services.research_jobs import start as start_research
 
 
 async def list_companies(
@@ -28,7 +31,11 @@ async def list_companies(
     limit: int,
 ) -> AdminGlobalCompanyPage:
     statement = (
-        select(Company.domain, func.count(func.distinct(Company.id)), func.max(ResearchRun.created_at))
+        select(
+            Company.domain,
+            func.count(func.distinct(Company.id)),
+            func.max(ResearchRun.created_at),
+        )
         .outerjoin(ResearchRun, ResearchRun.company_id == Company.id)
         .group_by(Company.domain)
         .order_by(Company.domain)
@@ -102,3 +109,61 @@ def _decode_cursor(cursor: str) -> str:
         raise AppError(
             "invalid_cursor", "The cursor is not one this API issued", status_code=422
         ) from exc
+
+
+async def rerun_research(
+    db: AsyncSession,
+    *,
+    actor: AdminActor,
+    domain: str,
+    reason: AdminReason,
+    note: str | None,
+    request_id: str | None,
+) -> str:
+    """Queue a forced refresh through the normal user-scoped research path."""
+    company = await db.scalar(
+        select(Company)
+        .where(Company.domain == domain)
+        .order_by(Company.updated_at.desc(), Company.id.desc())
+        .limit(1)
+    )
+    if company is None:
+        raise AppError("admin_company_not_found", "Company was not found", status_code=404)
+    await audit_events.record(
+        db,
+        action=AdminAuditAction.COMPANIES_RERUN_RESEARCH,
+        admin_user_id=actor.user.id,
+        target_user_id=company.user_id,
+        target_type="company",
+        target_id=domain,
+        reason=reason,
+        note=note,
+        request_id=request_id,
+        details={"operation": "rerun_research"},
+    )
+    await db.commit()
+    try:
+        ticket = await start_research(
+            get_arq_pool(), user_id=company.user_id, domain=domain, refresh=True
+        )
+    except Exception as exc:
+        await audit_events.record(
+            db,
+            action=AdminAuditAction.COMPANIES_RERUN_RESEARCH,
+            admin_user_id=actor.user.id,
+            target_user_id=company.user_id,
+            target_type="company",
+            target_id=domain,
+            reason=reason,
+            outcome=AdminAuditOutcome.FAILED,
+            details={
+                "operation": "rerun_research",
+                "error_code": type(exc).__name__.lower()[:64],
+            },
+        )
+        await db.commit()
+        raise AppError(
+            "queue_unavailable", "Research could not be queued.", status_code=503
+        ) from None
+    await notify("Inroad admin action completed: companies.rerun_research.")
+    return ticket.request_id

@@ -37,7 +37,9 @@ async def start_run(
 
     run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, kind=kind, params=params)
     try:
-        await get_arq_pool().enqueue_job(job_name, str(run.id), *job_args)
+        await get_arq_pool().enqueue_job(
+            job_name, str(run.id), *job_args, _job_id=f"pipeline:{run.id}"
+        )
     except (RedisError, OSError) as exc:
         # Otherwise the run sits pending with no job behind it.
         await pipeline_run_db.mark_finished(

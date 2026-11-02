@@ -90,6 +90,45 @@ async def mark_finished(
     await db.commit()
 
 
+async def mark_claimed_finished(
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    status: str,
+    error: str | None = None,
+    error_code: str | None = None,
+) -> bool:
+    """Finish only a run the worker still owns.
+
+    An administrator can cancel a running pipeline run.  The cancellation
+    changes its status before the arq task has necessarily unwound, so a
+    late worker completion must not overwrite ``cancelled_by_admin``.
+    """
+    result = await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.status == "running")
+        .values(status=status, error=error, error_code=error_code, finished_at=datetime.now(UTC))
+    )
+    await db.commit()
+    return bool(result.rowcount)
+
+
+async def cancel_run(db: AsyncSession, *, run_id: UUID) -> PipelineRun | None:
+    result = await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.status.in_(_ACTIVE_STATUSES))
+        .values(
+            status="failed",
+            error="This run was cancelled by an administrator.",
+            error_code="cancelled_by_admin",
+            finished_at=datetime.now(UTC),
+        )
+        .returning(PipelineRun)
+    )
+    row = result.scalar_one_or_none()
+    return row
+
+
 async def fail_stale_runs(
     db: AsyncSession, *, kind: str, older_than: datetime, error: str, error_code: str
 ) -> int:

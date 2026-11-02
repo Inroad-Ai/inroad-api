@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from app.core.admin_audit import AdminReason
+
 
 class AdminGlobalCompanyItem(BaseModel):
     domain: str
@@ -19,6 +21,17 @@ class AdminGlobalCompanyPage(BaseModel):
 
 class AdminGlobalCompanyDetail(AdminGlobalCompanyItem):
     sourcing: dict | None = None
+
+
+class AdminQueuedAction(BaseModel):
+    status: str
+    request_id: str | None = None
+
+
+class AdminSourceActionIn(BaseModel):
+    reason: AdminReason
+    note: str | None = None
+    confirm: str | None = None
 
 
 class AdminPeerPayload(BaseModel):

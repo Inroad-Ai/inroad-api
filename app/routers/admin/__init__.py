@@ -3,9 +3,12 @@
 from fastapi import APIRouter
 
 from app.routers.admin import (
+    admins,
     audit,
     auth,
     companies,
+    deletions,
+    exports,
     health,
     intelligence,
     me,
@@ -28,4 +31,7 @@ def build_admin_router() -> APIRouter:
     router.include_router(companies.router)
     router.include_router(sourcing.router)
     router.include_router(intelligence.router)
+    router.include_router(exports.router)
+    router.include_router(deletions.router)
+    router.include_router(admins.router)
     return router

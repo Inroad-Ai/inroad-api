@@ -4,8 +4,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.core.admin_audit import AdminReason
 from app.schemas.admin.users import CursorPage
 
 
@@ -50,3 +51,17 @@ class AdminFailureItem(AdminRunItem):
 
 class AdminFailurePage(CursorPage):
     items: list[AdminFailureItem]
+
+
+class AdminRunActionIn(BaseModel):
+    reason: AdminReason
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AdminRunCancelIn(AdminRunActionIn):
+    confirm: str = Field(min_length=3, max_length=320)
+
+
+class AdminRunActionOut(BaseModel):
+    run_id: UUID
+    status: str

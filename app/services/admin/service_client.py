@@ -34,6 +34,7 @@ class AdminPeerClient:
         *,
         scope: str,
         params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
         actor_id: str | None = None,
         reason: str | None = None,
     ) -> Any:
@@ -47,7 +48,11 @@ class AdminPeerClient:
                 timeout=10, follow_redirects=False, trust_env=False
             ) as client:
                 response = await client.request(
-                    method, self._base_url + path, params=params, headers=headers
+                    method,
+                    self._base_url + path,
+                    params=params,
+                    json=json_body,
+                    headers=headers,
                 )
         except httpx.HTTPError as exc:
             raise AdminPeerError(503) from exc

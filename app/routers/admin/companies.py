@@ -1,19 +1,25 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_auth import AdminActor, require_admin_permission
+from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
 from app.core.admin_permissions import AdminPermission
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.session import get_db
-from app.schemas.admin.phase3 import AdminGlobalCompanyDetail, AdminGlobalCompanyPage
+from app.schemas.admin.phase3 import (
+    AdminGlobalCompanyDetail,
+    AdminGlobalCompanyPage,
+    AdminQueuedAction,
+)
+from app.schemas.admin.runs import AdminRunActionIn
 from app.services.admin import companies
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
 
 router = APIRouter(prefix="/admin/companies", tags=["admin-companies"])
 _read = require_admin_permission(AdminPermission.COMPANIES_READ)
+_rerun = require_admin_permission(AdminPermission.COMPANIES_RERUN_RESEARCH)
 
 
 @router.get("", response_model=AdminGlobalCompanyPage)
@@ -54,3 +60,27 @@ async def company_detail(
     except AdminPeerError:
         detail.sourcing = None
     return detail
+
+
+@router.post(
+    "/{domain}/rerun-research",
+    response_model=AdminQueuedAction,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def rerun_research(
+    domain: str,
+    request: Request,
+    body: AdminRunActionIn,
+    actor: AdminActor = Depends(_rerun),
+    _: AdminActor = Depends(require_admin_write),
+    db: AsyncSession = Depends(get_db),
+) -> AdminQueuedAction:
+    queued_request_id = await companies.rerun_research(
+        db,
+        actor=actor,
+        domain=domain,
+        reason=body.reason,
+        note=body.note,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    return AdminQueuedAction(status="queued", request_id=queued_request_id)

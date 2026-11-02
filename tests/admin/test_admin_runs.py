@@ -4,8 +4,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
+from app.core.admin_audit import AdminAuditAction, AdminReason
 from app.core.admin_auth import AdminActor
+from app.core.errors import AppError
+from app.models.admin_audit_event import AdminAuditEvent
 from app.models.admin_user import AdminUser
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
@@ -64,3 +68,123 @@ async def test_run_reads_merge_pipeline_and_research_without_raw_response(db_ses
     assert {item.source for item in page.items} == {"pipeline", "research"}
     assert len(failures.items) == 2
     assert "must-not-leak" not in page.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_run_creates_linked_run_and_enqueues_existing_job(
+    db_session, monkeypatch
+):
+    admin = AdminUser(email="operator-retry@example.test", name="Operator", role="operator")
+    user = User(email="retry-user@example.test")
+    db_session.add_all((admin, user))
+    await db_session.flush()
+    original = PipelineRun(user_id=user.id, kind="company_match", status="failed")
+    db_session.add(original)
+    await db_session.flush()
+
+    class Pool:
+        calls: list[tuple[tuple, dict]] = []
+
+        async def enqueue_job(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+
+    pool = Pool()
+
+    async def notified(_: str) -> None:
+        return None
+
+    monkeypatch.setattr(runs_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(runs_service, "notify", notified)
+    retry = await runs_service.retry_run(
+        db_session,
+        actor=_actor(admin),
+        run_id=original.id,
+        reason=AdminReason.OPERATIONS,
+        note=None,
+        request_id="request-retry",
+    )
+
+    assert retry.id != original.id
+    assert retry.status == "pending"
+    assert pool.calls == [
+        (("match_companies", str(retry.id), str(user.id)), {"_job_id": f"pipeline:{retry.id}"})
+    ]
+    event = await db_session.scalar(
+        select(AdminAuditEvent).where(AdminAuditEvent.action == AdminAuditAction.RUNS_RETRY)
+    )
+    assert event is not None
+    assert event.details == {"retried_from": str(original.id)}
+
+
+@pytest.mark.asyncio
+async def test_retry_refuses_running_run(db_session):
+    admin = AdminUser(email="operator-active@example.test", name="Operator", role="operator")
+    user = User(email="active-user@example.test")
+    db_session.add_all((admin, user))
+    await db_session.flush()
+    running = PipelineRun(user_id=user.id, kind="company_match", status="running")
+    db_session.add(running)
+    await db_session.flush()
+    with pytest.raises(AppError, match="cannot be retried"):
+        await runs_service.retry_run(
+            db_session,
+            actor=_actor(admin),
+            run_id=running.id,
+            reason=AdminReason.OPERATIONS,
+            note=None,
+            request_id=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_cancel_active_run_requires_exact_email_and_keeps_audit_safe(db_session, monkeypatch):
+    admin = AdminUser(email="operator-cancel@example.test", name="Operator", role="operator")
+    user = User(email="cancel-user@example.test")
+    db_session.add_all((admin, user))
+    await db_session.flush()
+    run = PipelineRun(user_id=user.id, kind="company_match", status="running")
+    db_session.add(run)
+    await db_session.flush()
+    aborted: list[str] = []
+
+    class FakeJob:
+        def __init__(self, job_id: str, _pool: object) -> None:
+            self.job_id = job_id
+
+        async def abort(self) -> None:
+            aborted.append(self.job_id)
+
+    async def notified(_: str) -> None:
+        return None
+
+    monkeypatch.setattr(runs_service, "Job", FakeJob)
+    monkeypatch.setattr(runs_service, "get_arq_pool", lambda: object())
+    monkeypatch.setattr(runs_service, "notify", notified)
+    with pytest.raises(AppError, match="Type the user's email"):
+        await runs_service.cancel_run(
+            db_session,
+            actor=_actor(admin),
+            run_id=run.id,
+            reason=AdminReason.OPERATIONS,
+            note=None,
+            confirm="wrong@example.test",
+            request_id="request-cancel",
+        )
+
+    cancelled = await runs_service.cancel_run(
+        db_session,
+        actor=_actor(admin),
+        run_id=run.id,
+        reason=AdminReason.OPERATIONS,
+        note="duplicate run",
+        confirm=user.email,
+        request_id="request-cancel",
+    )
+    assert cancelled.status == "failed"
+    assert cancelled.error_code == "cancelled_by_admin"
+    assert aborted == [f"pipeline:{run.id}"]
+    event = await db_session.scalar(
+        select(AdminAuditEvent).where(AdminAuditEvent.action == AdminAuditAction.RUNS_CANCEL)
+    )
+    assert event is not None
+    assert user.email not in str(event.details)

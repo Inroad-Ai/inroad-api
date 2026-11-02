@@ -47,9 +47,9 @@ async def run_pipeline_job(
             # through it would mask the real error and leave the run stuck in
             # "running". A fresh session records the failure cleanly.
             async with async_session_factory() as failure_db:
-                await pipeline_run_db.mark_finished(
+                await pipeline_run_db.mark_claimed_finished(
                     failure_db, run_id=run_id, status="failed", error=message, error_code=code
                 )
             raise
 
-        await pipeline_run_db.mark_finished(db, run_id=run_id, status="completed")
+        await pipeline_run_db.mark_claimed_finished(db, run_id=run_id, status="completed")

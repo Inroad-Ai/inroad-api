@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.core.llm.base import BaseLLMProvider
 from app.db.cache import cache, restricted_cache
 from app.db.history import history
-from app.schemas.dossier import CompanyDossier
+from app.schemas.dossier import CompanyDossier, ResearchCoverage
 from app.services.connectors.enrichment import enrich_missing_contacts
 from app.services.hiring import check_hiring, enrich_careers_page_roles
 from app.services.homepage import fetch_homepage, needs_translation, translate_homepage_to_english
@@ -337,15 +337,63 @@ async def _with_caller_enrichment(
     called). Enrichment reads nothing but `people`, which is why it can run
     after the shared pipeline instead of inside it."""
     people = shared.people
-    if not credentials or people is None or all(person.email for person in people.people):
-        return shared, False
+    if not credentials:
+        return shared.model_copy(
+            update={
+                "coverage": {
+                    **shared.coverage,
+                    "private_enrichment": ResearchCoverage(
+                        status="not_researched",
+                        reason="Connect Apollo or Hunter to enrich private contact details.",
+                    ),
+                }
+            }
+        ), False
+    if people is None:
+        return shared.model_copy(
+            update={
+                "coverage": {
+                    **shared.coverage,
+                    "private_enrichment": ResearchCoverage(
+                        status="not_researched",
+                        reason="No public people were available to enrich.",
+                    ),
+                }
+            }
+        ), False
+    if all(person.email for person in people.people):
+        return shared.model_copy(
+            update={
+                "coverage": {
+                    **shared.coverage,
+                    "private_enrichment": ResearchCoverage(
+                        status="found_verified",
+                        reason="All saved contacts already have an email address.",
+                        items=len(people.people),
+                    ),
+                }
+            }
+        ), False
 
     key = _restricted_cache_key(user_id, shared.domain, credentials)
     entry = restricted_cache.get(key) if key else None
     # Only reuse an overlay computed against this exact shared entry: a
     # refreshed entry may list different people.
     if entry is not None and entry[0] is shared:
-        return shared.model_copy(update={"people": entry[1]}), False
+        enriched_people = entry[1]
+        return shared.model_copy(
+            update={
+                "people": enriched_people,
+                "coverage": {
+                    **shared.coverage,
+                    "private_enrichment": ResearchCoverage(
+                        status="found_verified",
+                        reason="Private contact enrichment is current.",
+                        items=sum(1 for person in enriched_people.people if person.email),
+                    ),
+                },
+            }
+        ), False
 
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
@@ -359,12 +407,35 @@ async def _with_caller_enrichment(
         result_key="people",
     )
     if "people" in results:
+        enriched_people = results["people"]
         if key is not None:
-            restricted_cache.set(key, (shared, results["people"]))
-        return shared.model_copy(update={"people": results["people"]}), True
+            restricted_cache.set(key, (shared, enriched_people))
+        return shared.model_copy(
+            update={
+                "people": enriched_people,
+                "coverage": {
+                    **shared.coverage,
+                    "private_enrichment": ResearchCoverage(
+                        status="found_verified",
+                        reason="Private contact enrichment completed for this user.",
+                        items=sum(1 for person in enriched_people.people if person.email),
+                    ),
+                },
+            }
+        ), True
 
     merged_errors = {**shared.errors, **errors}
-    return shared.model_copy(update={"errors": merged_errors, "partial": True}), True
+    reason = errors.get("contact-enrichment", "Private contact enrichment failed.")
+    return shared.model_copy(
+        update={
+            "errors": merged_errors,
+            "partial": True,
+            "coverage": {
+                **shared.coverage,
+                "private_enrichment": ResearchCoverage(status="collection_failed", reason=reason),
+            },
+        }
+    ), True
 
 
 async def apply_caller_enrichment(

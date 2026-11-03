@@ -115,8 +115,15 @@ async def research_domain(
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     enrichment_credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
     if settings.research_backend == "sourcing":
+        previous = await companies_service.get_latest_dossier_for_domain(
+            db, user_id=user_id, domain=normalized
+        )
         dossier = await apply_caller_enrichment(
-            await research_via_sourcing(normalized, refresh=refresh),
+            await research_via_sourcing(
+                normalized,
+                refresh=refresh,
+                **({"previous": previous} if previous is not None else {}),
+            ),
             user_id=user_id,
             credentials=enrichment_credentials,
         )
@@ -177,9 +184,15 @@ async def stream_research_domain(
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
                         # caller's own Apollo/Hunter overlay is applied here.
+                        previous = await companies_service.get_latest_dossier_for_domain(
+                            db, user_id=user_id, domain=normalized
+                        )
                         dossier = await apply_caller_enrichment(
                             await research_via_sourcing(
-                                normalized, on_progress=queue.put_nowait, refresh=refresh
+                                normalized,
+                                on_progress=queue.put_nowait,
+                                refresh=refresh,
+                                **({"previous": previous} if previous is not None else {}),
                             ),
                             user_id=user_id,
                             credentials=credentials,

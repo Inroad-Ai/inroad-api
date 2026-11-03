@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -14,6 +15,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
+from app.models.research_run import ResearchRun
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -106,6 +108,23 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
             "primary_contact": primary_contact,
         }
     )
+
+
+async def get_latest_dossier_for_domain(
+    db: AsyncSession, *, user_id: UUID, domain: str
+) -> CompanyDossier | None:
+    """The caller's own latest snapshot, used only to decide which public
+    sourcing categories need another attempt. The query remains user-scoped:
+    one user's partial run must not affect another user's retry plan."""
+    result = await db.execute(
+        select(ResearchRun.raw_response)
+        .join(Company, ResearchRun.company_id == Company.id)
+        .where(Company.user_id == user_id, Company.domain == domain, ResearchRun.user_id == user_id)
+        .order_by(ResearchRun.created_at.desc())
+        .limit(1)
+    )
+    raw = result.scalar_one_or_none()
+    return CompanyDossier.model_validate(raw) if raw is not None else None
 
 
 def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:

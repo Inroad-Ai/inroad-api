@@ -276,8 +276,12 @@ async def test_submit_poll_fetch_results_and_map():
     assert (dossier.research_backend, dossier.sourcing_run_id) == ("sourcing", str(RUN_ID))
     assert events == [
         {"type": "phase", "phase": "gathering"},
+        {"type": "source", "source": "homepage", "status": "pending"},
+        {"type": "source", "source": "hiring", "status": "pending"},
         {"type": "source", "source": "homepage", "status": "done"},
         {"type": "source", "source": "hiring", "status": "done"},
+        {"type": "source", "source": "news", "status": "pending"},
+        {"type": "source", "source": "people", "status": "pending"},
         {"type": "source", "source": "news", "status": "done"},
         # No team page found: not done, and the report says why.
         {"type": "source", "source": "people", "status": "not_collected"},
@@ -404,7 +408,11 @@ async def test_no_homepage_or_careers_page_is_reported_as_failed_sources():
     assert set(dossier.not_collected) == {"hiring", "people"}
     assert dossier.partial is True
     assert dossier.homepage is None and dossier.hiring is None
-    assert {(e["source"], e["status"]) for e in events if e["type"] == "source"} == {
+    assert {
+        (event["source"], event["status"])
+        for event in events
+        if event["type"] == "source" and event["status"] != "pending"
+    } == {
         ("homepage", "failed"),
         ("hiring", "not_collected"),
         ("news", "done"),
@@ -516,6 +524,9 @@ class FakeSession:
     async def __aexit__(self, *_args):
         return None
 
+    async def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(scalar_one_or_none=lambda: None)
+
 
 async def read_events(response):
     frames = [frame async for frame in response.body_iterator]
@@ -571,7 +582,7 @@ async def test_the_stream_on_sourcing_speaks_the_frontend_contract(monkeypatch, 
             assert event["phase"] in PHASES
         else:
             assert event["type"] == "source" and event["source"] in SOURCES
-            assert event["status"] in {"done", "failed", "not_collected"}
+            assert event["status"] in {"pending", "done", "failed", "not_collected"}
     assert saved["user_id"] == user_id
     assert saved["dossier"].domain == "stripe.com"
     assert saved["dossier"].facts

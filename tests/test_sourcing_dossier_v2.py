@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from app.schemas.dossier import CompanyDossier
+from app.schemas.dossier import CompanyDossier, ResearchCoverage
 from app.schemas.sourcing import SourcingResearchDossier
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
@@ -168,6 +168,34 @@ async def test_forced_refresh_asks_for_new_research():
     body = sourcing.submitted()
     assert body["max_age_seconds"] == 0
     assert body["request_id"] == "company-research:acme.com:refresh:20261024090"
+
+
+def _fresh_previous(*, failed: str | None = None) -> CompanyDossier:
+    statuses = {
+        source: ResearchCoverage(
+            status="collection_failed" if source == failed else "found_verified",
+            reason="previous result",
+            fresh_until=datetime(2026, 10, 25, 9, tzinfo=UTC),
+        )
+        for source in ("homepage", "hiring", "news", "people")
+    }
+    return CompanyDossier(domain="acme.com", coverage=statuses, researched_at=NOW)
+
+
+async def test_fresh_successful_categories_skip_every_sourcing_call():
+    sourcing = Sourcing()
+    dossier = await _research(sourcing, previous=_fresh_previous())
+
+    assert dossier.research_reused is True
+    assert sourcing.requests == []
+
+
+async def test_only_the_failed_category_is_retried():
+    sourcing = Sourcing()
+    await _research(sourcing, previous=_fresh_previous(failed="news"))
+
+    assert [request.url.path for request in sourcing.requests] == ["/v1/company-signals"]
+    assert ":refresh:" in json.loads(sourcing.requests[0].content)["request_id"]
 
 
 async def test_a_reused_run_may_carry_another_request_id_but_not_another_domain():

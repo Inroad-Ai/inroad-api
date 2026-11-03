@@ -173,12 +173,17 @@ async def complete_company_research(
         await _set_state(redis, owner, domain, sourcing_run_id=run_id, status="running")
 
     try:
+        async with async_session_factory() as db:
+            previous = await companies_service.get_latest_dossier_for_domain(
+                db, user_id=owner, domain=domain
+            )
         dossier = await research_via_sourcing(
             domain,
             on_progress=log.emit,
             refresh=refresh,
             request_id=request_id,
             on_run=record_run,
+            **({"previous": previous} if previous is not None else {}),
         )
         async with async_session_factory() as db:
             credentials = await enrichment_service.resolve_credentials(db, user_id=owner)

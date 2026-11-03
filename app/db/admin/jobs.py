@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
@@ -18,14 +18,65 @@ async def get(db: AsyncSession, job_id: UUID) -> AdminJob | None:
     return await db.get(AdminJob, job_id)
 
 
-async def claim(db: AsyncSession, job_id: UUID) -> AdminJob | None:
+async def claim(db: AsyncSession, job_id: UUID, *, now: datetime | None = None) -> AdminJob | None:
+    now = now or datetime.now(UTC)
     job = await db.scalar(select(AdminJob).where(AdminJob.id == job_id).with_for_update())
-    if job is None or job.status != "pending":
+    if (
+        job is None
+        or job.status != "pending"
+        or (job.next_attempt_at is not None and job.next_attempt_at > now)
+    ):
         return None
     job.status = "running"
-    job.started_at = datetime.now(UTC)
+    job.started_at = now
+    job.next_attempt_at = None
+    job.attempt_count += 1
     await db.flush()
     return job
+
+
+async def reclaim_stale(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    stale_after: timedelta = timedelta(minutes=10),
+    max_attempts: int = 3,
+) -> tuple[list[AdminJob], list[AdminJob]]:
+    """Return abandoned jobs to pending, or fail them after bounded retries.
+
+    A crashed worker can leave a job running after an idempotent Intelligence
+    deletion and before the local delete commits. Row locking keeps concurrent
+    maintenance jobs from reclaiming the same lifecycle job twice.
+    """
+    now = now or datetime.now(UTC)
+    rows = list(
+        (
+            await db.scalars(
+                select(AdminJob)
+                .where(
+                    AdminJob.status == "running",
+                    AdminJob.started_at.is_not(None),
+                    AdminJob.started_at <= now - stale_after,
+                )
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+    )
+    reclaimed: list[AdminJob] = []
+    exhausted: list[AdminJob] = []
+    for job in rows:
+        if job.attempt_count >= max_attempts:
+            job.status = "failed"
+            job.error_code = "job_timeout"
+            job.completed_at = now
+            exhausted.append(job)
+        else:
+            job.status = "pending"
+            job.started_at = None
+            job.next_attempt_at = now
+            reclaimed.append(job)
+    await db.flush()
+    return reclaimed, exhausted
 
 
 async def consume_export(db: AsyncSession, *, job_id: UUID, token: str) -> AdminJob | None:

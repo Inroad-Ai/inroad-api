@@ -29,6 +29,43 @@ def _actor(admin: AdminUser) -> AdminActor:
     )
 
 
+class _RateLimitRedis:
+    async def incr(self, _: str) -> int:
+        return 1
+
+    async def expire(self, _: str, __: int) -> bool:
+        return True
+
+
+async def _session_token(db_session, admin: AdminUser) -> str:
+    session_id = uuid4()
+    token, expires_at = create_admin_session_token(admin_user_id=admin.id, session_id=session_id)
+    db_session.add(
+        AdminSession(
+            id=session_id,
+            admin_user_id=admin.id,
+            expires_at=expires_at,
+            user_agent="pytest",
+        )
+    )
+    await db_session.flush()
+    return token
+
+
+async def _http_app(db_session):
+    app = create_app()
+
+    async def test_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = test_db
+    return app
+
+
+async def _no_notification(_: str) -> None:
+    return None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ("viewer", "support", "operator"))
 async def test_non_owner_cannot_manage_admins_at_http_boundary(db_session, monkeypatch, role: str):
@@ -65,6 +102,123 @@ async def test_non_owner_cannot_manage_admins_at_http_boundary(db_session, monke
                 "/admin/admins", headers={"Authorization": f"Bearer {token}"}
             )
         assert response.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_owner_can_invite_admin_at_http_boundary(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    monkeypatch.setattr("app.core.admin_auth.get_arq_pool", lambda: _RateLimitRedis())
+    monkeypatch.setattr(admins_service, "notify", _no_notification)
+    owner = AdminUser(email=f"http-owner-{uuid4()}@example.test", name="Owner", role="owner")
+    db_session.add(owner)
+    await db_session.flush()
+    token = await _session_token(db_session, owner)
+    app = await _http_app(db_session)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/admin/admins",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "email": "new-http-admin@example.com",
+                    "role": "support",
+                    "reason": "operations",
+                },
+            )
+        assert response.status_code == 201
+        assert response.json()["email"] == "new-http-admin@example.com"
+        assert await db_session.scalar(select(func.count()).select_from(User)) == 0
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_non_owner_cannot_invite_admin_at_http_boundary(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    admin = AdminUser(email=f"http-support-{uuid4()}@example.test", name="Support", role="support")
+    db_session.add(admin)
+    await db_session.flush()
+    token = await _session_token(db_session, admin)
+    app = await _http_app(db_session)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post(
+                "/admin/admins",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "email": "not-allowed@example.com",
+                    "role": "viewer",
+                    "reason": "operations",
+                },
+            )
+        assert response.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_owner_update_revokes_target_session_at_http_boundary(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    monkeypatch.setattr("app.core.admin_auth.get_arq_pool", lambda: _RateLimitRedis())
+    monkeypatch.setattr(admins_service, "notify", _no_notification)
+    owner = AdminUser(email=f"http-update-owner-{uuid4()}@example.test", name="Owner", role="owner")
+    target = AdminUser(
+        email=f"http-update-target-{uuid4()}@example.test", name="Target", role="support"
+    )
+    db_session.add_all((owner, target))
+    await db_session.flush()
+    owner_token = await _session_token(db_session, owner)
+    target_token = await _session_token(db_session, target)
+    app = await _http_app(db_session)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.patch(
+                f"/admin/admins/{target.id}",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"role": "operator", "reason": "operations"},
+            )
+            rejected = await client.get(
+                "/admin/me", headers={"Authorization": f"Bearer {target_token}"}
+            )
+        assert response.status_code == 200
+        assert response.json()["role"] == "operator"
+        assert rejected.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", ({"role": "operator"}, {"status": "disabled"}))
+async def test_last_owner_update_returns_conflict_at_http_boundary(
+    db_session, monkeypatch, payload
+):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    monkeypatch.setattr("app.core.admin_auth.get_arq_pool", lambda: _RateLimitRedis())
+    monkeypatch.setattr(admins_service, "notify", _no_notification)
+    owner = AdminUser(email=f"http-last-owner-{uuid4()}@example.test", name="Owner", role="owner")
+    db_session.add(owner)
+    await db_session.flush()
+    token = await _session_token(db_session, owner)
+    app = await _http_app(db_session)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.patch(
+                f"/admin/admins/{owner.id}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={**payload, "reason": "operations"},
+            )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "last_owner_required"
     finally:
         app.dependency_overrides.clear()
 

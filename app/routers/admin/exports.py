@@ -65,5 +65,9 @@ async def export_status_or_download(
                 ),
             )
         ),
-        headers={"Content-Disposition": f'attachment; filename="inroad-user-{job.user_id}.json"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="inroad-user-{job.user_id}.json"',
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+        },
     )

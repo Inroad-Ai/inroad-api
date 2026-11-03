@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -17,15 +18,25 @@ class AdminPeerError(Exception):
 
 
 class AdminPeerClient:
-    def __init__(self, *, base_url: str, audience: str) -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        audience: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        signer: Callable[..., Awaitable[str]] | None = None,
+    ) -> None:
         if not base_url:
             raise AdminPeerError(503, "admin_peer_not_configured")
-        try:
-            self._signer = ServiceTokenSigner.from_admin_settings()
-        except ServiceTokensNotConfigured as exc:
-            raise AdminPeerError(503, "admin_service_auth_unavailable") from exc
+        if signer is None:
+            try:
+                signer = ServiceTokenSigner.from_admin_settings()
+            except ServiceTokensNotConfigured as exc:
+                raise AdminPeerError(503, "admin_service_auth_unavailable") from exc
+        self._signer = signer
         self._base_url = base_url.rstrip("/")
         self._audience = audience
+        self._transport = transport
 
     async def request(
         self,
@@ -45,7 +56,10 @@ class AdminPeerClient:
             headers["Inroad-Admin-Reason"] = reason
         try:
             async with httpx.AsyncClient(
-                timeout=10, follow_redirects=False, trust_env=False
+                timeout=10,
+                follow_redirects=False,
+                trust_env=False,
+                transport=self._transport,
             ) as client:
                 response = await client.request(
                     method,

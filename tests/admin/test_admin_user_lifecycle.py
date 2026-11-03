@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
@@ -23,7 +24,7 @@ from app.models.admin_user import AdminUser
 from app.models.connection import Connection
 from app.models.user import User
 from app.services.admin import jobs as jobs_service
-from app.services.admin.service_client import AdminPeerError
+from app.services.admin.service_client import AdminPeerClient, AdminPeerError
 
 
 def _actor(admin: AdminUser) -> AdminActor:
@@ -210,6 +211,138 @@ async def test_expired_export_link_fails(db_session):
     job.download_token_hash = jobs_db.hash_download_token(token)
     await db_session.flush()
     assert await jobs_db.consume_export(db_session, job_id=job.id, token=token) is None
+
+
+@pytest.mark.asyncio
+async def test_stale_running_job_is_reclaimed_with_bounded_attempts(db_session):
+    admin = AdminUser(email="recovery-owner@example.test", name="Owner", role="owner")
+    user = User(email="recovery-user@example.test")
+    db_session.add_all((admin, user))
+    await db_session.flush()
+    now = datetime.now(UTC)
+    job = AdminJob(
+        kind="delete",
+        status="running",
+        user_id=user.id,
+        requested_by=admin.id,
+        reason=AdminReason.OPERATIONS.value,
+        attempt_count=1,
+        started_at=now - timedelta(minutes=11),
+    )
+    db_session.add(job)
+    await db_session.flush()
+
+    reclaimed, exhausted = await jobs_db.reclaim_stale(db_session, now=now)
+    assert reclaimed == [job]
+    assert exhausted == []
+    assert job.status == "pending"
+    assert job.next_attempt_at == now
+    claimed = await jobs_db.claim(db_session, job.id, now=now)
+    assert claimed is job and job.attempt_count == 2
+
+    job.started_at = now - timedelta(minutes=11)
+    job.attempt_count = 3
+    reclaimed, exhausted = await jobs_db.reclaim_stale(db_session, now=now)
+    assert reclaimed == []
+    assert exhausted == [job]
+    assert job.status == "failed"
+    assert job.error_code == "job_timeout"
+
+
+@pytest.mark.asyncio
+async def test_export_download_is_private_and_not_cacheable(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    token, user = await _route_token(db_session, role="operator")
+    admin_query = select(AdminUser).where(AdminUser.email.like("route-operator%"))
+    admin = await db_session.scalar(admin_query)
+    assert admin is not None
+    job = AdminJob(
+        kind="export",
+        status="succeeded",
+        user_id=user.id,
+        requested_by=admin.id,
+        reason=AdminReason.DATA_REQUEST.value,
+        payload={"user": {"id": str(user.id)}},
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    db_session.add(job)
+    await db_session.flush()
+    download = jobs_service.download_token(job)
+    job.download_token_hash = jobs_db.hash_download_token(download)
+    await db_session.flush()
+    app = create_app()
+
+    async def test_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.get(
+                f"/admin/exports/{job.id}?token={download}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store, private"
+        assert response.headers["pragma"] == "no-cache"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_admin_peer_client_sends_signed_attributed_delete_request():
+    calls: list[tuple[str, str]] = []
+
+    async def signer(*, audience: str, scope: str) -> str:
+        calls.append((audience, scope))
+        return "signed-admin-write-token"
+
+    actor_id = str(uuid4())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "DELETE"
+        assert str(request.url) == "https://intelligence.test/internal/admin/users/abc"
+        assert request.headers["authorization"] == "Bearer signed-admin-write-token"
+        assert request.headers["inroad-admin-actor"] == actor_id
+        assert request.headers["inroad-admin-reason"] == "operations"
+        return httpx.Response(204, request=request)
+
+    client = AdminPeerClient(
+        base_url="https://intelligence.test",
+        audience="inroad-intelligence",
+        signer=signer,
+        transport=httpx.MockTransport(handler),
+    )
+    assert (
+        await client.request(
+            "DELETE",
+            "/internal/admin/users/abc",
+            scope="admin:write",
+            actor_id=actor_id,
+            reason="operations",
+        )
+        is None
+    )
+    assert calls == [("inroad-intelligence", "admin:write")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", (403, 422, 503))
+async def test_admin_peer_client_preserves_peer_failure_status(status: int):
+    async def signer(**_: str) -> str:
+        return "signed-token"
+
+    client = AdminPeerClient(
+        base_url="https://intelligence.test",
+        audience="inroad-intelligence",
+        signer=signer,
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, request=request)),
+    )
+    with pytest.raises(AdminPeerError) as error:
+        await client.request("DELETE", "/internal/admin/users/abc", scope="admin:write")
+    assert error.value.status_code == status
 
 
 class _Peer:

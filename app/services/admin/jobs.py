@@ -39,6 +39,41 @@ async def _enqueue(job_id: UUID) -> None:
     )
 
 
+async def recover_stale_admin_jobs(_: dict | None = None) -> None:
+    """Requeue bounded abandoned lifecycle jobs after a worker crash.
+
+    The external Intelligence deletion is idempotent. Replaying it before
+    deleting the API user therefore restores the required ordering without a
+    distributed transaction.
+    """
+    async with async_session_factory() as db:
+        reclaimed, exhausted = await jobs_db.reclaim_stale(db)
+        for job in exhausted:
+            await audit_events.record(
+                db,
+                action=(
+                    AdminAuditAction.USERS_DELETE
+                    if job.kind == "delete"
+                    else AdminAuditAction.USERS_EXPORT
+                ),
+                admin_user_id=job.requested_by,
+                target_user_id=job.user_id,
+                target_type="user",
+                target_id=str(job.user_id),
+                reason=AdminReason(job.reason),
+                outcome=AdminAuditOutcome.FAILED,
+                details={"job_id": str(job.id), "error_code": "job_timeout"},
+            )
+        await db.commit()
+    for job in reclaimed:
+        try:
+            await _enqueue(job.id)
+        except Exception:
+            # The retained pending job will be retried by the next recovery
+            # pass; never discard a recoverable lifecycle operation.
+            continue
+
+
 async def create_export(
     db: AsyncSession,
     *,
@@ -191,6 +226,10 @@ async def process_admin_job_in_session(
     job = await jobs_db.claim(db, job_id)
     if job is None:
         return
+    # Persist the claim before an external call. If the worker crashes after
+    # Intelligence accepts an idempotent delete but before the local delete
+    # commits, recovery can see this durable ``running`` job and retry it.
+    await db.commit()
     try:
         await _execute_job(db, job, peer_client=peer_client)
         job.status = "succeeded"

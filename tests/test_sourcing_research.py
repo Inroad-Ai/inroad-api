@@ -530,6 +530,9 @@ class FakeSession:
     async def __aexit__(self, *_args):
         return None
 
+    async def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(scalar_one_or_none=lambda: None)
+
 
 async def read_events(response):
     frames = [frame async for frame in response.body_iterator]

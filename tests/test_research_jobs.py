@@ -58,6 +58,9 @@ class FakeSession:
     async def __aexit__(self, *_):
         return None
 
+    async def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(scalar_one_or_none=lambda: None)
+
 
 @pytest.fixture
 def stubs(monkeypatch):

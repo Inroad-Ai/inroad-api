@@ -127,7 +127,12 @@ async def research_domain(
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     if settings.research_backend == "sourcing":
-        dossier = await research_via_sourcing(normalized, refresh=refresh)
+        previous = await companies_service.get_latest_dossier_for_domain(
+            db, user_id=user_id, domain=normalized
+        )
+        dossier = await research_via_sourcing(
+            normalized, refresh=refresh, **({"previous": previous} if previous is not None else {})
+        )
     else:
         dossier = await run_research(
             normalized,
@@ -186,8 +191,14 @@ async def stream_research_domain(
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
                         # caller's own Apollo/Hunter lookup runs on save.
+                        previous = await companies_service.get_latest_dossier_for_domain(
+                            db, user_id=user_id, domain=normalized
+                        )
                         dossier = await research_via_sourcing(
-                            normalized, on_progress=queue.put_nowait, refresh=refresh
+                            normalized,
+                            on_progress=queue.put_nowait,
+                            refresh=refresh,
+                            **({"previous": previous} if previous is not None else {}),
                         )
                     else:
                         dossier = await run_research(

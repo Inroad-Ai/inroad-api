@@ -202,6 +202,7 @@ async def llm(
     request: Request,
     user_id: UUID,
     cursor: str | None = None,
+    usage_cursor: str | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     actor: AdminActor = Depends(_read),
     db: AsyncSession = Depends(get_db),
@@ -212,6 +213,7 @@ async def llm(
         user_id=user_id,
         request_id=_request_id(request),
         cursor=cursor,
+        usage_cursor=usage_cursor,
         limit=limit,
     )
 

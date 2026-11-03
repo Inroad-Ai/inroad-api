@@ -34,7 +34,7 @@ from app.schemas.outreach import (
     OutreachDraftRunResult,
 )
 from app.schemas.resume import ResumeParseResult
-from app.services import people_records
+from app.services import llm_usage, people_records
 from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
@@ -328,7 +328,16 @@ async def draft_outreach(
             step=sequence_index, sections=sections + _prior_section(prior)
         )
     )
-    drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
+    drafted = _validate(
+        await llm_usage.generate_structured(
+            db,
+            user_id=user_id,
+            purpose="outreach_draft",
+            provider=provider,
+            prompt=prompt,
+            schema=DraftedOutreach,
+        )
+    )
 
     person = await people_records.get_person(
         db, user_id=user_id, person_id=person_id, for_update=True

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.core.telemetry import capture_product_event
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
@@ -146,4 +147,5 @@ async def send_outreach_email(
     sent = await outreach_gmail_service.send_outreach_email(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
     )
+    capture_product_event(user_id=user_id, event="outreach_sent")
     return GmailSendOut(message_id=sent.message_id, thread_id=sent.thread_id)

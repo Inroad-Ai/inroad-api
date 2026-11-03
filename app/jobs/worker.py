@@ -3,10 +3,14 @@ own process alongside the FastAPI app - not started by it."""
 
 from __future__ import annotations
 
+from functools import wraps
+from typing import Any
+
 from arq import func
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
+from app.core.telemetry import capture_exception, init_observability
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
 from app.jobs.match_companies import match_companies
@@ -16,14 +20,40 @@ from app.jobs.timeouts import JOB_TIMEOUT_SECONDS, OUTREACH_DRAFT_TIMEOUT_SECOND
 from app.services.research_jobs import complete_company_research
 
 
+def _observe_job(job):
+    """Report an unhandled ARQ job error, then preserve ARQ retry semantics."""
+
+    @wraps(job)
+    async def observed(ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await job(ctx, *args, **kwargs)
+        except Exception as exc:
+            capture_exception(exc)
+            raise
+
+    return observed
+
+
+def _observe_cron(job):
+    job.coroutine = _observe_job(job.coroutine)
+    return job
+
+
+async def _on_startup(_: dict[str, Any]) -> None:
+    # ARQ is a separate process from FastAPI, so application lifespan hooks
+    # never initialize its error reporting.
+    init_observability()
+
+
 class WorkerSettings:
     functions = [
-        match_companies,
-        complete_company_research,
-        sync_opportunities,
-        func(draft_outreach_job, timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
+        _observe_job(match_companies),
+        _observe_job(complete_company_research),
+        _observe_job(sync_opportunities),
+        func(_observe_job(draft_outreach_job), timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
     ]
-    cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron()]
+    cron_jobs = [_observe_cron(sync_opportunities_cron()), _observe_cron(expire_stale_runs_cron())]
+    on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     health_check_interval = 60

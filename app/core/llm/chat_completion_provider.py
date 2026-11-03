@@ -42,7 +42,9 @@ from app.core.llm.base import (
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
     LLMRateLimitError,
+    LLMStructuredResult,
     LLMTimeoutError,
+    LLMUsage,
     SchemaT,
     aclose_client,
 )
@@ -99,6 +101,10 @@ class ChatCompletionProvider(BaseLLMProvider):
         self._max_output_tokens = max_output_tokens
         self._sdk_errors = sdk_errors
 
+    @property
+    def usage_identity(self) -> tuple[str, str, str]:
+        return self._provider_name, self._model, "platform"
+
     def _extra_create_kwargs(self) -> dict[str, Any]:
         """Extra keyword arguments only one provider's SDK needs on every
         completion call. Empty for everyone except ModelScope, which adds
@@ -133,6 +139,11 @@ class ChatCompletionProvider(BaseLLMProvider):
         )
 
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        return (await self.generate_structured_with_usage(prompt, schema)).value
+
+    async def generate_structured_with_usage(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -155,7 +166,9 @@ class ChatCompletionProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         started = time.perf_counter()
         completion = await self._create_completion(prompt, schema)
         latency_ms = (time.perf_counter() - started) * 1000
@@ -178,7 +191,19 @@ class ChatCompletionProvider(BaseLLMProvider):
             raise LLMInvalidResponseError("Model returned an empty completion")
 
         try:
-            return schema.model_validate_json(content)
+            return LLMStructuredResult(
+                value=schema.model_validate_json(content),
+                usage=LLMUsage(
+                    provider=self._provider_name,
+                    model=self._model,
+                    key_source="platform",
+                    input_tokens=getattr(getattr(completion, "usage", None), "prompt_tokens", None),
+                    output_tokens=getattr(
+                        getattr(completion, "usage", None), "completion_tokens", None
+                    ),
+                    latency_ms=round(latency_ms),
+                ),
+            )
         # model_validate_json raises ValidationError for malformed JSON too,
         # so this covers both bad syntax and a bad shape. Retried, unlike a
         # truncation: both are a bad sample, and the next one may be fine.

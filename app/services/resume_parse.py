@@ -3,8 +3,13 @@ and lives in utils; this is the orchestration around the model call."""
 
 from __future__ import annotations
 
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError
 from app.schemas.resume import ResumeParseResult
+from app.services import llm_usage
 from app.utils.resume_text import extract_text
 
 _PROMPT = (
@@ -37,14 +42,31 @@ _MIN_TEXT_FOR_EMPTINESS_CHECK = 200
 
 
 async def parse_resume(
-    *, data: bytes, content_type: str, provider: BaseLLMProvider
+    *,
+    data: bytes,
+    content_type: str,
+    provider: BaseLLMProvider,
+    db: AsyncSession | None = None,
+    user_id: UUID | None = None,
 ) -> ResumeParseResult:
     """Raises the extraction errors from utils.resume_text, or an LLMError if
     the model fails, truncates, or returns an unusable extraction. The file is
     never written anywhere: the text is extracted, used, and dropped with this
     call."""
     text = extract_text(data, content_type)
-    result = await provider.generate_structured(_PROMPT.format(text=text), ResumeParseResult)
+    prompt = _PROMPT.format(text=text)
+    result = (
+        await llm_usage.generate_structured(
+            db,
+            user_id=user_id,
+            purpose="resume_parse",
+            provider=provider,
+            prompt=prompt,
+            schema=ResumeParseResult,
+        )
+        if db is not None and user_id is not None
+        else await provider.generate_structured(prompt, ResumeParseResult)
+    )
     _reject_empty_extraction(result, text)
     return result
 

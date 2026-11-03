@@ -11,6 +11,7 @@ from app.routers.admin import (
     exports,
     health,
     intelligence,
+    llm,
     me,
     runs,
     sourcing,
@@ -31,6 +32,7 @@ def build_admin_router() -> APIRouter:
     router.include_router(companies.router)
     router.include_router(sourcing.router)
     router.include_router(intelligence.router)
+    router.include_router(llm.router)
     router.include_router(exports.router)
     router.include_router(deletions.router)
     router.include_router(admins.router)

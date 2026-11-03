@@ -41,7 +41,9 @@ from app.core.llm.base import (
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
     LLMRateLimitError,
+    LLMStructuredResult,
     LLMTimeoutError,
+    LLMUsage,
     SchemaT,
 )
 from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
@@ -80,6 +82,10 @@ class ClaudeProvider(BaseLLMProvider):
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
         self._client = client or self._build_client()
 
+    @property
+    def usage_identity(self) -> tuple[str, str, str]:
+        return "claude", self._model, "platform"
+
     @staticmethod
     def _build_client() -> anthropic.AsyncAnthropic:
         if not settings.claude_api_key:
@@ -95,6 +101,11 @@ class ClaudeProvider(BaseLLMProvider):
         )
 
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        return (await self.generate_structured_with_usage(prompt, schema)).value
+
+    async def generate_structured_with_usage(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -117,7 +128,9 @@ class ClaudeProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         started = time.perf_counter()
         message = await self._client.messages.create(
             model=self._model,
@@ -154,7 +167,17 @@ class ClaudeProvider(BaseLLMProvider):
             raise LLMInvalidResponseError("Model returned an empty completion")
 
         try:
-            return schema.model_validate_json(content)
+            return LLMStructuredResult(
+                value=schema.model_validate_json(content),
+                usage=LLMUsage(
+                    provider="claude",
+                    model=self._model,
+                    key_source="platform",
+                    input_tokens=message.usage.input_tokens,
+                    output_tokens=message.usage.output_tokens,
+                    latency_ms=round(latency_ms),
+                ),
+            )
         except ValidationError as exc:
             raise LLMInvalidResponseError(
                 f"Model output did not validate as {schema.__name__}"

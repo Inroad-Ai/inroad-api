@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.settings import settings
+from app.core.telemetry import capture_product_event
 from app.db.session import get_db
 from app.schemas.auth import (
     CurrentUser,
@@ -40,7 +41,8 @@ _CHECK_YOUR_INBOX = "If that address has an account, a link is on its way."
 async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
     """No session comes back: the account isn't usable until the emailed
     link is clicked."""
-    await auth_service.signup(db, email=body.email, password=body.password)
+    user_id = await auth_service.signup(db, email=body.email, password=body.password)
+    capture_product_event(user_id=user_id, event="signup_completed")
     return MessageResponse(detail="Check your email for a confirmation link.")
 
 

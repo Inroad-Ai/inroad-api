@@ -111,6 +111,19 @@ async def test_valid_response_is_validated_and_returned():
     assert completions.calls[0]["model"] == "test-model"
 
 
+async def test_usage_is_returned_with_the_structured_result():
+    provider, _ = provider_for([completion(VALID_JSON)])
+
+    result = await provider.generate_structured_with_usage("parse this resume", Extraction)
+
+    assert result.usage is not None
+    assert (result.usage.provider, result.usage.input_tokens, result.usage.output_tokens) == (
+        "groq",
+        1200,
+        340,
+    )
+
+
 async def test_every_call_sets_an_explicit_output_limit():
     provider, completions = provider_for([completion(VALID_JSON)])
 

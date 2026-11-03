@@ -5,7 +5,7 @@ otherwise. A deleted key falls back to the default; a rejected one fails."""
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from fastapi import Depends
@@ -17,6 +17,7 @@ from app.core.llm.base import (
     LLMAuthenticationError,
     LLMBadRequestError,
     LLMRateLimitError,
+    LLMStructuredResult,
     LLMUserKeyRateLimitedError,
     LLMUserKeyRejectedError,
     LLMUserRequestRejectedError,
@@ -47,9 +48,25 @@ class _UserKeyProvider(BaseLLMProvider):
         self._provider = provider
         self._model = model
 
+    @property
+    def usage_identity(self) -> tuple[str, str, str]:
+        return self._provider, self._model, "user"
+
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        return (await self.generate_structured_with_usage(prompt, schema)).value
+
+    async def generate_structured_with_usage(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         try:
-            return await self._inner.generate_structured(prompt, schema)
+            result = await self._inner.generate_structured_with_usage(prompt, schema)
+            return (
+                result
+                if result.usage is None
+                else LLMStructuredResult(
+                    value=result.value, usage=replace(result.usage, key_source="user")
+                )
+            )
         except LLMAuthenticationError as exc:
             await connections_service.mark_connection_invalid(
                 self._db, user_id=self._user_id, provider=self._provider

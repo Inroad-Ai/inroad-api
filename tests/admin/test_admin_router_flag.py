@@ -28,6 +28,7 @@ ADMIN_PATHS = (
     "/admin/stats/overview",
     "/admin/stats/timeseries",
     "/admin/stats/funnel",
+    "/admin/llm/usage",
 )
 
 _PHASE_ONE_READ_PATHS = (
@@ -129,7 +130,8 @@ async def test_phase_one_routes_reject_missing_admin_credentials(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "path", ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel")
+    "path",
+    ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel", "/admin/llm/usage"),
 )
 async def test_phase_two_stats_routes_reject_missing_admin_credentials(
     monkeypatch, db_session, path: str
@@ -154,7 +156,8 @@ async def test_phase_two_stats_routes_reject_missing_admin_credentials(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "path", ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel")
+    "path",
+    ("/admin/stats/overview", "/admin/stats/timeseries", "/admin/stats/funnel", "/admin/llm/usage"),
 )
 async def test_phase_two_stats_routes_allow_viewers_at_http_boundary(
     monkeypatch, db_session, path: str
@@ -198,6 +201,7 @@ async def test_phase_two_stats_routes_allow_viewers_at_http_boundary(
         ("/admin/stats/timeseries", {"metric": "everything"}),
         ("/admin/stats/timeseries", {"bucket": "month"}),
         ("/admin/stats/funnel", {"range": "yesterday"}),
+        ("/admin/llm/usage", {"range": "yesterday"}),
     ),
 )
 async def test_phase_two_stats_routes_reject_values_outside_the_fixed_contract(

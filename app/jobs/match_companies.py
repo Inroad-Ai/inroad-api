@@ -14,6 +14,7 @@ from app.core.settings import settings
 from app.jobs.pipeline_job import run_pipeline_job
 from app.pipelines.company_match_graph import build_company_match_graph
 from app.pipelines.state import CompanyMatchState, ProfileSnapshot
+from app.services.llm_usage import UsageRecordingProvider
 from app.services.profile import get_profile
 
 
@@ -40,9 +41,19 @@ def _provider_if_needed():
 async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> None:
     async def work(db: AsyncSession) -> None:
         profile = await get_profile(db, user_id=UUID(user_id))
+        provider = _provider_if_needed()
         state = CompanyMatchState(
             db=db,
-            provider=_provider_if_needed(),
+            provider=(
+                UsageRecordingProvider(
+                    provider,
+                    db=db,
+                    user_id=UUID(user_id),
+                    purpose="company_match",
+                )
+                if provider is not None
+                else None
+            ),
             pipeline_run_id=UUID(run_id),
             user_id=UUID(user_id),
             profile=_profile_snapshot(profile),

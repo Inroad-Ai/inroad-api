@@ -97,7 +97,7 @@ async def _consume_email_token(
     return row
 
 
-async def signup(db: AsyncSession, *, email: str, password: str) -> None:
+async def signup(db: AsyncSession, *, email: str, password: str) -> UUID:
     """Returns nothing on purpose: an account is not usable until its email
     is confirmed, so there is no session to hand back here."""
     normalized = _normalize_email(email)
@@ -119,6 +119,7 @@ async def signup(db: AsyncSession, *, email: str, password: str) -> None:
         db, user_id=user.id, purpose=_EMAIL_VERIFICATION, ttl=EMAIL_VERIFICATION_TTL
     )
     await auth_email.send_verification_email(to=user.email, token=token)
+    return user.id
 
 
 async def resend_verification(db: AsyncSession, *, email: str) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import inspect
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -12,6 +13,24 @@ from pydantic import BaseModel
 from app.core.errors import AppError
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class LLMUsage:
+    """Safe accounting returned by a provider, never prompt or response text."""
+
+    provider: str
+    model: str
+    key_source: str
+    input_tokens: int | None
+    output_tokens: int | None
+    latency_ms: int
+
+
+@dataclass(frozen=True)
+class LLMStructuredResult:
+    value: SchemaT
+    usage: LLMUsage | None
 
 
 class LLMError(AppError):
@@ -86,11 +105,31 @@ class LLMUserRequestRejectedError(LLMError):
 
 
 class BaseLLMProvider(ABC):
+    @property
+    def usage_identity(self) -> tuple[str, str, str] | None:
+        """Provider/model/key source for a failed attempt, if it is known.
+
+        The successful response carries measured usage. Failures usually do
+        not, but still need a safe accounting row without inspecting prompts
+        or provider exception text.
+        """
+        return None
+
     @abstractmethod
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
         """Return a model instance of `schema`, validated. Raises an LLMError
         subclass if the provider fails, truncates, or never returns output
         matching the schema."""
+
+    async def generate_structured_with_usage(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
+        """Return a result plus provider accounting when the provider exposes it.
+
+        The compatibility default keeps test doubles and non-billable
+        implementations valid. Real platform providers override it.
+        """
+        return LLMStructuredResult(value=await self.generate_structured(prompt, schema), usage=None)
 
     async def aclose(self) -> None:  # noqa: B027
         """Release a per-request SDK client. No-op for the shared platform

@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.core.admin_audit import AdminReason
+from app.schemas.admin.llm import AdminLLMUsageEventItem, AdminLLMUsageTotals
 
 
 class MaskedValue(BaseModel):
@@ -120,6 +121,9 @@ class AdminLLMAssignmentItem(BaseModel):
 
 class AdminLLMAssignmentPage(CursorPage):
     items: list[AdminLLMAssignmentItem]
+    usage_totals: AdminLLMUsageTotals
+    recent_usage: list[AdminLLMUsageEventItem]
+    recent_usage_next_cursor: str | None = None
 
 
 class AdminNotificationItem(BaseModel):

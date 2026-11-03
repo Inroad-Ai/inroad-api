@@ -91,6 +91,15 @@ class Settings(BaseSettings):
     fernet_key: str = ""
     env: str = "development"
 
+    # Phase 6 observability is intentionally opt-in. DSNs and project keys
+    # come from the deployment secret store; empty values make the clients
+    # no-ops in local development and tests.
+    sentry_dsn: SecretStr = Field(default=SecretStr(""), validation_alias="SENTRY_DSN")
+    posthog_project_api_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="POSTHOG_PROJECT_API_KEY"
+    )
+    posthog_host: str = Field(default="https://us.i.posthog.com", validation_alias="POSTHOG_HOST")
+
     # The public API never exposes the admin router. A second deployment of
     # this same image opts in explicitly and uses an independent session
     # secret. Keeping this false by default makes an accidental public admin

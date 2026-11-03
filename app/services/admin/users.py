@@ -11,6 +11,7 @@ from app.core.admin_audit import AdminAuditAction
 from app.core.admin_auth import AdminActor
 from app.core.errors import AppError
 from app.db.admin import audit_events
+from app.db.admin import llm_usage as llm_usage_db
 from app.db.admin import users as users_db
 from app.models.user import User
 from app.schemas.admin.users import (
@@ -20,6 +21,8 @@ from app.schemas.admin.users import (
     AdminConnectionPage,
     AdminLLMAssignmentItem,
     AdminLLMAssignmentPage,
+    AdminLLMUsageEventItem,
+    AdminLLMUsageTotals,
     AdminNotificationItem,
     AdminNotificationPage,
     AdminOutreachItem,
@@ -316,13 +319,22 @@ async def get_llm_assignments(
     user_id: UUID,
     request_id: str | None,
     cursor: str | None,
+    usage_cursor: str | None,
     limit: int,
 ) -> AdminLLMAssignmentPage:
     await _items(db, actor=actor, user_id=user_id, request_id=request_id, operation="llm")
     rows = await users_db.list_llm_assignments(
         db, user_id=user_id, before=decode_cursor(cursor) if cursor else None, limit=limit
     )
+    totals = await llm_usage_db.user_summary(db, user_id=user_id)
+    recent_rows = await llm_usage_db.list_user_recent(
+        db,
+        user_id=user_id,
+        before=decode_cursor(usage_cursor) if usage_cursor else None,
+        limit=limit + 1,
+    )
     page, extra = rows[:limit], len(rows) > limit
+    recent, recent_extra = recent_rows[:limit], len(recent_rows) > limit
     await db.commit()
     return AdminLLMAssignmentPage(
         items=[
@@ -337,6 +349,13 @@ async def get_llm_assignments(
             for row in page
         ],
         next_cursor=encode_cursor(page[-1].created_at, page[-1].id) if extra and page else None,
+        usage_totals=AdminLLMUsageTotals(**totals),
+        recent_usage=[
+            AdminLLMUsageEventItem.model_validate(row, from_attributes=True) for row in recent
+        ],
+        recent_usage_next_cursor=(
+            encode_cursor(recent[-1].created_at, recent[-1].id) if recent_extra and recent else None
+        ),
     )
 
 

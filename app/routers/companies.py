@@ -17,6 +17,7 @@ from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.settings import settings
+from app.core.telemetry import capture_product_event
 from app.db.session import async_session_factory, get_db
 from app.schemas.company import (
     CompanyDetail,
@@ -37,6 +38,7 @@ from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services import research_jobs
 from app.services.connectors import enrichment as enrichment_service
+from app.services.llm_usage import UsageRecordingProvider
 from app.services.research import apply_caller_enrichment, run_research
 from app.services.sourcing_research import research_via_sourcing
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -114,6 +116,10 @@ async def research_domain(
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     enrichment_credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
+    # This route has no durable run row. Once its prerequisites are resolved,
+    # the outbound research operation has genuinely started, irrespective of
+    # whether it uses the legacy or sourcing backend.
+    capture_product_event(user_id=user_id, event="research_started")
     if settings.research_backend == "sourcing":
         dossier = await apply_caller_enrichment(
             await research_via_sourcing(normalized, refresh=refresh),
@@ -125,7 +131,11 @@ async def research_domain(
             normalized,
             use_cache=not refresh,
             user_id=user_id,
-            provider=provider,
+            provider=(
+                UsageRecordingProvider(provider, db=db, user_id=user_id, purpose="company_research")
+                if provider is not None
+                else None
+            ),
             enrichment_credentials=enrichment_credentials,
         )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
@@ -174,6 +184,9 @@ async def stream_research_domain(
             try:
                 async with async_session_factory() as db:
                     credentials = await enrichment_service.resolve_credentials(db, user_id=user_id)
+                    # Legacy inline streaming has no job ticket to observe;
+                    # record the same event exactly when research begins.
+                    capture_product_event(user_id=user_id, event="research_started")
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
                         # caller's own Apollo/Hunter overlay is applied here.
@@ -189,7 +202,16 @@ async def stream_research_domain(
                             normalized,
                             use_cache=not refresh,
                             user_id=user_id,
-                            provider=provider,
+                            provider=(
+                                UsageRecordingProvider(
+                                    provider,
+                                    db=db,
+                                    user_id=user_id,
+                                    purpose="company_research",
+                                )
+                                if provider is not None
+                                else None
+                            ),
                             enrichment_credentials=credentials,
                             on_progress=queue.put_nowait,
                         )
@@ -232,6 +254,8 @@ async def _job_events(domain: str, *, user_id: UUID, refresh: bool) -> AsyncIter
     redis = get_arq_pool()
     try:
         ticket = await research_jobs.start(redis, user_id=user_id, domain=domain, refresh=refresh)
+        if ticket.created:
+            capture_product_event(user_id=user_id, event="research_started")
         async for event in research_jobs.follow(redis, ticket):
             yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
     except Exception:  # noqa: BLE001 - the response has started; end it with a terminal event

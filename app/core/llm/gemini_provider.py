@@ -41,7 +41,9 @@ from app.core.llm.base import (
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
     LLMRateLimitError,
+    LLMStructuredResult,
     LLMTimeoutError,
+    LLMUsage,
     SchemaT,
     aclose_client,
 )
@@ -77,6 +79,10 @@ class GeminiProvider(BaseLLMProvider):
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
         self._client = client or self._build_client(api_key)
 
+    @property
+    def usage_identity(self) -> tuple[str, str, str]:
+        return "gemini", self._model, "platform"
+
     @staticmethod
     def _build_client(api_key: str | None = None) -> genai.Client:
         key = api_key or settings.gemini_api_key
@@ -95,6 +101,11 @@ class GeminiProvider(BaseLLMProvider):
         await aclose_client(self._client)
 
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        return (await self.generate_structured_with_usage(prompt, schema)).value
+
+    async def generate_structured_with_usage(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -114,7 +125,9 @@ class GeminiProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT]
+    ) -> LLMStructuredResult:
         started = time.perf_counter()
         response = await self._client.aio.models.generate_content(
             model=self._model,
@@ -159,7 +172,18 @@ class GeminiProvider(BaseLLMProvider):
             raise LLMInvalidResponseError("Model returned an empty completion")
 
         try:
-            return schema.model_validate_json(content)
+            usage = response.usage_metadata
+            return LLMStructuredResult(
+                value=schema.model_validate_json(content),
+                usage=LLMUsage(
+                    provider="gemini",
+                    model=self._model,
+                    key_source="platform",
+                    input_tokens=usage.prompt_token_count if usage else None,
+                    output_tokens=usage.candidates_token_count if usage else None,
+                    latency_ms=round(latency_ms),
+                ),
+            )
         except ValidationError as exc:
             raise LLMInvalidResponseError(
                 f"Model output did not validate as {schema.__name__}"

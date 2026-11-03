@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.core.settings import settings as api_settings
+from app.core.telemetry import capture_exception, init_observability
 from app.routers import (
     auth,
     companies,
@@ -51,6 +52,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    init_observability()
     # The admin deployment must accept requests only from its independently
     # configured frontend. ``admin_app_url`` is required and validated when
     # the admin router is enabled, unlike the public API's generic CORS value.
@@ -124,6 +126,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("unhandled exception")
+        capture_exception(exc)
         return JSONResponse(
             status_code=500,
             content=error_body("internal_error", "An unexpected error occurred"),

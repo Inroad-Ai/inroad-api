@@ -17,6 +17,10 @@ dependencies = [
     "cryptography>=50.0.1",
     # Database
     "pydantic-settings>=2.5.0",
+    # Opt-in error reporting and product analytics. Both clients are inert
+    # unless their deployment-specific configuration is present.
+    "sentry-sdk[fastapi]>=2.0.0",
+    "posthog>=3.0.0",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.29.0",
     "alembic>=1.13.0",

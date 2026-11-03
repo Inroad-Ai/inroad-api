@@ -119,6 +119,19 @@ async def test_valid_response_is_validated_and_returned():
     assert messages.calls[0]["model"] == "claude-test"
 
 
+async def test_usage_is_returned_with_the_structured_result():
+    provider, _ = provider_for([message(VALID_JSON)])
+
+    result = await provider.generate_structured_with_usage("parse this resume", Extraction)
+
+    assert result.usage is not None
+    assert (result.usage.provider, result.usage.input_tokens, result.usage.output_tokens) == (
+        "claude",
+        1200,
+        340,
+    )
+
+
 async def test_every_call_sets_an_explicit_output_limit():
     provider, messages = provider_for([message(VALID_JSON)])
 

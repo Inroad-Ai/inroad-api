@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.settings import settings
@@ -100,6 +100,8 @@ _MONTHS = (
     "July", "August", "September", "October", "November", "December",
 )  # fmt: skip
 _NOT_HIRING = re.compile(r"\b(not (currently )?hiring|no (open|current) (roles|positions))\b", re.I)
+_COMPANY_SOURCES = ("homepage", "hiring")
+_REUSABLE_COVERAGE = frozenset({"found_verified", "found_uncertain"})
 
 
 class SourcingResearchFailed(Exception):
@@ -134,6 +136,7 @@ async def run_sourcing_research(
     max_age_seconds: int | None = None,
     on_run: Callable[[str], Awaitable[None]] | None = None,
     request_id: str | None = None,
+    previous: CompanyDossier | None = None,
 ) -> CompanyDossier:
     """`max_age_seconds` lets sourcing answer with research it finished
     within that window (None: settings' default; a refresh sends 0, which
@@ -143,51 +146,81 @@ async def run_sourcing_research(
     started = time.monotonic()
     emit({"type": "phase", "phase": "gathering"})
 
-    max_age = (
-        0
-        if refresh
-        else (settings.research_max_age_seconds if max_age_seconds is None else max_age_seconds)
+    moment = now or datetime.now(UTC)
+    max_age = settings.research_max_age_seconds if max_age_seconds is None else max_age_seconds
+    reusable = {
+        source: _can_reuse(previous, source, now=moment, max_age_seconds=max_age)
+        for source in (*_COMPANY_SOURCES, "news", "people")
+    }
+    company_reusable = all(reusable[source] for source in _COMPANY_SOURCES) and not refresh
+    retrying = previous is not None and (
+        not company_reusable or not reusable["news"] or not reusable["people"]
     )
-    request_id = request_id or request_id_for(domain, now=now, refresh=refresh)
+    request_id = (
+        request_id
+        if request_id is not None and (refresh or not retrying)
+        else request_id_for(domain, now=moment, refresh=refresh or retrying)
+    )
     # News and people are their own sourcing runs and need nothing from the
     # research run: started now, they finish while it does.
     collect_ms: dict[str, int] = {}
-    for step in ("news", "people"):
+    tasks: dict[str, asyncio.Task[_Outcome]] = {}
+    for step, source, stage, collect in (
+        ("news", "news", "signals", _signals),
+        ("people", "people", "people", _people),
+    ):
+        if reusable[source] and not refresh:
+            continue
         emit({"type": "step", "step": step, "status": "running"})
-    signals_task = asyncio.create_task(
-        _collect(
-            "signals",
-            lambda: _signals(client, domain, request_id, poll_interval, collect_timeout),
-            collect_ms,
+        tasks[source] = asyncio.create_task(
+            _collect(
+                stage,
+                lambda collect=collect: collect(
+                    client, domain, request_id, poll_interval, collect_timeout
+                ),
+                collect_ms,
+            )
         )
-    )
-    people_task = asyncio.create_task(
-        _collect(
-            "people",
-            lambda: _people(client, domain, request_id, poll_interval, collect_timeout),
-            collect_ms,
-        )
-    )
-    for step, task in (("news", signals_task), ("people", people_task)):
+    for step, task in tasks.items():
         task.add_done_callback(
             lambda _task, step=step: emit({"type": "step", "step": step, "status": "done"})
         )
     try:
-        dossier = await _research_dossier(
-            client, domain, request_id, max_age, on_run, poll_interval, timeout, emit
-        )
+        if company_reusable:
+            assert previous is not None
+            dossier = previous.model_copy(deep=True)
+            dossier.research_reused = True
+            for source in _COMPANY_SOURCES:
+                _emit_source(emit, dossier, source)
+        else:
+            dossier = await _research_dossier(
+                client,
+                domain,
+                request_id,
+                0 if refresh or previous is not None else max_age,
+                on_run,
+                poll_interval,
+                timeout,
+                emit,
+            )
     except BaseException:
-        signals_task.cancel()
-        people_task.cancel()
+        for task in tasks.values():
+            task.cancel()
         raise
     dossier.stage_ms["research"] = int((time.monotonic() - started) * 1000)
-    for source in ("homepage", "hiring"):
-        _emit_source(emit, dossier, source)
-
-    apply_signals(dossier, await signals_task)
+    if not company_reusable:
+        for source in _COMPANY_SOURCES:
+            _emit_source(emit, dossier, source)
+    if "news" in tasks:
+        apply_signals(dossier, await tasks["news"])
+    else:
+        _preserve_category(previous, dossier, "news")
     _emit_source(emit, dossier, "news")
     emit({"type": "step", "step": "news", "status": "done", "count": len(dossier.signals)})
-    apply_people(dossier, await people_task)
+    if "people" in tasks:
+        apply_people(dossier, await tasks["people"])
+    else:
+        _preserve_category(previous, dossier, "people")
     _emit_source(emit, dossier, "people")
     people_found = len(dossier.people.people) if dossier.people else 0
     emit({"type": "step", "step": "people", "status": "done", "count": people_found})
@@ -198,6 +231,37 @@ async def run_sourcing_research(
     dossier.elapsed_ms = int((time.monotonic() - started) * 1000)
     emit({"type": "phase", "phase": "creating_brief"})
     return dossier
+
+
+def _can_reuse(
+    dossier: CompanyDossier | None, source: str, *, now: datetime, max_age_seconds: int
+) -> bool:
+    if dossier is None:
+        return False
+    coverage = dossier.coverage.get(source)
+    if coverage is None or coverage.status not in _REUSABLE_COVERAGE:
+        return False
+    if coverage.fresh_until is not None:
+        return coverage.fresh_until > now
+    return (
+        dossier.researched_at is not None
+        and dossier.researched_at + timedelta(seconds=max_age_seconds) > now
+    )
+
+
+def _preserve_category(
+    previous: CompanyDossier | None, dossier: CompanyDossier, category: str
+) -> None:
+    if previous is None:
+        return
+    if category == "news":
+        dossier.news, dossier.signals = previous.news, previous.signals
+    else:
+        dossier.people, dossier.sourced_people = previous.people, previous.sourced_people
+    if category in previous.coverage:
+        dossier.coverage[category] = previous.coverage[category]
+    dossier.errors.pop(category, None)
+    dossier.not_collected.pop(category, None)
 
 
 async def _research_dossier(
@@ -435,6 +499,8 @@ def _apply_why_now(dossier: CompanyDossier, signals: list[CompanySignal]) -> Non
 def _record_outcome(dossier: CompanyDossier, key: str, outcome: _Outcome) -> bool:
     """Record a failed or skipped collection under `key`; True when it ran."""
     kind, data = outcome
+    dossier.errors.pop(key, None)
+    dossier.not_collected.pop(key, None)
     if kind == "error":
         dossier.errors[key] = data
     elif kind == "not_collected":
@@ -870,6 +936,7 @@ async def research_via_sourcing(
     refresh: bool = False,
     on_run: Callable[[str], Awaitable[None]] | None = None,
     request_id: str | None = None,
+    previous: CompanyDossier | None = None,
 ) -> CompanyDossier:
     """Entry point for the research routes when INROAD_RESEARCH_BACKEND is
     "sourcing". The client signs its own A-03 tokens; nothing here reaches
@@ -884,6 +951,7 @@ async def research_via_sourcing(
             refresh=refresh,
             on_run=on_run,
             request_id=request_id,
+            previous=previous,
         )
     finally:
         await client.aclose()

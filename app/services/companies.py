@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -15,6 +16,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.models.company import Company
+from app.models.research_run import ResearchRun
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -45,6 +47,20 @@ _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_c
 def _week_start(value: datetime) -> date:
     day = value.date()
     return day - timedelta(days=day.weekday())
+
+
+async def get_latest_dossier_for_domain(
+    db: AsyncSession, *, user_id: UUID, domain: str
+) -> CompanyDossier | None:
+    result = await db.execute(
+        select(ResearchRun.raw_response)
+        .join(Company, ResearchRun.company_id == Company.id)
+        .where(Company.user_id == user_id, Company.domain == domain, ResearchRun.user_id == user_id)
+        .order_by(ResearchRun.created_at.desc())
+        .limit(1)
+    )
+    raw = result.scalar_one_or_none()
+    return CompanyDossier.model_validate(raw) if raw is not None else None
 
 
 async def list_companies(

@@ -24,7 +24,9 @@ from app.schemas.company import (
     SkillDemand,
 )
 from app.schemas.dossier import CompanyDossier
+from app.schemas.match_rating import RatingOut
 from app.services import company_insights
+from app.services import match_ratings as match_ratings_service
 from app.services.company_insights import CompanyInsights
 from app.services.profile import find_snapshot
 from app.utils.skills import skill_key
@@ -48,19 +50,22 @@ async def overview(db: AsyncSession, *, user_id: UUID) -> OverviewInsights:
         page=1,
         page_size=_CONSIDERED,
     )
-    companies = [c for c in rows if c.stage not in _DONE_STAGES]
+    taught = await match_ratings_service.taught(db, user_id=user_id)
+    companies = [c for c in rows if c.stage not in _DONE_STAGES and not taught.passed_on(c.id)]
     ids = [c.id for c in companies]
     raw = await research_run_db.latest_raw_by_company(db, user_id=user_id, company_ids=ids)
     picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids)
     profile = await find_snapshot(db, user_id=user_id)
+    rated = await match_ratings_service.by_role(db, user_id=user_id)
 
     found: list[tuple[Company, CompanyInsights]] = []
     for company in companies:
         latest = CompanyDossier.model_validate(raw[company.id]) if company.id in raw else None
-        found.append((company, company_insights.insights(company, latest, profile)))
+        rules = taught.at(company.id)
+        found.append((company, company_insights.insights(company, latest, profile, rules)))
 
     steps = sorted(
-        (_step(company, insight, picks.get(company.id)) for company, insight in found),
+        (_step(company, insight, picks.get(company.id), rated) for company, insight in found),
         key=_rank,
         reverse=True,
     )
@@ -111,7 +116,12 @@ def _skills_in_demand(
     ]
 
 
-def _step(company: Company, found: CompanyInsights, pick: Person | None) -> NextStep:
+def _step(
+    company: Company,
+    found: CompanyInsights,
+    pick: Person | None,
+    rated: dict[tuple[UUID, str], RatingOut],
+) -> NextStep:
     role = found.fitting[0] if found.fitting else None
     skills = found.skill_match
     return NextStep(
@@ -122,7 +132,11 @@ def _step(company: Company, found: CompanyInsights, pick: Person | None) -> Next
         stage=company.stage,
         role_title=role.title if role else company.matched_role_title,
         role_url=role.url if role else company.matched_role_url,
+        role_key=role.key if role else None,
+        role_rating=rated.get((company.id, role.key)) if role else None,
         fit_reason=role.reason if role else None,
+        match_score=found.score.score if found.score else None,
+        match_band=found.score.band if found.score else None,
         fitting_roles=len(found.fitting),
         skills_matched=len(skills.matched) if skills else None,
         skills_total=len(skills.matched) + len(skills.missing) if skills else None,
@@ -152,8 +166,7 @@ def _action(company: Company, pick: Person | None, found: CompanyInsights) -> st
     return "Find who to contact"
 
 
-def _rank(step: NextStep) -> tuple[bool, float, int, bool]:
-    """Roles that fit first, then how much of the role the person already
-    has, then how fast the company is hiring, then a contact ready to write to."""
-    coverage = (step.skills_matched or 0) / step.skills_total if step.skills_total else 0.0
-    return (step.fitting_roles > 0, coverage, step.new_roles_30d, step.contact is not None)
+def _rank(step: NextStep) -> tuple[int, int, bool]:
+    """The best match first (no fitting role scores lowest), then how fast
+    the company is hiring, then a contact ready to write to."""
+    return (step.match_score or -1, step.new_roles_30d, step.contact is not None)

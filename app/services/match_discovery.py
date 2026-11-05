@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -20,10 +19,12 @@ from app.core.settings import settings as api_settings
 from app.pipelines.state import MatchCandidate, ProfileSnapshot
 from app.schemas.sourcing import (
     SourcingDiscoveredCompany,
+    SourcingDiscoveredPosting,
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
 )
-from app.services import match_fit
+from app.services import match_fit, match_score, preference_fit, role_fit
+from app.services.preference_fit import Learned
 from app.services.skill_selection import skills_for_roles
 from app.services.sourcing_client import SourcingClient
 from app.utils.countries import country_code, country_name
@@ -127,23 +128,6 @@ def sourcing_timings(run: SourcingDiscoveryRun) -> list[dict[str, Any]]:
     return queued + [{**t, "stage": f"sourcing.{t.get('stage')}"} for t in run.timings]
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9+#]+", text.lower()) if len(w) > 1}
-
-
-def _role_score(titles: list[str], roles: list[str]) -> tuple[float, str | None]:
-    best, best_title = 0.0, None
-    for title in titles:
-        title_words = _words(title)
-        for role in roles:
-            role_words = _words(role)
-            if role_words:
-                score = len(title_words & role_words) / len(role_words)
-                if score > best:
-                    best, best_title = score, title
-    return best, best_title
-
-
 @dataclass(frozen=True)
 class Ranked:
     candidates: list[MatchCandidate]
@@ -152,13 +136,18 @@ class Ranked:
 
 
 def rank(
-    candidates: list[SourcingDiscoveredCompany], profile: ProfileSnapshot, *, wanted: int
+    candidates: list[SourcingDiscoveredCompany],
+    profile: ProfileSnapshot,
+    *,
+    wanted: int,
+    learned: Learned | None = None,
 ) -> Ranked:
-    """Only postings that fit the person (match_fit) are kept, never padded.
-    Among them, deterministic and explainable: how well the posting's title
-    matches a target role, how many of the person's skills it names, and how
-    recently it was posted."""
-    skills = [s.lower() for s in profile.skills if s]
+    """Only postings that fit the person (match_fit) and that their ratings
+    do not rule out are kept, never padded. Among them, deterministic and
+    explainable: the match score (match_score), which reads the role, the
+    person's skills, level, recency and their ratings."""
+    learned = learned or Learned()
+    who = match_score.person(profile)
     rejected: dict[str, int] = {}
     scored: list[tuple[float, MatchCandidate]] = []
     for candidate in candidates:
@@ -169,21 +158,30 @@ def rank(
         # same roles: the first that fits is the match.
         options = [candidate.posting, *candidate.alternatives]
         verdicts = [
-            (option, match_fit.fit(profile, option, candidate.company_evidence))
+            (
+                option,
+                _taught_fit(learned, option)
+                or match_fit.fit(profile, option, candidate.company_evidence),
+            )
             for option in options
         ]
         posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
+        if verdict.ok and role_fit.is_old(posting):
+            verdict = match_fit.Fit(False, "posted over 90 days ago")
         if not verdict.ok:
             # "location ... does not fit ..." varies by posting: count it once.
             key = "location" if verdict.reason.startswith("location") else verdict.reason
             rejected[key] = rejected.get(key, 0) + 1
             continue
-        role_score, _ = _role_score([posting.title], profile.target_roles)
-        text = " ".join(
-            filter(None, [posting.title, *(e.snippet for e in candidate.evidence)])
-        ).lower()
-        skill_hits = sum(1 for skill in skills if skill in text)
-        score = 3 * role_score + min(skill_hits, 3) + _recency(posting.posted_at)
+        text = " ".join(filter(None, [posting.title, *(e.snippet for e in candidate.evidence)]))
+        score = match_score.score_role(
+            who,
+            title=posting.title,
+            skills=posting.skills,
+            posted_at=posting.posted_at,
+            text=text,
+            adjustment=learned.adjust(preference_fit.facts(posting)),
+        ).score
         scored.append(
             (
                 score,
@@ -202,8 +200,7 @@ def rank(
     return Ranked([candidate for _, candidate in scored[:wanted]], rejected)
 
 
-def _recency(posted_at: datetime | None) -> float:
-    if posted_at is None:
-        return 0.0
-    age_days = (datetime.now(UTC) - posted_at).days
-    return 1.0 if age_days <= 30 else 0.5 if age_days <= 90 else 0.0
+def _taught_fit(learned: Learned, posting: SourcingDiscoveredPosting) -> match_fit.Fit | None:
+    if learned.rules_out(preference_fit.facts(posting)):
+        return match_fit.Fit(False, "ruled out by your ratings")
+    return None

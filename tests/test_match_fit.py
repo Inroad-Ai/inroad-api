@@ -119,6 +119,8 @@ def test_seniority(title, ok):
         (["Data Analyst"], "Account Executive", False),
         (["Machine Learning Engineer"], "Software Engineer", False),
         (["Backend Engineer"], "Software Engineer", True),
+        (["Software Engineer"], "Solutions Engineer, APAC", False),
+        (["Solutions Engineer"], "Solutions Engineer, APAC", True),
     ],
 )
 def test_role_family(roles, title, ok):
@@ -133,8 +135,39 @@ def test_experience_from_free_text_dates():
             {"start_date": "Jan 2023", "end_date": "Present"},
         ]
     )
-    assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.0
+    assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.3
     assert experience_years(ProfileSnapshot()) is None
+
+
+def test_experience_counts_months_worked_not_the_span():
+    """The 2026-11-05 resume: short-year dates, a gap, an overlap and a fellowship."""
+    profile = ProfileSnapshot(
+        work_history=[
+            {"title": "Software Engineer", "start_date": "Sep '25", "end_date": "Present"},
+            {"title": "Software Engineer", "start_date": "Apr '25", "end_date": "Sep '25"},
+            {"title": "Full Stack Developer", "start_date": "Nov '23", "end_date": "Dec '24"},
+            {"title": "SWE Fellow", "start_date": "Jul '23", "end_date": "Oct '23"},
+            {"title": "Frontend Developer", "start_date": "Dec '22", "end_date": "Jun '23"},
+        ],
+        summary="Engineer with 9 years of experience.",
+    )
+
+    # 7 + 4 at half + 14 + 20 (Apr '25 to Nov '26, the overlap once) = 43 months.
+    assert experience_years(profile, now=datetime(2026, 11, 5, tzinfo=UTC)) == 3.6
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "years"),
+    [("09/2024", "08/2025", 1.0), ("2024", "2024", 1.0), ("March 2025", "", 0.8)],
+)
+def test_experience_reads_the_common_date_forms(start, end, years):
+    profile = ProfileSnapshot(work_history=[{"start_date": start, "end_date": end}])
+    assert experience_years(profile, now=datetime(2025, 11, 15, tzinfo=UTC)) == years
+
+
+def test_without_dated_jobs_the_summary_says_how_long():
+    profile = ProfileSnapshot(summary="Full-stack engineer with 3+ years of experience.")
+    assert experience_years(profile) == 3.0
 
 
 def test_a_company_offer_counts_unless_the_posting_says_no():

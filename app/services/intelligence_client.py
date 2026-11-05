@@ -1,5 +1,5 @@
-"""Client for inroad-intelligence's opportunity API, used only by the
-opportunity sync job. Every request carries an A-03 bearer token. No retry
+"""Client for inroad-intelligence, used only by the opportunity and ratings
+sync jobs. Every request carries an A-03 bearer token. No retry
 loop: the job runs every few minutes and resumes from its own state."""
 
 from __future__ import annotations
@@ -17,12 +17,19 @@ from app.core.service_tokens import (
     ServiceTokensNotConfigured,
 )
 from app.core.settings import settings
-from app.schemas.intelligence import IntelligenceMatchPage, IntelligenceProfile
+from app.schemas.intelligence import (
+    IntelligenceMatchPage,
+    IntelligencePreferences,
+    IntelligenceProfile,
+    IntelligenceRatings,
+)
 
 INTELLIGENCE_AUDIENCE = "inroad-intelligence"
 SCOPE_PROFILES_WRITE = "profiles:write"
 SCOPE_MATCHES_READ = "matches:read"
 SCOPE_FEEDBACK_WRITE = "feedback:write"
+SCOPE_RATINGS_WRITE = "ratings:write"
+SCOPE_PREFERENCES_READ = "preferences:read"
 
 
 class IntelligenceError(Exception):
@@ -108,6 +115,25 @@ class IntelligenceClient:
         )
         if response.status_code == 404:
             raise IntelligenceMatchNotFound("match_not_found")
+
+    async def put_ratings(self, user_id: UUID, ratings: IntelligenceRatings) -> None:
+        """Intelligence's copy becomes exactly these; an empty list clears it."""
+        await self._send(
+            "PUT",
+            f"/v1/ratings/{user_id}",
+            scope=SCOPE_RATINGS_WRITE,
+            json=ratings.model_dump(mode="json"),
+            expected=(204,),
+        )
+
+    async def get_preferences(self, user_id: UUID) -> IntelligencePreferences:
+        response = await self._send(
+            "GET", f"/v1/preferences/{user_id}", scope=SCOPE_PREFERENCES_READ, expected=(200,)
+        )
+        try:
+            return IntelligencePreferences.model_validate(response.json())
+        except (ValueError, ValidationError):
+            raise IntelligenceError("response is not a preferences object") from None
 
     async def _send(
         self,

@@ -71,7 +71,21 @@ _REMOTE = re.compile(r"\bremote\b|home[- ]based|work from home|\bwfh\b|distribut
 _JUNIOR = re.compile(r"\b(junior|jr\.?|intern|internship|graduate|entry[- ]level|trainee)\b", re.I)
 _SENIOR = re.compile(r"\b(senior|sr\.?|lead)\b", re.I)
 _STAFF = re.compile(r"\b(staff|principal|head of|director|vp|vice president|chief)\b", re.I)
-_YEAR = re.compile(r"\b(19[89]\d|20\d\d)\b")
+_DATE = re.compile(
+    r"(?:(?P<name>[a-z]{3,9})\.?,?\s*|(?P<number>\d{1,2})\s*[/.-]\s*)?"
+    r"(?:(?P<year>(?:19|20)\d\d)|['\u2019](?P<short>\d\d))\b",
+    re.I,
+)
+_MONTHS = {
+    name: number
+    for number, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+# Training roles count at this share of a month: a fellowship is not a job.
+_TRAINING = re.compile(r"\b(intern|internship|fellow|fellowship|trainee|apprentice)\b", re.I)
+_TRAINING_WEIGHT = 0.5
+_STATED_YEARS = re.compile(r"\b(\d{1,2})(?:\.\d)?\+?\s*(?:years?|yrs?)\b", re.I)
 _PRESENT = re.compile(r"\b(present|current|now|today)\b", re.I)
 
 # Role families. A posting whose family the person does not target is a
@@ -98,6 +112,11 @@ _FAMILIES: dict[str, re.Pattern[str]] = {
     "design": re.compile(r"designer|\bux\b|ui/ux", re.I),
     "product": re.compile(r"product manager|product owner", re.I),
     "sales": re.compile(r"\bsales\b|account executive|business development", re.I),
+    # Pre-sales, not software engineering: "Solutions Engineer" shares only
+    # "engineer" with a developer's targets (linear.app, 2026-11-05).
+    "sales_engineering": re.compile(
+        r"\bsolutions? (engineer|architect|consultant)|\bsales engineer|pre-?sales", re.I
+    ),
     # "Technical Support Engineer" shares a word with engineering roles and
     # is not one (2026-10-31 marks: Samsara, TaptapSend).
     "support": re.compile(
@@ -237,30 +256,68 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
 
 
 def experience_years(profile: ProfileSnapshot, *, now: datetime | None = None) -> float | None:
-    """From the earliest start to the latest end in the work history, by
-    year: resumes write "Mar 2021", "2021" or "Present"."""
-    this_year = (now or datetime.now(UTC)).year
-    starts: list[int] = []
-    ends: list[int] = []
+    """Months actually worked, in years to one decimal: jobs that overlap
+    count once, gaps between jobs not at all, and internships and fellowships
+    at half. Without a dated job, what the summary says ("3 years of
+    experience"); a summary goes stale, dated jobs do not."""
+    today = now or datetime.now(UTC)
+    worked: dict[int, float] = {}
     for entry in profile.work_history:
-        start = _years(entry.get("start_date"))
-        end_text = entry.get("end_date")
-        end = [this_year] if not end_text or _PRESENT.search(str(end_text)) else _years(end_text)
-        if start:
-            starts.append(min(start))
-            ends.append(max(end or start))
-    if not starts:
+        start = _month(entry.get("start_date"), today=today, end=False)
+        end = _month(entry.get("end_date"), today=today, end=True)
+        if start is None or end is None or end < start:
+            continue
+        weight = _TRAINING_WEIGHT if _TRAINING.search(str(entry.get("title") or "")) else 1.0
+        for month in range(start, end + 1):
+            worked[month] = max(worked.get(month, 0.0), weight)
+    if worked:
+        return round(sum(worked.values()) / 12, 1)
+    stated = _STATED_YEARS.search(profile.summary or "")
+    return float(stated.group(1)) if stated else None
+
+
+def _month(value: object, *, today: datetime, end: bool) -> int | None:
+    """A resume date as a month count ("Sep '25", "Sep 2025", "09/2025",
+    "2025", "Present"). A bare year starts in January and ends in December;
+    a missing end date means the job is current."""
+    text = str(value or "").strip()
+    if end and (not text or _PRESENT.search(text)):
+        return today.year * 12 + today.month - 1
+    found = _DATE.search(text)
+    if not found:
         return None
-    return max(0.0, float(max(ends) - min(starts)))
-
-
-def _years(value: object) -> list[int]:
-    return [int(y) for y in _YEAR.findall(str(value))] if value else []
+    year = int(found["year"]) if found["year"] else 2000 + int(found["short"])
+    if found["name"]:
+        month = _MONTHS.get(found["name"][:3].lower())
+    elif found["number"]:
+        month = int(found["number"])
+    else:
+        month = 12 if end else 1
+    if not month or not 1 <= month <= 12:
+        month = 12 if end else 1
+    return year * 12 + month - 1
 
 
 def role_families(text: str) -> set[str]:
     """Role families a title or target role names (frontend, data_analysis...)."""
     return _families(text)
+
+
+def primary_family(text: str) -> str | None:
+    """The first family a title names, in _FAMILIES order: one per role, so
+    a rating teaches one thing."""
+    return next((name for name, pattern in _FAMILIES.items() if pattern.search(text)), None)
+
+
+def level(title: str) -> str:
+    """junior, mid, senior or staff, by the same words seniority_fit reads."""
+    if _STAFF.search(title):
+        return "staff"
+    if _SENIOR.search(title):
+        return "senior"
+    if _JUNIOR.search(title):
+        return "junior"
+    return "mid"
 
 
 def _families(text: str) -> set[str]:

@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.match_rating import RatingOut
 from app.schemas.people import PersonOut
 
 
@@ -82,9 +83,36 @@ class ResearchRunSummary(BaseModel):
     elapsed_ms: int
 
 
+class MatchPartOut(BaseModel):
+    name: str
+    detail: str
+    # 0 to 1; null when it could not be checked and was left out of the score.
+    value: float | None = None
+
+
+class RoleMatchOut(BaseModel):
+    """How well a role fits the person, 0 to 100, and from what."""
+
+    score: int
+    # strong, good or possible.
+    band: str
+    parts: list[MatchPartOut]
+    matched_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+
+
+class CompanyMatchOut(BaseModel):
+    score: int
+    band: str
+    parts: list[MatchPartOut]
+
+
 class FittingRoleOut(BaseModel):
     title: str
     url: str | None = None
+    # What a rating names this role by.
+    key: str
+    match: RoleMatchOut
     # Why it fits, e.g. "remote, open to Pakistan".
     reason: str
 
@@ -117,10 +145,16 @@ class CompanyDetail(CompanyOut):
     primary_contact: PersonOut | None = None
     # Open jobs here that fit the person, by matching's rules, on read.
     fitting_roles: list[FittingRoleOut] = Field(default_factory=list)
+    # Open roles posted over 90 days ago: left out of fitting_roles.
+    old_roles: int = 0
     # What to search LinkedIn for when nobody listed fits (never fetched here).
     contact_search_title: str | None = None
     skill_match: SkillMatchOut | None = None
     role_team: RoleTeamOut | None = None
+    # How well the company fits; null when no open role does.
+    match: CompanyMatchOut | None = None
+    # The person's good fit / not for me verdicts here, newest first.
+    ratings: list[RatingOut] = Field(default_factory=list)
 
 
 class PrimaryContactUpdate(BaseModel):
@@ -180,7 +214,14 @@ class NextStep(BaseModel):
     stage: str
     role_title: str | None = None
     role_url: str | None = None
+    # Set when role_title is a fitting role the person can rate.
+    role_key: str | None = None
+    # The person's rating of that role, if they rated it.
+    role_rating: RatingOut | None = None
     fit_reason: str | None = None
+    # The company's match score and band; null when no open role fits.
+    match_score: int | None = None
+    match_band: str | None = None
     fitting_roles: int = 0
     skills_matched: int | None = None
     skills_total: int | None = None

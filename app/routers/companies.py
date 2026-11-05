@@ -31,9 +31,11 @@ from app.schemas.company import (
     ResearchStatus,
     StageUpdate,
 )
+from app.schemas.match_rating import RatingIn, RatingOut
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
+from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
 from app.services import overview_insights as overview_insights_service
 from app.services import people_records as people_records_service
@@ -337,6 +339,30 @@ async def search_more_contacts(
     contact is chosen again. Spends the caller's Hunter credits."""
     await contacts_service.find_more_contacts(db, user_id=user_id, company_id=company_id)
     return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
+
+
+@router.put("/{company_id}/ratings", response_model=RatingOut)
+async def rate_match(
+    company_id: UUID,
+    body: RatingIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> RatingOut:
+    """Good fit or not for me, on the company (no role_key) or one of its
+    fitting roles. Rating it again replaces the earlier verdict."""
+    return await match_ratings_service.rate(db, user_id=user_id, company_id=company_id, body=body)
+
+
+@router.delete("/{company_id}/ratings", status_code=204)
+async def withdraw_rating(
+    company_id: UUID,
+    role_key: str = Query(default="", max_length=64),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await match_ratings_service.withdraw(
+        db, user_id=user_id, company_id=company_id, role_key=role_key
+    )
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)

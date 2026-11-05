@@ -134,7 +134,7 @@ async def test_a_role_that_is_not_in_the_research_is_refused(db_session):
     company = await _company(db_session, owner)
 
     with pytest.raises(AppError) as error:
-        await _rate(db_session, owner, company, role_key="0123456789abcdef")
+        await _rate(db_session, owner, company, role_key="no-such-role")
 
     assert error.value.code == "role_not_found"
 

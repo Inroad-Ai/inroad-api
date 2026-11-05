@@ -90,7 +90,8 @@ def target_role(
     matched_role: str | None, profile: ProfileSnapshot | None, postings: list[RolePosting]
 ) -> str | None:
     """The matched posting's title; for a pasted link, the open job that fits
-    the person and is closest to their target roles, else their first one."""
+    the person and is closest to their target roles, else the closest job of
+    a kind they target, else their first target role."""
     if matched_role:
         return matched_role
     if profile is None:
@@ -98,6 +99,9 @@ def target_role(
     fitting = role_fit.fitting_roles(profile, postings)
     if fitting:
         return fitting[0].title
+    nearest = role_fit.closest_role(profile, postings)
+    if nearest is not None:
+        return nearest.title
     return profile.target_roles[0] if profile.target_roles else None
 
 

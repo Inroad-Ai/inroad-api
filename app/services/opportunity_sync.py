@@ -21,6 +21,7 @@ from app.db import opportunity_sync as sync_db
 from app.db import profiles as profiles_db
 from app.models.notification import Notification
 from app.schemas.intelligence import IntelligenceMatch, IntelligenceProfile
+from app.services import match_ratings
 from app.services.intelligence_client import (
     IntelligenceClient,
     IntelligenceMatchNotFound,
@@ -178,8 +179,9 @@ async def forward_feedback(sessions: Sessions, client: IntelligenceClient) -> in
 
 async def sync(sessions: Sessions, client: IntelligenceClient) -> dict[str, int]:
     """Profiles first, so a new opt-in is scored by intelligence's next run;
-    then matches; then feedback."""
+    then matches; then feedback; then any ratings the per-rating job missed."""
     report = await push_profiles(sessions, client)
     report["notified"] = await pull_matches(sessions, client)
     report["feedback_forwarded"] = await forward_feedback(sessions, client)
+    report |= await match_ratings.push_ratings(sessions, client)
     return report

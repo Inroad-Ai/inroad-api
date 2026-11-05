@@ -302,3 +302,28 @@ def test_a_pasted_link_picks_for_the_fitting_job_closest_to_the_target_roles():
 
     assert contacts_service.target_role(None, profile, postings) == "Senior Backend Engineer"
     assert contacts_service.target_role("Data Analyst", profile, postings) == "Data Analyst"
+
+
+def test_with_nothing_that_fits_the_closest_role_of_a_targeted_kind_is_used():
+    """linear.app, 2026-11-05: "Analytics Engineer" was picked for a
+    full-stack profile because it shares the word "engineer"."""
+    profile = ProfileSnapshot(
+        target_roles=["Software Engineer", "Full Stack Engineer"],
+        work_preference=["remote"],
+        location="Lahore, Pakistan",
+    )
+    north_america = {
+        "location": "North America, Remote",
+        "workplace_type": "remote",
+        "country": "US",
+    }
+    postings = [
+        RolePosting(title="Analytics Engineer", url="https://b/1", **north_america),
+        RolePosting(title="Solutions Engineer, APAC", url="https://b/4", **north_america),
+        RolePosting(title="Senior / Staff Fullstack Engineer", url="https://b/2", **north_america),
+        RolePosting(title="Account Executive", url="https://b/3", **north_america),
+    ]
+
+    assert (
+        contacts_service.target_role(None, profile, postings) == "Senior / Staff Fullstack Engineer"
+    )

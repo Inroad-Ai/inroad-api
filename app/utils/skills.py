@@ -38,3 +38,11 @@ ALIASES = {
 def skill_key(skill: str) -> str:
     text = " ".join(skill.lower().split())
     return ALIASES.get(text, text)
+
+
+# A skill a posting asks for that another one already shows: someone who
+# uses PostgreSQL writes SQL. Keys are skill_key()s.
+IMPLIED_BY: dict[str, frozenset[str]] = {
+    "sql": frozenset({"postgresql", "mysql", "sqlite", "sql server", "oracle", "bigquery"}),
+    "javascript": frozenset({"typescript"}),
+}

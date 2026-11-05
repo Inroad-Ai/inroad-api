@@ -15,7 +15,7 @@ from app.core.settings import settings as api_settings
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
-from app.services import match_discovery
+from app.services import match_discovery, match_ratings
 from app.services import matching as matching_service
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
@@ -154,7 +154,8 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     finally:
         await client.aclose()
     fresh = [c for c in run.candidates if c.domain not in existing]
-    ranked = match_discovery.rank(fresh, state.profile, wanted=wanted)
+    taught = await match_ratings.taught(state.db, user_id=state.user_id)
+    ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
     return {
         "candidates": ranked.candidates,
         "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}

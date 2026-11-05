@@ -25,6 +25,7 @@ from app.services import companies as companies_service
 from app.services import match_discovery as md
 from app.services import matching as matching_service
 from app.services import sourcing_client as sc
+from app.services.preference_fit import Learned
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -113,6 +114,35 @@ async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     assert ranked.candidates[0].matched_role_url == "https://boards.greenhouse.io/best.com/1"
     assert ranked.candidates[0].fit_reason.startswith("Remote, open to Pakistan")
     assert ranked.rejected == {"sales role": 1, "location": 1, "no_posting": 1}
+
+
+async def test_ranking_leaves_out_what_the_persons_ratings_ruled_out():
+    php = _candidate("php.com", ["PHP Backend Engineer"])
+    candidates = [
+        SourcingDiscoveredCompany.model_validate(c)
+        for c in (php, _candidate("py.com", ["Backend Engineer"]))
+    ]
+
+    ranked = md.rank(
+        candidates, PROFILE, wanted=5, learned=Learned(avoid_skills=frozenset({"php"}))
+    )
+
+    assert [c.domain for c in ranked.candidates] == ["py.com"]
+    assert ranked.rejected == {"ruled out by your ratings": 1}
+
+
+async def test_ranking_leaves_out_postings_over_90_days_old():
+    stale = _candidate("stale.com", ["Backend Engineer"])
+    stale["posting"]["posted_at"] = "2020-01-01T00:00:00Z"
+    candidates = [
+        SourcingDiscoveredCompany.model_validate(c)
+        for c in (stale, _candidate("new.com", ["Backend Engineer"]))
+    ]
+
+    ranked = md.rank(candidates, PROFILE, wanted=5)
+
+    assert [c.domain for c in ranked.candidates] == ["new.com"]
+    assert ranked.rejected == {"posted over 90 days ago": 1}
 
 
 class Discovery:

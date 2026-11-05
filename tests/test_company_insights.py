@@ -116,3 +116,58 @@ def test_openings_sharing_one_careers_page_link_are_all_kept():
         "Backend Engineer",
         "Backend Engineer, MTA",
     ]
+
+
+def test_roles_posted_over_90_days_ago_are_left_out_and_counted():
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.preference_fit import RoleRules
+    from app.services.role_fit import old_roles, role_key
+
+    profile = ProfileSnapshot(
+        target_roles=["Backend Engineer"], work_preference=["remote"], location="Lahore, Pakistan"
+    )
+    now = datetime.now(UTC)
+    remote = {"location": "Remote - Worldwide", "workplace_type": "remote"}
+    fresh = RolePosting(
+        title="Backend Engineer", url="https://b/1", posted_at=now - timedelta(days=5), **remote
+    )
+    old = RolePosting(
+        title="Backend Engineer", url="https://b/2", posted_at=now - timedelta(days=111), **remote
+    )
+    undated = RolePosting(title="Backend Engineer", url="https://b/3", **remote)
+
+    assert [r.url for r in fitting_roles(profile, [fresh, old, undated])] == [
+        "https://b/1",
+        "https://b/3",
+    ]
+    assert old_roles([fresh, old, undated]) == 1
+    liked = RoleRules(liked=frozenset({role_key(old)}))
+    assert "https://b/2" in [r.url for r in fitting_roles(profile, [old], liked)]
+
+
+def test_skills_are_never_compared_with_an_unrelated_role():
+    """linear.app, 2026-11-05: "Analytics Engineer" stood in for a full-stack
+    profile's role; with no role of their kind, the company's stack is used."""
+    from app.models.company import Company
+    from app.schemas.dossier import CompanyDossier, CompanyProfile, HiringResult
+    from app.services.company_insights import insights
+
+    profile = ProfileSnapshot(
+        target_roles=["Software Engineer"], location="Lahore, Pakistan", skills=["TypeScript"]
+    )
+    dossier = CompanyDossier(
+        domain="acme.com",
+        hiring=HiringResult(
+            is_hiring=True,
+            role_postings=[
+                RolePosting(title="Analytics Engineer", url="https://b/1", skills=["SQL", "dbt"])
+            ],
+        ),
+        profile=CompanyProfile(tech_stack=["TypeScript", "GraphQL"]),
+    )
+
+    found = insights(Company(domain="acme.com"), dossier, profile)
+
+    assert found.skill_match is not None
+    assert (found.skill_match.basis, found.skill_match.matched) == ("company", ["TypeScript"])

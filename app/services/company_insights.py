@@ -10,7 +10,9 @@ from datetime import UTC, datetime, timedelta
 from app.models.company import Company
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.dossier import CompanyDossier, Person, RolePosting
-from app.services import contact_picker, contacts, role_fit
+from app.services import contact_picker, contacts, match_score, role_fit
+from app.services.match_score import CompanyScore
+from app.services.preference_fit import NO_RULES, RoleRules
 from app.utils.skills import skill_key
 
 MAX_SHOWN = 10
@@ -36,6 +38,9 @@ class CompanyInsights:
     role_team: RoleTeam | None
     search_title: str | None
     new_roles_30d: int
+    score: CompanyScore | None = None
+    # Open postings left out of `fitting` for their age.
+    old_roles: int = 0
 
 
 @dataclass(frozen=True)
@@ -112,20 +117,38 @@ def _distinct(skills: list[str]) -> list[str]:
 
 
 def insights(
-    company: Company, latest: CompanyDossier | None, profile: ProfileSnapshot | None
+    company: Company,
+    latest: CompanyDossier | None,
+    profile: ProfileSnapshot | None,
+    rules: RoleRules = NO_RULES,
 ) -> CompanyInsights:
     postings = latest.hiring.role_postings if latest and latest.hiring else []
     role = contacts.target_role(company.matched_role_title, profile, postings)
-    posting = target_posting(role, company.matched_role_url, postings)
+    # Skills are compared with a role of a kind the person targets, else with
+    # the company's stack: never with an unrelated role sharing a word.
+    kin = role_fit.of_targeted_kind(profile, postings) if profile else postings
+    posting = target_posting(role, company.matched_role_url, kin)
     stack = latest.profile.tech_stack if latest and latest.profile else []
+    fitting = role_fit.fitting_roles(profile, postings, rules) if profile else []
+    best = fitting[0] if fitting else None
     return CompanyInsights(
-        fitting=role_fit.fitting_roles(profile, postings) if profile else [],
+        fitting=fitting,
         skill_match=skill_match(profile, posting, stack) if profile else None,
         role_team=role_team(
             role, posting, latest.people.people if latest and latest.people else []
         ),
         search_title=contacts.search_title(company, latest, profile),
         new_roles_30d=new_roles(postings),
+        old_roles=role_fit.old_roles(postings),
+        score=match_score.score_company(
+            match_score.person(profile),
+            best.match if best else None,
+            best.title if best else None,
+            len(fitting),
+            stack,
+        )
+        if profile
+        else None,
     )
 
 

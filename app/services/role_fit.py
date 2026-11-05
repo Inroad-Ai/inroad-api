@@ -4,15 +4,22 @@ role family and stack. Computed on read, so a profile change shows at once."""
 
 from __future__ import annotations
 
-import re
+import hashlib
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.dossier import RolePosting
 from app.schemas.sourcing import SourcingDiscoveredPosting
-from app.services import match_fit
+from app.services import match_fit, match_score, preference_fit
+from app.services.match_score import MatchScore, closeness
+from app.services.preference_fit import NO_RULES, RoleRules
 
 _CLOSED = "not_seen_in_latest_scan"
+# Most applications come in a posting's first days and engineering roles
+# fill in about two months; a posting still up after 90 is rarely still
+# being filled (inroad-docs match-ratings design note, freshness).
+MAX_AGE = timedelta(days=90)
 
 
 @dataclass(frozen=True)
@@ -20,55 +27,95 @@ class FittingRole:
     title: str
     url: str | None
     reason: str
+    key: str
+    match: MatchScore
     # What the posting names, for the Overview's skills-in-demand chart.
     skills: tuple[str, ...] = ()
 
 
-def fitting_roles(profile: ProfileSnapshot, postings: list[RolePosting]) -> list[FittingRole]:
-    """Closest to the person first: how much of a target role the title
-    says, then how many of their skills the posting names."""
-    own = {skill.lower() for skill in profile.skills}
-    ranked: list[tuple[float, int, FittingRole]] = []
-    seen: set[tuple[str, str, str]] = set()
+def fitting_roles(
+    profile: ProfileSnapshot, postings: list[RolePosting], rules: RoleRules = NO_RULES
+) -> list[FittingRole]:
+    """Roles the person marked a good fit first, then the best match
+    (match_score), then the closest to a target role. Roles their ratings
+    rule out, and roles posted more than MAX_AGE ago, are left out; a role
+    they marked a good fit stays."""
+    who = match_score.person(profile)
+    ranked: list[tuple[float, FittingRole]] = []
+    seen: set[str] = set()
     for posting in postings:
-        key = _key(posting)
+        key = role_key(posting)
         if posting.availability == _CLOSED or key in seen:
             continue
-        verdict = match_fit.fit(profile, _as_discovered(posting))
+        discovered = as_discovered(posting)
+        facts = preference_fit.facts(discovered)
+        if not rules.shows(key, facts) or (is_old(posting) and key not in rules.liked):
+            continue
+        verdict = match_fit.fit(profile, discovered)
         if verdict.ok:
             seen.add(key)
-            skills = sum(1 for skill in posting.skills if skill.lower() in own)
-            ranked.append(
-                (
-                    closeness(posting.title, profile.target_roles),
-                    skills,
-                    FittingRole(posting.title, posting.url, verdict.reason, tuple(posting.skills)),
-                )
+            match = match_score.score_role(
+                who,
+                title=posting.title,
+                skills=posting.skills,
+                posted_at=posting.posted_at,
+                adjustment=rules.adjust(key, facts),
+                location=verdict.reason,
             )
-    ranked.sort(key=lambda item: (-item[0], -item[1]))
-    return [role for _, _, role in ranked]
+            role = FittingRole(
+                posting.title, posting.url, verdict.reason, key, match, tuple(posting.skills)
+            )
+            ranked.append((closeness(posting.title, profile.target_roles), role))
+    ranked.sort(key=lambda item: (item[1].key not in rules.liked, -item[1].match.score, -item[0]))
+    return [role for _, role in ranked]
 
 
-def _key(posting: RolePosting) -> tuple[str, str, str]:
-    """Openings read off one careers page share its URL: the title and place
-    tell them apart."""
-    return (posting.url or "", posting.title, posting.location or "")
-
-
-def closeness(title: str, targets: list[str]) -> float:
-    """Share of a target role's words the title has, best target counting."""
-    words = _words(title)
+def closest_role(profile: ProfileSnapshot, postings: list[RolePosting]) -> RolePosting | None:
+    """When none fits, the open role of a kind the person targets (location
+    aside) closest to their target titles: "Senior / Staff Fullstack
+    Engineer" for a full-stack profile, never "Analytics Engineer" for
+    sharing the word "engineer" (linear.app, 2026-11-05)."""
+    kin = [p for p in of_targeted_kind(profile, postings) if not is_old(p)]
+    targeted = set().union(*(match_fit.role_families(t) for t in profile.target_roles))
     return max(
-        (len(words & _words(t)) / len(_words(t)) for t in targets if _words(t)),
-        default=0.0,
+        kin,
+        key=lambda p: (
+            bool(match_fit.role_families(p.title) & targeted),
+            closeness(p.title, profile.target_roles),
+        ),
+        default=None,
     )
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9+#]+", text.lower()))
+def of_targeted_kind(profile: ProfileSnapshot, postings: list[RolePosting]) -> list[RolePosting]:
+    """Open roles of a kind the person targets, wherever they are."""
+    return [
+        p
+        for p in postings
+        if p.availability != _CLOSED and match_fit.role_fit(profile, as_discovered(p)).ok
+    ]
 
 
-def _as_discovered(posting: RolePosting) -> SourcingDiscoveredPosting:
+def is_old(posting: RolePosting | SourcingDiscoveredPosting, now: datetime | None = None) -> bool:
+    """No date says nothing, so an undated posting is never old."""
+    if posting.posted_at is None:
+        return False
+    return (now or datetime.now(UTC)) - posting.posted_at > MAX_AGE
+
+
+def old_roles(postings: list[RolePosting]) -> int:
+    """Open postings left out for their age."""
+    return sum(1 for p in postings if p.availability != _CLOSED and is_old(p))
+
+
+def role_key(posting: RolePosting) -> str:
+    """Stable across re-research. Openings read off one careers page share
+    its URL: the title and place tell them apart."""
+    identity = "\n".join((posting.url or "", posting.title, posting.location or ""))
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def as_discovered(posting: RolePosting) -> SourcingDiscoveredPosting:
     workplace = posting.workplace_type or ("remote" if posting.remote else None)
     return SourcingDiscoveredPosting(
         title=posting.title,

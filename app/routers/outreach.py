@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import OUTREACH_DRAFT_PER_USER
 from app.db.session import get_db
 from app.schemas.outreach import (
     GmailDraftOut,
@@ -48,6 +50,7 @@ async def list_outreach_drafts(
     response_model=PipelineRunOut,
     status_code=202,
     responses=_OUTREACH_CLOSED_RESPONSE,
+    dependencies=[Depends(limit_by_user(OUTREACH_DRAFT_PER_USER))],
 )
 async def draft_outreach(
     person_id: UUID,

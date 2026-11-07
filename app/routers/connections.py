@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.errors import AppError
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import KEY_SAVE_PER_USER
 from app.core.settings import settings
 from app.db.session import get_db
 from app.schemas.connection import (
@@ -43,7 +45,11 @@ async def list_connections(
     return [ConnectionOut.model_validate(connection) for connection in connections]
 
 
-@router.put("/{provider}", response_model=ConnectionOut)
+@router.put(
+    "/{provider}",
+    response_model=ConnectionOut,
+    dependencies=[Depends(limit_by_user(KEY_SAVE_PER_USER))],
+)
 async def put_connection(
     provider: ConnectionProvider,
     body: ConnectionUpsert,

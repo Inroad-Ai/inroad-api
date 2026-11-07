@@ -9,13 +9,19 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_resume_parse_llm_provider
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import RESUME_PARSE_PER_USER
 from app.schemas.resume import ResumeParseResult
 from app.services import resume_parse as resume_parse_service
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 
 
-@router.post("/parse", response_model=ResumeParseResult, dependencies=[Depends(require_user_id)])
+@router.post(
+    "/parse",
+    response_model=ResumeParseResult,
+    dependencies=[Depends(require_user_id), Depends(limit_by_user(RESUME_PARSE_PER_USER))],
+)
 async def parse_resume(
     file: UploadFile = File(...),
     # Always the platform key: resume parsing is never routed to a user's own key.

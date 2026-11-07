@@ -1,0 +1,36 @@
+"""Every request limit in one place. Per-IP limits stop one machine from
+hammering an endpoint; per-email limits stop many machines from targeting
+one account or inbox; per-user limits cap paid work (LLM, Olostep, Hunter)."""
+
+from __future__ import annotations
+
+from app.core.rate_limit import RateLimit
+
+_MINUTE = 60
+_HOUR = 60 * _MINUTE
+
+# Auth, keyed by client IP.
+SIGNUP_PER_IP = RateLimit("signup:ip", limit=5, window_seconds=_HOUR)
+LOGIN_PER_IP = RateLimit("login:ip", limit=20, window_seconds=15 * _MINUTE)
+AUTH_EMAIL_PER_IP = RateLimit("auth-email:ip", limit=10, window_seconds=_HOUR)
+AUTH_TOKEN_PER_IP = RateLimit("auth-token:ip", limit=20, window_seconds=15 * _MINUTE)
+
+# Auth, keyed by the email address in the request body.
+LOGIN_PER_EMAIL = RateLimit("login:email", limit=10, window_seconds=15 * _MINUTE)
+# Each request sends a real email: low, so nobody can flood an inbox.
+AUTH_EMAIL_PER_EMAIL = RateLimit("auth-email:email", limit=3, window_seconds=_HOUR)
+
+# Signed-in, keyed by user.
+CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_seconds=15 * _MINUTE)
+
+# Paid work, keyed by user. Sized well above what one person does by hand in
+# the app, so only scripted use hits them.
+RESEARCH_PER_USER = RateLimit("research:user", limit=30, window_seconds=_HOUR)
+MATCH_PER_USER = RateLimit("match:user", limit=10, window_seconds=_HOUR)
+OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
+RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
+CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
+
+# Saving a key calls the provider to check it: unlimited, the save route is a
+# free oracle for testing stolen keys.
+KEY_SAVE_PER_USER = RateLimit("key-save:user", limit=10, window_seconds=_HOUR)

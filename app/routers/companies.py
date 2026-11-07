@@ -16,6 +16,12 @@ from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import (
+    CONTACT_SEARCH_PER_USER,
+    MATCH_PER_USER,
+    RESEARCH_PER_USER,
+)
 from app.core.settings import settings
 from app.db.session import async_session_factory, get_db
 from app.schemas.company import (
@@ -107,7 +113,12 @@ async def get_overview(
     )
 
 
-@router.post("/research", response_model=CompanyOut, status_code=201)
+@router.post(
+    "/research",
+    response_model=CompanyOut,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))],
+)
 async def research_domain(
     domain: str = Query(
         ...,
@@ -158,7 +169,7 @@ async def research_status(
     return ResearchStatus(domain=normalized, **state)
 
 
-@router.post("/research/stream")
+@router.post("/research/stream", dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))])
 async def stream_research_domain(
     domain: str = Query(..., min_length=3, max_length=253),
     refresh: bool = Query(default=False),
@@ -261,7 +272,12 @@ def _sse(events: AsyncIterator[str], extra: dict[str, str] | None = None) -> Str
     )
 
 
-@router.post("/match", response_model=PipelineRunOut, status_code=201)
+@router.post(
+    "/match",
+    response_model=PipelineRunOut,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
+)
 async def start_match(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
@@ -329,7 +345,11 @@ async def update_primary_contact(
     return CompanyOut.model_validate(company)
 
 
-@router.post("/{company_id}/contacts/search", response_model=CompanyDetail)
+@router.post(
+    "/{company_id}/contacts/search",
+    response_model=CompanyDetail,
+    dependencies=[Depends(limit_by_user(CONTACT_SEARCH_PER_USER))],
+)
 async def search_more_contacts(
     company_id: UUID,
     user_id: UUID = Depends(require_user_id),

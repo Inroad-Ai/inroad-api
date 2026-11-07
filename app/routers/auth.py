@@ -12,6 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.errors import AppError
+from app.core.rate_limit import enforce, limit_by_ip, limit_by_user, normalized_email
+from app.core.rate_limit_policies import (
+    AUTH_EMAIL_PER_EMAIL,
+    AUTH_EMAIL_PER_IP,
+    AUTH_TOKEN_PER_IP,
+    CHANGE_PASSWORD_PER_USER,
+    LOGIN_PER_EMAIL,
+    LOGIN_PER_IP,
+    SIGNUP_PER_IP,
+)
 from app.core.settings import settings
 from app.db.session import get_db
 from app.schemas.auth import (
@@ -37,7 +47,12 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 _CHECK_YOUR_INBOX = "If that address has an account, a link is on its way."
 
 
-@router.post("/signup", response_model=MessageResponse, status_code=201)
+@router.post(
+    "/signup",
+    response_model=MessageResponse,
+    status_code=201,
+    dependencies=[Depends(limit_by_ip(SIGNUP_PER_IP))],
+)
 async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
     """No session comes back: the account isn't usable until the emailed
     link is clicked."""
@@ -45,33 +60,52 @@ async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> Mes
     return MessageResponse(detail="Check your email for a confirmation link.")
 
 
-@router.post("/verify-email", response_model=TokenPair)
+@router.post(
+    "/verify-email",
+    response_model=TokenPair,
+    dependencies=[Depends(limit_by_ip(AUTH_TOKEN_PER_IP))],
+)
 async def verify_email(body: VerifyEmailRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
     return await auth_service.verify_email(db, token=body.token)
 
 
-@router.post("/resend-verification", response_model=MessageResponse)
+@router.post(
+    "/resend-verification",
+    response_model=MessageResponse,
+    dependencies=[Depends(limit_by_ip(AUTH_EMAIL_PER_IP))],
+)
 async def resend_verification(
     body: ResendVerificationRequest, db: AsyncSession = Depends(get_db)
 ) -> MessageResponse:
+    await enforce(AUTH_EMAIL_PER_EMAIL, normalized_email(body.email))
     await auth_service.resend_verification(db, email=body.email)
     return MessageResponse(detail=_CHECK_YOUR_INBOX)
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post("/login", response_model=TokenPair, dependencies=[Depends(limit_by_ip(LOGIN_PER_IP))])
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    await enforce(LOGIN_PER_EMAIL, normalized_email(body.email))
     return await auth_service.login(db, email=body.email, password=body.password)
 
 
-@router.post("/forgot-password", response_model=MessageResponse)
+@router.post(
+    "/forgot-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(limit_by_ip(AUTH_EMAIL_PER_IP))],
+)
 async def forgot_password(
     body: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)
 ) -> MessageResponse:
+    await enforce(AUTH_EMAIL_PER_EMAIL, normalized_email(body.email))
     await auth_service.forgot_password(db, email=body.email)
     return MessageResponse(detail=_CHECK_YOUR_INBOX)
 
 
-@router.post("/reset-password", response_model=TokenPair)
+@router.post(
+    "/reset-password",
+    response_model=TokenPair,
+    dependencies=[Depends(limit_by_ip(AUTH_TOKEN_PER_IP))],
+)
 async def reset_password(
     body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)
 ) -> TokenPair:
@@ -126,7 +160,11 @@ async def me(
     return CurrentUser.model_validate(user)
 
 
-@router.post("/password", response_model=TokenPair)
+@router.post(
+    "/password",
+    response_model=TokenPair,
+    dependencies=[Depends(limit_by_user(CHANGE_PASSWORD_PER_USER))],
+)
 async def change_password(
     body: ChangePasswordRequest,
     user_id: UUID = Depends(require_user_id),

@@ -91,6 +91,15 @@ class Settings(BaseSettings):
     fernet_key: str = ""
     env: str = "development"
 
+    # Request limits (core/rate_limit_policies.py), counted in Redis.
+    rate_limit_enabled: bool = Field(default=True, validation_alias="INROAD_RATE_LIMIT_ENABLED")
+    # How many reverse proxies in front of this API append to X-Forwarded-For.
+    # 0 trusts no header and uses the socket address; set it to the real hop
+    # count when deployed, or every user shares the proxy's address.
+    trusted_proxy_hops: int = Field(
+        default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
+    )
+
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.
     app_url: str = "http://localhost:3000"

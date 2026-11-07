@@ -40,6 +40,29 @@ def reset_state():
     history.clear()
 
 
+class MemoryCounterStore:
+    """Stands in for Redis so request limits never carry over between tests
+    or test runs. Windows never expire here; tests that need expiry set it."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.ttl: dict[str, int] = {}
+
+    async def increment(self, key: str, window_seconds: int) -> tuple[int, int]:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self.ttl.setdefault(key, window_seconds)
+        return self.counts[key], self.ttl[key]
+
+
+@pytest.fixture(autouse=True)
+def rate_limit_store(monkeypatch) -> MemoryCounterStore:
+    from app.core import rate_limit
+
+    memory = MemoryCounterStore()
+    monkeypatch.setattr(rate_limit, "store", memory)
+    return memory
+
+
 @pytest.fixture(autouse=True)
 def sent_emails(monkeypatch) -> list[dict[str, str]]:
     """Autouse so no test can reach the real Gmail API, and requestable by

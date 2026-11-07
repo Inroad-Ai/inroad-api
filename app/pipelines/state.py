@@ -23,6 +23,7 @@ class ProfileSnapshot(BaseModel):
     target_roles: list[str] = Field(default_factory=list)
     work_preference: list[str] = Field(default_factory=list)
     regions: list[str] = Field(default_factory=list)
+    excluded_places: list[str] = Field(default_factory=list)
     location: str | None = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[dict[str, Any]] = Field(default_factory=list)

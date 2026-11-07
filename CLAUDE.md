@@ -141,9 +141,11 @@ By default this repo does not crawl or extract company data itself:
   anyone no longer opted in, pulls new matches into `notifications` from the
   cursor in `sync_cursors`, and forwards what users did with them
   (`feedback_version` ahead of `feedback_synced_version`).
-- The snapshot is target roles, skills, location, work preference and saved
-  company domains (`services/opportunity_sync.py`'s `build_profile`). Never
-  resume text, work history, name or contact details.
+- The snapshot is target roles, skills, location, work preference, saved
+  company domains, years worked (a number from `match_fit`) and the country
+  codes the user left out (`services/opportunity_sync.py`'s
+  `build_profile`). Never resume text,
+  work history, name or contact details.
 - `services/intelligence_client.py` is the only way to call intelligence,
   signed with the same A-03 key as sourcing calls
   (`INROAD_INTELLIGENCE_BASE_URL`; empty makes the sync a no-op).

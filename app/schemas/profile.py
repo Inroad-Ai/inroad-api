@@ -4,8 +4,9 @@ import uuid
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.models.profile import EXCLUDED_REGION_VALUES
 from app.schemas.resume import (
     CertificateEntry,
     EducationEntry,
@@ -65,6 +66,16 @@ class ProfileUpsert(BaseModel):
     # "relocation" in work_preference.
     regions: list[RegionOption] = Field(default_factory=list, max_length=9)
     target_roles: list[str] = Field(default_factory=list)
+    excluded_places: list[str] | None = Field(
+        default=None,
+        max_length=60,
+        description=(
+            "Countries (ISO 3166-1 alpha-2) and regions whose roles are never shown: "
+            "onsite, relocation, or remote only there. Omit to leave the saved list "
+            "untouched; send an empty list to clear it. Regions: "
+            + ", ".join(EXCLUDED_REGION_VALUES)
+        ),
+    )
     # None and [] mean different things here, which is why these don't default
     # to empty lists like the two above.
     skills: list[str] | None = Field(default=None, description=_OMIT_VS_EMPTY)
@@ -78,6 +89,22 @@ class ProfileUpsert(BaseModel):
         max_length=5000,
         description=_SUMMARY_OMIT_VS_EMPTY,
     )
+
+    @field_validator("excluded_places")
+    @classmethod
+    def _known_places(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        kept: list[str] = []
+        for value in values:
+            place = value.strip()
+            place = place.upper() if len(place) == 2 else place.lower()
+            # Any two-letter code: the web's country list is wider than ours.
+            if place not in EXCLUDED_REGION_VALUES and not (len(place) == 2 and place.isalpha()):
+                raise ValueError(f"unknown country or region: {value[:40]}")
+            if place not in kept:
+                kept.append(place)
+        return kept
 
 
 class ProfileOut(BaseModel):
@@ -98,6 +125,7 @@ class ProfileOut(BaseModel):
     career_arc_parsed_json: dict[str, Any] | None
     work_preference: list[WorkPreferenceOption]
     regions: list[RegionOption] = Field(default_factory=list)
+    excluded_places: list[str] = Field(default_factory=list)
     target_roles: list[str]
     summary: str | None = None
     skills: list[str] = Field(default_factory=list)

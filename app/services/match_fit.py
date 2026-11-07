@@ -8,6 +8,8 @@ Location, per work preference (matching v2 design, section 4):
 - remote: a remote posting open to the person's country - it names that
   country, or a region or "worldwide" that includes it. A remote posting
   that names only other countries, or no place at all, does not fit;
+- in every case: a posting whose countries are all ones the person left out
+  (excluded_places) never fits, onsite, relocation or remote alike;
 - relocation: a posting in one of the person's chosen regions (anywhere
   when none is chosen) with a stated visa or relocation offer: the
   posting's own, else the company's (its other postings, Hacker News hiring
@@ -56,6 +58,15 @@ REGION_COUNTRIES: dict[str, frozenset[str] | None] = {
     "us": frozenset({"US"}),
     "canada": frozenset({"CA"}),
     "worldwide": None,
+}
+# Regions a person can leave out (models/profile.EXCLUDED_REGION_VALUES).
+EXCLUDED_REGION_COUNTRIES: dict[str, frozenset[str]] = {
+    "europe": _EUROPE,
+    "middle_east": _MIDDLE_EAST,
+    "africa": _AFRICA,
+    "asia_pacific": _APAC,
+    "latin_america": _LATAM,
+    "north_america": _NORTH_AMERICA,
 }
 _EVERYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
 _REGIONS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
@@ -188,6 +199,9 @@ def location_fit(
     remote = posting.workplace_type == "remote" or any(
         _REMOTE.search(location) for location in posting.locations
     )
+    excluded = excluded_countries(profile.excluded_places)
+    if countries and countries <= excluded:
+        return Fit(False, f"{place} is a place you left out")
     in_home = bool(home) and home in countries
     if preferences & {"onsite", "hybrid"} and in_home and posting.workplace_type != "remote":
         return Fit(True, f"{_mode(posting)} in {place}")
@@ -296,6 +310,14 @@ def _month(value: object, *, today: datetime, end: bool) -> int | None:
     if not month or not 1 <= month <= 12:
         month = 12 if end else 1
     return year * 12 + month - 1
+
+
+def excluded_countries(places: list[str]) -> frozenset[str]:
+    """ISO codes for the countries and regions a person left out."""
+    codes: set[str] = set()
+    for place in places:
+        codes |= EXCLUDED_REGION_COUNTRIES.get(place, {place.upper()})
+    return frozenset(codes)
 
 
 def role_families(text: str) -> set[str]:

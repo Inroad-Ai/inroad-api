@@ -58,7 +58,7 @@ async def sync(db, fake: FakeIntelligence) -> dict[str, int]:  # type: ignore[no
 # --- the snapshot ---------------------------------------------------------------------
 
 
-async def test_the_snapshot_holds_only_roles_skills_location_preference_and_saved_domains(
+async def test_the_snapshot_holds_only_roles_skills_location_preference_domains_and_years(
     db_session,
 ):
     user_id = await opted_in_user(
@@ -67,7 +67,9 @@ async def test_the_snapshot_holds_only_roles_skills_location_preference_and_save
         resume={
             "skills": ["Python", "x" * 101, 7, "  Go "],
             "summary": "Private summary text",
-            "work_history": [{"company": "Secret Corp"}],
+            "work_history": [
+                {"company": "Secret Corp", "start_date": "Jan 2020", "end_date": "Dec 2022"}
+            ],
         },
     )
     db_session.add_all(
@@ -86,6 +88,8 @@ async def test_the_snapshot_holds_only_roles_skills_location_preference_and_save
         "location": "Berlin, Germany",
         "work_preference": ["remote"],
         "followed_domains": ["acme.com"],
+        "years_experience": 3.0,  # the history stays here; only the years cross
+        "excluded_countries": [],
     }
 
 
@@ -95,6 +99,7 @@ async def test_a_user_without_a_profile_still_gets_their_saved_companies(db_sess
     await db_session.flush()
     profile = await opportunity_sync.build_profile(db_session, user_id=user_id)
     assert (profile.target_roles, profile.followed_domains) == ([], ["acme.com"])
+    assert profile.years_experience is None
 
 
 # --- pushing snapshots ----------------------------------------------------------------
@@ -380,3 +385,17 @@ async def test_alerts_are_off_by_default_and_toggle_without_touching_the_cadence
 
     nothing = await settings_service.update_settings(db_session, user_id=user_id)
     assert nothing == on
+
+
+async def test_places_left_out_cross_as_country_codes(db_session):
+    user_id = await opted_in_user(db_session, "away@opps.test")
+    profile = await db_session.get(
+        Profile,
+        (
+            await db_session.execute(select(Profile.id).where(Profile.user_id == user_id))
+        ).scalar_one(),
+    )
+    profile.excluded_places = ["IN", "north_america"]
+    await db_session.flush()
+    built = await opportunity_sync.build_profile(db_session, user_id=user_id)
+    assert built.excluded_countries == ["CA", "IN", "US"]

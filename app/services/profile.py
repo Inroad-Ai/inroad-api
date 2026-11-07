@@ -41,6 +41,7 @@ def snapshot(profile: Profile) -> ProfileSnapshot:
         target_roles=profile.target_roles,
         work_preference=profile.work_preference,
         regions=profile.regions,
+        excluded_places=profile.excluded_places,
         location=profile.location,
         skills=resume.get("skills") or [],
         work_history=resume.get("work_history") or [],
@@ -58,6 +59,8 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
     values = data.model_dump(exclude=_RESUME_FIELDS)
     values["work_preference"] = [option.value for option in data.work_preference]
     values["regions"] = list(dict.fromkeys(option.value for option in data.regions))
+    if data.excluded_places is None:
+        values.pop("excluded_places")
 
     provided_resume_fields = _RESUME_FIELDS.intersection(data.model_fields_set)
     if provided_resume_fields:

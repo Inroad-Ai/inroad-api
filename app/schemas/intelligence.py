@@ -18,6 +18,8 @@ class IntelligenceProfile(BaseModel):
     location: str | None
     work_preference: list[str]
     followed_domains: list[str] = Field(max_length=500)
+    years_experience: float | None = None
+    excluded_countries: list[str] = Field(default_factory=list, max_length=300)
 
 
 class IntelligenceMatch(BaseModel):

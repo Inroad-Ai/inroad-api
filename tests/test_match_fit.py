@@ -260,3 +260,37 @@ def test_a_posting_naming_none_of_the_persons_skills_does_not_fit():
     assert skills_fit(profile, python).ok
     assert skills_fit(profile, thin).ok
     assert skills_fit(ProfileSnapshot(), java).ok
+
+
+@pytest.mark.parametrize(
+    ("posting", "ok"),
+    [
+        (_posting(locations=["Remote, India"], workplace_type="remote"), False),
+        (_posting(locations=["Bengaluru"], country="IN", workplace_type="onsite"), False),
+        # Open to Pakistan too: only India is left out.
+        (
+            _posting(locations=["Remote - India", "Remote - Pakistan"], workplace_type="remote"),
+            True,
+        ),
+        (_posting(locations=["Remote (APAC)"], workplace_type="remote"), True),
+        (_posting(locations=["Remote - Worldwide"], workplace_type="remote"), True),
+    ],
+)
+def test_a_role_only_in_a_place_left_out_never_fits(posting, ok):
+    person = PK_REMOTE.model_copy(update={"excluded_places": ["IN"]})
+    verdict = fit(person, posting)
+    assert verdict.ok is ok
+    if not ok:
+        assert verdict.reason.endswith("is a place you left out")
+
+
+def test_a_region_left_out_covers_its_countries():
+    moving = ProfileSnapshot(
+        target_roles=["Frontend Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        excluded_places=["middle_east"],
+    )
+    offer = dict(relocation_support="offered")
+    assert not fit(moving, _posting(locations=["Dubai"], country="AE", **offer)).ok
+    assert fit(moving, _posting(locations=["Berlin"], country="DE", **offer)).ok

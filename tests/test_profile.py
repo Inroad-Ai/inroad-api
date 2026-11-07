@@ -341,3 +341,28 @@ async def test_relocation_regions_are_saved_once_each_and_only_from_the_list(db_
 
     with pytest.raises(ValueError):
         _submission(regions=["mars"])
+
+
+async def test_excluded_places_are_saved_normalized_and_kept_when_omitted(db_session):
+    user_id = await make_user(db_session, "excluded@profile.test")
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(excluded_places=["in", " IN", "Asia_Pacific"]),
+    )
+    assert ProfileOut.from_profile(saved).excluded_places == ["IN", "asia_pacific"]
+
+    # A form that does not carry the list leaves it alone.
+    saved = await profile_service.save_profile(db_session, user_id=user_id, data=_submission())
+    assert saved.excluded_places == ["IN", "asia_pacific"]
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(excluded_places=[])
+    )
+    assert saved.excluded_places == []
+
+
+@pytest.mark.parametrize("place", ["I1", "mars", "India"])
+def test_excluded_places_must_be_a_country_code_or_a_listed_region(place):
+    with pytest.raises(ValueError):
+        _submission(excluded_places=[place])

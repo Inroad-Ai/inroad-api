@@ -1,29 +1,36 @@
 # Security Policy
 
-This repo is private and invite-only, part of the `Inroad-Ai` org along with
-`inroad-web`, `inroad-sourcing`, `inroad-docs` and the reserved
-`inroad-intelligence`. This file covers all of them; you don't need a
-separate copy in each one to know where to report something.
+This policy covers every repo in the `Inroad-Ai` org: `inroad-api`,
+`inroad-web`, `inroad-sourcing`, `inroad-intelligence`, `inroad-docs` and
+`inroad-admin`. The other repos point here instead of keeping their own copy.
 
 ## Reporting a vulnerability
 
-If you find a security issue in any of these repos (a broken
-authorization check, a leaked secret, a way to read another user's data, a
-dependency with a known CVE that's actually reachable), report it directly
-to abdulmoiz3140@gmail.com. Don't open a public GitHub issue for it.
+Report it privately through GitHub: open the affected repo's **Security** tab
+and click **Report a vulnerability** (for this repo,
+<https://github.com/Inroad-Ai/inroad-api/security/advisories/new>). Only the
+maintainers can see the report. Don't open a public issue, pull request or
+discussion for it.
 
 Include what you found, how to reproduce it, and what you think the impact
 is. You'll get an acknowledgment within 2 business days and a fix or
-mitigation plan within 7, depending on severity.
+mitigation plan within 7, depending on severity. Once a fix ships, the
+advisory is published and you're credited unless you ask not to be.
+
+## Supported versions
+
+Only the latest commit on the default branch (`staging`, or `main` where a
+repo has no `staging`) gets security fixes. There are no maintained release
+lines yet.
 
 ## Scope
 
-In scope: `inroad-api`, `inroad-web`, `inroad-sourcing`, `inroad-docs`, and
-any infrastructure they depend on directly (Postgres, Redis, the Gmail OAuth
-integration, the Apollo/Hunter connections, Olostep, the service-token
-boundary between `inroad-api` and `inroad-sourcing`). Third-party services
-themselves (Gmail, Apollo, Hunter, Olostep, the LLM providers) are out of
-scope, report those to the vendor.
+In scope: all six repos above and the boundaries between them (the Ed25519
+service tokens `inroad-api` uses to call `inroad-sourcing` and
+`inroad-intelligence`), plus how the code uses Postgres, Redis, Gmail OAuth,
+the Apollo and Hunter connections, Olostep and the LLM providers.
+Third-party services themselves (Gmail, Apollo, Hunter, Olostep, the LLM
+providers) are out of scope; report those to the vendor.
 
 ## What matters most here
 
@@ -40,8 +47,9 @@ scope, report those to the vendor.
   `inroad-api` holds.
 - Service boundary: `inroad-sourcing` must never receive user data (no
   `user_id`, resume, profile text, saved companies or Apollo/Hunter
-  results), and must refuse any request without a verified service token.
-  A path that leaks either way is high severity.
+  results), and `inroad-intelligence` receives only an opted-in user's
+  profile snapshot. Both must refuse any request without a verified service
+  token. A path that leaks either way is high severity.
 - Resume/file handling: uploaded files are processed in memory and never
   persisted to storage. A path that writes a raw upload to disk or object
   storage is a regression, not a feature.

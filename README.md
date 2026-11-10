@@ -1,528 +1,317 @@
-# Inroad API
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inroad-logo-dark.png">
+    <img alt="Inroad" src=".github/assets/inroad-logo-light.png" height="56">
+  </picture>
+</p>
 
-Inroad's FastAPI backend and its arq worker: users and auth, profile and
-resume, personalized matching and ranking, saved companies, people, notes,
-outreach through the user's Gmail, Apollo/Hunter enrichment with the user's
-own keys, and the only API the web frontend calls.
+<h3 align="center">inroad-api</h3>
 
-## Where this fits
+<p align="center">
+  The FastAPI backend for Inroad: accounts, profiles, matching, company research and outreach.
+</p>
 
-Repos under the `Inroad-Ai` GitHub org:
+<p align="center">
+  <a href="https://github.com/Inroad-Ai/inroad-docs">Docs</a> ·
+  <a href="https://github.com/Inroad-Ai/inroad-api/issues">Issues</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://www.devweekends.com/dwosi">DWOSI</a>
+</p>
 
-- `inroad-api` (this repo) — FastAPI backend plus arq worker, port 8000
-- `inroad-web` — Next.js frontend; talks only to this API
-- `inroad-sourcing` — FastAPI service plus arq worker, port 8001: public
-  company data (discovery, crawling, Olostep, LLM extraction with evidence,
-  ATS boards, public people, news and signals). Holds no user data; called
-  only by this repo, with a service token
-- `inroad-intelligence` — FastAPI service plus arq worker, port 8002:
-  matching for opportunity alerts. Called only by this repo
-- `inroad-docs` — architecture docs, rules, local full-stack setup
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
+  <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
+</p>
 
-The current-state architecture, with diagrams, is `inroad-docs`'s
-`docs/architecture/system-architecture.md`; flags, data flow and open gaps
-are in `docs/architecture/sourcing-migration.md`.
 
-## How research and matching work today
+The FastAPI backend for Inroad, plus its arq background worker. It owns users,
+auth, profiles and resumes, matching and ranking, saved companies, people,
+outreach, and is the only API the web frontend calls.
 
-- **Research** (`POST /api/companies/research/stream?domain=`): with
-  `INROAD_RESEARCH_ORCHESTRATION=job` (default) the route enqueues
-  `complete_company_research` on this repo's arq queue and streams a replay
-  of the job's per-user progress log from Redis. The response carries
-  `X-Inroad-Research-Resumable: 1`, so a browser whose connection dropped
-  (or that hit an API restart) re-opens the stream and gets the log from
-  the start. `GET /api/companies/research/status?domain=` returns the
-  user's latest state. With `INROAD_RESEARCH_BACKEND=sourcing` (default) the
-  worker asks `inroad-sourcing` (`POST /v1/company-research` with
-  `max_age_seconds=INROAD_RESEARCH_MAX_AGE_SECONDS`, so a recent run for the
-  domain is shared), reads its dossier v2, runs the people and signals
-  collections, applies the user's own Apollo/Hunter overlay, and saves the
-  company for that user.
-- **Matching** (`POST /api/companies/match`, then
-  `GET /api/companies/match/{run_id}`): the worker runs the match graph.
-  With `INROAD_MATCH_DISCOVERY_BACKEND=sourcing` (default) candidates come
-  from `inroad-sourcing`'s `/v1/company-discovery` (at most 4 roles, 6
-  generic skill terms, a city and a remote flag leave this service); the
-  user's saved companies are dropped and the rest ranked here
-  (`services/match_discovery.py`), then the top ones researched as above.
-- `legacy` on either backend flag selects the old in-API Olostep/LLM path
-  described in "Original prototype" below. Neither backend falls back to
-  the other.
+Inroad is for people job hunting who have decided the job board is a dead end:
+build a profile once, and the platform finds companies that fit, researches
+each one properly, and drafts outreach that sounds like a real person did the
+homework.
 
-**The API worker is required for both research and matching.** See
-"Running locally".
-
-### Sourcing and service-token settings
-
-| Variable | Default | Controls |
-| --- | --- | --- |
-| `INROAD_RESEARCH_BACKEND` | `sourcing` | `legacy` = old in-API research |
-| `INROAD_MATCH_DISCOVERY_BACKEND` | `sourcing` | `legacy` = old in-API Olostep + LLM discovery |
-| `INROAD_RESEARCH_ORCHESTRATION` | `job` | `job` = research runs in the API worker; `inline` = old in-process task |
-| `INROAD_RESEARCH_MAX_AGE_SECONDS` | `86400` | Reuse window for shared research; a forced refresh asks for new |
-| `INROAD_SOURCING_BASE_URL` | empty | Sourcing base URL; empty = sourcing not configured |
-| `INROAD_SOURCING_CONNECT_TIMEOUT_SECONDS`, `INROAD_SOURCING_READ_TIMEOUT_SECONDS`, `INROAD_SOURCING_MAX_ATTEMPTS` | `3.0`, `10.0`, `3` | Per-call limits of `services/sourcing_client.py` |
-| `INROAD_SOURCING_RESEARCH_TIMEOUT_SECONDS`, `INROAD_SOURCING_DISCOVERY_TIMEOUT_SECONDS` | `420`, `180` | How long the worker waits for a sourcing run (they also size the worker's `job_timeout`) |
-| `INROAD_SERVICE_TOKEN_ISSUER` | `inroad-api` | Issuer of the Ed25519 service token |
-| `INROAD_SERVICE_TOKEN_KEY_ID`, `INROAD_SERVICE_TOKEN_PRIVATE_KEY` | empty | Signing key; unset = service calls unavailable |
-| `INROAD_SERVICE_TOKEN_LIFETIME_SECONDS` | `120` | Token lifetime (60 to 900) |
-| `INROAD_ARQ_QUEUE_NAME` | `arq:queue` | This service's arq queue (sourcing uses its own) |
-
-Generate a keypair with `uv run python scripts/generate_service_keypair.py`:
-the private key goes into `INROAD_SERVICE_TOKEN_PRIVATE_KEY`, the public key
-into `inroad-sourcing`'s `SERVICE_AUTH_TRUSTED_ISSUERS`. The key is
-independent of `JWT_SECRET` and never derived from it.
-
-## Original prototype (now the legacy research path)
-
-> The sections from here to "Endpoints" describe the original in-memory
-> research prototype this repo started as. Its orchestrator is what
-> `INROAD_RESEARCH_BACKEND=legacy` still runs. The `GET /api/research?domain=`
-> route it describes no longer exists (only `GET /api/research/history`
-> does, filled only by the legacy path), and the bundled
-> `app/static/index.html` still calls the removed route.
-
-Concurrent, timeout-safe company research tool. Given a domain, it fetches
-homepage content, recent news, and hiring signals in parallel and returns
-a structured dossier, in the time of the slowest single call instead of
-the sum of all three.
-
-Measured against `stripe.com` on a home connection:
+## How it fits
 
 ```
-  homepage    1093 ms
-  news         296 ms
-  hiring      1455 ms
-  SUM         2843 ms   <- what sequential code would cost
-  CONCURRENT   765 ms   <- what run_research() actually costs
+inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-sourcing (public company data)
+                                     └──> inroad-intelligence (opportunity feed) ──> inroad-sourcing
 ```
 
-## Why this exists
+- This repo holds all user data in Postgres and is the only service the web
+  ([inroad-web](https://github.com/Inroad-Ai/inroad-web)) talks to.
+- Company research and match discovery are delegated to
+  [inroad-sourcing](https://github.com/Inroad-Ai/inroad-sourcing). Sourcing
+  never receives user data: research sends a domain and a request id;
+  discovery sends at most 4 target roles, 6 generic skill terms, a city and a
+  remote flag. Saved companies are filtered out here, after discovery.
+- Opportunity alerts come from
+  [inroad-intelligence](https://github.com/Inroad-Ai/inroad-intelligence),
+  only for users who opt in. The snapshot sent is roles, skills, location,
+  work preference, saved company domains, years worked and excluded
+  countries, never resume text, name or contact details.
+- Every call to sourcing and intelligence is signed with a short-lived
+  Ed25519 service token (`app/core/service_tokens.py`). This repo holds the
+  private key; the other services hold only the public key.
 
-Built as the capstone for "Modern Python and Async for AI Systems"; the core
-lesson is the same mechanism every agent framework uses when it fans out
-multiple tool calls in a single turn: run them concurrently, cap each with
-its own timeout, and degrade gracefully when one fails instead of taking
-down the whole response.
+How the services fit together is described in
+[system-architecture.md](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/system-architecture.md)
+in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 
-## Architecture
+## What it does
 
-```mermaid
-flowchart TB
-    UI["app/static/index.html<br/><i>vanilla JS, no build step</i>"]
-    API["app/main.py<br/><i>FastAPI routes only</i>"]
-    ORCH["app/services/research.py<br/><b>run_research()</b><br/><i>TaskGroup + per-tool timeout</i>"]
+- **Auth**: email and password signup with email verification, login,
+  refresh and logout, forgot and reset password, Google sign-in
+  (`/api/auth`). Rate limited per IP or per user, counted in Redis.
+- **Profile and resume**: read and update the profile (`/api/profile`); parse
+  an uploaded PDF or DOCX resume into structured fields (`/api/resume/parse`).
+  The file is read in process and never written to storage.
+- **Company matching**: `POST /api/companies/match` queues a run on the
+  worker, which asks sourcing for candidates, ranks them here, and researches
+  the top ones. Poll `GET /api/companies/match/{run_id}`.
+- **Company research**: `POST /api/companies/research/stream` queues a
+  research job and streams its progress from Redis. The stream can be
+  reopened after a dropped connection or an API restart.
+- **Saved companies**: list, detail, pipeline stage, primary contact, notes,
+  ratings, contact search, and overview stats (`/api/companies`).
+- **People**: contacts at saved companies, their stage, and enrichment through
+  the user's own Apollo or Hunter connection (`/api/people`).
+- **Outreach**: LLM drafts run as worker jobs, can be edited, saved as a Gmail
+  draft, or sent from the user's own Gmail (`/api/people/{person_id}/outreach`).
+- **Connections**: Apollo and Gmail over OAuth, and the user's own API keys
+  for Hunter, OpenAI, Groq, ModelScope and Gemini, encrypted at rest with
+  Fernet (`/api/connections`). A user key can be assigned per purpose in
+  `/api/settings/llm`.
+- **Notifications**: the opportunity feed synced from intelligence every 10
+  minutes by a worker cron job (`/api/notifications`).
+- **Health**: `GET /health`. Interactive API docs at `/docs`, schema at
+  `/openapi.json`.
 
-    HP["homepage.py<br/>fetch_homepage()"]
-    NW["news.py<br/>fetch_news()"]
-    HR["hiring.py<br/>check_hiring()"]
+## Tech stack
 
-    CLIENT["utils/http_client.py<br/><i>one shared AsyncClient</i>"]
-    MODELS["models/dossier.py<br/><i>every field Optional</i>"]
+- Python 3.11+ (CI and the Dockerfile use 3.12), managed with
+  [uv](https://docs.astral.sh/uv/)
+- FastAPI 0.115+, Uvicorn, Pydantic 2.9+, pydantic-settings
+- PostgreSQL 15 through SQLAlchemy 2.0 (async) and asyncpg, migrations with
+  Alembic
+- Redis 7 with arq for background jobs and cron; LangGraph for the match
+  pipeline
+- httpx for outbound calls; PyJWT and bcrypt for auth; cryptography (Fernet)
+  for stored keys
+- LLM clients behind one `BaseLLMProvider` interface: OpenAI, Groq, Gemini
+  (google-genai), Anthropic, and ModelScope (OpenAI-compatible)
+- pdfplumber and python-docx for resume text
+- pytest, pytest-asyncio and Ruff for development
 
-    CACHE["services/cache.py<br/><b>TTLCache</b><br/><i>in-process, keyed by domain</i>"]
-    HIST["services/history.py<br/><b>RunHistory</b><br/><i>in-process, newest first</i>"]
+## Getting started
 
-    SITE(["company homepage"])
-    RSS(["Google News RSS"])
-    ATS(["Greenhouse / Lever / careers page"])
+### Prerequisites
 
-    UI -->|"GET /api/research?domain="| API
-    API -->|"GET /api/research/history"| HIST
-    API --> ORCH
-    ORCH <-->|"hit? return, skip fan-out"| CACHE
-    ORCH -.->|"budget 1"| HP
-    ORCH -.->|"budget 2"| NW
-    ORCH -.->|"budget 3"| HR
-    HP --> CLIENT
-    NW --> CLIENT
-    HR --> CLIENT
-    CLIENT --> SITE
-    CLIENT --> RSS
-    CLIENT --> ATS
-    ORCH -->|"on real fetch only"| HIST
-    ORCH ==>|"CompanyDossier"| MODELS
-    MODELS ==> API
+- Python 3.11 or newer and uv
+- Docker, for the local Postgres and Redis in `docker-compose.yml` (or your own
+  Postgres 15 and Redis 7)
 
-    classDef orch fill:#1e5fd6,stroke:#1e5fd6,color:#fff
-    classDef tool fill:#eef3ff,stroke:#1e5fd6,color:#14161a
-    classDef ext fill:#f3f4f6,stroke:#9aa3b2,color:#14161a,stroke-dasharray:4 3
-    classDef store fill:#fff4e0,stroke:#d98a1e,color:#14161a
-    class ORCH orch
-    class HP,NW,HR tool
-    class SITE,RSS,ATS ext
-    class CACHE,HIST store
-```
-
-Dotted arrows are the fan-out: three tasks started together, each wrapped in
-its own `asyncio.timeout()`. The cache sits in front of all of it — a hit
-returns before any task is created, so a repeat lookup costs no HTTP at all.
-
-## Request flow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant B as Browser
-    participant A as FastAPI
-    participant R as run_research()
-    participant H as fetch_homepage
-    participant N as fetch_news
-    participant J as check_hiring
-
-    B->>A: GET /api/research?domain=stripe.com
-    A->>A: normalize_domain() + validate
-    A->>R: run_research("stripe.com")
-
-    Note over R: async with asyncio.TaskGroup()
-
-    par all three start at t=0
-        R->>H: budget 5s
-        H-->>R: HomepageResult (1093ms)
-    and
-        R->>N: budget 5s
-        N-->>R: NewsResult (296ms)
-    and
-        R->>J: budget 5s
-        J--xR: ConnectError (site down)
-        Note over R: caught, recorded as<br/>errors["hiring"], NOT re-raised
-    end
-
-    Note over R: TaskGroup exits once all three settle
-
-    R-->>A: CompanyDossier(hiring=None, partial=True)
-    A-->>B: 200 OK
-    Note over B: two cards render,<br/>third shows "unavailable"
-```
-
-Step 12 is the whole design. If `check_hiring`'s exception were allowed to
-escape its wrapper, `TaskGroup` would cancel the two siblings that had
-already succeeded and the user would get nothing instead of two thirds.
-
-## What's actually happening under the hood
-
-- All three lookups run inside an `asyncio.TaskGroup`, not sequentially
-- Each call has its own `asyncio.timeout()`, default 5s, so a dead site
-  can't hang the other two
-- A failed or timed-out call becomes `null` in the response, it never
-  raises past the orchestrator
-- One shared `httpx.AsyncClient` handles all outbound requests
-- Repeat lookups inside `CACHE_TTL_SECONDS` skip the fan-out entirely and
-  come back with `from_cache: true`
-
-Details that are easy to get wrong:
-
-- **The catch-all in `_run_tool` is load-bearing, not lazy.** `TaskGroup`
-  cancels every sibling the moment one child raises. Swallowing per tool is
-  what converts "one tool broke" into a partial dossier instead of no
-  dossier. `asyncio.CancelledError` is deliberately re-raised so real
-  teardown still works.
-- **There are two timeout layers.** `asyncio.timeout()` can only fire at an
-  `await` point, so a tool that blocks the event loop without yielding would
-  sail past its own budget. `TOTAL_TIMEOUT` wraps the entire `TaskGroup` as a
-  backstop.
-- **`open_roles: null` and `open_roles: 0` mean different things.** `null` is
-  "we found a careers page but never counted roles", `0` is "we counted and
-  there are none".
-- **A cache hit returns a copy, not the stored object.** `from_cache` is set
-  via `model_copy`, because the cached dossier is shared with every future hit
-  and with the history log — flipping the flag in place would corrupt both.
-- **Cache hits are not history entries.** History records real fetches only,
-  so three requests for the same domain in an hour show up as one run, not
-  three.
-- **Partial dossiers get cached too.** Retrying a dead site on every request
-  for an hour is worse than briefly serving a "homepage unavailable"; the
-  `errors` map says exactly what was missing. Lower `CACHE_TTL_SECONDS` if
-  that trade-off doesn't suit you.
-
-A partial dossier is still a `200`. `partial: true` and the `errors` map tell
-the caller what's missing:
-
-```json
-{
-  "domain": "example-that-is-down.com",
-  "homepage": null,
-  "news": { "query": "...", "count": 6, "items": [] },
-  "hiring": { "is_hiring": true, "open_roles": 548, "source": "greenhouse" },
-  "errors": { "homepage": "could not connect" },
-  "partial": true,
-  "from_cache": false,
-  "elapsed_ms": 1279
-}
-```
-
-Only malformed input is a `4xx` — `?domain=not a domain` returns `422`.
-
-### Endpoints
-
-| Route | Returns |
-| --- | --- |
-| `GET /` | The bundled single-page UI |
-| `GET /api/research?domain=` | One `CompanyDossier` |
-| `GET /api/research/history` | List of recent `CompanyDossier`, newest first |
-| `GET /health` | Status plus the active timeout config |
-| `GET /docs` | Interactive OpenAPI docs |
-
-Measured against a running server, cold then warm:
-
-```
-GET /api/research?domain=stripe.com   from_cache false   1615 ms
-GET /api/research?domain=stripe.com   from_cache true       0 ms
-```
-
-Domains are normalized before the cache is consulted, so
-`?domain=https://www.Stripe.com/pricing` hits the same entry as
-`?domain=stripe.com`.
-
-CORS is enabled for `ALLOWED_ORIGIN` (default `http://localhost:3000`) so a
-separately-hosted frontend can call the API. The bundled UI is same-origin and
-doesn't need it.
-
-## Running locally
-
-> **This section predates Postgres, auth, the LLM pipeline, and the
-> background job queue** and describes an earlier, in-memory version of this
-> API. It's kept as-is rather than silently rewritten; treat the rest of
-> this README with that in mind. The one thing that *is* current, because
-> it's the thing that bites people, is below.
-
-This app needs a running Postgres and Redis; it will not start without
-them. If you only cloned this repo (a single backend ticket, say), clone
-[`inroad-docs`](https://github.com/Inroad-Ai/inroad-docs) as a sibling and
-run `docker compose up -d` there first, or point `DATABASE_URL`/`REDIS_URL`
-at instances you already have running. See `inroad-docs`'s README for the
-Quickstart; `inroad-docs/local/inroad-local.sh up` runs the whole stack
-(this API and its worker, `inroad-sourcing`'s API and worker, and the web)
-against loopback Postgres and Redis. Research on the default sourcing
-backend needs `inroad-sourcing` running and `INROAD_SOURCING_BASE_URL` plus
-the service-token key set.
-
-Requires **Python 3.11 or newer**. `asyncio.TaskGroup` and `asyncio.timeout`
-were both added in 3.11, and they are the two primitives the entire project is
-built on. macOS system Python (3.9) will not work.
+### Setup
 
 ```bash
+git clone https://github.com/Inroad-Ai/inroad-api.git
 cd inroad-api
-uv sync                            # creates .venv and installs from uv.lock
-
-cp .env.example .env               # fill in DATABASE_URL, JWT_SECRET, FERNET_KEY at minimum
+uv sync                          # creates .venv from uv.lock
+docker compose up -d             # Postgres on 5432, Redis on 6379
+cp .env.example .env             # then fill in the values below
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
 ```
 
-### The arq worker is a second process - it's easy to forget it
+The compose file creates the user, password and database `inroad`, which
+matches the `DATABASE_URL` in `.env.example`.
 
-Company matching ("Job Run") doesn't run inline: `POST /api/companies/match`
-creates a `pipeline_runs` row, drops a job on Redis, and returns immediately.
-Company research works the same way by default
-(`INROAD_RESEARCH_ORCHESTRATION=job`): the stream route enqueues
-`complete_company_research` and only replays its progress. A **separate
-process**, the arq worker (`match_companies` and
-`complete_company_research`), is what actually watches that queue and does
-the work. Without it, the job just sits in Redis forever - not stuck, not
-slow, never started - and the frontend waits on a run that structurally
-cannot ever complete.
+### Configuration
 
-```bash
-# needs Postgres + Redis running: docker compose up -d postgres redis (from the repo root)
-source .venv/bin/activate
-arq app.jobs.worker.WorkerSettings
-```
+Settings are read from `.env` (`app/core/settings.py` and
+`app/core/config.py`). `.env.example` documents nearly all of them; a few
+tuning values (`APOLLO_BASE_URL`, `ASHBY_API`, `CONTACT_ENRICHMENT_TIMEOUT_SECONDS`,
+`PEOPLE_TIMEOUT_SECONDS`, `MAX_BODY_TEXT_CHARS`) live only in `app/core/config.py`
+with working defaults.
 
-Or run everything - Postgres, Redis, uvicorn, and the worker - with one
-command:
+**Required**
 
-```bash
-./scripts/dev.sh
-```
-
-(`scripts/dev.sh` does not start `inroad-sourcing`; use
-`inroad-docs/local/inroad-local.sh` for the full stack.)
-
-Then hit the API directly:
-
-```bash
-curl "http://127.0.0.1:8000/health"
-```
-
-Interactive API docs are at <http://127.0.0.1:8000/docs>; the product UI is
-`inroad-web`.
-
-## Running tests
-
-```bash
-uv run pytest
-uv run pytest tests/test_research.py -v
-```
-
-`DATABASE_URL` and `REDIS_URL` must be set. Database tests create and
-migrate a dedicated test database named by `API_TEST_DB_NAME` (default
-`inroad_test`), each test inside a rolled-back transaction. When another
-stack shares the machine, give the run its own database and Redis DB, e.g.
-`API_TEST_DB_NAME=<disposable db> REDIS_URL=redis://localhost:6379/7 uv run pytest`.
-
-No network is touched: `tests/conftest.py` blanks every provider key
-(LLMs, Olostep, Apollo, Google/Gmail) and `INROAD_SOURCING_BASE_URL`, and
-refuses any DNS lookup of a non-loopback name and any non-loopback
-connection, so a missing mock fails instead of calling a provider. Sourcing
-calls are tested against `httpx.MockTransport`; the dossier v2 contract
-fixture in `tests/contract/` is shared with `inroad-sourcing`.
-
-The tests below cover the legacy orchestrator. `test_services.py` drives a real `httpx.AsyncClient`
-over an `httpx.MockTransport`, so the service code runs exactly as it does in
-production and only the socket is fake. Each tool gets a happy path plus a
-failing case and, where it matters, a slow one.
-
-**`test_research.py` is the file that proves the README's claims**, by making
-each one falsifiable:
-
-| Test | What breaks it |
-| --- | --- |
-| `test_all_three_tools_run_concurrently` | Three 0.30s tools must finish in under 0.60s. Awaiting them in sequence lands at ~0.90s and fails. |
-| `test_one_failing_tool_does_not_take_down_the_others` | Deleting the `except Exception` in `_run_tool` makes `TaskGroup` cancel the siblings; homepage and hiring go `None` and this fails. |
-| `test_hanging_tool_is_cut_off_at_its_own_budget` | A tool that sleeps 30s must be abandoned at 0.2s while the other two still return. Removing the per-tool `asyncio.timeout()` hangs the test. |
-| `test_overall_timeout_backstops_a_tool_that_ignores_its_budget` | Proves the second timeout layer independently of the first. |
-| `test_second_call_within_ttl_skips_all_http` | Counts calls to each tool. A cache that returns the right answer but still refetches passes a naive test and fails this one. |
-| `test_all_three_failing_still_returns_a_dossier` | `run_research` must never raise, whatever the tools do. |
-
-That table is the actual specification. The concurrency claim at the top of
-this README is not a comment, it's an assertion that fails the build.
-
-## Environment variables
-
-These are the legacy research tool's settings (`app/core/config.py`). The
-app itself also needs `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` and
-`FERNET_KEY`, and the sourcing settings are in "Sourcing and service-token
-settings" above. See `.env.example` for the full list.
-
-| Variable | Default | Controls |
+| Variable | Default | Notes |
 | --- | --- | --- |
-| `SERVICE_TIMEOUT` | `5.0` | Per-tool deadline in seconds. The one that matters — each of the three lookups gets its own `asyncio.timeout()` of this length. |
-| `TOTAL_TIMEOUT` | `12.0` | Backstop on the whole request. Keep it well above `SERVICE_TIMEOUT`. |
-| `CONNECT_TIMEOUT` | `3.0` | httpx connect timeout. Short on purpose so an unroutable host fails fast instead of eating its full service budget. |
-| `USER_AGENT` | `inroad-api/1.0 …` | Sent on every outbound request. Some sites block default client UAs. |
-| `MAX_NEWS_ITEMS` | `6` | Headlines kept from the news feed. |
-| `MAX_HOMEPAGE_BYTES` | `2000000` | HTML is truncated to this before parsing, so one enormous page can't eat the process. |
-| `LOG_LEVEL` | `INFO` | `DEBUG` logs per-tool timings. |
-| `CACHE_TTL_SECONDS` | `3600` | How long a dossier stays servable without refetching. `0` effectively disables the cache. |
-| `HISTORY_LIMIT` | `20` | Entries kept in the in-memory run history. Oldest are dropped past the cap. |
-| `ALLOWED_ORIGIN` | `http://localhost:3000` | Origin allowed through CORS, i.e. where a separately-hosted frontend runs. |
-| `NEWS_RSS_TEMPLATE` | Google News RSS | Overridable endpoint; handy for pointing tests at a fixture. |
-| `GREENHOUSE_API` | Greenhouse boards API | As above. |
-| `LEVER_API` | Lever postings API | As above. |
-| `PORT` | `8000` | Read by the Dockerfile's `CMD`, for platforms that inject it. |
+| `DATABASE_URL` | empty | `postgresql+asyncpg://...`. The app will not import without it. |
+| `REDIS_URL` | `redis://localhost:6379` | Must be reachable: the API opens an arq pool on startup. |
+| `JWT_SECRET` | empty | Signs access tokens. |
+| `FERNET_KEY` | empty | Encrypts stored provider keys. Generate separately from `JWT_SECRET`. |
 
-The legacy tool's news and hiring lookups are keyless (Google News RSS, the
-public Greenhouse and Lever board APIs); the rest of the app uses LLM,
-Olostep (legacy path only), Apollo/Hunter and Gmail credentials as
-described in `.env.example`.
+Generate a Fernet key with
+`uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 
-## Deployment
+**Sibling services**
 
-Not deployed anywhere yet. The container is the deployment artifact, and the
-`Dockerfile` is written but **has not been built or run** — the Docker daemon
-wasn't available on the machine this was developed on, so treat the commands
-below as unverified until you run them once.
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INROAD_SOURCING_BASE_URL` | empty | Empty means sourcing is not configured. |
+| `INROAD_SERVICE_TOKEN_KEY_ID`, `INROAD_SERVICE_TOKEN_PRIVATE_KEY` | empty | Ed25519 signing key. Unset means no service calls. |
+| `INROAD_INTELLIGENCE_BASE_URL` | empty | Empty makes the opportunity sync a no-op. |
+| `INROAD_ARQ_QUEUE_NAME` | `arq:queue` | Must differ from sourcing's queue on a shared Redis. |
+
+Create the keypair with `uv run python scripts/generate_service_keypair.py`.
+It prints the private key for this repo's `.env` and the public key entry for
+`SERVICE_AUTH_TRUSTED_ISSUERS` in inroad-sourcing (and inroad-intelligence).
+
+Without inroad-sourcing running and both settings above filled in, company
+research and matching are unavailable. Auth, profile, saved companies and
+people still work.
+
+**Provider keys** (each feature fails without its key; the rest of the app
+does not)
+
+| Feature | Variables |
+| --- | --- |
+| Resume parsing | `RESUME_PARSE_LLM_PROVIDER` (default `gemini`) and that provider's key, e.g. `GEMINI_API_KEY` |
+| Outreach drafts | `LLM_PROVIDER` (default `modelscope`) and its key, unless the user assigns their own |
+| Google sign-in, Gmail outreach | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `GMAIL_REDIRECT_URI` |
+| Verification and reset email | `GMAIL_SENDER_EMAIL`, `GMAIL_REFRESH_TOKEN`. Leave the token empty locally and the link is logged instead. |
+| Apollo enrichment | `APOLLO_CLIENT_ID`, `APOLLO_CLIENT_SECRET`, `APOLLO_REDIRECT_URI` |
+
+All of these are paid or account-bound providers. Other useful settings:
+`APP_URL` (frontend, default `http://localhost:3000`), `ALLOWED_ORIGIN` (CORS,
+default `http://localhost:3000`), `INROAD_TRUSTED_PROXY_HOPS` (set to the
+number of reverse proxies when deployed), `LOG_LEVEL`.
+
+### Run
+
+The API and the worker are two processes. Research and matching only happen
+in the worker; without it, jobs sit in Redis and never start.
 
 ```bash
-docker build -t inroad-api .
-docker run --rm -p 8000:8000 inroad-api
-curl http://127.0.0.1:8000/health
+uv run uvicorn app.main:app --reload --port 8000
+uv run arq app.jobs.worker.WorkerSettings
 ```
 
-Override any setting at run time:
+Check it with `curl http://127.0.0.1:8000/health`, and open
+<http://127.0.0.1:8000/docs> for the API docs.
+
+### Tests
+
+Tests need a running Postgres and Redis, with `DATABASE_URL` and `REDIS_URL`
+set (from `.env` or the environment).
 
 ```bash
-docker run --rm -p 8000:8000 -e SERVICE_TIMEOUT=8 -e LOG_LEVEL=DEBUG \
-  inroad-api
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest
 ```
 
-The image is `python:3.12-slim`, installs dependencies from `uv.lock` via
-`uv sync --frozen`, copies `app/`, and drops to a non-root user. `CMD` is in
-shell form so `$PORT` expands, which is what Render, Railway and Fly.io
-inject.
+Database tests create and migrate their own database, named by
+`API_TEST_DB_NAME` (default `inroad_test`), so the Postgres user needs
+permission to create databases. Each test runs in a rolled-back transaction.
+If another stack shares the machine, use a disposable database and a spare
+Redis DB:
 
-For **Render**: new Web Service, point it at the repo, environment Docker,
-health check path `/health`, and set any env var you want to override. For
-**Fly.io**: `fly launch --no-deploy` then `fly deploy` — the generated
-`fly.toml` needs `internal_port = 8000`.
+```bash
+API_TEST_DB_NAME=inroad_test_mine REDIS_URL=redis://localhost:6379/7 uv run pytest
+```
 
-The container holds no volumes, but the app needs Postgres and Redis and a
-separate worker process (same image, `arq app.jobs.worker.WorkerSettings`).
+The suite never touches the real network. `tests/conftest.py` blanks every
+provider key and `INROAD_SOURCING_BASE_URL` and refuses any non-loopback DNS
+lookup or connection, so a missing mock fails the test. Outbound HTTP is
+tested with `httpx.MockTransport`. `tests/contract/research_dossier_v2.json`
+is the dossier contract shared with inroad-sourcing.
 
-## What the original prototype did not do (on purpose)
+### Full stack
 
-> Prototype-era notes. The app now has Postgres, Redis, LLM calls and a
-> streamed research route; the in-memory cache and history below are used
-> only by the legacy research path.
+To run the API with inroad-sourcing, inroad-intelligence and inroad-web, clone
+[inroad-docs](https://github.com/Inroad-Ai/inroad-docs) and the other repos as
+siblings of this one and use `local/inroad-local.sh up` from inroad-docs. Its
+header comment lists the profiles and options.
 
-- No streaming (that's async generators, a separate module)
-- No LLM calls, no agent framework, this is the raw primitive underneath both
-- **No database. The cache and history live in process memory on purpose.**
+## Project structure
 
-That last one has consequences worth stating outright, because they are known
-limitations and not oversights:
+```
+app/
+├── routers/     HTTP only: parse the request, call a service, return a schema
+├── services/    business logic, provider connectors, sourcing and intelligence clients
+├── pipelines/   LangGraph graph and nodes for company matching
+├── jobs/        arq worker settings, jobs and cron jobs
+├── schemas/     Pydantic request and response models
+├── db/          all SQL; every user-data query filters by user_id
+├── models/      SQLAlchemy models
+├── core/        settings, auth, rate limits, service tokens, llm/ providers
+├── utils/       domain normalization, HTTP client, resume text, helpers
+└── static/      legacy prototype page (see Known gaps)
+alembic/         migrations, the only way the schema changes
+evals/matching/  offline evaluation of match quality
+scripts/         service keypair generator, malware scan, dev.sh
+tests/           pytest suite
+```
 
-- **Both reset on restart.** Restart the server and the cache is cold and the
-  history is empty. `--reload` in development means this happens on every file
-  save.
-- **Neither is shared between processes.** Run more than one worker
-  (`--workers 4`, or several containers behind a load balancer) and each gets
-  its own independent cache and its own partial history. `/api/research/history`
-  will return whatever the process that happened to serve your request knows
-  about, which is not the full picture.
-- **Nothing is bounded by memory, only by count.** `HISTORY_LIMIT` caps
-  entries, but the cache grows with the number of distinct domains looked up
-  within the TTL. Fine for a single-user tool, not for an open endpoint.
+There is no Row Level Security. The `db/` layer filtering on `user_id` is the
+authorization boundary, so a query missing that filter is a security bug.
 
-Swapping either for Redis is a contained change — `cache.py` and `history.py`
-are separate modules precisely so the orchestrator never has to know which one
-it's talking to.
+## Known gaps
 
-Also skipped: no rate limiting, no `robots.txt` handling, no cache-invalidation
-endpoint (wait out the TTL or restart), and the hiring detection is a heuristic
-— it finds Greenhouse and Lever boards reliably and falls back to
-keyword-matching a careers page, which will miss companies on other ATS
-platforms.
+- `scripts/dev.sh` runs `docker compose -f ../docker-compose.yml`, a file
+  outside this repo. It fails unless one exists in the parent directory.
+- The `Dockerfile` copies only `app/`, not `alembic/` or `alembic.ini`, so
+  migrations cannot be run from the image. It also starts only the API, not
+  the worker.
+- `app/static/index.html` is still served at `/static` and calls
+  `GET /api/research?domain=`, which no longer exists.
+- `INROAD_RESEARCH_BACKEND=legacy` and `INROAD_MATCH_DISCOVERY_BACKEND=legacy`
+  keep an older in-API research path (Olostep plus LLM extraction). It is a
+  compatibility path; the default is `sourcing`.
+- The `GEMINI_MODEL` default in `.env.example` differs from the one in
+  `app/core/settings.py`.
 
 ## Contributing
 
-All work goes through `staging`: branch from it and open pull requests into it. `main` is production and only receives merges from `staging`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full flow, branch naming, and the checks to run before you push.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the branch flow (work lands on
+`staging`), git hooks and checks. Issues labelled `good first issue` are a
+good place to start.
 
-## Possible next steps (prototype era)
+## Security
 
-- Stream results back as each tool finishes instead of waiting for all three
-  (async generator + Server-Sent Events)
-- Swap the three services into MCP tools with no changes to their internals
-- ~~Add response caching for repeated domain lookups~~ — done, see
-  `services/cache.py`
-- Move the cache and history behind Redis so they survive restarts and are
-  shared across workers
-- Surface `from_cache` and the history list in the bundled UI (the API already
-  returns both)
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md),
+not in a public issue.
 
-## Project layout
+## License
 
-```
-inroad-api/
-├── app/
-│   ├── main.py        # FastAPI app, middleware, router registration
-│   ├── routers/       # HTTP only: auth, profile, resume, companies, research, people, outreach, connections, settings, health
-│   ├── services/      # business logic, incl. sourcing_client.py, sourcing_research.py,
-│   │                  #   research_jobs.py, match_discovery.py, connectors/ (Apollo, Hunter, Gmail)
-│   ├── pipelines/     # LangGraph match graph and its nodes
-│   ├── jobs/          # arq worker (worker.py) and match_companies
-│   ├── schemas/       # Pydantic request/response models, incl. sourcing.py (dossier v2)
-│   ├── db/            # the only SQL, every user-data query filtered by user_id
-│   ├── models/        # SQLAlchemy models
-│   ├── core/          # settings, auth, service_tokens.py, llm/ (BaseLLMProvider)
-│   ├── utils/         # domain normalization, http client, safe_transport.py
-│   └── static/        # the legacy prototype page
-├── alembic/versions/  # migrations
-├── scripts/           # dev.sh, generate_service_keypair.py, malware scan
-├── tests/             # pytest suite, tests/contract/ shared with inroad-sourcing
-├── .env.example
-├── docker-compose.yml
-├── Dockerfile
-└── pyproject.toml, uv.lock, pytest.ini, alembic.ini
-```
+MIT. See [LICENSE](LICENSE).
+
+---
+
+<p align="center">
+  <a href="https://www.devweekends.com/dwosi">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://www.devweekends.com/brand/dw-wordmark-white.png">
+      <img alt="Dev Weekends" src="https://www.devweekends.com/brand/dw-wordmark-black.png" height="32">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <strong>Inroad is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
+</p>
+
+<p align="center">
+  <a href="https://devweekends.com/">Website</a> ·
+  <a href="https://www.devweekends.com/dwosi">DWOSI</a> ·
+  <a href="https://www.linkedin.com/company/devweekends/">LinkedIn</a> ·
+  <a href="https://www.instagram.com/devweekends">Instagram</a> ·
+  <a href="https://www.youtube.com/@devweekends">YouTube</a> ·
+  <a href="https://discord.gg/Cy7Rgkf4Up">Discord</a>
+</p>
+
+<p align="center">
+  Maintained by <strong>Abdul Moiz</strong> ·
+  <a href="https://github.com/Abdul-Moiz31">GitHub</a> ·
+  <a href="https://www.linkedin.com/in/im-abdulmoiz/">LinkedIn</a> ·
+  <a href="https://medium.com/@iam-abdulmoiz">Medium</a> ·
+  <a href="https://iamabdul-moiz.vercel.app/">Portfolio</a><br>
+  <a href="mailto:abdul.moiz@devweekends.com">abdul.moiz@devweekends.com</a> ·
+  <a href="mailto:abdulmoiz3140@gmail.com">abdulmoiz3140@gmail.com</a>
+</p>

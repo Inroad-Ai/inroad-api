@@ -294,3 +294,81 @@ def test_a_region_left_out_covers_its_countries():
     offer = dict(relocation_support="offered")
     assert not fit(moving, _posting(locations=["Dubai"], country="AE", **offer)).ok
     assert fit(moving, _posting(locations=["Berlin"], country="DE", **offer)).ok
+
+
+US_DESIGNER = ProfileSnapshot(
+    target_roles=["Product Designer"],
+    work_preference=["remote", "onsite"],
+    location="New York, New York, United States",
+    work_history=[{"start_date": "Mar 2020", "end_date": "Present"}],
+)
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [
+        # Rejected as "no place" before 2026-11-14 (the scan of a New York
+        # profile matched nothing): the country sits inside a longer text.
+        ["USA Remote"],
+        ["Remote - US"],
+        ["San Mateo, CA United States"],
+    ],
+)
+def test_a_country_named_inside_a_location_counts(locations):
+    assert fit(US_DESIGNER, _posting("Product Designer", locations)).ok
+
+
+@pytest.mark.parametrize("locations", [["Remote - Latin America"], ["Remote, CA"]])
+def test_neither_latin_america_nor_ca_reads_as_the_united_states(locations):
+    assert not fit(US_DESIGNER, _posting("Product Designer", locations)).ok
+
+
+def test_a_location_field_listing_several_places_counts_each():
+    berlin = ProfileSnapshot(
+        target_roles=["Data Analyst"],
+        work_preference=["onsite"],
+        location="Berlin, Germany",
+        work_history=[{"start_date": "Jan 2021", "end_date": "Present"}],
+    )
+    posting = _posting(
+        "Data Analyst, Marketing",
+        ["Germany - Berlin; London, England, United Kingdom; Spain - Madrid"],
+        country="ES",
+    )
+    assert fit(berlin, posting).ok
+
+
+@pytest.mark.parametrize(
+    ("targets", "title", "ok"),
+    [
+        (["Frontend Engineer"], "Senior Engineering Manager, Grafana Frontend", False),
+        (["Frontend Engineer"], "Software Engineering Manager, Cloud Engineering", False),
+        (["Engineering Manager"], "Senior Engineering Manager, Grafana Frontend", True),
+        (["Frontend Engineer"], "Senior Frontend Engineer", True),
+    ],
+)
+def test_a_people_manager_role_fits_only_a_manager_target(targets, title, ok):
+    person = ProfileSnapshot(target_roles=targets, skills=["React"])
+    assert role_fit(person, _posting(title)).ok is ok
+
+
+def test_a_company_page_role_keeps_its_relocation_offer():
+    from app.schemas.dossier import RolePosting
+    from app.services.role_fit import fitting_roles
+
+    moving = ProfileSnapshot(
+        target_roles=["Full Stack Engineer"],
+        work_preference=["relocation"],
+        location="Lahore, Pakistan",
+        regions=["europe"],
+        work_history=[{"start_date": "Jun 2022", "end_date": "Present"}],
+    )
+    role = RolePosting(
+        title="Software Engineer, Web (Full stack)",
+        url="https://jobs.example/1",
+        location="Paris",
+        country="FR",
+        relocation_support="offered",
+    )
+    # Before 2026-11-14 the company page dropped the offer and said no role fit.
+    assert [f.title for f in fitting_roles(moving, [role])] == [role.title]

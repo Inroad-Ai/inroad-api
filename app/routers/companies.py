@@ -37,10 +37,12 @@ from app.schemas.company import (
     ResearchStatus,
     StageUpdate,
 )
+from app.schemas.funded import RecentlyFundedOut
 from app.schemas.match_rating import RatingIn, RatingOut
 from app.schemas.pipeline import MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
+from app.services import funded_companies as funded_companies_service
 from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
 from app.services import overview_insights as overview_insights_service
@@ -100,6 +102,16 @@ async def overview_insights(
     """The Overview's view of the caller's companies: next steps, roles that
     fit, hiring momentum and skills in demand."""
     return await overview_insights_service.overview(db, user_id=user_id)
+
+
+@router.get("/recently-funded", response_model=RecentlyFundedOut)
+async def recently_funded(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> RecentlyFundedOut:
+    """Companies that raised money in the last year and have an open role
+    that fits the caller, newest money first."""
+    return await funded_companies_service.recently_funded(db, user_id=user_id)
 
 
 @router.get("/overview", response_model=OverviewStats)

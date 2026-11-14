@@ -156,6 +156,9 @@ _GENERIC_SOFTWARE = {"frontend", "backend", "fullstack", "data_engineering", "de
 # engineering, not platform, DevOps or data work (2026-10-31 marks: Samsara;
 # 2026-11-02: 26 of Supabase's 68 roles "fit" a backend profile).
 _GENERIC_TARGET_TAKES = {"frontend", "backend", "fullstack"}
+_MANAGES = re.compile(
+    r"\b(engineering|software|development|data|design|team)\s+manager\b|\bmanager,", re.I
+)
 _HEADS = re.compile(
     r"\b(engineer|developer|analyst|scientist|designer|manager|architect|programmer)\b", re.I
 )
@@ -238,6 +241,12 @@ def seniority_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) 
 
 
 def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+    # Managing people is a different job from doing the work ("Senior
+    # Engineering Manager, Grafana Frontend" for a Frontend Engineer, 2026-11-14).
+    if _MANAGES.search(posting.title) and not any(
+        _MANAGES.search(role) for role in profile.target_roles
+    ):
+        return Fit(False, "management role")
     stack = {match.lower() for match in _STACK.findall(posting.title)}
     known = " ".join(profile.skills).lower()
     if stack and not any(re.search(rf"(?<![\w+#.]){re.escape(s)}(?![\w+#])", known) for s in stack):
@@ -346,8 +355,14 @@ def _families(text: str) -> set[str]:
     return {name for name, pattern in _FAMILIES.items() if pattern.search(text)}
 
 
+# One location field can list several places: "Germany - Berlin; London,
+# England, United Kingdom; Spain - Madrid" is three, not Spain.
+_PLACES = re.compile(r"\s*(?:;|\||•|\s/\s)\s*")
+
+
 def _posting_countries(posting: SourcingDiscoveredPosting) -> set[str]:
-    codes = {code for code in map(country_code, posting.locations) if code}
+    places = [place for location in posting.locations for place in _PLACES.split(location)]
+    codes = {code for code in map(country_code, places) if code}
     if posting.country:
         codes.add(posting.country.upper())
     return codes

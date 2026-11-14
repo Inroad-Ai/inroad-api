@@ -15,7 +15,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import MatchRunResult
+from app.schemas.pipeline import LeftOut, MatchRunResult
 from app.services import pipeline_runs as pipeline_runs_service
 
 _KIND = "company_match"
@@ -52,16 +52,57 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
     matched: list[UUID] = []
     researched: list[UUID] = []
+    checked, left_out = 0, []
     for step in steps:
         if step.status != "succeeded" or not step.output:
             continue
+        if step.step_name == "discover_candidates":
+            checked, left_out = _left_out(step.output)
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
         elif step.step_name == "research_candidate":
             researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
     return MatchRunResult.model_validate(run).model_copy(
-        update={"matched_company_ids": matched, "researched_company_ids": researched}
+        update={
+            "matched_company_ids": matched,
+            "researched_company_ids": researched,
+            "checked": checked,
+            "left_out": left_out,
+        }
     )
+
+
+# Step output keys (match_discovery.rank and sourcing's rejections) in plain words.
+_LEFT_OUT_REASONS = {
+    "fit.location": "not open where you can work",
+    "fit.staff-level role": "wrong level for your experience",
+    "fit.senior role": "wrong level for your experience",
+    "fit.junior role": "wrong level for your experience",
+    "fit.posted over 90 days ago": "posted over 90 days ago",
+    "fit.none of the skills it asks for": "asks for skills you do not list",
+    "fit.ruled out by your ratings": "ruled out by your ratings",
+    "already_saved": "already in your companies",
+    "sourcing.irrelevant": "not the role searched for",
+}
+_UNVERIFIED = "could not be verified as a real opening"
+_OTHER_ROLE = "a different kind of role"
+
+
+def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
+    counts: dict[str, int] = {}
+    for key, count in (output.get("rejected") or {}).items():
+        if not isinstance(count, int) or count <= 0:
+            continue
+        if key in _LEFT_OUT_REASONS:
+            reason = _LEFT_OUT_REASONS[key]
+        elif key.startswith("sourcing."):
+            reason = _UNVERIFIED
+        else:
+            reason = _OTHER_ROLE
+        counts[reason] = counts.get(reason, 0) + count
+    kept = len(output.get("candidates") or [])
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return kept + sum(counts.values()), [LeftOut(reason=r, count=c) for r, c in ordered]
 
 
 async def start_pipeline_step(

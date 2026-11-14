@@ -22,6 +22,16 @@ class IntelligenceProfile(BaseModel):
     excluded_countries: list[str] = Field(default_factory=list, max_length=300)
 
 
+class IntelligenceEvidence(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    signal_id: UUID
+    signal_type: str
+    title: str
+    url: str
+    happened_on: date
+
+
 class IntelligenceMatch(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -38,6 +48,8 @@ class IntelligenceMatch(BaseModel):
     event_start: date | None = None
     score: float
     reasons: list[str]
+    intent: float | None = None
+    evidence: list[IntelligenceEvidence] = Field(default_factory=list, max_length=20)
     created_at: datetime
 
 

@@ -134,6 +134,13 @@ class RoleTeamOut(BaseModel):
     team_size: int = 0
 
 
+class BackerOut(BaseModel):
+    """An investor whose own portfolio page lists the company."""
+
+    name: str
+    portfolio_url: str
+
+
 class CompanyDetail(CompanyOut):
     latest_research: CompanyDossier | None = None
     research_run_count: int = 0
@@ -155,6 +162,9 @@ class CompanyDetail(CompanyOut):
     match: CompanyMatchOut | None = None
     # The person's good fit / not for me verdicts here, newest first.
     ratings: list[RatingOut] = Field(default_factory=list)
+    # Investors whose portfolio page lists the company: a label, never a
+    # change to the match score.
+    backed_by: list[BackerOut] = Field(default_factory=list)
 
 
 class PrimaryContactUpdate(BaseModel):

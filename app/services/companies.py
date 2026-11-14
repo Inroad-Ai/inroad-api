@@ -33,7 +33,7 @@ from app.schemas.company import (
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
-from app.services import company_insights
+from app.services import company_backers, company_insights
 from app.services import contacts as contacts_service
 from app.services import match_ratings as match_ratings_service
 from app.services.match_score import CompanyScore, MatchScore
@@ -136,6 +136,7 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
             "ratings": await match_ratings_service.for_company(
                 db, user_id=user_id, company_id=company.id
             ),
+            "backed_by": await company_backers.for_domain(company.domain),
         }
     )
 

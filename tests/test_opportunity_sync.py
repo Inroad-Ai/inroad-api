@@ -176,6 +176,42 @@ async def test_matches_become_notifications_for_users_still_opted_in(db_session,
     assert first.event_start is not None and first.event_start.isoformat() == "2026-10-01"
 
 
+async def test_a_match_keeps_its_companys_hiring_evidence(db_session):
+    fake = FakeIntelligence()
+    user_id = await opted_in_user(db_session, "evidence@opps.test")
+    evidence = [
+        {
+            "signal_id": str(uuid.uuid4()),
+            "signal_type": "funding",
+            "title": "Acme raises a $12M Series A",
+            "url": "https://acme.com/blog/series-a",
+            "happened_on": "2026-11-10",
+        }
+    ]
+    fake.add_match(user_id, intent=0.88, evidence=evidence)
+    await sync(db_session, fake)
+
+    page = await notifications_service.list_notifications(
+        db_session, user_id=user_id, cursor=None, limit=20
+    )
+    (item,) = page.items
+    assert item.intent == 0.88
+    assert [(e.signal_type, e.title, e.happened_on.isoformat()) for e in item.evidence] == [
+        ("funding", "Acme raises a $12M Series A", "2026-11-10")
+    ]
+
+
+async def test_a_match_from_before_evidence_reads_with_none(db_session):
+    fake = FakeIntelligence()
+    user_id = await opted_in_user(db_session, "old-match@opps.test")
+    fake.add_match(user_id)
+    await sync(db_session, fake)
+    page = await notifications_service.list_notifications(
+        db_session, user_id=user_id, cursor=None, limit=20
+    )
+    assert (page.items[0].intent, page.items[0].evidence) == (None, [])
+
+
 async def test_rereading_a_match_never_duplicates_it(db_session):
     fake = FakeIntelligence()
     user_id = await opted_in_user(db_session, "dupe@opps.test")

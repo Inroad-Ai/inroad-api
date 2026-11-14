@@ -156,10 +156,12 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     fresh = [c for c in run.candidates if c.domain not in existing]
     taught = await match_ratings.taught(state.db, user_id=state.user_id)
     ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
+    already_saved = len(run.candidates) - len(fresh)
     return {
         "candidates": ranked.candidates,
         "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
-        | {f"fit.{k}": v for k, v in ranked.rejected.items()},
+        | {f"fit.{k}": v for k, v in ranked.rejected.items()}
+        | ({"already_saved": already_saved} if already_saved else {}),
         "timings": timings.stages + match_discovery.sourcing_timings(run),
     }
 

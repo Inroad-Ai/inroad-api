@@ -4,7 +4,7 @@ new field there must not break a parse here."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
@@ -281,6 +281,10 @@ class DossierJobOpeningV2(BaseModel):
     description_excerpt: str | None = None
     contacts: list[DossierPostingContactV2] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
+    # The posting's own words on a visa or relocation help: offered,
+    # not_offered or not_stated.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class DossierJobBoardV2(BaseModel):
@@ -419,6 +423,60 @@ class SourcingDiscoveredPosting(BaseModel):
     relocation_support: str = "not_stated"
     # Technologies the posting names; filled for researched postings.
     skills: list[str] = Field(default_factory=list)
+
+
+class SourcingFundingSource(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str
+    url: str
+    title: str
+
+
+class SourcingFundingRound(BaseModel):
+    """One round in sourcing's funding index, with the company's open roles
+    (postings in discovery's shape)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    company_name: str | None = None
+    stage: str | None = None
+    amount_usd: int | None = None
+    announced_on: date
+    date_basis: str
+    sources: list[SourcingFundingSource] = Field(default_factory=list)
+    open_roles: list[SourcingDiscoveredPosting] = Field(default_factory=list)
+    backed_by: list[str] = Field(default_factory=list)
+
+
+class SourcingBacker(BaseModel):
+    """An investor that lists the company on its own portfolio page."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    portfolio_url: str
+
+
+class SourcingCompanyBackers(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    backers: list[SourcingBacker] = Field(default_factory=list)
+
+
+class SourcingCompanyBackersList(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SourcingCompanyBackers] = Field(default_factory=list)
+
+
+class SourcingFundingRounds(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SourcingFundingRound] = Field(default_factory=list)
+    next_cursor: str | None = None
 
 
 class SourcingCompanyEvidence(BaseModel):

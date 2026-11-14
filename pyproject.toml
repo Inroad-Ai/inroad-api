@@ -27,7 +27,7 @@ dependencies = [
     # for OpenAI itself.
     "openai>=1.60.0",
     "groq>=1.6.0",
-    "google-genai>=2.21.0",
+    "google-genai>=3.1.0",
     "anthropic>=1.8.0",
     "tenacity>=9.1.4",
     # Background jobs (arq) and the company-match pipeline graph (LangGraph).

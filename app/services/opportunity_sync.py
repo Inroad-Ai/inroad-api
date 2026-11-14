@@ -142,6 +142,8 @@ def _notification_values(match: IntelligenceMatch) -> dict[str, Any]:
         "event_start": match.event_start,
         "score": match.score,
         "reasons": match.reasons,
+        "intent": match.intent,
+        "evidence": [item.model_dump(mode="json") for item in match.evidence],
     }
 
 

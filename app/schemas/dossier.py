@@ -104,6 +104,10 @@ class RolePosting(BaseModel):
     contacts: list[PostingContact] = Field(default_factory=list)
     # Technologies the posting names, canonical names from sourcing.
     skills: list[str] = Field(default_factory=list)
+    # What the posting says about a visa or relocation help (offered,
+    # not_offered, not_stated); match_fit reads it for relocation.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class HiringResult(BaseModel):

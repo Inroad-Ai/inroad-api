@@ -744,6 +744,8 @@ def _posting(opening) -> RolePosting:
         workplace_type=opening.workplace_type,
         contacts=[PostingContact(**contact.model_dump()) for contact in opening.contacts],
         skills=opening.skills,
+        visa_sponsorship=opening.visa_sponsorship,
+        relocation_support=opening.relocation_support,
     )
 
 

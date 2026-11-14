@@ -157,3 +157,40 @@ async def test_the_latest_match_run_is_the_callers_newest(db_session, monkeypatc
 
     latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
     assert latest.id == newest.id
+
+
+async def test_a_scan_says_what_it_checked_and_why_it_left_openings_out(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, "left-out@matching.test")
+    run = await matching_service.start_match_run(db_session, user_id=owner)
+    step = await matching_service.start_pipeline_step(
+        db_session, pipeline_run_id=run.id, step_name="discover_candidates"
+    )
+    await matching_service.finish_pipeline_step(
+        db_session,
+        step_id=step.id,
+        status="succeeded",
+        output={
+            "candidates": [],
+            "rejected": {
+                "fit.location": 6,
+                "fit.staff-level role": 1,
+                "fit.senior role": 1,
+                "fit.mobile role": 1,
+                "sourcing.aggregator": 2,
+                "sourcing.board_unreadable": 3,
+                "already_saved": 1,
+            },
+        },
+    )
+
+    result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+
+    assert result.checked == 15
+    assert [(item.reason, item.count) for item in result.left_out] == [
+        ("not open where you can work", 6),
+        ("could not be verified as a real opening", 5),
+        ("wrong level for your experience", 2),
+        ("a different kind of role", 1),
+        ("already in your companies", 1),
+    ]

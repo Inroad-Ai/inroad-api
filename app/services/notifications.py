@@ -15,6 +15,7 @@ from app.db import notifications as notifications_db
 from app.models.notification import Notification
 from app.schemas.notification import (
     NotificationAction,
+    NotificationEvidence,
     NotificationOut,
     NotificationPage,
     UnreadCount,
@@ -54,6 +55,8 @@ def _to_out(row: Notification) -> NotificationOut:
         excerpt=row.excerpt,
         event_start=row.event_start,
         reasons=list(row.reasons),
+        intent=row.intent,
+        evidence=[NotificationEvidence.model_validate(item) for item in row.evidence or []],
         created_at=row.created_at,
         unread=row.seen_at is None,
         opened_at=row.opened_at,

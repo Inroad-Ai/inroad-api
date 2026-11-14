@@ -885,15 +885,15 @@ def person(name, title, *, seniority="individual", function="engineering", chann
 async def test_people_from_the_company_site_become_contacts_with_their_source():
     people = [
         person(
-            "Patrick Collison",
+            "Cleo Founder",
             "CEO",
             seniority="founder",
             function="executive",
             channels=[
-                {"kind": "email", "value": "patrick@stripe.com", "origin": "page_mailto"},
+                {"kind": "email", "value": "cleo@stripe.com", "origin": "page_mailto"},
                 {
                     "kind": "profile_link",
-                    "value": "https://www.linkedin.com/in/pc",
+                    "value": "https://www.linkedin.com/in/cleo-founder-example",
                     "origin": "page_link",
                 },
             ],
@@ -916,7 +916,7 @@ async def test_people_from_the_company_site_become_contacts_with_their_source():
 
     roles = {p.name: p.role_category.value for p in dossier.people.people}
     assert roles == {
-        "Patrick Collison": "founder",
+        "Cleo Founder": "founder",
         "Ada Recruiter": "recruiter",
         "Vee Pee": "executive",
         "Ivy Engineer": "employee",
@@ -924,12 +924,12 @@ async def test_people_from_the_company_site_become_contacts_with_their_source():
     ceo = dossier.people.people[0]
     assert (ceo.title, ceo.email, ceo.linkedin_url, ceo.source) == (
         "CEO",
-        "patrick@stripe.com",
-        "https://www.linkedin.com/in/pc",
+        "cleo@stripe.com",
+        "https://www.linkedin.com/in/cleo-founder-example",
         "company-site",
     )
     assert dossier.sourced_people[0].page_url == "https://stripe.com/about"
-    assert dossier.sourced_people[0].excerpt == "Patrick Collison, CEO"
+    assert dossier.sourced_people[0].excerpt == "Cleo Founder, CEO"
     assert "people" not in dossier.not_collected
 
 

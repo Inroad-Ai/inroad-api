@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Callable, Mapping
 from zipfile import BadZipFile
 
 import pdfplumber
@@ -15,17 +16,41 @@ from app.core.errors import AppError
 
 PDF_CONTENT_TYPE = "application/pdf"
 DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+TEXT_CONTENT_TYPE = "text/plain"
+MARKDOWN_CONTENT_TYPE = "text/markdown"
 
 # A resume is a page or three. Anything past this is not one, and parsing it
 # would cost real time and tokens before finding that out.
 MAX_RESUME_BYTES = 10 * 1024 * 1024
 
+_FORMAT_LABELS = {
+    PDF_CONTENT_TYPE: "PDF",
+    DOCX_CONTENT_TYPE: "DOCX",
+    TEXT_CONTENT_TYPE: "TXT",
+    MARKDOWN_CONTENT_TYPE: "Markdown",
+}
+
+# Browsers often send nothing useful for .md and .txt, most often on Windows.
+_GENERIC_CONTENT_TYPES = frozenset({"", "application/octet-stream"})
+_EXTENSION_CONTENT_TYPES = {
+    ".md": MARKDOWN_CONTENT_TYPE,
+    ".markdown": MARKDOWN_CONTENT_TYPE,
+    ".txt": TEXT_CONTENT_TYPE,
+}
+
+
+def _list_labels(media_types: list[str]) -> str:
+    labels = [_FORMAT_LABELS[media_type] for media_type in media_types]
+    return ", ".join(labels[:-1]) + f" or {labels[-1]}" if len(labels) > 1 else labels[0]
+
 
 class UnsupportedResumeType(AppError):
-    def __init__(self, content_type: str) -> None:
+    def __init__(self, content_type: str, accepted: list[str], filename: str | None) -> None:
+        extension = filename.rsplit(".", 1)[-1].lower() if filename and "." in filename else ""
+        seen = f".{extension} files" if extension else content_type or "a file with no type"
         super().__init__(
             "unsupported_resume_type",
-            f"Cannot read {content_type or 'a file with no content type'}. Upload a PDF or DOCX.",
+            f"We can't read {seen}. Upload a {_list_labels(accepted)} file.",
             status_code=415,
             details={"content_type": content_type},
         )
@@ -35,8 +60,8 @@ class EmptyResumeText(AppError):
     def __init__(self) -> None:
         super().__init__(
             "empty_resume_text",
-            "No text could be read from that file. A scanned or image-only "
-            "resume has to be re-saved with a text layer.",
+            "We found no text in that file. It may be a scanned image. Save it "
+            "with a text layer, or upload a text version.",
             status_code=422,
         )
 
@@ -45,41 +70,54 @@ class UnreadableResume(AppError):
     def __init__(self) -> None:
         super().__init__(
             "unreadable_resume",
-            "That file could not be opened. It may be corrupt, or not the "
-            "format its name says it is.",
+            "That file could not be opened. It may be damaged or password-protected. "
+            "Re-save it and upload it again.",
             status_code=422,
         )
 
 
 class ResumeTooLarge(AppError):
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, limit: int = MAX_RESUME_BYTES) -> None:
         super().__init__(
             "resume_too_large",
             f"That file is {size // (1024 * 1024)}MB. The limit is "
-            f"{MAX_RESUME_BYTES // (1024 * 1024)}MB.",
+            f"{limit // (1024 * 1024)}MB. Export it again without "
+            "images, or save it as a text file.",
             status_code=413,
-            details={"size": size, "limit": MAX_RESUME_BYTES},
+            details={"size": size, "limit": limit},
         )
 
 
-def extract_text(data: bytes, content_type: str) -> str:
+def resolve_media_type(content_type: str, filename: str | None) -> str:
+    """Browsers append parameters (`application/pdf; charset=binary`), and the
+    bare type is what identifies the format."""
+    media_type = content_type.split(";")[0].strip().lower()
+    if media_type in _GENERIC_CONTENT_TYPES and filename and "." in filename:
+        extension = "." + filename.rsplit(".", 1)[-1].lower()
+        return _EXTENSION_CONTENT_TYPES.get(extension, media_type)
+    return media_type
+
+
+def extract_text(
+    data: bytes,
+    content_type: str,
+    formats: Mapping[str, Callable[[bytes], str]] | None = None,
+    filename: str | None = None,
+    max_bytes: int = MAX_RESUME_BYTES,
+) -> str:
     """Raises UnsupportedResumeType, ResumeTooLarge, or EmptyResumeText.
     Never returns an empty string: the caller can't tell that apart from a
     resume that legitimately said nothing."""
-    if len(data) > MAX_RESUME_BYTES:
-        raise ResumeTooLarge(len(data))
+    if len(data) > max_bytes:
+        raise ResumeTooLarge(len(data), max_bytes)
 
-    # Browsers append parameters (`application/pdf; charset=binary`), and the
-    # bare type is what identifies the format.
-    media_type = content_type.split(";")[0].strip().lower()
+    formats = formats if formats is not None else RESUME_FORMATS
+    media_type = resolve_media_type(content_type, filename)
+    reader = formats.get(media_type)
+    if reader is None:
+        raise UnsupportedResumeType(media_type, list(formats), filename)
 
-    if media_type == PDF_CONTENT_TYPE:
-        text = _pdf_text(data)
-    elif media_type == DOCX_CONTENT_TYPE:
-        text = _docx_text(data)
-    else:
-        raise UnsupportedResumeType(media_type)
-
+    text = reader(data)
     if not text.strip():
         raise EmptyResumeText()
     return text
@@ -121,6 +159,17 @@ def _docx_text(data: bytes) -> str:
     return _with_links("\n".join([p.text for p in document.paragraphs] + cells), uris)
 
 
+def _plain_text(data: bytes) -> str:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise UnreadableResume() from exc
+    # NUL bytes mean a binary file renamed to .txt, which decodes without error.
+    if "\x00" in text:
+        raise UnreadableResume()
+    return text
+
+
 def _with_links(text: str, uris: list[str]) -> str:
     """Append any hyperlink URIs the visible text doesn't already contain.
     A link whose anchor text is a label like "LinkedIn" has no URL in the
@@ -129,3 +178,14 @@ def _with_links(text: str, uris: list[str]) -> str:
     if not missing:
         return text
     return text + "\n\nLinks found in this document:\n" + "\n".join(missing)
+
+
+RESUME_FORMATS: Mapping[str, Callable[[bytes], str]] = {
+    PDF_CONTENT_TYPE: _pdf_text,
+    DOCX_CONTENT_TYPE: _docx_text,
+}
+DOCUMENT_FORMATS: Mapping[str, Callable[[bytes], str]] = {
+    **RESUME_FORMATS,
+    TEXT_CONTENT_TYPE: _plain_text,
+    MARKDOWN_CONTENT_TYPE: _plain_text,
+}

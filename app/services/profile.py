@@ -56,7 +56,7 @@ async def find_snapshot(db: AsyncSession, *, user_id: UUID) -> ProfileSnapshot |
 
 
 async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) -> Profile:
-    values = data.model_dump(exclude=_RESUME_FIELDS)
+    values = data.model_dump(exclude=_RESUME_FIELDS | {"career_arc"})
     values["work_preference"] = [option.value for option in data.work_preference]
     values["regions"] = list(dict.fromkeys(option.value for option in data.regions))
     if data.excluded_places is None:
@@ -78,5 +78,10 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
             ]
 
         values["resume_parsed_json"] = parsed
+
+    if "career_arc" in data.model_fields_set:
+        values["career_arc_parsed_json"] = (
+            data.career_arc.model_dump(mode="json") if data.career_arc else None
+        )
 
     return await profiles_db.upsert_profile(db, user_id=user_id, values=values)

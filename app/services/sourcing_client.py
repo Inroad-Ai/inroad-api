@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any, TypeVar
 from urllib.parse import urlencode
 from uuid import UUID
@@ -32,8 +33,10 @@ from app.core.service_tokens import (
 from app.core.settings import settings
 from app.schemas.sourcing import (
     SourcingCollectionRun,
+    SourcingCompanyBackersList,
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
+    SourcingFundingRounds,
     SourcingPeopleList,
     SourcingResearchDossier,
     SourcingResearchRequest,
@@ -322,6 +325,20 @@ class SourcingClient:
             expected=(200,),
         )
         return self._parse(response, SourcingSignalList, "signal list")
+
+    async def list_funding_rounds(self, *, since: date, limit: int = 100) -> SourcingFundingRounds:
+        query = urlencode({"since": since.isoformat(), "limit": limit})
+        response = await self._send(
+            "GET", f"/v1/funding-rounds?{query}", scope=SCOPE_SIGNALS_READ, expected=(200,)
+        )
+        return self._parse(response, SourcingFundingRounds, "funding rounds")
+
+    async def company_backers(self, domains: list[str]) -> SourcingCompanyBackersList:
+        query = urlencode([("domain", d) for d in domains])
+        response = await self._send(
+            "GET", f"/v1/company-backers?{query}", scope=SCOPE_SIGNALS_READ, expected=(200,)
+        )
+        return self._parse(response, SourcingCompanyBackersList, "company backers")
 
     async def submit_people(self, domain: str, request_id: str) -> SourcingCollectionRun:
         return await self._submit_collection(

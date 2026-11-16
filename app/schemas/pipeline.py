@@ -30,6 +30,13 @@ class PipelineRunOut(BaseModel):
     finished_at: datetime | None = None
 
 
+class LeftOut(BaseModel):
+    """Openings a scan checked and did not keep, by why, in plain words."""
+
+    reason: str
+    count: int
+
+
 class MatchRunResult(PipelineRunOut):
     # Filled as soon as the matches are saved, while their research is still
     # running; empty on a run that matched nothing, which is a valid, honest
@@ -37,3 +44,7 @@ class MatchRunResult(PipelineRunOut):
     matched_company_ids: list[UUID] = Field(default_factory=list)
     # The matched companies whose research has finished so far.
     researched_company_ids: list[UUID] = Field(default_factory=list)
+    # How many openings the scan checked, and why the rest were left out,
+    # most common first: "No new matches" with no reason reads as broken.
+    checked: int = 0
+    left_out: list[LeftOut] = Field(default_factory=list)

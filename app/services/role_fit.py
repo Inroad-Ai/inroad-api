@@ -126,4 +126,6 @@ def as_discovered(posting: RolePosting) -> SourcingDiscoveredPosting:
         employment_type=posting.employment_type,
         posted_at=posting.posted_at,
         skills=posting.skills,
+        visa_sponsorship=posting.visa_sponsorship,
+        relocation_support=posting.relocation_support,
     )

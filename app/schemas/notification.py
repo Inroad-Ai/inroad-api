@@ -13,6 +13,16 @@ class NotificationAction(StrEnum):
     dismissed = "dismissed"
 
 
+class NotificationEvidence(BaseModel):
+    """A public signal about the company: a hiring post, a funding round,
+    an expansion, a launch."""
+
+    signal_type: str
+    title: str
+    url: str
+    happened_on: date
+
+
 class NotificationOut(BaseModel):
     id: UUID
     domain: str
@@ -26,6 +36,10 @@ class NotificationOut(BaseModel):
     excerpt: str | None
     event_start: date | None
     reasons: list[str]
+    # How strongly the company's evidence says it is hiring, 0 to 1; null on
+    # notifications made before it was scored.
+    intent: float | None = None
+    evidence: list[NotificationEvidence] = Field(default_factory=list)
     created_at: datetime
     unread: bool
     opened_at: datetime | None

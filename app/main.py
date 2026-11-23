@@ -19,6 +19,7 @@ from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.routers import (
     auth,
+    career_arc,
     companies,
     connections,
     health,
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(resume.router)
+    app.include_router(career_arc.router)
     app.include_router(connections.router)
     app.include_router(settings_router.router)
     app.include_router(notifications.router)

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models.profile import EXCLUDED_REGION_VALUES
+from app.schemas.career_arc import CareerArcDocument
 from app.schemas.resume import (
     CertificateEntry,
     EducationEntry,
@@ -89,6 +90,13 @@ class ProfileUpsert(BaseModel):
         max_length=5000,
         description=_SUMMARY_OMIT_VS_EMPTY,
     )
+    career_arc: CareerArcDocument | None = Field(
+        default=None,
+        description=(
+            "Stored in career_arc_parsed_json. Omit to leave the saved career arc "
+            "untouched; send null to clear it."
+        ),
+    )
 
     @field_validator("excluded_places")
     @classmethod
@@ -123,6 +131,7 @@ class ProfileOut(BaseModel):
     x_url: str | None
     resume_parsed_json: dict[str, Any] | None
     career_arc_parsed_json: dict[str, Any] | None
+    career_arc: CareerArcDocument | None = None
     work_preference: list[WorkPreferenceOption]
     regions: list[RegionOption] = Field(default_factory=list)
     excluded_places: list[str] = Field(default_factory=list)
@@ -164,5 +173,10 @@ class ProfileOut(BaseModel):
                 "languages": [
                     LanguageEntry.model_validate(entry) for entry in parsed.get("languages") or []
                 ],
+                "career_arc": (
+                    CareerArcDocument.model_validate(profile.career_arc_parsed_json)
+                    if profile.career_arc_parsed_json
+                    else None
+                ),
             }
         )

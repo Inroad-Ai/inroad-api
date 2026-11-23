@@ -29,6 +29,7 @@ RESEARCH_PER_USER = RateLimit("research:user", limit=30, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=10, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
+CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 
 # Saving a key calls the provider to check it: unlimited, the save route is a

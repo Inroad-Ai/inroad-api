@@ -25,6 +25,7 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.schemas.career_arc import CareerArcDocument
 from app.schemas.dossier import CompanyProfile
 from app.schemas.outreach import (
     DraftedOutreach,
@@ -38,6 +39,7 @@ from app.services import people_records
 from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
+from app.services.career_arc_relevance import choose_stories, strengths_proved_by
 
 _DRAFT_KIND = "outreach_draft"
 DRAFT_STEP_NAME = "draft_outreach"
@@ -73,6 +75,9 @@ _MAX_PROJECTS = 2
 _MAX_SKILLS = 20
 _MAX_ROLES = 8
 _MAX_DESCRIPTION_CHARS = 400
+_MAX_CAREER_STORIES = 3
+_MAX_PRINCIPLE_CHARS = 200
+_MAX_STRENGTHS_SHOWN = 3
 
 _PROMPT = (
     "Write two outreach messages from the sender to the person below: one "
@@ -90,6 +95,12 @@ _PROMPT = (
     "something this company actually needs (an open role, the tech stack, "
     "the challenge listed). One connection made well, not a list of "
     "everything the sender has done.\n"
+    "- If the sender's career stories are given, prefer them over the recent "
+    "work and projects: make the one that fits best the sender's concrete "
+    "connection, one sentence naming what they did and its result, in the "
+    "story's own words. Use at most one, and skip them only if none relates "
+    "to the company. Never add a detail or number the story does not "
+    "contain.\n"
     "- Address the person by first name. Pitch to who they are: a founder "
     "cares about the problem being solved, a recruiter cares about role "
     "fit, an engineer cares about the work itself.\n"
@@ -204,7 +215,57 @@ def _projects(resume: ResumeParseResult) -> str:
     return "\n".join(entries)
 
 
-def _sender_section(profile: Profile) -> str:
+def _company_context(company: Company) -> str:
+    profile = CompanyProfile.model_validate(company.profile_json or {})
+    return " ".join(
+        filter(
+            None,
+            [
+                profile.what_it_does,
+                profile.problem_solved,
+                profile.biggest_challenge,
+                profile.why_reach_out_now,
+                *profile.tech_stack,
+                *company.sample_roles[:_MAX_ROLES],
+            ],
+        )
+    )
+
+
+def _career_stories(profile: Profile, company: Company) -> str:
+    if not profile.career_arc_parsed_json:
+        return ""
+    document = CareerArcDocument.model_validate(profile.career_arc_parsed_json)
+    entries = []
+    chosen = choose_stories(document, _company_context(company), limit=_MAX_CAREER_STORIES)
+    for role, story in chosen:
+        where = " at ".join(filter(None, [role.role, role.organization]))
+        lines = [f"- {', '.join(filter(None, [story.title, where]))}"]
+        for label, value in (
+            ("Did", story.actions),
+            ("Trade-off", story.trade_offs),
+            ("Result", story.outcome),
+            ("Limit", story.limits),
+        ):
+            if value:
+                lines.append(f"  {label}: {value[:_MAX_DESCRIPTION_CHARS]}")
+        entries.append("\n".join(lines))
+    if not entries:
+        return ""
+    how = "; ".join(principle[:_MAX_PRINCIPLE_CHARS] for principle in document.principles[:3])
+    proved = strengths_proved_by(document, [story for _, story in chosen])[:_MAX_STRENGTHS_SHOWN]
+    strengths = "; ".join(
+        f"{s.skill}: {s.how_it_shows[:_MAX_PRINCIPLE_CHARS]}" if s.how_it_shows else s.skill
+        for s in proved
+    )
+    return (
+        "\n".join(entries)
+        + (f"\nStrengths these stories show: {strengths}" if strengths else "")
+        + (f"\nHow the sender works: {how}" if how else "")
+    )
+
+
+def _sender_section(profile: Profile, company: Company) -> str:
     resume = ResumeParseResult.model_validate(profile.resume_parsed_json or {})
     body = (
         _line("Name", f"{profile.first_name} {profile.last_name}")
@@ -216,13 +277,16 @@ def _sender_section(profile: Profile) -> str:
     )
     return (
         _section("Sender", body.strip())
+        + _section("Sender's career stories", _career_stories(profile, company))
         + _section("Sender's recent work", _work_history(resume))
         + _section("Sender's projects", _projects(resume))
     )
 
 
 def _build_sections(*, person: Person, company: Company, profile: Profile) -> str:
-    return (_company_section(company) + _person_section(person) + _sender_section(profile)).strip()
+    return (
+        _company_section(company) + _person_section(person) + _sender_section(profile, company)
+    ).strip()
 
 
 def _prior_section(prior: list[OutreachDraft]) -> str:

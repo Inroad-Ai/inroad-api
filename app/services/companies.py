@@ -166,7 +166,10 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
     hiring = dossier.hiring
     return {
         "homepage_url": homepage.final_url if homepage else None,
-        "homepage_title": homepage.title if homepage else None,
+        # The job board's own name when the site gave no title: better than
+        # showing the bare domain.
+        "homepage_title": (homepage.title if homepage else None)
+        or (hiring.company_name if hiring else None),
         "homepage_description": homepage.description if homepage else None,
         "logo_url": homepage.logo_url if homepage else None,
         "is_hiring": hiring.is_hiring if hiring else None,

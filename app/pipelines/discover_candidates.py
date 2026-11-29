@@ -162,6 +162,7 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
         "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
         | {f"fit.{k}": v for k, v in ranked.rejected.items()}
         | ({"already_saved": already_saved} if already_saved else {}),
+        "search_warnings": list(run.warnings),
         "timings": timings.stages + match_discovery.sourcing_timings(run),
     }
 

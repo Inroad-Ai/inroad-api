@@ -179,6 +179,8 @@ async def test_a_scan_says_what_it_checked_and_why_it_left_openings_out(db_sessi
                 "fit.mobile role": 1,
                 "sourcing.aggregator": 2,
                 "sourcing.board_unreadable": 3,
+                "sourcing.proof_timeout": 1,
+                "sourcing.unproven": 2,
                 "already_saved": 1,
             },
         },
@@ -186,11 +188,76 @@ async def test_a_scan_says_what_it_checked_and_why_it_left_openings_out(db_sessi
 
     result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
 
-    assert result.checked == 15
+    assert result.checked == 18
     assert [(item.reason, item.count) for item in result.left_out] == [
         ("not open where you can work", 6),
-        ("could not be verified as a real opening", 5),
+        ("its job board could not be read", 3),
+        ("could not be verified as a real opening", 2),
+        ("job board listings, not employers", 2),
         ("wrong level for your experience", 2),
         ("a different kind of role", 1),
         ("already in your companies", 1),
+        ("took too long to check", 1),
     ]
+
+
+async def test_failed_searches_are_explained_so_an_empty_result_does_not_read_as_no_fit(
+    db_session, monkeypatch
+):
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, "notes@matching.test")
+    run = await matching_service.start_match_run(db_session, user_id=owner)
+    step = await matching_service.start_pipeline_step(
+        db_session, pipeline_run_id=run.id, step_name="discover_candidates"
+    )
+    await matching_service.finish_pipeline_step(
+        db_session,
+        step_id=step.id,
+        status="succeeded",
+        output={
+            "candidates": [],
+            "rejected": {"fit.location": 6},
+            "search_warnings": ["4 of 4 searches failed", "search budget spent before it ended"],
+        },
+    )
+
+    result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+
+    assert result.notes == [
+        "4 of 4 web searches did not answer, so this list may be missing companies. "
+        "Try again in a few minutes."
+    ]
+
+
+async def test_the_scan_reports_which_stage_it_is_in(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, "stage@matching.test")
+    run = await matching_service.start_match_run(db_session, user_id=owner)
+
+    searching = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+    assert searching.stage == "searching"
+
+    discover = await matching_service.start_pipeline_step(
+        db_session, pipeline_run_id=run.id, step_name="discover_candidates"
+    )
+    await matching_service.finish_pipeline_step(
+        db_session, step_id=discover.id, status="succeeded", output={"candidates": []}
+    )
+    ranking = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+    assert ranking.stage == "ranking"
+
+    save = await matching_service.start_pipeline_step(
+        db_session, pipeline_run_id=run.id, step_name="save_matches"
+    )
+    await matching_service.finish_pipeline_step(
+        db_session,
+        step_id=save.id,
+        status="succeeded",
+        output={"saved_company_ids": [str(uuid.uuid4())]},
+    )
+    researching = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+    assert researching.stage == "researching"
+
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+    done = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
+    assert done.stage == "done"

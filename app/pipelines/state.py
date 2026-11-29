@@ -66,6 +66,9 @@ class CompanyMatchState(BaseModel):
     # Candidates dropped, by "sourcing.<reason>" (Stage A) and "fit.<reason>"
     # (Stage B). Kept in the discover step's output.
     rejected: dict[str, int] = Field(default_factory=dict)
+    # What sourcing said went wrong with the search ("2 of 4 searches failed").
+    # Kept in the discover step's output.
+    search_warnings: list[str] = Field(default_factory=list)
 
 
 class ResearchCandidateInput(BaseModel):

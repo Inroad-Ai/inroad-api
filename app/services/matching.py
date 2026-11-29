@@ -4,6 +4,7 @@ one back with its result."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -53,11 +54,15 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     matched: list[UUID] = []
     researched: list[UUID] = []
     checked, left_out = 0, []
+    notes: list[str] = []
+    discovered = False
     for step in steps:
         if step.status != "succeeded" or not step.output:
             continue
         if step.step_name == "discover_candidates":
             checked, left_out = _left_out(step.output)
+            notes = _search_notes(step.output.get("search_warnings") or [])
+            discovered = True
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
         elif step.step_name == "research_candidate":
@@ -68,8 +73,35 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "researched_company_ids": researched,
             "checked": checked,
             "left_out": left_out,
+            "notes": notes,
+            "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
         }
     )
+
+
+def _stage(status: str, *, discovered: bool, saved: bool) -> str:
+    if status in ("completed", "failed"):
+        return "done"
+    if saved:
+        return "researching"
+    return "ranking" if discovered else "searching"
+
+
+_SEARCHES_FAILED = re.compile(r"^(\d+) of (\d+) searches failed$")
+
+
+def _search_notes(warnings: list[str]) -> list[str]:
+    """Sourcing's search warnings in words for the user."""
+    notes = []
+    for warning in warnings:
+        found = _SEARCHES_FAILED.match(warning)
+        if found:
+            failed, total = found.groups()
+            notes.append(
+                f"{failed} of {total} web searches did not answer, so this list may be missing "
+                "companies. Try again in a few minutes."
+            )
+    return notes
 
 
 # Step output keys (match_discovery.rank and sourcing's rejections) in plain words.
@@ -83,7 +115,13 @@ _LEFT_OUT_REASONS = {
     "fit.ruled out by your ratings": "ruled out by your ratings",
     "already_saved": "already in your companies",
     "sourcing.irrelevant": "not the role searched for",
+    "sourcing.aggregator": "job board listings, not employers",
+    "sourcing.board_unreadable": "its job board could not be read",
+    "sourcing.closed": "posting had been taken down",
+    "sourcing.no_matching_posting": "no open role like the one you want",
+    "sourcing.proof_timeout": "took too long to check",
 }
+# Every other sourcing reason: no employer, board owner or domain could be shown.
 _UNVERIFIED = "could not be verified as a real opening"
 _OTHER_ROLE = "a different kind of role"
 

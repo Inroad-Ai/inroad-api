@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import ENRICH_PERSON_PER_USER
 from app.db.session import get_db
 from app.schemas.people import (
     PersonDetail,
@@ -56,7 +58,11 @@ async def update_person_stage(
     return PersonOut.model_validate(person)
 
 
-@router.post("/{person_id}/enrich", response_model=PersonOut)
+@router.post(
+    "/{person_id}/enrich",
+    response_model=PersonOut,
+    dependencies=[Depends(limit_by_user(ENRICH_PERSON_PER_USER))],
+)
 async def enrich_person(
     person_id: UUID,
     user_id: UUID = Depends(require_user_id),

@@ -141,6 +141,28 @@ async def test_re_research_keeps_a_primary_contact_the_user_chose(db_session):
     assert detail.primary_contact.name == "Cara Lead"
 
 
+async def test_re_research_without_a_provider_keeps_the_enriched_email(db_session):
+    owner = await _owner(db_session, "wipe@contacts.test")
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier()
+    )
+    detail = await _detail(db_session, owner, company.id)
+    ada = next(p for p in detail.people if p.name == "Ada Founder")
+    await people_records_service.people_db.update_person(
+        db_session,
+        user_id=owner,
+        person_id=ada.id,
+        values={"email": "ada@acme.com", "source": "company-site+hunter"},
+    )
+
+    await companies_service.save_research_result(db_session, user_id=owner, dossier=_dossier())
+
+    detail = await _detail(db_session, owner, company.id)
+    ada = next(p for p in detail.people if p.name == "Ada Founder")
+    assert (ada.email, ada.source) == ("ada@acme.com", "company-site+hunter")
+    assert detail.primary_contact.name == "Ada Founder"
+
+
 async def test_only_the_first_pick_is_looked_up_with_the_users_key(db_session, monkeypatch):
     owner = await _owner(db_session, "enrich@contacts.test")
     looked_up: list[str] = []
@@ -164,6 +186,81 @@ async def test_only_the_first_pick_is_looked_up_with_the_users_key(db_session, m
     assert looked_up == ["Ada Founder"]
     detail = await _detail(db_session, owner, company.id)
     assert detail.primary_contact.email == "ada@acme.com"
+
+
+def _large_company_with_two_founders() -> CompanyDossier:
+    founders = [
+        Person(
+            name="Piotr Founder",
+            role_category=PersonRole.co_founder,
+            title="Co-Founder & Research",
+            source="company-site",
+        ),
+        Person(
+            name="Mati Founder",
+            role_category=PersonRole.co_founder,
+            title="Co-Founder",
+            source="company-site",
+        ),
+    ]
+    return _dossier(size="5,000+ employees").model_copy(
+        update={"people": PeopleResult(people=founders)}
+    )
+
+
+async def test_founders_at_a_large_company_are_saved_as_ways_in_not_as_the_contact(
+    db_session, monkeypatch
+):
+    owner = await _owner(db_session, "wayin@contacts.test")
+
+    async def credentials(_db, *, user_id):
+        return {"hunter": "user-key"}
+
+    async def find_contact_info(*_args, **_kwargs):
+        raise AssertionError("a way in is not worth a credit")
+
+    monkeypatch.setattr(contacts_service.enrichment, "resolve_credentials", credentials)
+    monkeypatch.setattr(people_records_service, "find_contact_info", find_contact_info)
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_large_company_with_two_founders()
+    )
+
+    detail = await _detail(db_session, owner, company.id)
+    ranked = sorted((p for p in detail.people if p.contact_rank), key=lambda p: p.contact_rank)
+    assert [(p.name, p.contact_fallback) for p in ranked] == [
+        ("Piotr Founder", True),
+        ("Mati Founder", True),
+    ]
+    assert "A way in" in ranked[0].contact_reason
+    assert detail.primary_contact is None
+
+
+async def test_a_real_pick_later_replaces_the_ways_in(db_session):
+    owner = await _owner(db_session, "replace@contacts.test")
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_large_company_with_two_founders()
+    )
+    recruiter = Person(
+        name="Dan Talent",
+        role_category=PersonRole.recruiter,
+        title="Technical Recruiter",
+        source="company-site",
+    )
+    founders = _large_company_with_two_founders().people.people
+
+    await companies_service.save_research_result(
+        db_session,
+        user_id=owner,
+        dossier=_large_company_with_two_founders().model_copy(
+            update={"people": PeopleResult(people=[*founders, recruiter])}
+        ),
+    )
+
+    detail = await _detail(db_session, owner, company.id)
+    ranked = [p for p in detail.people if p.contact_rank]
+    assert [(p.name, p.contact_fallback) for p in ranked] == [("Dan Talent", False)]
+    assert detail.primary_contact.name == "Dan Talent"
 
 
 async def test_no_lookup_without_a_connected_key(db_session, monkeypatch):

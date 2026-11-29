@@ -22,6 +22,7 @@ from app.core.rate_limit import (
 )
 from app.core.rate_limit_policies import (
     CONTACT_SEARCH_PER_USER,
+    ENRICH_PERSON_PER_USER,
     KEY_SAVE_PER_USER,
     LOGIN_PER_EMAIL,
     LOGIN_PER_IP,
@@ -253,6 +254,7 @@ def test_a_signed_out_caller_gets_401_not_429_on_a_user_limited_route(rate_limit
         ("post", "/api/resume/parse", RESUME_PARSE_PER_USER),
         ("put", "/api/connections/hunter", KEY_SAVE_PER_USER),
         ("post", f"/api/companies/{uuid4()}/contacts/search", CONTACT_SEARCH_PER_USER),
+        ("post", f"/api/people/{uuid4()}/enrich", ENRICH_PERSON_PER_USER),
     ],
 )
 def test_paid_routes_refuse_a_user_over_their_limit(rate_limit_store, method, path, limit):

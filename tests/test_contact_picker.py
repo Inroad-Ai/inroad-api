@@ -205,3 +205,70 @@ def test_a_company_with_many_executives_gets_its_engineering_chief_not_its_ceo()
 
     assert [pick.person.name for pick in choice.picks] == ["Yaron"]
     assert choice.search_title == "Technical Recruiter"
+
+
+FOUNDERS_ONLY = [
+    _person("Piotr", "Co-Founder & Research", PersonRole.co_founder),
+    _person("Mati", "Co-Founder", PersonRole.co_founder),
+]
+
+
+def test_a_large_company_with_only_founders_listed_gets_them_as_a_way_in():
+    choice = choose(
+        role="Backend Engineer",
+        people=FOUNDERS_ONLY,
+        leaders=[],
+        postings=[],
+        size_text=None,
+        open_roles=109,
+    )
+
+    assert choice.fallback is True
+    assert [pick.person.name for pick in choice.picks] == ["Piotr", "Mati"]
+    assert all("A way in, not the hiring owner" in pick.reason for pick in choice.picks)
+    assert all("at a large company" in pick.reason for pick in choice.picks)
+    assert choice.search_title == "Technical Recruiter"
+
+
+def test_a_real_pick_means_no_way_in_is_offered():
+    choice = choose(
+        role="Backend Engineer",
+        people=[*FOUNDERS_ONLY, _person("Dan Talent", "Technical Recruiter", PersonRole.recruiter)],
+        leaders=[],
+        postings=[],
+        size_text="5,000+ employees",
+    )
+
+    assert choice.fallback is False
+    assert [pick.person.name for pick in choice.picks] == ["Dan Talent"]
+
+
+def test_only_founders_are_offered_as_a_way_in():
+    people = [_person("Eve Money", "CFO", PersonRole.executive), _person("Finn", "VP Sales")]
+
+    choice = choose(
+        role="Backend Engineer",
+        people=people,
+        leaders=[],
+        postings=[],
+        size_text="5,000+ employees",
+    )
+
+    assert (choice.picks, choice.fallback) == ([], False)
+
+
+def test_a_founder_from_the_function_is_the_first_way_in():
+    people = [
+        _person("Mati", "Co-Founder", PersonRole.co_founder),
+        _person("Ola", "Co-Founder, Engineering", PersonRole.co_founder),
+    ]
+
+    choice = choose(
+        role="Backend Engineer",
+        people=people,
+        leaders=[],
+        postings=[],
+        size_text="5,000+ employees",
+    )
+
+    assert [pick.person.name for pick in choice.picks] == ["Ola", "Mati"]

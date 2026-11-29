@@ -35,6 +35,8 @@ class ContactChoice:
     # What to search for when nobody here fits: the posting's own "reports
     # to" title when it gives one, else the usual contact for the size.
     search_title: str
+    # The picks are only ways in: nobody found would decide on this hire.
+    fallback: bool = False
 
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -205,11 +207,38 @@ def choose(
             reason = _reason(rank, size, department_name)
             scored.append((weight, -order, ContactPick(person, reason)))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return ContactChoice(
-        picks=[pick for _, _, pick in scored[:MAX_PICKS]],
-        search_title=next((t for t in reports_to if t), None)
-        or _usual_contact(size, department_name),
-    )
+    search_title = next((t for t in reports_to if t), None) or _usual_contact(size, department_name)
+    if scored:
+        return ContactChoice(
+            picks=[pick for _, _, pick in scored[:MAX_PICKS]], search_title=search_title
+        )
+    ways_in = _ways_in(candidates, department_name, size)
+    return ContactChoice(picks=ways_in, search_title=search_title, fallback=bool(ways_in))
+
+
+def _ways_in(
+    candidates: list[tuple[Person, str | None]], department: str, size: CompanySize
+) -> list[ContactPick]:
+    """When nobody scores: the founders the site lists, as a way in rather than
+    the person deciding. Only founders: anyone else outside the function is no
+    use (a CFO cannot route an engineering hire). The function's own people
+    come first. ElevenLabs, 2026-11-29: two co-founders found, 109 open roles,
+    and the page said nobody looked right."""
+    founders = [
+        (order, person)
+        for order, (person, _) in enumerate(candidates)
+        if _rank(person, department) is _Rank.FOUNDER
+    ]
+    founders.sort(key=lambda item: (not _in_department(_words(item[1].title), department), item[0]))
+    at = _AT[size]
+    return [
+        ContactPick(
+            person,
+            f"Founder or CEO {at}: unlikely to run this hire, but the most senior person "
+            "listed. A way in, not the hiring owner.",
+        )
+        for _, person in founders[:MAX_PICKS]
+    ]
 
 
 def _candidates(
@@ -317,13 +346,16 @@ def _in_department(words: set[str], department: str) -> bool:
     return bool(words & accepted)
 
 
+_AT = {
+    CompanySize.SMALL: "at a small company",
+    CompanySize.MID: "at a mid-size company",
+    CompanySize.LARGE: "at a large company",
+    CompanySize.UNKNOWN: "here",
+}
+
+
 def _reason(rank: _Rank, size: CompanySize, department: str) -> str:
-    at = {
-        CompanySize.SMALL: "at a small company",
-        CompanySize.MID: "at a mid-size company",
-        CompanySize.LARGE: "at a large company",
-        CompanySize.UNKNOWN: "here",
-    }[size]
+    at = _AT[size]
     return {
         _Rank.FOUNDER: f"Founder or CEO {at}, usually the one deciding on hires.",
         _Rank.CHIEF: f"Runs {department} {at}, usually involved in {department} hires.",

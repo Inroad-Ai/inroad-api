@@ -32,6 +32,8 @@ RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
+# Free (no provider call) but a write: only stops scripted use.
+PERSON_OUTCOME_PER_USER = RateLimit("person-outcome:user", limit=120, window_seconds=_HOUR)
 
 # Saving a key calls the provider to check it: unlimited, the save route is a
 # free oracle for testing stolen keys.

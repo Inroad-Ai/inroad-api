@@ -16,7 +16,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import LeftOut, MatchRunResult
+from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
 from app.services import pipeline_runs as pipeline_runs_service
 
 _KIND = "company_match"
@@ -44,7 +44,18 @@ async def get_latest_match_run(db: AsyncSession, *, user_id: UUID) -> MatchRunRe
     run = await pipeline_run_db.get_latest_run(db, user_id=user_id, kind=_KIND)
     if run is None:
         raise _RUN_NOT_FOUND
-    return await _result(db, run)
+    result = await _result(db, run)
+    if result.stage == "done" and not result.matched_company_ids:
+        # A failed or empty newest run must not hide an earlier run's matches.
+        result.last_with_matches = await pipeline_run_db.latest_run_id_with_matches(
+            db, user_id=user_id, kind=_KIND, excluding=run.id
+        )
+    return result
+
+
+async def list_match_runs(db: AsyncSession, *, user_id: UUID, limit: int) -> MatchRunListResponse:
+    runs = await pipeline_run_db.list_runs(db, user_id=user_id, kind=_KIND, limit=limit)
+    return MatchRunListResponse(items=[await _result(db, run) for run in runs])
 
 
 async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
@@ -105,29 +116,58 @@ def _search_notes(warnings: list[str]) -> list[str]:
 
 
 # Step output keys (match_discovery.rank and sourcing's rejections) in plain words.
+# Each is (singular, plural), written to read after the count: "1 listing ...".
+_LEVEL = (
+    "listing is the wrong level for your experience",
+    "listings are the wrong level for your experience",
+)
 _LEFT_OUT_REASONS = {
-    "fit.location": "not open where you can work",
-    "fit.staff-level role": "wrong level for your experience",
-    "fit.senior role": "wrong level for your experience",
-    "fit.junior role": "wrong level for your experience",
-    "fit.posted over 90 days ago": "posted over 90 days ago",
-    "fit.none of the skills it asks for": "asks for skills you do not list",
-    "fit.ruled out by your ratings": "ruled out by your ratings",
-    "already_saved": "already in your companies",
-    "sourcing.irrelevant": "not the role searched for",
-    "sourcing.aggregator": "job board listings, not employers",
-    "sourcing.board_unreadable": "its job board could not be read",
-    "sourcing.closed": "posting had been taken down",
-    "sourcing.no_matching_posting": "no open role like the one you want",
-    "sourcing.proof_timeout": "took too long to check",
+    "fit.location": (
+        "listing is not open where you can work",
+        "listings are not open where you can work",
+    ),
+    "fit.staff-level role": _LEVEL,
+    "fit.senior role": _LEVEL,
+    "fit.junior role": _LEVEL,
+    "fit.posted over 90 days ago": (
+        "listing was posted over 90 days ago",
+        "listings were posted over 90 days ago",
+    ),
+    "fit.none of the skills it asks for": (
+        "listing asks for skills you do not list",
+        "listings ask for skills you do not list",
+    ),
+    "fit.ruled out by your ratings": (
+        "listing was ruled out by your ratings",
+        "listings were ruled out by your ratings",
+    ),
+    "already_saved": (
+        "company is already in your companies",
+        "companies are already in your companies",
+    ),
+    "sourcing.irrelevant": (
+        "listing was not for the role searched",
+        "listings were not for the role searched",
+    ),
+    "sourcing.aggregator": (
+        "listing was a job board, not an employer",
+        "listings were job boards, not employers",
+    ),
+    "sourcing.board_unreadable": ("job board could not be read", "job boards could not be read"),
+    "sourcing.closed": ("posting had been taken down", "postings had been taken down"),
+    "sourcing.no_matching_posting": (
+        "company has no open role like the one you want",
+        "companies have no open role like the one you want",
+    ),
+    "sourcing.proof_timeout": ("opening took too long to check", "openings took too long to check"),
 }
 # Every other sourcing reason: no employer, board owner or domain could be shown.
-_UNVERIFIED = "could not be verified as a real opening"
-_OTHER_ROLE = "a different kind of role"
+_UNVERIFIED = ("opening could not be verified", "openings could not be verified")
+_OTHER_ROLE = ("listing is a different kind of role", "listings are a different kind of role")
 
 
 def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
-    counts: dict[str, int] = {}
+    counts: dict[tuple[str, str], int] = {}
     for key, count in (output.get("rejected") or {}).items():
         if not isinstance(count, int) or count <= 0:
             continue
@@ -138,8 +178,9 @@ def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
         else:
             reason = _OTHER_ROLE
         counts[reason] = counts.get(reason, 0) + count
+    items = [(forms[0] if n == 1 else forms[1], n) for forms, n in counts.items()]
     kept = len(output.get("candidates") or [])
-    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ordered = sorted(items, key=lambda item: (-item[1], item[0]))
     return kept + sum(counts.values()), [LeftOut(reason=r, count=c) for r, c in ordered]
 
 

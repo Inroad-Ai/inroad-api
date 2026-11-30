@@ -16,9 +16,22 @@ from __future__ import annotations
 
 import httpx
 
+from app.schemas.dossier import EmailStatus
 from app.services.connectors.contact_match import ContactMatch, FoundContact
 
 _BASE_URL = "https://api.hunter.io/v2"
+
+_VERIFICATION_STATUS = {"valid": EmailStatus.verified, "accept_all": EmailStatus.accept_all}
+
+
+def _email_status(entry: dict) -> EmailStatus:
+    verification = entry.get("verification") or {}
+    return _VERIFICATION_STATUS.get(verification.get("status"), EmailStatus.unverified)
+
+
+def _confidence(entry: dict) -> int | None:
+    score = entry.get("confidence", entry.get("score"))
+    return score if isinstance(score, int) and 0 <= score <= 100 else None
 
 
 async def validate_key(api_key: str, client: httpx.AsyncClient) -> bool:
@@ -45,7 +58,14 @@ async def find_contact(
     response = await client.get(f"{_BASE_URL}/email-finder", params=params)
     response.raise_for_status()
     data = response.json().get("data") or {}
-    return ContactMatch(email=data.get("email"), linkedin_url=data.get("linkedin_url"))
+    email = data.get("email")
+    return ContactMatch(
+        email=email,
+        linkedin_url=data.get("linkedin_url"),
+        email_status=_email_status(data) if email else None,
+        email_confidence=_confidence(data) if email else None,
+        provider="hunter",
+    )
 
 
 async def domain_search(
@@ -78,6 +98,9 @@ async def domain_search(
                     title=entry.get("position"),
                     email=entry["value"],
                     linkedin_url=entry.get("linkedin"),
+                    email_status=_email_status(entry),
+                    email_confidence=_confidence(entry),
+                    provider="hunter",
                 )
             )
     return found

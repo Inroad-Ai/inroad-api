@@ -37,6 +37,13 @@ STAGE_VALUES = (
 )
 
 
+OUTCOME_VALUES = (
+    "bounced",
+    "wrong_person",
+    "no_reply",
+)
+
+
 def _in_list(column: str, values: tuple[str, ...]) -> str:
     joined = ", ".join(f"'{value}'" for value in values)
     return f"{column} in ({joined})"
@@ -66,6 +73,21 @@ class Person(Base):
     email: Mapped[str | None] = mapped_column(Text, nullable=True)
     linkedin_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Trust in `email` (services/email_trust.py) and where it came from; the
+    # four move together with the email they describe.
+    email_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_confidence: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    email_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    first_found_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The page that lists the person.
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What the user found out reaching this person (services/person_outcomes.py).
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # sha1(company_id:name.lower())[:16] - what a re-research upserts onto,
     # so finding the same person again updates this row instead of
     # duplicating it. Computed by the persistence layer, not by the model.
@@ -94,6 +116,9 @@ class Person(Base):
         CheckConstraint(
             "contact_rank is null or contact_rank between 1 and 3",
             name="people_contact_rank_check",
+        ),
+        CheckConstraint(
+            f"outcome is null or {_in_list('outcome', OUTCOME_VALUES)}", name="people_outcome_check"
         ),
         Index("people_user_company_idx", "user_id", "company_id"),
     )

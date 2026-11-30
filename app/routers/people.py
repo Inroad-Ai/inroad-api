@@ -9,16 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import ENRICH_PERSON_PER_USER
+from app.core.rate_limit_policies import ENRICH_PERSON_PER_USER, PERSON_OUTCOME_PER_USER
 from app.db.session import get_db
 from app.schemas.people import (
     PersonDetail,
+    PersonEnrichOut,
     PersonListResponse,
     PersonOut,
+    PersonOutcomeUpdate,
     PersonStage,
     PersonStageUpdate,
 )
 from app.services import people_records as people_records_service
+from app.services import person_outcomes as person_outcomes_service
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 
@@ -60,13 +63,37 @@ async def update_person_stage(
 
 @router.post(
     "/{person_id}/enrich",
-    response_model=PersonOut,
+    response_model=PersonEnrichOut,
     dependencies=[Depends(limit_by_user(ENRICH_PERSON_PER_USER))],
 )
 async def enrich_person(
     person_id: UUID,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
+) -> PersonEnrichOut:
+    """Looks the person up with the caller's own connected providers. Counts
+    against the monthly lookup cap (429 enrichment_cap_reached once spent).
+    `found` is false when nothing new turned up."""
+    result = await people_records_service.enrich_person(db, user_id=user_id, person_id=person_id)
+    person = PersonOut.model_validate(result.person)
+    return PersonEnrichOut(**person.model_dump(), found=result.found)
+
+
+@router.post(
+    "/{person_id}/outcome",
+    response_model=PersonOut,
+    dependencies=[Depends(limit_by_user(PERSON_OUTCOME_PER_USER))],
+)
+async def set_person_outcome(
+    person_id: UUID,
+    body: PersonOutcomeUpdate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
 ) -> PersonOut:
-    person = await people_records_service.enrich_person(db, user_id=user_id, person_id=person_id)
+    """Records what happened reaching this person (bounced, wrong_person,
+    no_reply), or clears it with null. wrong_person re-picks who to contact
+    at the company: refetch the company for the new picks."""
+    person = await person_outcomes_service.set_outcome(
+        db, user_id=user_id, person_id=person_id, outcome=body.outcome
+    )
     return PersonOut.model_validate(person)

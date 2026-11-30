@@ -55,6 +55,8 @@ from app.schemas.sourcing import (
     SourcingSignal,
     SourcingSignalList,
 )
+from app.services.email_trust import EmailStatus
+from app.services.people_status import PEOPLE_SUPPRESSED_REASON, people_status
 from app.services.sourcing_client import (
     POLL_INTERVAL_SECONDS,
     SourcingAuthError,
@@ -327,7 +329,7 @@ async def _people(
         run = await client.submit_people(domain, request_id)
     except SourcingConflict as exc:
         if "domain_suppressed" in str(exc):
-            return ("not_collected", "this company asked not to have its people listed")
+            return ("not_collected", PEOPLE_SUPPRESSED_REASON)
         raise
     run = await _finish(client.get_people_run, client, run, poll, timeout)
     if run.status is SourcingRunStatus.failed:
@@ -443,19 +445,26 @@ def _record_outcome(dossier: CompanyDossier, key: str, outcome: _Outcome) -> boo
 
 
 def apply_people(dossier: CompanyDossier, outcome: _Outcome) -> None:
-    if not _record_outcome(dossier, "people", outcome):
-        return
-    listing: SourcingPeopleList = outcome[1]
+    kind, data = outcome
+    ran = _record_outcome(dossier, "people", outcome)
+    listing: SourcingPeopleList | None = data if ran else None
     people: list[Person] = []
-    sourced: list[SourcedPerson] = []
-    for person in listing.people:
-        mapped, evidence = _person(person)
-        people.append(mapped)
-        sourced.append(evidence)
-    dossier.people = PeopleResult(people=people)
-    dossier.sourced_people = sourced
-    if not people:
-        dossier.not_collected["people"] = "no team or leadership page listing people was found"
+    if listing is not None:
+        sourced: list[SourcedPerson] = []
+        for person in listing.people:
+            mapped, evidence = _person(person)
+            people.append(mapped)
+            sourced.append(evidence)
+        dossier.people = PeopleResult(people=people)
+        dossier.sourced_people = sourced
+        if not people:
+            dossier.not_collected["people"] = "no team page naming people was found"
+    dossier.people_status = people_status(
+        people=len(people),
+        error=data if kind == "error" else None,
+        not_collected=data if kind == "not_collected" else None,
+        attempts=[c.last_attempt_outcome for c in listing.coverage] if listing else (),
+    )
 
 
 def _person(person: SourcingPerson) -> tuple[Person, SourcedPerson]:
@@ -492,6 +501,9 @@ def _person(person: SourcingPerson) -> tuple[Person, SourcedPerson]:
             email=email,
             linkedin_url=linkedin,
             source="company-site",
+            email_status=EmailStatus.published if email else None,
+            source_url=first.page_url if first else None,
+            last_seen_at=first.observed_at if first else None,
         ),
         SourcedPerson(
             name=person.display_name,
@@ -749,10 +761,42 @@ def _posting(opening) -> RolePosting:
     )
 
 
+def _people_coverage(dossier: CompanyDossier) -> ResearchCoverage | None:
+    """People coverage restates people_status, so the two never disagree."""
+    status = dossier.people_status
+    if status is None:
+        return None
+    state = status.state.value
+    if state == "found":
+        mixed = any(not p.excerpt for p in dossier.sourced_people)
+        return ResearchCoverage(
+            status="found_uncertain" if mixed else "found_verified",
+            reason=(
+                "some people are not backed by an excerpt from the company's pages"
+                if mixed
+                else "stated on the company's own pages, with the excerpt"
+            ),
+            items=len(dossier.sourced_people),
+        )
+    if state in ("none_listed", "no_page"):
+        reason = (
+            "no team page was found" if state == "no_page" else "nothing found on the pages read"
+        )
+        return ResearchCoverage(status="not_found", reason=reason)
+    if state == "failed":
+        return ResearchCoverage(status="collection_failed", reason=status.reason)
+    return ResearchCoverage(status="not_researched", reason=status.reason)
+
+
 def _collection_coverage(dossier: CompanyDossier) -> None:
     """People and news come from their own sourcing runs; their coverage is
     stated here in the same terms as the research categories."""
+    people = _people_coverage(dossier)
+    if people is not None:
+        dossier.coverage["people"] = people
     for name, found in (("people", bool(dossier.sourced_people)), ("news", bool(dossier.signals))):
+        if name == "people" and people is not None:
+            continue
         if name in dossier.errors:
             dossier.coverage[name] = ResearchCoverage(
                 status="collection_failed", reason=dossier.errors[name]
@@ -771,6 +815,13 @@ def _collection_coverage(dossier: CompanyDossier) -> None:
             else:
                 status, reason = "not_found", "nothing found on the pages read"
             dossier.coverage[name] = ResearchCoverage(status=status, reason=reason)
+    leadership = dossier.coverage.get("leadership")
+    if (
+        leadership is not None
+        and leadership.status in ("not_researched", "not_found")
+        and "leadership page" not in leadership.reason
+    ):
+        leadership.reason = "no leadership page was found"
 
 
 def dossier_from_results(

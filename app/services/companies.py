@@ -33,9 +33,10 @@ from app.schemas.company import (
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
-from app.services import company_backers, company_insights
+from app.services import company_backers, company_funding, company_insights
 from app.services import contacts as contacts_service
 from app.services import match_ratings as match_ratings_service
+from app.services import people_status as people_status_service
 from app.services.match_score import CompanyScore, MatchScore
 from app.services.profile import find_snapshot
 
@@ -71,8 +72,9 @@ async def list_companies(
         page=page,
         page_size=page_size,
     )
+    items = [CompanyOut.model_validate(row) for row in rows]
     return CompanyListResponse(
-        items=[CompanyOut.model_validate(row) for row in rows],
+        items=await company_funding.attach(items),
         page=page,
         page_size=page_size,
         total=total,
@@ -113,12 +115,15 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     # validation_alias="profile_json", so re-validating that dict through
     # CompanyDetail(**...) silently drops it back to the default (None) - the
     # alias only matches the ORM attribute, not the dumped dict's key.
-    return CompanyDetail.model_validate(company).model_copy(
+    detail = CompanyDetail.model_validate(company)
+    return detail.model_copy(
         update={
+            "funding_round": (await company_funding.attach([detail]))[0].funding_round,
             "latest_research": latest,
             "research_run_count": run_count,
             "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
             "people": people,
+            "people_status": people_status_service.status_for_company(latest, len(people)),
             "primary_contact": primary_contact,
             "fitting_roles": [
                 FittingRoleOut(

@@ -5,6 +5,7 @@ pick. The same for a matched company and a pasted link."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
@@ -17,9 +18,15 @@ from app.db import research_run as research_run_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.pipelines.state import ProfileSnapshot
-from app.schemas.dossier import CompanyDossier, PeopleResult, Person, RolePosting
+from app.schemas.dossier import (
+    CompanyDossier,
+    EmailStatus,
+    PeopleResult,
+    Person,
+    RolePosting,
+)
 from app.services import contact_picker, role_fit
-from app.services.connectors import enrichment, hunter
+from app.services.connectors import enrichment, enrichment_budget, hunter
 from app.services.people_records import enrich_person
 from app.services.profile import find_snapshot
 from app.utils.http_client import get_client
@@ -52,13 +59,16 @@ async def choose_contacts(
 ) -> None:
     """Runs inside save_research_result's transaction and does not commit.
     The people a pick adds (named in a posting, or a leader the team page
-    did not list) are saved with the company's other people."""
+    did not list) are saved with the company's other people. Anyone the user
+    marked as the wrong person is never picked; outcomes are never touched."""
     profile = await find_snapshot(db, user_id=user_id)
     postings = dossier.hiring.role_postings if dossier.hiring else []
     role = target_role(company.matched_role_title, profile, postings)
     if role is None:
         return
     people = dossier.people.people if dossier.people else []
+    not_picked = frozenset(p.name for p in dossier.sourced_people if p.kind in _NOT_PICKED_KINDS)
+    wrong_people = await people_db.wrong_person_names(db, user_id=user_id, company_id=company.id)
     choice = contact_picker.choose(
         role=role,
         people=people,
@@ -66,9 +76,7 @@ async def choose_contacts(
         postings=postings,
         size_text=dossier.profile.company_size if dossier.profile else None,
         open_roles=dossier.hiring.open_roles if dossier.hiring else None,
-        excluded_names=frozenset(
-            p.name for p in dossier.sourced_people if p.kind in _NOT_PICKED_KINDS
-        ),
+        excluded_names=not_picked | wrong_people,
     )
     listed = {person.name.lower() for person in people}
     added = [pick.person for pick in choice.picks if pick.person.name.lower() not in listed]
@@ -131,7 +139,10 @@ async def enrich_first_pick(db: AsyncSession, *, user_id: UUID, company_id: UUID
     is not worth a credit). Everyone else is on demand."""
     rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
     first = next((row for row in rows if row.contact_rank == 1), None)
-    if first is None or first.email or first.contact_fallback:
+    if first is None or first.contact_fallback:
+        return
+    # A bounced address is no address: look for another.
+    if first.email and first.email_status != EmailStatus.bounced.value:
         return
     credentials = await enrichment.resolve_credentials(db, user_id=user_id)
     if not credentials:
@@ -158,6 +169,7 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
     credentials = await enrichment.resolve_credentials(db, user_id=user_id)
     if "hunter" not in credentials:
         raise _HUNTER_NOT_CONNECTED
+    await enrichment_budget.spend_lookup(db, user_id=user_id)
     dossier = CompanyDossier.model_validate(runs[0].raw_response)
     profile = await find_snapshot(db, user_id=user_id)
     postings = dossier.hiring.role_postings if dossier.hiring else []
@@ -181,6 +193,7 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
     rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
     known = [_as_person(row) for row in rows]
     listed = {person.name.lower() for person in known}
+    checked_at = datetime.now(UTC)
     new = [
         Person(
             name=contact.name,
@@ -189,6 +202,10 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
             email=contact.email,
             linkedin_url=contact.linkedin_url,
             source="hunter",
+            email_status=contact.email_status,
+            email_confidence=contact.email_confidence,
+            email_provider=contact.provider,
+            email_checked_at=checked_at,
         )
         for contact in found
         if contact.name.lower() not in listed
@@ -198,6 +215,26 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
     everyone = dossier.model_copy(update={"people": PeopleResult(people=known + new)})
     await choose_contacts(db, user_id=user_id, company=company, dossier=everyone)
     await db.commit()
+
+
+async def repick_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
+    """Chooses who to contact again over everyone stored, from the latest
+    research. Does not commit. Nothing to choose from before the first
+    research."""
+    company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+    if company is None:
+        raise _COMPANY_NOT_FOUND
+    runs, _count = await research_run_db.list_research_runs(
+        db, user_id=user_id, company_id=company_id, limit=1
+    )
+    if not runs:
+        return
+    dossier = CompanyDossier.model_validate(runs[0].raw_response)
+    rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
+    everyone = dossier.model_copy(
+        update={"people": PeopleResult(people=[_as_person(row) for row in rows])}
+    )
+    await choose_contacts(db, user_id=user_id, company=company, dossier=everyone)
 
 
 def _as_person(row: PersonModel) -> Person:

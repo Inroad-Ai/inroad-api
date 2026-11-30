@@ -105,6 +105,10 @@ def no_paid_providers(monkeypatch):
     ):
         monkeypatch.setattr(pg_settings, name, "")
     monkeypatch.setattr(pg_settings, "sourcing_base_url", "")
+    # The funding window is cached in-process: no test inherits another's.
+    from app.services import company_funding
+
+    company_funding.clear_cache()
     monkeypatch.setattr(pg_settings, "intelligence_base_url", "")
     # The shared object, not the module attribute: modules hold a reference.
     monkeypatch.setattr(research_config.settings, "olostep_api_key", "")

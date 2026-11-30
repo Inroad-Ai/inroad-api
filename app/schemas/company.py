@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.dossier import CompanyDossier, CompanyProfile, PeopleStatus
 from app.schemas.match_rating import RatingOut
 from app.schemas.people import PersonOut
 
@@ -31,6 +31,16 @@ class CompanySort(StrEnum):
     domain_desc = "domain_desc"
 
 
+class FundingRoundOut(BaseModel):
+    """The company's latest funding, in plain English."""
+
+    # e.g. "Series A, $12M", or "Raised $12M" when the round is not known.
+    label: str
+    announced_on: date | None = None
+    # Who reported it (the index's first report); null for a profile note.
+    source: str | None = None
+
+
 class CompanyOut(BaseModel):
     # from_attributes so the routers can validate a Company ORM row directly.
     model_config = ConfigDict(from_attributes=True)
@@ -47,6 +57,10 @@ class CompanyOut(BaseModel):
     hiring_source: str | None = None
     careers_url: str | None = None
     sample_roles: list[str] = Field(default_factory=list)
+    # Latest round from the funding index (under 18 months old), else the
+    # profile's funding note; null when neither says anything. Filled by the
+    # service, not read off the Company row.
+    funding_round: FundingRoundOut | None = None
     # Reads from the ORM column profile_json, which stores it as a plain
     # dict; Pydantic validates that dict into CompanyProfile on the way out.
     profile: CompanyProfile | None = Field(default=None, validation_alias="profile_json")
@@ -149,6 +163,8 @@ class CompanyDetail(CompanyOut):
     # populated by the service rather than validated off the Company row -
     # same "derived onto Detail" treatment as latest_research.
     people: list[PersonOut] = Field(default_factory=list)
+    # Why `people` is empty, when it is: null until the company is researched.
+    people_status: PeopleStatus | None = None
     primary_contact: PersonOut | None = None
     # Open jobs here that fit the person, by matching's rules, on read.
     fitting_roles: list[FittingRoleOut] = Field(default_factory=list)

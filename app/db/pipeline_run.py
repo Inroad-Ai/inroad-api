@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
+from app.models.pipeline_step import PipelineStep
 
 _ACTIVE_STATUSES = ("pending", "running")
 
@@ -64,6 +65,39 @@ async def get_latest_run(db: AsyncSession, *, user_id: UUID, kind: str) -> Pipel
     result = await db.execute(
         select(PipelineRun)
         .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_runs(db: AsyncSession, *, user_id: UUID, kind: str, limit: int) -> list[PipelineRun]:
+    """The caller's runs of this kind, newest first."""
+    result = await db.execute(
+        select(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def latest_run_id_with_matches(
+    db: AsyncSession, *, user_id: UUID, kind: str, excluding: UUID
+) -> UUID | None:
+    """The newest run of this kind, other than `excluding`, whose save_matches
+    step saved at least one company."""
+    result = await db.execute(
+        select(PipelineRun.id)
+        .join(PipelineStep, PipelineStep.pipeline_run_id == PipelineRun.id)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.kind == kind,
+            PipelineRun.id != excluding,
+            PipelineStep.step_name == "save_matches",
+            PipelineStep.status == "succeeded",
+            func.jsonb_array_length(PipelineStep.output["saved_company_ids"]) > 0,
+        )
         .order_by(PipelineRun.created_at.desc())
         .limit(1)
     )

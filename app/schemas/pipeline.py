@@ -56,3 +56,13 @@ class MatchRunResult(PipelineRunOut):
     # search and checks are done, "ranking" until the matches are saved,
     # "researching" while their reports are written, "done" when it ended.
     stage: Literal["searching", "ranking", "researching", "done"] = "searching"
+    # Set only on GET /match/latest, when the newest run failed or saved no
+    # matches but an earlier run did: that earlier run's id, so the page can
+    # still show its matches. Null otherwise.
+    last_with_matches: UUID | None = None
+
+
+class MatchRunListResponse(BaseModel):
+    """The caller's match runs, newest first."""
+
+    items: list[MatchRunResult]

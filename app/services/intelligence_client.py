@@ -138,14 +138,22 @@ class IntelligenceClient:
             raise IntelligenceError("response is not a preferences object") from None
 
     async def query_results(
-        self, user_id: UUID, filters: dict[str, FilterValue], limit: int
+        self,
+        user_id: UUID,
+        filters: dict[str, FilterValue],
+        limit: int,
+        profile: IntelligenceProfile | None = None,
     ) -> DiscoverQueryResultsOut:
-        """A catalog card's filters, run for one user."""
+        """A catalog card's filters, run for one user. The profile is the
+        same snapshot the sync sends, and only for opted-in users."""
+        payload: dict[str, Any] = {"user_id": str(user_id), "filters": filters, "limit": limit}
+        if profile is not None:
+            payload["profile"] = profile.model_dump()
         response = await self._send(
             "POST",
             "/v1/query-results",
             scope=SCOPE_QUERIES_READ,
-            json={"user_id": str(user_id), "filters": filters, "limit": limit},
+            json=payload,
             expected=(200,),
         )
         try:

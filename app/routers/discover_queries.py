@@ -5,8 +5,10 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.db.session import get_db
 from app.schemas.discover import DiscoverQueryOut, DiscoverQueryResultsIn, DiscoverQueryResultsOut
 from app.services import discover_queries as discover_service
 
@@ -25,5 +27,7 @@ async def list_queries(
 async def query_results(
     body: DiscoverQueryResultsIn,
     user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
 ) -> DiscoverQueryResultsOut:
-    return await discover_service.run_query(user_id, body.slug, body.limit)
+    profile = await discover_service.profile_for(db, user_id)
+    return await discover_service.run_query(user_id, body.slug, body.limit, profile=profile)

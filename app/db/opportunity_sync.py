@@ -14,6 +14,11 @@ from app.models.opportunity_sync import OpportunitySnapshot, SyncCursor
 from app.models.user_settings import UserSettings
 
 
+async def is_opted_in(db: AsyncSession, *, user_id: UUID) -> bool:
+    query = select(UserSettings.opportunity_alerts_enabled).where(UserSettings.user_id == user_id)
+    return bool((await db.execute(query)).scalar_one_or_none())
+
+
 async def all_opted_in_user_ids(db: AsyncSession) -> set[UUID]:
     query = select(UserSettings.user_id).where(UserSettings.opportunity_alerts_enabled)
     return set((await db.execute(query)).scalars())

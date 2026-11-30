@@ -145,6 +145,37 @@ async def test_ranking_leaves_out_postings_over_90_days_old():
     assert ranked.rejected == {"posted over 90 days ago": 1}
 
 
+async def test_a_fresh_fitting_posting_wins_over_an_old_one_on_the_same_board():
+    company = _candidate("mixed.com", ["Backend Engineer"])
+    company["posting"]["posted_at"] = "2020-01-01T00:00:00Z"
+    fresh = dict(company["posting"], title="Backend Engineer II", posted_at=None)
+    company["alternatives"] = [fresh]
+
+    ranked = md.rank([SourcingDiscoveredCompany.model_validate(company)], PROFILE, wanted=5)
+
+    assert [c.domain for c in ranked.candidates] == ["mixed.com"]
+    assert ranked.candidates[0].matched_role_title == "Backend Engineer II"
+    assert ranked.rejected == {}
+
+
+async def test_the_best_scoring_fitting_role_is_the_match_not_the_first_that_fits():
+    company = _candidate("veeam.com", ["Backend Engineer"])
+    company["posting"]["title"] = "Channel Systems Engineer"
+    better = dict(company["posting"], title="Backend Engineer, Payments", url="https://x/2")
+    company["alternatives"] = [better]
+
+    ranked = md.rank([SourcingDiscoveredCompany.model_validate(company)], PROFILE, wanted=5)
+
+    assert ranked.candidates[0].matched_role_title == "Backend Engineer, Payments"
+
+
+async def test_a_failed_discovery_says_what_happened_in_words_a_user_can_read():
+    assert "switched on" in md.DiscoveryFailed("collection_disabled").message
+    unknown = md.DiscoveryFailed("something_new")
+    assert unknown.code == "something_new"
+    assert unknown.message == "The company search failed. Try again in a moment."
+
+
 class Discovery:
     """Sourcing's discovery endpoints: pending once, then completed."""
 
@@ -288,8 +319,11 @@ async def test_disabled_discovery_fails_the_run_instead_of_falling_back(
         raise AssertionError("the legacy Olostep path must not run")
 
     monkeypatch.setattr(discover_candidates_module, "search", legacy_search)
-    with pytest.raises(md.DiscoveryFailed, match="collection_disabled"):
+    with pytest.raises(md.DiscoveryFailed) as failure:
         await _run_graph(db_session, owner)
+    assert failure.value.code == "collection_disabled"
+    assert failure.value.status_code < 500
+    assert "not switched on" in failure.value.message
     assert sourcing_backends == []
 
 

@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -72,6 +73,10 @@ class Person(Base):
     # Who to contact about the role, 1 first (services/contact_picker.py); null otherwise.
     contact_rank: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     contact_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A way in, not the person deciding on the hire (contact_picker's fallback).
+    contact_fallback: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'found'"))
     # First transition into 'contacted' only, same rule as companies.contacted_at.
     contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

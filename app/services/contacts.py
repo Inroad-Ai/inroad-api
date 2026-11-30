@@ -81,8 +81,11 @@ async def choose_contacts(
         for pick in choice.picks
         if pick.person.name.lower() in id_by_name
     ]
-    await people_db.set_contact_picks(db, user_id=user_id, company_id=company.id, picks=picks)
-    if company.primary_contact_id is None and picks:
+    await people_db.set_contact_picks(
+        db, user_id=user_id, company_id=company.id, picks=picks, fallback=choice.fallback
+    )
+    # A way in is shown, never made the company's outreach target by itself.
+    if company.primary_contact_id is None and picks and not choice.fallback:
         company.primary_contact_id = picks[0][0]
 
 
@@ -124,10 +127,11 @@ def search_title(
 
 async def enrich_first_pick(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
     """Spends one lookup of the user's own Hunter or Apollo credits, on the
-    first pick only, when it has no email. Everyone else is on demand."""
+    first pick only, when it has no email and decides on the hire (a way in
+    is not worth a credit). Everyone else is on demand."""
     rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
     first = next((row for row in rows if row.contact_rank == 1), None)
-    if first is None or first.email:
+    if first is None or first.email or first.contact_fallback:
         return
     credentials = await enrichment.resolve_credentials(db, user_id=user_id)
     if not credentials:

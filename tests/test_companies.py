@@ -18,6 +18,7 @@ import pytest
 from app.core.errors import AppError
 from app.models.company import Company
 from app.schemas.company import CompanySort, CompanyStage
+from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
 from app.services import companies as companies_service
 from tests.helpers import make_user
 
@@ -273,3 +274,36 @@ async def test_overview_stats_count_only_the_callers_companies(db_session):
     assert stats.contacted_within_prior_window == 1
     assert len(stats.companies_by_week) == companies_service.WEEKLY_TREND_WEEKS
     assert sum(point.count for point in stats.companies_by_week) == 3
+
+
+async def test_a_company_with_no_site_title_is_named_after_its_job_board(db_session):
+    owner = await make_user(db_session, "named@companies.test")
+    dossier = CompanyDossier(
+        domain="sumup.com", hiring=HiringResult(is_hiring=True, company_name="SumUp")
+    )
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=dossier
+    )
+
+    assert company.homepage_title == "SumUp"
+
+
+async def test_the_site_title_wins_over_the_job_boards_name(db_session):
+    owner = await make_user(db_session, "titled@companies.test")
+    dossier = CompanyDossier(
+        domain="acme.com",
+        homepage=HomepageResult(
+            url="https://acme.com/",
+            final_url="https://acme.com/",
+            status_code=200,
+            title="Acme | Payments",
+        ),
+        hiring=HiringResult(is_hiring=True, company_name="Acme Inc board"),
+    )
+
+    company = await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=dossier
+    )
+
+    assert company.homepage_title == "Acme | Payments"

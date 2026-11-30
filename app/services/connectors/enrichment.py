@@ -4,13 +4,16 @@ design is written up in project-overview.md; this is the implementation."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.errors import AppError
+from app.db.cache import TTLCache
 from app.schemas.dossier import PeopleResult, Person
 from app.services.connectors import apollo_enrichment, hunter
 from app.services.connectors import connections as connections_service
@@ -23,6 +26,11 @@ logger = logging.getLogger(__name__)
 # just email). Extend here when a third connector ships - nothing else
 # needs to change, provider modules are looked up by name.
 _PRIORITY = ("apollo", "hunter")
+
+# People every connected provider answered "nothing" for. Keyed by the
+# connected accounts too, so connecting another provider asks again. Resets on
+# restart, like the other in-process caches.
+_misses = TTLCache(ttl_seconds=settings.contact_enrichment_miss_ttl_seconds)
 
 _NO_PROVIDER_CONNECTED = AppError(
     "no_enrichment_provider_connected",
@@ -90,6 +98,15 @@ async def resolve_credentials(db: AsyncSession, *, user_id: UUID) -> dict[str, s
     return credentials
 
 
+def _miss_key(
+    credentials: dict[str, str], name: str, organization_name: str | None, domain: str | None
+) -> str:
+    accounts = hashlib.sha256(
+        "|".join(f"{provider}={credentials[provider]}" for provider in sorted(credentials)).encode()
+    ).hexdigest()[:16]
+    return f"{accounts}:{(domain or organization_name or '').lower()}:{name.strip().lower()}"
+
+
 async def waterfall(
     credentials: dict[str, str], *, name: str, organization_name: str | None, domain: str | None
 ) -> tuple[ContactMatch | None, str | None]:
@@ -101,6 +118,10 @@ async def waterfall(
     one: Apollo failing on a scope issue and Hunter merely being
     unreachable are both worth telling the caller, since only one of those
     is actionable by them."""
+    miss_key = _miss_key(credentials, name, organization_name, domain)
+    if miss_key in _misses:
+        return None, None
+
     clean_attempt = False
     failures: list[str] = []
 
@@ -134,6 +155,8 @@ async def waterfall(
 
     if not clean_attempt and failures:
         raise AppError("enrichment_failed", " ".join(failures), status_code=502)
+    if clean_attempt and not failures:
+        _misses.set(miss_key, True)
     return None, None
 
 
@@ -162,6 +185,16 @@ async def enrich_missing_contacts(
     is the on-demand button's job (find_contact_info), not this pass's."""
     missing = [person for person in people_result.people if not person.email]
     if not missing or not credentials:
+        return people_result
+    if len(missing) > settings.contact_enrichment_batch_max:
+        logger.info(
+            "enriching %d of %d people without an email for %s",
+            settings.contact_enrichment_batch_max,
+            len(missing),
+            domain,
+        )
+        missing = missing[: settings.contact_enrichment_batch_max]
+    if not missing:
         return people_result
 
     async def _match_one(person: Person) -> tuple[ContactMatch | None, str | None]:

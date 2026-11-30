@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.core.errors import AppError
 from app.core.settings import settings as api_settings
 from app.pipelines.state import MatchCandidate, ProfileSnapshot
 from app.schemas.sourcing import (
@@ -38,8 +39,27 @@ _IDENTIFYING = re.compile(
 )
 
 
-class DiscoveryFailed(Exception):
-    """Carries sourcing's error code at most."""
+_DISCOVERY_FAILURE_MESSAGES = {
+    "collection_disabled": "Company search is not switched on yet. Try again once it is.",
+    "provider_unavailable": "The company search provider is down right now. Try again later.",
+    "deadline_exceeded": "The company search took too long. Try again.",
+    "dispatch_failed": "The company search could not be started. Try again in a moment.",
+    "dispatch_lost": "The company search never started. Try again in a moment.",
+    "abandoned": "The company search was interrupted. Try again.",
+}
+_DISCOVERY_FAILURE_DEFAULT = "The company search failed. Try again in a moment."
+
+
+class DiscoveryFailed(AppError):
+    """A 4xx so the run records a message the user can read; the code is
+    sourcing's own."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(
+            code,
+            _DISCOVERY_FAILURE_MESSAGES.get(code, _DISCOVERY_FAILURE_DEFAULT),
+            status_code=424,
+        )
 
 
 def _generic(values: list[str], *, limit: int, max_chars: int) -> list[str]:
@@ -154,8 +174,8 @@ def rank(
         if candidate.posting is None:
             rejected["no_posting"] = rejected.get("no_posting", 0) + 1
             continue
-        # The searched posting first, then the board's other postings for the
-        # same roles: the first that fits is the match.
+        # The searched posting and the board's other postings for the same
+        # roles: of those that fit, the best scoring is the match.
         options = [candidate.posting, *candidate.alternatives]
         verdicts = [
             (
@@ -165,23 +185,31 @@ def rank(
             )
             for option in options
         ]
-        posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
-        if verdict.ok and role_fit.is_old(posting):
-            verdict = match_fit.Fit(False, "posted over 90 days ago")
+
+        def score_of(option, _candidate=candidate) -> int:
+            text = " ".join(filter(None, [option.title, *(e.snippet for e in _candidate.evidence)]))
+            return match_score.score_role(
+                who,
+                title=option.title,
+                skills=option.skills,
+                posted_at=option.posted_at,
+                text=text,
+                adjustment=learned.adjust(preference_fit.facts(option)),
+            ).score
+
+        fresh_fits = [(o, v) for o, v in verdicts if v.ok and not role_fit.is_old(o)]
+        if fresh_fits:
+            posting, verdict = max(fresh_fits, key=lambda item: score_of(item[0]))
+        else:
+            posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
+            if verdict.ok:
+                verdict = match_fit.Fit(False, "posted over 90 days ago")
         if not verdict.ok:
             # "location ... does not fit ..." varies by posting: count it once.
             key = "location" if verdict.reason.startswith("location") else verdict.reason
             rejected[key] = rejected.get(key, 0) + 1
             continue
-        text = " ".join(filter(None, [posting.title, *(e.snippet for e in candidate.evidence)]))
-        score = match_score.score_role(
-            who,
-            title=posting.title,
-            skills=posting.skills,
-            posted_at=posting.posted_at,
-            text=text,
-            adjustment=learned.adjust(preference_fit.facts(posting)),
-        ).score
+        score = score_of(posting)
         scored.append(
             (
                 score,

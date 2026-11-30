@@ -352,3 +352,114 @@ async def test_batch_pass_does_not_confuse_two_people_who_share_a_name(monkeypat
     with_email, missing_email = result.people
     assert with_email.email == "sarah.sales@acme.com"  # untouched, not overwritten
     assert missing_email.email == "hunter@acme.com"
+
+
+# --------------------------------------------------------------------------
+# credit guards: batch cap and remembered misses
+# --------------------------------------------------------------------------
+
+
+def _people_missing(count: int) -> PeopleResult:
+    return PeopleResult(
+        people=[
+            Person(name=f"Person {n}", role_category=PersonRole.employee, source="team-page")
+            for n in range(count)
+        ]
+    )
+
+
+async def test_batch_pass_looks_up_at_most_the_configured_number_of_people(monkeypatch):
+    lookups: list[str] = []
+
+    async def hunter_hit(**kwargs):
+        lookups.append(kwargs["name"])
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+    monkeypatch.setattr(enrichment.settings, "contact_enrichment_batch_max", 3)
+
+    result = await enrichment.enrich_missing_contacts(
+        _people_missing(10), "acme.com", "Acme", {"hunter": "k"}
+    )
+
+    assert lookups == ["Person 0", "Person 1", "Person 2"]
+    assert sum(1 for person in result.people if person.email) == 3
+
+
+async def test_a_batch_cap_of_zero_spends_nothing(monkeypatch):
+    async def never(**kwargs):
+        raise AssertionError("no lookup should run")
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", never)
+    monkeypatch.setattr(enrichment.settings, "contact_enrichment_batch_max", 0)
+
+    people = _people_missing(2)
+    result = await enrichment.enrich_missing_contacts(people, "acme.com", "Acme", {"hunter": "k"})
+
+    assert result == people
+
+
+async def test_a_person_nothing_had_is_not_looked_up_again(monkeypatch):
+    calls = 0
+
+    async def hunter_miss(**kwargs):
+        nonlocal calls
+        calls += 1
+        return EMPTY
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_miss)
+    credentials = {"hunter": "k"}
+
+    for _ in range(3):
+        match, _provider = await enrichment.waterfall(
+            credentials, name="Jane Doe", organization_name="Acme", domain="acme.com"
+        )
+        assert match is None
+
+    assert calls == 1
+
+
+async def test_connecting_another_provider_asks_again_about_a_remembered_miss(monkeypatch):
+    async def miss(**kwargs):
+        return EMPTY
+
+    async def apollo_hit(**kwargs):
+        return APOLLO_MATCH
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", miss)
+    await enrichment.waterfall(
+        {"hunter": "k"}, name="Jane Doe", organization_name="Acme", domain="acme.com"
+    )
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_hit)
+    match, provider = await enrichment.waterfall(
+        {"hunter": "k", "apollo": "t"},
+        name="Jane Doe",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert (match, provider) == (APOLLO_MATCH, "apollo")
+
+
+async def test_a_miss_is_not_remembered_when_a_provider_errored(monkeypatch):
+    calls = 0
+
+    async def apollo_down(**kwargs):
+        raise _reject(500)
+
+    async def hunter_miss(**kwargs):
+        nonlocal calls
+        calls += 1
+        return EMPTY
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_down)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_miss)
+    credentials = {"apollo": "t", "hunter": "k"}
+
+    for _ in range(2):
+        await enrichment.waterfall(
+            credentials, name="Jane Doe", organization_name="Acme", domain="acme.com"
+        )
+
+    assert calls == 2

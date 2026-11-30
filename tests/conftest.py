@@ -26,6 +26,7 @@ from app.db.history import history
 from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
 from app.services import research as research_service
+from app.services.connectors import enrichment as enrichment_service
 
 
 @pytest.fixture(autouse=True)
@@ -33,10 +34,12 @@ def reset_state():
     """Give every test an empty cache and history, before and after."""
     cache.clear()
     restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
     yield
     cache.clear()
     restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
 
 

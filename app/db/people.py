@@ -7,7 +7,7 @@ import hashlib
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,7 +28,9 @@ async def upsert_people(
     """Upserts on (company_id, dedup_key). stage and contacted_at are
     deliberately excluded from the update set - re-research must not reset
     a person's pipeline progress, same rule _company_fields_from_dossier
-    already follows for companies.
+    already follows for companies. A field the new run did not find (email,
+    linkedin_url, title) keeps its stored value, so an enriched email
+    survives a re-research that ran without the user's provider.
 
     Does not commit: the caller pairs this with the company upsert and the
     research_runs insert, and commits all three together.
@@ -57,10 +59,20 @@ async def upsert_people(
         set_={
             "name": insert_stmt.excluded.name,
             "role_category": insert_stmt.excluded.role_category,
-            "title": insert_stmt.excluded.title,
-            "email": insert_stmt.excluded.email,
-            "linkedin_url": insert_stmt.excluded.linkedin_url,
-            "source": insert_stmt.excluded.source,
+            "title": func.coalesce(insert_stmt.excluded.title, PersonModel.title),
+            "email": func.coalesce(insert_stmt.excluded.email, PersonModel.email),
+            "linkedin_url": func.coalesce(
+                insert_stmt.excluded.linkedin_url, PersonModel.linkedin_url
+            ),
+            # The source describes where the stored email came from, so it
+            # stays with that email when the new run found none.
+            "source": case(
+                (
+                    and_(insert_stmt.excluded.email.is_(None), PersonModel.email.is_not(None)),
+                    PersonModel.source,
+                ),
+                else_=insert_stmt.excluded.source,
+            ),
             "updated_at": func.now(),
         },
     ).returning(PersonModel)
@@ -138,14 +150,19 @@ async def update_person(
 
 
 async def set_contact_picks(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, picks: list[tuple[UUID, str]]
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    company_id: UUID,
+    picks: list[tuple[UUID, str]],
+    fallback: bool = False,
 ) -> None:
     """Replaces the company's picks: ranked 1.. in the order given, everyone
     else cleared. Does not commit, like upsert_people."""
     await db.execute(
         update(PersonModel)
         .where(PersonModel.user_id == user_id, PersonModel.company_id == company_id)
-        .values(contact_rank=None, contact_reason=None)
+        .values(contact_rank=None, contact_reason=None, contact_fallback=False)
     )
     for rank, (person_id, reason) in enumerate(picks, start=1):
         await db.execute(
@@ -155,7 +172,7 @@ async def set_contact_picks(
                 PersonModel.user_id == user_id,
                 PersonModel.company_id == company_id,
             )
-            .values(contact_rank=rank, contact_reason=reason)
+            .values(contact_rank=rank, contact_reason=reason, contact_fallback=fallback)
         )
 
 

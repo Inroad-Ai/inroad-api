@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,3 +49,10 @@ class MatchRunResult(PipelineRunOut):
     # most common first: "No new matches" with no reason reads as broken.
     checked: int = 0
     left_out: list[LeftOut] = Field(default_factory=list)
+    # Why the list may be incomplete, in words for the user (searches that did
+    # not answer): an empty result must not read as "nothing fits you".
+    notes: list[str] = Field(default_factory=list)
+    # Where the scan is, for a progress line: "searching" until the job-board
+    # search and checks are done, "ranking" until the matches are saved,
+    # "researching" while their reports are written, "done" when it ended.
+    stage: Literal["searching", "ranking", "researching", "done"] = "searching"

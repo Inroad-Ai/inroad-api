@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import AppError
 from app.core.security import create_access_token
+from app.schemas.intelligence import IntelligenceProfile
 from app.services import discover_queries as svc
 from app.services import intelligence_client as ic
 from app.services import sourcing_client as sc
@@ -43,6 +44,15 @@ CATALOG: list[dict[str, Any]] = [
 
 # Per-user stories: what a Java, a TypeScript and a profile-less user see.
 JAVA, TYPESCRIPT, NO_PROFILE = uuid4(), uuid4(), uuid4()
+JAVA_PROFILE = IntelligenceProfile(
+    target_roles=["Backend Engineer"],
+    skills=["Java", "Spring"],
+    location="Berlin",
+    work_preference=["remote"],
+    followed_domains=[],
+    years_experience=6,
+    excluded_countries=["RU"],
+)
 
 
 def item(domain: str, score: float, reasons: list[str], **fields: Any) -> dict[str, Any]:
@@ -267,6 +277,11 @@ def client(monkeypatch, upstreams):
             intelligence_factory=upstreams.intelligence_factory(),
         ),
     )
+
+    async def profile_for(db, user_id):
+        return JAVA_PROFILE if user_id == JAVA else None
+
+    monkeypatch.setattr(svc, "profile_for", profile_for)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -299,6 +314,46 @@ def test_post_query_results_ranks_for_the_caller_only(client, upstreams):
     }
     assert [i["domain"] for i in body["items"]] == ["javashop.example", "kotlinco.example"]
     assert upstreams.intel_bodies[0]["user_id"] == str(JAVA)
+    assert upstreams.intel_bodies[0]["profile"] == JAVA_PROFILE.model_dump()
+
+
+def test_post_sends_no_profile_for_a_user_without_one(client, upstreams):
+    response = client.post(
+        "/api/discover/query-results", json={"slug": "backend-eu"}, headers=auth(NO_PROFILE)
+    )
+    assert response.status_code == 200
+    assert "profile" not in upstreams.intel_bodies[0]
+
+
+async def test_the_profile_is_sent_to_intelligence_when_given(upstreams):
+    await svc.run_query(
+        JAVA,
+        "backend-eu",
+        profile=JAVA_PROFILE,
+        sourcing_factory=upstreams.sourcing_factory(),
+        intelligence_factory=upstreams.intelligence_factory(),
+    )
+    assert upstreams.intel_bodies[0]["profile"]["skills"] == ["Java", "Spring"]
+    assert set(upstreams.intel_bodies[0]["profile"]) == set(JAVA_PROFILE.model_dump())
+
+
+async def test_only_an_opted_in_user_has_a_profile_to_send(db_session):
+    from app.services import settings as settings_service
+    from tests.helpers import make_user
+
+    user_id = await make_user(db_session, "disc@profile.test")
+    assert await svc.profile_for(db_session, user_id) is None
+
+    await settings_service.update_settings(
+        db_session, user_id=user_id, opportunity_alerts_enabled=True
+    )
+    profile = await svc.profile_for(db_session, user_id)
+    assert profile is not None and profile.target_roles == []
+
+    await settings_service.update_settings(
+        db_session, user_id=user_id, opportunity_alerts_enabled=False
+    )
+    assert await svc.profile_for(db_session, user_id) is None
 
 
 def test_post_rejects_a_bad_slug_and_limit(client):

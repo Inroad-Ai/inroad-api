@@ -13,11 +13,11 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any, TypeVar
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception_type,
@@ -31,6 +31,7 @@ from app.core.service_tokens import (
     ServiceTokensNotConfigured,
 )
 from app.core.settings import settings
+from app.schemas.discover import DiscoverQueryOut
 from app.schemas.sourcing import (
     SourcingCollectionRun,
     SourcingCompanyBackersList,
@@ -48,6 +49,7 @@ from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+_CARDS = TypeAdapter(list[DiscoverQueryOut])
 _Run = TypeVar("_Run", SourcingResearchRun, SourcingCollectionRun, SourcingDiscoveryRun)
 
 SOURCING_AUDIENCE = "inroad-sourcing"
@@ -339,6 +341,24 @@ class SourcingClient:
             "GET", f"/v1/company-backers?{query}", scope=SCOPE_SIGNALS_READ, expected=(200,)
         )
         return self._parse(response, SourcingCompanyBackersList, "company backers")
+
+    async def list_domain_queries(self, category: str | None = None) -> list[DiscoverQueryOut]:
+        path = "/v1/domain-queries"
+        if category:
+            path += f"?{urlencode({'category': category})}"
+        response = await self._send("GET", path, scope=SCOPE_SIGNALS_READ, expected=(200,))
+        try:
+            return _CARDS.validate_python(response.json())
+        except (ValueError, ValidationError):
+            raise SourcingProtocolError("response is not a query list") from None
+
+    async def get_domain_query(self, slug: str) -> DiscoverQueryOut:
+        """SourcingRunNotFound when the catalog has no such slug."""
+        response = await self._send(
+            "GET", f"/v1/domain-queries/{quote(slug, safe='')}", scope=SCOPE_SIGNALS_READ,
+            expected=(200,),
+        )  # fmt: skip
+        return self._parse(response, DiscoverQueryOut, "domain query")
 
     async def submit_people(self, domain: str, request_id: str) -> SourcingCollectionRun:
         return await self._submit_collection(

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from app.core.errors import AppError
-from app.schemas.dossier import PeopleResult, Person, PersonRole
+from app.schemas.dossier import EmailStatus, PeopleResult, Person, PersonRole
 from app.services.connectors import connections as connections_service
 from app.services.connectors import enrichment
 from app.services.connectors.contact_match import ContactMatch
@@ -463,3 +463,45 @@ async def test_a_miss_is_not_remembered_when_a_provider_errored(monkeypatch):
         )
 
     assert calls == 2
+
+
+async def test_batch_pass_records_how_far_the_found_email_can_be_trusted(monkeypatch):
+    async def apollo_miss(**kwargs):
+        return EMPTY
+
+    async def hunter_hit(**kwargs):
+        return ContactMatch(
+            email="found@acme.com",
+            linkedin_url=None,
+            email_status=EmailStatus.verified,
+            email_confidence=93,
+            provider="hunter",
+        )
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    result = await enrichment.enrich_missing_contacts(
+        PeopleResult(people=[MISSING]), "acme.com", "Acme", {"apollo": "t", "hunter": "k"}
+    )
+
+    [found] = result.people
+    assert (found.email_status, found.email_confidence, found.email_provider) == (
+        EmailStatus.verified,
+        93,
+        "hunter",
+    )
+    assert found.email_checked_at is not None
+
+
+async def test_batch_pass_marks_an_email_without_a_provider_status_unknown(monkeypatch):
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+
+    result = await enrichment.enrich_missing_contacts(
+        PeopleResult(people=[MISSING]), "acme.com", "Acme", {"hunter": "k"}
+    )
+
+    assert result.people[0].email_status is EmailStatus.unknown

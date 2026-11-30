@@ -16,7 +16,7 @@ import pytest
 
 from app.core.settings import settings
 from app.routers import companies
-from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.dossier import CompanyDossier, CompanyProfile, ResearchCoverage
 from app.schemas.sourcing import SourcingSignalList
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
@@ -966,6 +966,7 @@ async def test_a_suppressed_domain_lists_no_people():
     assert dossier.people is None
     # Not researched, not "nothing stated": the company's pages were never read for people.
     assert dossier.coverage["people"].status == "not_researched"
+    assert dossier.coverage["people"].reason == "this company asked not to have its people listed"
 
 
 async def test_each_progress_change_becomes_one_step_event():
@@ -993,3 +994,118 @@ async def test_each_progress_change_becomes_one_step_event():
         {"type": "step", "step": "site", "status": "done", "count": 8},
         {"type": "step", "step": "jobs", "status": "running"},
     ]
+
+
+def _people_listing(coverage, people=()):
+    return {"domain": "stripe.com", "coverage": coverage, "people": list(people)}
+
+
+async def _research_with_people(listing):
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[
+            httpx.Response(202, json=collection_run(PEOPLE_RUN_ID)),
+            httpx.Response(200, json=listing),
+        ],
+    )
+    return await research(sourcing)
+
+
+async def test_pages_read_with_nobody_listed_is_none_listed_not_not_collected():
+    dossier = await _research_with_people(
+        _people_listing([{"provider": "site", "last_attempt_outcome": "succeeded"}])
+    )
+
+    assert dossier.people_status.state.value == "none_listed"
+    # The older fields stay as they were.
+    assert dossier.not_collected["people"] == "no team page naming people was found"
+    # Pages were read and named nobody: not found, never "not researched".
+    assert dossier.coverage["people"].status == "not_found"
+    assert dossier.coverage["people"].reason == "nothing found on the pages read"
+
+
+async def test_no_candidate_page_is_no_page():
+    dossier = await _research_with_people(
+        _people_listing([{"provider": "site", "last_attempt_outcome": "no_sources"}])
+    )
+
+    assert dossier.people_status.state.value == "no_page"
+    assert dossier.coverage["people"].status == "not_found"
+    assert dossier.coverage["people"].reason == "no team page was found"
+
+
+async def test_people_found_is_found():
+    dossier = await _research_with_people(
+        _people_listing(
+            [{"provider": "site", "last_attempt_outcome": "succeeded"}],
+            [person("Ivy Engineer", "Engineer")],
+        )
+    )
+
+    assert dossier.people_status.state.value == "found"
+    assert dossier.coverage["people"].status in ("found_verified", "found_uncertain")
+    assert dossier.coverage["people"].items == 1
+
+
+async def test_a_listing_without_coverage_is_not_collected():
+    dossier = await _research_with_people({"domain": "stripe.com", "people": []})
+
+    assert dossier.people_status.state.value == "not_collected"
+    assert dossier.coverage["people"].status == "not_researched"
+
+
+async def test_a_suppressed_domain_has_the_suppressed_state():
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[httpx.Response(409, json={"error": {"code": "domain_suppressed"}})],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.people_status.state.value == "suppressed"
+
+
+async def test_a_failed_people_collection_has_the_failed_state():
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[
+            httpx.Response(202, json=collection_run(PEOPLE_RUN_ID, "failed", error="run_abandoned"))
+        ],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.people_status.state.value == "failed"
+    assert "people" in dossier.errors
+
+
+async def test_an_address_the_page_published_is_marked_published_with_its_source_page():
+    seen = "2026-11-20T08:00:00Z"
+    listed = person(
+        "Cleo Founder",
+        "CEO",
+        channels=[{"kind": "email", "value": "cleo@stripe.com", "origin": "page_mailto"}],
+    )
+    listed["affiliations"][0]["roles"][0]["evidence"][0]["observed_at"] = seen
+    quiet = person("Ivy Engineer", "Engineer")
+
+    dossier = await _research_with_people(_people_listing([], [listed, quiet]))
+
+    cleo, ivy = dossier.people.people
+    assert cleo.email_status.value == "published"
+    assert cleo.source_url == "https://stripe.com/about"
+    assert cleo.last_seen_at.isoformat().startswith("2026-11-20T08:00:00")
+    assert (ivy.email, ivy.email_status, ivy.last_seen_at) == (None, None, None)
+
+
+async def test_leadership_coverage_says_no_page_was_found_not_that_nothing_was_researched():
+    dossier = CompanyDossier(
+        domain="stripe.com",
+        coverage={
+            "leadership": ResearchCoverage(status="not_researched", reason="not collected"),
+        },
+    )
+
+    sr._collection_coverage(dossier)
+
+    assert dossier.coverage["leadership"].reason == "no leadership page was found"

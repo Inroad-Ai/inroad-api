@@ -167,6 +167,7 @@ class SourcingPeopleEvidence(BaseModel):
 
     page_url: str
     excerpt: str | None = None
+    observed_at: datetime | None = None
 
 
 class SourcingRole(BaseModel):
@@ -203,10 +204,22 @@ class SourcingPerson(BaseModel):
     channels: list[SourcingChannel] = Field(default_factory=list)
 
 
+class SourcingPeopleCoverage(BaseModel):
+    """What the last collection attempt for one provider did (sourcing's
+    last_attempt_outcome: succeeded, no_sources, partial, failed, disabled)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str
+    last_attempt_outcome: str | None = None
+    last_failure_code: str | None = None
+
+
 class SourcingPeopleList(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     domain: str
+    coverage: list[SourcingPeopleCoverage] = Field(default_factory=list)
     people: list[SourcingPerson] = Field(default_factory=list)
     next_cursor: str | None = None
 

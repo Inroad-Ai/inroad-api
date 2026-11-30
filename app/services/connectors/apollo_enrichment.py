@@ -18,7 +18,14 @@ from __future__ import annotations
 import httpx
 
 from app.core.config import settings
+from app.schemas.dossier import EmailStatus
 from app.services.connectors.contact_match import ContactMatch
+
+
+def _email_status(provider_status: str | None) -> EmailStatus:
+    if provider_status == "verified":
+        return EmailStatus.verified
+    return EmailStatus.unknown if provider_status is None else EmailStatus.unverified
 
 
 async def match_person(
@@ -36,4 +43,10 @@ async def match_person(
     )
     response.raise_for_status()
     matched = response.json().get("person") or {}
-    return ContactMatch(email=matched.get("email"), linkedin_url=matched.get("linkedin_url"))
+    email = matched.get("email")
+    return ContactMatch(
+        email=email,
+        linkedin_url=matched.get("linkedin_url"),
+        email_status=_email_status(matched.get("email_status")) if email else None,
+        provider="apollo",
+    )

@@ -100,6 +100,12 @@ class Settings(BaseSettings):
         default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
     )
 
+    # Provider lookups (Apollo, Hunter) one user may spend per calendar month
+    # on their own keys; each provider call counts one. 0 blocks them all.
+    enrichment_monthly_cap: int = Field(
+        default=100, ge=0, validation_alias="INROAD_ENRICHMENT_MONTHLY_CAP"
+    )
+
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.
     app_url: str = "http://localhost:3000"

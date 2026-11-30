@@ -17,6 +17,7 @@ from app.core.service_tokens import (
     ServiceTokensNotConfigured,
 )
 from app.core.settings import settings
+from app.schemas.discover import DiscoverQueryResultsOut, FilterValue
 from app.schemas.intelligence import (
     IntelligenceMatchPage,
     IntelligencePreferences,
@@ -30,6 +31,7 @@ SCOPE_MATCHES_READ = "matches:read"
 SCOPE_FEEDBACK_WRITE = "feedback:write"
 SCOPE_RATINGS_WRITE = "ratings:write"
 SCOPE_PREFERENCES_READ = "preferences:read"
+SCOPE_QUERIES_READ = "queries:read"
 
 
 class IntelligenceError(Exception):
@@ -134,6 +136,22 @@ class IntelligenceClient:
             return IntelligencePreferences.model_validate(response.json())
         except (ValueError, ValidationError):
             raise IntelligenceError("response is not a preferences object") from None
+
+    async def query_results(
+        self, user_id: UUID, filters: dict[str, FilterValue], limit: int
+    ) -> DiscoverQueryResultsOut:
+        """A catalog card's filters, run for one user."""
+        response = await self._send(
+            "POST",
+            "/v1/query-results",
+            scope=SCOPE_QUERIES_READ,
+            json={"user_id": str(user_id), "filters": filters, "limit": limit},
+            expected=(200,),
+        )
+        try:
+            return DiscoverQueryResultsOut.model_validate(response.json())
+        except (ValueError, ValidationError):
+            raise IntelligenceError("response is not query results") from None
 
     async def _send(
         self,

@@ -6,8 +6,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # Extend here when Lusha/ContactOut ship - the table and the rest of the API
-# don't need a migration when this grows, only this literal.
-ConnectionProvider = Literal["apollo", "gmail", "hunter"]
+# don't need a migration when this grows, only this literal. The LLM
+# providers (openai/groq/modelscope/gemini) store a key here too, for the
+# bring-your-own-key feature; they validate at save time like hunter.
+ConnectionProvider = Literal["apollo", "gmail", "hunter", "openai", "groq", "modelscope", "gemini"]
 
 # The subset that connects by redirect rather than a pasted key. Narrower
 # than ConnectionProvider on purpose: it's the path param on the OAuth
@@ -15,8 +17,16 @@ ConnectionProvider = Literal["apollo", "gmail", "hunter"]
 # KeyError inside the service.
 OAuthProvider = Literal["apollo", "gmail"]
 
+# Where an OAuth connect lands afterwards. A fixed set, never a URL from the
+# request, so the callback can't be turned into an open redirect.
+OAuthReturnTo = Literal["integrations", "onboarding"]
+
 
 class ConnectionUpsert(BaseModel):
+    # Stripped first: a key pasted with a trailing newline would otherwise be
+    # rejected by the provider and look like a bad key.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     api_key: str = Field(min_length=1, max_length=500)
 
 

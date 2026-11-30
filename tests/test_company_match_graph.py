@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.llm.base import BaseLLMProvider, SchemaT
+from app.core.settings import settings as api_settings
 from app.db import pipeline_run as pipeline_run_db
 from app.models.pipeline_step import PipelineStep
 from app.pipelines import discover_candidates as discover_candidates_module
@@ -24,6 +25,15 @@ from app.schemas.match import ExtractedPosting, ExtractedPostings, SearchQueries
 from app.services import companies as companies_service
 from app.services.olostep_client import SearchHit
 from tests.helpers import make_user
+
+
+@pytest.fixture(autouse=True)
+def legacy_match_backends(monkeypatch):
+    """The legacy graph (API Olostep search + LLM extraction + inline
+    research); the sourcing path is tests/test_match_discovery.py."""
+    monkeypatch.setattr(api_settings, "match_discovery_backend", "legacy")
+    monkeypatch.setattr(api_settings, "research_backend", "legacy")
+
 
 pytestmark = pytest.mark.asyncio
 

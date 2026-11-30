@@ -7,6 +7,8 @@ at the BaseLLMProvider boundary, same as test_synthesis.py.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from pydantic import BaseModel, ValidationError
 
@@ -21,10 +23,13 @@ from app.schemas.people import PersonStage
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 from app.schemas.settings import FollowUpCadence
+from app.services import career_arc as career_arc_service
 from app.services import outreach as outreach_service
 from app.services import people_records as people_records_service
+from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
+from tests.career_arc_builders import document, role, story, strength
 from tests.helpers import make_user
 
 DRAFTED = DraftedOutreach(
@@ -585,3 +590,445 @@ async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):
     )
 
     assert saved.subject is None
+
+
+# --------------------------------------------------------------------------
+# enqueue and poll (the run moves the model call onto the worker)
+# --------------------------------------------------------------------------
+
+
+class FakePool:
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[str, tuple]] = []
+
+    async def enqueue_job(self, function: str, *args) -> None:
+        self.enqueued.append((function, args))
+
+
+def _patch_pool(monkeypatch) -> FakePool:
+    pool = FakePool()
+    monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
+    return pool
+
+
+async def test_start_run_creates_pending_run_and_enqueues(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startrun@outreach.test")
+
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    assert run.status == "pending"
+    assert run.kind == "outreach_draft"
+    assert pool.enqueued == [("draft_outreach_job", (str(run.id), str(user_id), str(person.id), 0))]
+
+
+async def test_start_run_rejects_a_closed_contact_before_enqueuing(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startclosed@outreach.test")
+    await people_records_service.update_person_stage(
+        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id
+        )
+
+    assert exc_info.value.code == "outreach_closed"
+    assert pool.enqueued == []
+
+
+async def test_start_run_rejects_a_skipped_follow_up_before_enqueuing(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="startskip@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id, sequence_index=2
+        )
+
+    assert exc_info.value.code == "previous_follow_up_missing"
+    assert pool.enqueued == []
+
+
+async def test_get_run_404s_for_another_users_run(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runowner@outreach.test")
+    stranger = await make_user(db_session, "runstranger@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    with pytest.raises(AppError):
+        await outreach_service.get_outreach_draft_run(
+            db_session, user_id=stranger, person_id=person.id, run_id=run.id
+        )
+    with pytest.raises(AppError):
+        await outreach_service.get_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id, run_id=uuid.uuid4()
+        )
+
+
+async def test_get_run_has_no_drafts_until_completed(db_session, monkeypatch):
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runpending@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    result = await outreach_service.get_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+    )
+
+    assert result.status.value == "pending"
+    assert result.drafts == []
+
+
+async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+    from app.db import pipeline_step as pipeline_step_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="runcomplete@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    # Stand in for the worker: draft, record the step, mark the run done.
+    drafts = await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+    )
+    step = await pipeline_step_db.start_step(
+        db_session, pipeline_run_id=run.id, step_name="draft_outreach"
+    )
+    await pipeline_step_db.finish_step(
+        db_session,
+        step_id=step.id,
+        status="succeeded",
+        output={"sequence_index": 0, "draft_ids": [str(draft.id) for draft in drafts]},
+    )
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+
+    result = await outreach_service.get_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+    )
+
+    assert result.status.value == "completed"
+    assert {draft.channel for draft in result.drafts} == {
+        OutreachChannel.email,
+        OutreachChannel.linkedin,
+    }
+
+
+async def test_a_second_click_reuses_the_run_in_flight(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="reuse@outreach.test")
+
+    first = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    second = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    assert second.id == first.id
+    assert len(pool.enqueued) == 1
+
+
+async def test_drafts_for_different_people_run_side_by_side(db_session, monkeypatch):
+    pool = _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="sidebyside@outreach.test")
+    other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
+
+    first = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    second = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=other.id
+    )
+
+    assert first.id != second.id
+    assert len(pool.enqueued) == 2
+
+
+async def test_polling_a_run_under_another_person_404s(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="wrongperson@outreach.test")
+    other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    match_run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user_id, kind="company_match"
+    )
+
+    for run_id, person_id in ((run.id, other.id), (match_run.id, person.id)):
+        with pytest.raises(AppError) as exc_info:
+            await outreach_service.get_outreach_draft_run(
+                db_session, user_id=user_id, person_id=person_id, run_id=run_id
+            )
+        assert exc_info.value.code == "outreach_draft_run_not_found"
+
+
+async def test_active_runs_list_only_what_is_still_in_flight(db_session, monkeypatch):
+    from app.db import pipeline_run as pipeline_run_db
+
+    _patch_pool(monkeypatch)
+    user_id, person = await _setup(db_session, email="active@outreach.test")
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user_id, person_id=person.id
+    )
+
+    [active] = await outreach_service.list_active_draft_runs(
+        db_session, user_id=user_id, person_id=person.id
+    )
+    assert (active.id, active.sequence_index) == (run.id, 0)
+
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+    assert (
+        await outreach_service.list_active_draft_runs(
+            db_session, user_id=user_id, person_id=person.id
+        )
+        == []
+    )
+
+
+async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_session, monkeypatch):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from app.db import pipeline_run as pipeline_run_db
+
+    class DownPool:
+        async def enqueue_job(self, function: str, *args) -> None:
+            raise RedisConnectionError("redis is down")
+
+    monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: DownPool())
+    user_id, person = await _setup(db_session, email="queuedown@outreach.test")
+
+    with pytest.raises(AppError) as exc_info:
+        await outreach_service.start_outreach_draft_run(
+            db_session, user_id=user_id, person_id=person.id
+        )
+
+    assert (exc_info.value.code, exc_info.value.status_code) == ("queue_unavailable", 503)
+    assert (
+        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="outreach_draft")
+        is None
+    )
+
+
+# --------------------------------------------------------------------------
+# career arc stories in the prompt
+# --------------------------------------------------------------------------
+
+
+async def _prompt_with_arc(db_session, arc, *, email, **company_overrides):
+    user_id, person = await _setup(db_session, email=email, **company_overrides)
+    await career_arc_service.save_career_arc(db_session, user_id=user_id, document=arc)
+    provider = FakeProvider(DRAFTED)
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=provider
+    )
+    return provider.prompts[0]
+
+
+async def test_prompt_without_a_career_arc_has_no_stories_section(db_session):
+    user_id, person = await _setup(db_session, email="noarc@outreach.test")
+    provider = FakeProvider(DRAFTED)
+
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=person.id, provider=provider
+    )
+
+    assert "## Sender's career stories" not in provider.prompts[0]
+
+
+async def test_prompt_carries_the_story_fields_that_matter(db_session):
+    arc = document(
+        role(
+            "Payly",
+            story(
+                "Checkout queue rebuild",
+                actions="Moved orders to a managed queue.",
+                trade_offs="Customers wait 2 seconds for confirmation.",
+                outcome="Lost orders fell to 0.2%.",
+                limits="One quarter of data.",
+                skills=["Python"],
+                notes="private rough thought",
+                lessons="load test earlier",
+            ),
+            role="Backend Engineer",
+        )
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="story@outreach.test")
+
+    assert "## Sender's career stories" in prompt
+    assert "- Checkout queue rebuild, Backend Engineer at Payly" in prompt
+    assert "Did: Moved orders to a managed queue." in prompt
+    assert "Trade-off: Customers wait 2 seconds for confirmation." in prompt
+    assert "Result: Lost orders fell to 0.2%." in prompt
+    assert "Limit: One quarter of data." in prompt
+    assert "private rough thought" not in prompt
+    assert "load test earlier" not in prompt
+
+
+async def test_only_stories_the_user_allows_reach_the_prompt(db_session):
+    arc = document(
+        role(
+            "Payly",
+            story("Shared story", skills=["Python"]),
+            story("Hidden story", skills=["Python"], use_in_outreach=False),
+        )
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="hidden@outreach.test")
+
+    assert "Shared story" in prompt
+    assert "Hidden story" not in prompt
+
+
+async def test_at_most_three_stories_are_sent_from_a_big_arc(db_session):
+    arc = document(
+        role("Payly", *[story(f"Payly story {i}", skills=["Python"]) for i in range(10)]),
+        role("Nova", *[story(f"Nova story {i}", skills=["Python"]) for i in range(10)]),
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="cap@outreach.test")
+
+    section = prompt.split("## Sender's career stories")[1]
+    assert section.count("story ") == 3
+
+
+async def test_the_stories_closest_to_the_company_are_chosen(db_session):
+    arc = document(
+        role("Payly", story("Billing migration to MySQL", skills=["MySQL"])),
+        role(
+            "Nova",
+            story(
+                "Fixing launch cadence at scale",
+                skills=["Postgres"],
+                actions="Python platform work",
+            ),
+        ),
+        role("Moodly", story("Mood detection pipeline", skills=["Inference"])),
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="relevant@outreach.test")
+
+    section = prompt.split("## Sender's career stories")[1]
+    assert "Fixing launch cadence" in section
+    assert "Billing migration" not in section
+    assert "Mood detection" not in section
+
+
+async def test_a_long_story_field_is_cut_to_the_description_cap(db_session):
+    arc = document(role("Payly", story("Long one", skills=["Python"], outcome="r" * 900)))
+
+    prompt = await _prompt_with_arc(db_session, arc, email="long@outreach.test")
+
+    assert "r" * 400 in prompt
+    assert "r" * 401 not in prompt
+
+
+async def test_how_the_sender_works_comes_from_their_principles(db_session):
+    arc = document(
+        role("Payly", story("Queue", skills=["Python"])),
+        principles=["A number without a method is a guess", "Retries need idempotency"],
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="principles@outreach.test")
+
+    assert (
+        "How the sender works: A number without a method is a guess; Retries need idempotency"
+        in prompt
+    )
+
+
+async def test_an_arc_with_every_story_hidden_adds_no_section(db_session):
+    arc = document(role("Payly", story("Hidden", use_in_outreach=False)))
+
+    prompt = await _prompt_with_arc(db_session, arc, email="allhidden@outreach.test")
+
+    assert "## Sender's career stories" not in prompt
+
+
+async def test_a_chosen_story_brings_the_strength_it_proves_into_the_prompt(db_session):
+    proof = story("Onboarding 4 interns", skills=["Python"], actions="Paired with each intern")
+    arc = document(
+        role("Intimec", proof),
+        strengths=[strength("Mentoring", proof, how_it_shows="I teach juniors", source="accepted")],
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="strength@outreach.test")
+
+    assert "Strengths these stories show: Mentoring: I teach juniors" in prompt
+
+
+async def test_a_suggested_strength_is_not_sent_until_accepted(db_session):
+    proof = story("Onboarding 4 interns", skills=["Python"])
+    arc = document(
+        role("Intimec", proof), strengths=[strength("Mentoring", proof, source="suggested")]
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="suggested@outreach.test")
+
+    assert "Strengths these stories show" not in prompt
+
+
+async def test_a_volunteering_story_can_take_a_slot_when_the_company_talks_about_mentoring(
+    db_session,
+):
+    arc = document(
+        role("Payly", story("Queue rebuild", skills=["Python"])),
+        role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
+    )
+
+    prompt = await _prompt_with_arc(
+        db_session,
+        arc,
+        email="slot@outreach.test",
+        profile_json={**PROFILE_JSON, "why_reach_out_now": "Hiring mentors for juniors"},
+    )
+
+    assert "Weekly coding clinic" in prompt
+
+
+async def test_a_volunteering_story_stays_out_when_the_company_does_not_point_at_it(db_session):
+    arc = document(
+        role("Payly", story("Queue rebuild", skills=["Python"])),
+        role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
+    )
+
+    prompt = await _prompt_with_arc(db_session, arc, email="noslot@outreach.test")
+
+    assert "Weekly coding clinic" not in prompt
+
+
+async def test_a_company_nothing_in_the_arc_matches_gets_no_stories_section(db_session):
+    arc = document(role("Payly", story("Checkout queue rebuild", skills=["Kafka"])))
+
+    prompt = await _prompt_with_arc(
+        db_session,
+        arc,
+        email="unrelated@outreach.test",
+        profile_json={
+            "what_it_does": "Delivers flowers by subscription.",
+            "biggest_challenge": "Seasonal packaging demand.",
+            "tech_stack": ["Shopify"],
+        },
+    )
+
+    assert "## Sender's career stories" not in prompt
+
+
+async def test_career_stories_come_before_the_resume_work_so_the_model_reads_them_first(db_session):
+    arc = document(role("Payly", story("Queue rebuild", skills=["Python"])))
+
+    prompt = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
+
+    assert prompt.index("## Sender's career stories") < prompt.index("## Sender's recent work")
+    assert "prefer them over the recent work" in prompt

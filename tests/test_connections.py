@@ -232,3 +232,32 @@ async def test_a_cancelled_callback_names_the_provider():
     location = response.headers["location"]
     assert "connect_error=cancelled" in location
     assert "provider=apollo" in location
+
+
+async def test_a_connect_started_from_onboarding_lands_back_on_onboarding():
+    from uuid import uuid4
+
+    from app.routers.connections import oauth_callback
+    from app.services.connectors.oauth import create_connect_state
+
+    state = create_connect_state(uuid4(), provider="gmail", return_to="onboarding")
+    response = await oauth_callback(provider="gmail", db=None, code=None, state=state, error="x")
+
+    assert response.headers["location"].startswith(
+        f"{settings.app_url.rstrip('/')}/onboarding/connect?"
+    )
+
+
+async def test_a_forged_return_target_falls_back_to_integrations():
+    import jwt
+
+    from app.routers.connections import oauth_callback
+
+    forged = jwt.encode(
+        {"type": "gmail_connect_state", "sub": "x", "return_to": "onboarding"},
+        "not-the-secret",
+        algorithm="HS256",
+    )
+    response = await oauth_callback(provider="gmail", db=None, code=None, state=forged, error="x")
+
+    assert response.headers["location"].startswith(f"{settings.app_url.rstrip('/')}/integrations?")

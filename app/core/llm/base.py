@@ -3,6 +3,7 @@ this, never a provider SDK directly."""
 
 from __future__ import annotations
 
+import inspect
 from abc import ABC, abstractmethod
 from typing import Any, TypeVar
 
@@ -55,9 +56,55 @@ class LLMInvalidResponseError(LLMError):
     status_code = 502
 
 
+class LLMBadRequestError(LLMError):
+    """The provider refused the request itself (bad model, bad parameter).
+    Same code and status as LLMError so the platform path is unchanged."""
+
+
+class LLMUserKeyRejectedError(LLMError):
+    """The user's own key was rejected, now or on an earlier call. Never
+    falls back to the platform key: the user opted into their own bill."""
+
+    code = "llm_user_key_rejected"
+    status_code = 400
+
+
+class LLMUserKeyRateLimitedError(LLMError):
+    """The user's own key hit its rate limit or quota. The key still works,
+    so it isn't marked invalid."""
+
+    code = "llm_user_key_rate_limited"
+    status_code = 429
+
+
+class LLMUserRequestRejectedError(LLMError):
+    """The user's key was accepted but the request wasn't, usually a model
+    name that key can't reach."""
+
+    code = "llm_user_request_rejected"
+    status_code = 400
+
+
 class BaseLLMProvider(ABC):
     @abstractmethod
     async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
         """Return a model instance of `schema`, validated. Raises an LLMError
         subclass if the provider fails, truncates, or never returns output
         matching the schema."""
+
+    async def aclose(self) -> None:  # noqa: B027
+        """Release a per-request SDK client. No-op for the shared platform
+        singleton, which lives for the process; overridden where a provider
+        built for one user's key owns its own client."""
+
+
+async def aclose_client(client: Any) -> None:
+    """Close an SDK client if it exposes a close method, awaiting it when the
+    close is itself async. Best effort: a client with no close is left to
+    normal garbage collection."""
+    close = getattr(client, "aclose", None) or getattr(client, "close", None)
+    if close is None:
+        return
+    result = close()
+    if inspect.isawaitable(result):
+        await result

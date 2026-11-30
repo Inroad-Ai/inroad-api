@@ -4,31 +4,48 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
+from app.models.pipeline_step import PipelineStep
 
 _ACTIVE_STATUSES = ("pending", "running")
 
 
-async def find_active_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun | None:
-    """A pending or running run for this user+kind, if one exists - the
-    router checks this before enqueueing a second one for the same click."""
-    result = await db.execute(
-        select(PipelineRun).where(
-            PipelineRun.user_id == user_id,
-            PipelineRun.kind == kind,
-            PipelineRun.status.in_(_ACTIVE_STATUSES),
-        )
+async def list_active_runs(
+    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+) -> list[PipelineRun]:
+    """Pending or running runs for this user+kind, newest first. `params`
+    narrows by containment, so {"person_id": ...} matches every sequence
+    position for that person."""
+    statement = select(PipelineRun).where(
+        PipelineRun.user_id == user_id,
+        PipelineRun.kind == kind,
+        PipelineRun.status.in_(_ACTIVE_STATUSES),
     )
-    return result.scalar_one_or_none()
+    if params is not None:
+        statement = statement.where(PipelineRun.params.contains(params))
+    result = await db.execute(statement.order_by(PipelineRun.created_at.desc()))
+    return list(result.scalars().all())
 
 
-async def create_pipeline_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun:
-    run = PipelineRun(user_id=user_id, kind=kind)
+async def find_active_run(
+    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+) -> PipelineRun | None:
+    """Checked before enqueueing, so a second click gets the run already in
+    flight instead of a second one."""
+    runs = await list_active_runs(db, user_id=user_id, kind=kind, params=params)
+    return runs[0] if runs else None
+
+
+async def create_pipeline_run(
+    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+) -> PipelineRun:
+    run = PipelineRun(user_id=user_id, kind=kind, params=params)
     db.add(run)
     await db.commit()
     await db.refresh(run)
@@ -40,6 +57,49 @@ async def get_pipeline_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> 
     not confirm another user's run exists."""
     result = await db.execute(
         select(PipelineRun).where(PipelineRun.id == run_id, PipelineRun.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_latest_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun | None:
+    result = await db.execute(
+        select(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_runs(db: AsyncSession, *, user_id: UUID, kind: str, limit: int) -> list[PipelineRun]:
+    """The caller's runs of this kind, newest first."""
+    result = await db.execute(
+        select(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+        .order_by(PipelineRun.created_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def latest_run_id_with_matches(
+    db: AsyncSession, *, user_id: UUID, kind: str, excluding: UUID
+) -> UUID | None:
+    """The newest run of this kind, other than `excluding`, whose save_matches
+    step saved at least one company."""
+    result = await db.execute(
+        select(PipelineRun.id)
+        .join(PipelineStep, PipelineStep.pipeline_run_id == PipelineRun.id)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.kind == kind,
+            PipelineRun.id != excluding,
+            PipelineStep.step_name == "save_matches",
+            PipelineStep.status == "succeeded",
+            func.jsonb_array_length(PipelineStep.output["saved_company_ids"]) > 0,
+        )
+        .order_by(PipelineRun.created_at.desc())
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -59,11 +119,35 @@ async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
 
 
 async def mark_finished(
-    db: AsyncSession, *, run_id: UUID, status: str, error: str | None = None
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    status: str,
+    error: str | None = None,
+    error_code: str | None = None,
 ) -> None:
     await db.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id)
-        .values(status=status, error=error, finished_at=datetime.now(UTC))
+        .values(status=status, error=error, error_code=error_code, finished_at=datetime.now(UTC))
     )
     await db.commit()
+
+
+async def fail_stale_runs(
+    db: AsyncSession, *, kind: str, older_than: datetime, error: str, error_code: str
+) -> int:
+    """Fails every pending or running run of this kind last touched before
+    `older_than`. Deliberately across all users: a maintenance sweep that only
+    ever moves a run to failed, never reads one back."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.kind == kind,
+            PipelineRun.status.in_(_ACTIVE_STATUSES),
+            func.coalesce(PipelineRun.started_at, PipelineRun.created_at) < older_than,
+        )
+        .values(status="failed", error=error, error_code=error_code, finished_at=datetime.now(UTC))
+    )
+    await db.commit()
+    return result.rowcount

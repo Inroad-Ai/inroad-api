@@ -4,19 +4,20 @@ one back with its result."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import MatchRunResult
+from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
+from app.services import pipeline_runs as pipeline_runs_service
 
 _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
@@ -25,39 +26,162 @@ _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_c
 async def start_match_run(db: AsyncSession, *, user_id: UUID) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
     same run rather than queueing a duplicate."""
-    active = await pipeline_run_db.find_active_run(db, user_id=user_id, kind=_KIND)
-    if active is not None:
-        return active
-
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, kind=_KIND)
-    await get_arq_pool().enqueue_job("match_companies", str(run.id), str(user_id))
-    return run
+    return await pipeline_runs_service.start_run(
+        db, user_id=user_id, kind=_KIND, job_name="match_companies", job_args=(str(user_id),)
+    )
 
 
 async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MatchRunResult:
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
     if run is None:
         raise _RUN_NOT_FOUND
+    return await _result(db, run)
 
-    matched_company_ids: list[UUID] = []
-    if run.status == "completed":
-        step = await pipeline_step_db.get_latest_step(
-            db, pipeline_run_id=run.id, step_name="save_matches"
+
+async def get_latest_match_run(db: AsyncSession, *, user_id: UUID) -> MatchRunResult:
+    """The caller's most recent match run, so a page can follow one it did
+    not start (the dashboard after onboarding)."""
+    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, kind=_KIND)
+    if run is None:
+        raise _RUN_NOT_FOUND
+    result = await _result(db, run)
+    if result.stage == "done" and not result.matched_company_ids:
+        # A failed or empty newest run must not hide an earlier run's matches.
+        result.last_with_matches = await pipeline_run_db.latest_run_id_with_matches(
+            db, user_id=user_id, kind=_KIND, excluding=run.id
         )
-        if step is not None and step.output:
-            matched_company_ids = [
-                UUID(company_id) for company_id in step.output.get("saved_company_ids", [])
-            ]
+    return result
 
-    return MatchRunResult(
-        id=run.id,
-        status=run.status,
-        error=run.error,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        matched_company_ids=matched_company_ids,
+
+async def list_match_runs(db: AsyncSession, *, user_id: UUID, limit: int) -> MatchRunListResponse:
+    runs = await pipeline_run_db.list_runs(db, user_id=user_id, kind=_KIND, limit=limit)
+    return MatchRunListResponse(items=[await _result(db, run) for run in runs])
+
+
+async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
+    """Matches appear once save_matches has finished, before their research;
+    each research step that saved its company adds to the researched list."""
+    steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
+    matched: list[UUID] = []
+    researched: list[UUID] = []
+    checked, left_out = 0, []
+    notes: list[str] = []
+    discovered = False
+    for step in steps:
+        if step.status != "succeeded" or not step.output:
+            continue
+        if step.step_name == "discover_candidates":
+            checked, left_out = _left_out(step.output)
+            notes = _search_notes(step.output.get("search_warnings") or [])
+            discovered = True
+        if step.step_name == "save_matches":
+            matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
+        elif step.step_name == "research_candidate":
+            researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
+    return MatchRunResult.model_validate(run).model_copy(
+        update={
+            "matched_company_ids": matched,
+            "researched_company_ids": researched,
+            "checked": checked,
+            "left_out": left_out,
+            "notes": notes,
+            "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
+        }
     )
+
+
+def _stage(status: str, *, discovered: bool, saved: bool) -> str:
+    if status in ("completed", "failed"):
+        return "done"
+    if saved:
+        return "researching"
+    return "ranking" if discovered else "searching"
+
+
+_SEARCHES_FAILED = re.compile(r"^(\d+) of (\d+) searches failed$")
+
+
+def _search_notes(warnings: list[str]) -> list[str]:
+    """Sourcing's search warnings in words for the user."""
+    notes = []
+    for warning in warnings:
+        found = _SEARCHES_FAILED.match(warning)
+        if found:
+            failed, total = found.groups()
+            notes.append(
+                f"{failed} of {total} web searches did not answer, so this list may be missing "
+                "companies. Try again in a few minutes."
+            )
+    return notes
+
+
+# Step output keys (match_discovery.rank and sourcing's rejections) in plain words.
+# Each is (singular, plural), written to read after the count: "1 listing ...".
+_LEVEL = (
+    "listing is the wrong level for your experience",
+    "listings are the wrong level for your experience",
+)
+_LEFT_OUT_REASONS = {
+    "fit.location": (
+        "listing is not open where you can work",
+        "listings are not open where you can work",
+    ),
+    "fit.staff-level role": _LEVEL,
+    "fit.senior role": _LEVEL,
+    "fit.junior role": _LEVEL,
+    "fit.posted over 90 days ago": (
+        "listing was posted over 90 days ago",
+        "listings were posted over 90 days ago",
+    ),
+    "fit.none of the skills it asks for": (
+        "listing asks for skills you do not list",
+        "listings ask for skills you do not list",
+    ),
+    "fit.ruled out by your ratings": (
+        "listing was ruled out by your ratings",
+        "listings were ruled out by your ratings",
+    ),
+    "already_saved": (
+        "company is already in your companies",
+        "companies are already in your companies",
+    ),
+    "sourcing.irrelevant": (
+        "listing was not for the role searched",
+        "listings were not for the role searched",
+    ),
+    "sourcing.aggregator": (
+        "listing was a job board, not an employer",
+        "listings were job boards, not employers",
+    ),
+    "sourcing.board_unreadable": ("job board could not be read", "job boards could not be read"),
+    "sourcing.closed": ("posting had been taken down", "postings had been taken down"),
+    "sourcing.no_matching_posting": (
+        "company has no open role like the one you want",
+        "companies have no open role like the one you want",
+    ),
+    "sourcing.proof_timeout": ("opening took too long to check", "openings took too long to check"),
+}
+# Every other sourcing reason: no employer, board owner or domain could be shown.
+_UNVERIFIED = ("opening could not be verified", "openings could not be verified")
+_OTHER_ROLE = ("listing is a different kind of role", "listings are a different kind of role")
+
+
+def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
+    counts: dict[tuple[str, str], int] = {}
+    for key, count in (output.get("rejected") or {}).items():
+        if not isinstance(count, int) or count <= 0:
+            continue
+        if key in _LEFT_OUT_REASONS:
+            reason = _LEFT_OUT_REASONS[key]
+        elif key.startswith("sourcing."):
+            reason = _UNVERIFIED
+        else:
+            reason = _OTHER_ROLE
+        counts[reason] = counts.get(reason, 0) + count
+    items = [(forms[0] if n == 1 else forms[1], n) for forms, n in counts.items()]
+    kept = len(output.get("candidates") or [])
+    ordered = sorted(items, key=lambda item: (-item[1], item[0]))
+    return kept + sum(counts.values()), [LeftOut(reason=r, count=c) for r, c in ordered]
 
 
 async def start_pipeline_step(

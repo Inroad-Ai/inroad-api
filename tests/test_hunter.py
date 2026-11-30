@@ -86,3 +86,91 @@ async def test_an_http_error_status_raises():
             api_key="a-key",
             client=_client_for(handler),
         )
+
+
+def _finder_response(data: dict) -> httpx.AsyncClient:
+    return _client_for(lambda request: httpx.Response(200, json={"data": data}))
+
+
+async def _finder(data: dict):
+    return await find_contact(
+        name="Jane Doe",
+        organization_name=None,
+        domain="acme.com",
+        api_key="a-key",
+        client=_finder_response(data),
+    )
+
+
+@pytest.mark.parametrize(
+    ("verification", "expected"),
+    [
+        ({"status": "valid"}, "verified"),
+        ({"status": "accept_all"}, "accept_all"),
+        ({"status": "unknown"}, "unverified"),
+        ({"status": "invalid"}, "unverified"),
+        ({"status": None}, "unverified"),
+        (None, "unverified"),
+    ],
+)
+async def test_find_contact_maps_hunters_verification_to_an_email_status(verification, expected):
+    match = await _finder(
+        {"email": "jane@acme.com", "confidence": 91, "verification": verification}
+    )
+
+    assert match.email_status.value == expected
+    assert match.email_confidence == 91
+    assert match.provider == "hunter"
+
+
+async def test_find_contact_reads_the_score_when_there_is_no_confidence():
+    match = await _finder({"email": "jane@acme.com", "score": 64})
+
+    assert match.email_confidence == 64
+
+
+async def test_find_contact_ignores_an_out_of_range_confidence():
+    match = await _finder({"email": "jane@acme.com", "confidence": 250})
+
+    assert match.email_confidence is None
+
+
+async def test_find_contact_with_no_email_carries_no_status():
+    match = await _finder({"email": None, "confidence": 90})
+
+    assert (match.email_status, match.email_confidence) == (None, None)
+
+
+async def test_domain_search_carries_each_addresss_trust():
+    from app.services.connectors.hunter import domain_search
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "emails": [
+                        {
+                            "value": "sam@acme.com",
+                            "first_name": "Sam",
+                            "last_name": "Hire",
+                            "confidence": 88,
+                            "verification": {"status": "valid"},
+                        },
+                        {"value": "lee@acme.com", "first_name": "Lee", "last_name": "Lead"},
+                    ]
+                }
+            },
+        )
+
+    found = await domain_search(
+        domain="acme.com",
+        departments=("hr",),
+        api_key="a-key",
+        client=_client_for(handler),
+    )
+
+    assert [(c.email_status.value, c.email_confidence, c.provider) for c in found] == [
+        ("verified", 88, "hunter"),
+        ("unverified", None, "hunter"),
+    ]

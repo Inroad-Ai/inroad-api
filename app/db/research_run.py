@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.research_run import ResearchRun
@@ -49,3 +50,18 @@ async def list_research_runs(
         select(ResearchRun).where(*filters).order_by(ResearchRun.created_at.desc()).limit(limit)
     )
     return list(result.scalars().all()), total or 0
+
+
+async def latest_raw_by_company(
+    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+) -> dict[UUID, dict]:
+    """Each company's newest research_runs.raw_response, for the caller only."""
+    if not company_ids:
+        return {}
+    rows = await db.execute(
+        select(ResearchRun.company_id, ResearchRun.raw_response)
+        .where(ResearchRun.user_id == user_id, ResearchRun.company_id.in_(company_ids))
+        .order_by(ResearchRun.company_id, ResearchRun.created_at.desc())
+        .ext(distinct_on(ResearchRun.company_id))
+    )
+    return {company_id: raw for company_id, raw in rows.all()}

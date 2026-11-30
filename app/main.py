@@ -19,9 +19,11 @@ from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.routers import (
     auth,
+    career_arc,
     companies,
     connections,
     health,
+    notifications,
     outreach,
     people,
     profile,
@@ -29,6 +31,7 @@ from app.routers import (
     resume,
 )
 from app.routers import settings as settings_router
+from app.routers.companies import RESUMABLE_HEADER
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -61,6 +64,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
+        expose_headers=[RESUMABLE_HEADER],
     )
     app.add_middleware(RequestLoggingMiddleware)
 
@@ -74,14 +78,17 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(resume.router)
+    app.include_router(career_arc.router)
     app.include_router(connections.router)
     app.include_router(settings_router.router)
+    app.include_router(notifications.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, exc.details),
+            headers=exc.headers or None,
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -93,11 +100,14 @@ def create_app() -> FastAPI:
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        # "input" is dropped: it echoes back what was submitted, which can be a
+        # pasted API key or a password.
+        errors = [
+            {key: value for key, value in error.items() if key != "input"} for error in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
-            content=error_body(
-                "validation_error", "Request validation failed", {"errors": exc.errors()}
-            ),
+            content=error_body("validation_error", "Request validation failed", {"errors": errors}),
         )
 
     @app.exception_handler(Exception)

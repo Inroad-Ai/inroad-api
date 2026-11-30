@@ -9,6 +9,7 @@ against stale data.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -20,21 +21,49 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from alembic import command
 from app.core.settings import settings as pg_settings
-from app.db.cache import cache
+from app.db.cache import cache, restricted_cache
 from app.db.history import history
 from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
 from app.services import research as research_service
+from app.services.connectors import enrichment as enrichment_service
 
 
 @pytest.fixture(autouse=True)
 def reset_state():
     """Give every test an empty cache and history, before and after."""
     cache.clear()
+    restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
     yield
     cache.clear()
+    restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
+
+
+class MemoryCounterStore:
+    """Stands in for Redis so request limits never carry over between tests
+    or test runs. Windows never expire here; tests that need expiry set it."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.ttl: dict[str, int] = {}
+
+    async def increment(self, key: str, window_seconds: int) -> tuple[int, int]:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self.ttl.setdefault(key, window_seconds)
+        return self.counts[key], self.ttl[key]
+
+
+@pytest.fixture(autouse=True)
+def rate_limit_store(monkeypatch) -> MemoryCounterStore:
+    from app.core import rate_limit
+
+    memory = MemoryCounterStore()
+    monkeypatch.setattr(rate_limit, "store", memory)
+    return memory
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +77,75 @@ def sent_emails(monkeypatch) -> list[dict[str, str]]:
 
     monkeypatch.setattr(email_service, "send_email", fake_send_email)
     return outbox
+
+
+_LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})
+
+
+@pytest.fixture(autouse=True)
+def no_paid_providers(monkeypatch):
+    """Whatever the developer's .env holds, no test gets a real provider key,
+    a real sourcing URL, or a public DNS lookup. A forgotten mock then fails
+    loudly instead of calling (and billing) Olostep, an LLM, Apollo or Hunter.
+    Loopback stays reachable for the test Postgres and Redis."""
+    import ipaddress
+    import socket
+
+    from app.core import config as research_config
+
+    for name in (
+        "openai_api_key",
+        "gemini_api_key",
+        "claude_api_key",
+        "modelscope_api_key",
+        "groq_api_key",
+        "apollo_client_secret",
+        "google_client_secret",
+        "gmail_refresh_token",
+    ):
+        monkeypatch.setattr(pg_settings, name, "")
+    monkeypatch.setattr(pg_settings, "sourcing_base_url", "")
+    # The funding window is cached in-process: no test inherits another's.
+    from app.services import company_funding
+
+    company_funding.clear_cache()
+    monkeypatch.setattr(pg_settings, "intelligence_base_url", "")
+    # The shared object, not the module attribute: modules hold a reference.
+    monkeypatch.setattr(research_config.settings, "olostep_api_key", "")
+
+    real = socket.getaddrinfo
+
+    def guarded(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name not in _LOOPBACK:
+            try:
+                ipaddress.ip_address(str(name).strip("[]"))
+            except ValueError:
+                raise OSError(f"tests may not resolve {name!r}: mock the provider") from None
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded)
+
+    # An IP literal skips DNS, so connections are checked too.
+    def _check_address(address):
+        if isinstance(address, tuple) and address:
+            ip = ipaddress.ip_address(str(address[0]).split("%")[0])
+            if not ip.is_loopback:
+                raise OSError(f"tests may not connect to {address[0]!r}: mock the provider")
+
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def guarded_connect(self, address):
+        _check_address(address)
+        return real_connect(self, address)
+
+    def guarded_connect_ex(self, address):
+        _check_address(address)
+        return real_connect_ex(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +171,7 @@ def no_live_people_lookup(monkeypatch):
 # the same Alembic revisions that build the dev database, and each test runs
 # inside a transaction that's rolled back afterward so nothing persists.
 
-_TEST_DB_NAME = "inroad_test"
+_TEST_DB_NAME = os.environ.get("API_TEST_DB_NAME", "inroad_test")
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 

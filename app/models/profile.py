@@ -11,6 +11,30 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
 WORK_PREFERENCE_VALUES = ("remote", "hybrid", "onsite", "relocation")
+# Click-only relocation regions (onboarding); services/match_fit maps each to
+# countries. The migration's CHECK lists the same values.
+REGION_VALUES = (
+    "pakistan",
+    "middle_east",
+    "gulf_saudi",
+    "uae",
+    "europe",
+    "uk",
+    "us",
+    "canada",
+    "worldwide",
+)
+
+# Regions a person can leave out (with any ISO country code) in
+# excluded_places; services/match_fit maps each to countries.
+EXCLUDED_REGION_VALUES = (
+    "europe",
+    "middle_east",
+    "africa",
+    "asia_pacific",
+    "latin_america",
+    "north_america",
+)
 
 # Reused by the migration so the type name can't drift between the two.
 work_preference_option = ENUM(
@@ -48,6 +72,13 @@ class Profile(Base):
     )
     target_roles: Mapped[list[str]] = mapped_column(
         ARRAY(String), nullable=False, server_default=text("'{}'")
+    )
+    regions: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    # Countries (ISO codes) and EXCLUDED_REGION_VALUES whose roles are never shown.
+    excluded_places: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

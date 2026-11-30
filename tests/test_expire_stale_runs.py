@@ -1,0 +1,70 @@
+"""The cron sweep that fails runs stuck pending or running past their
+kind's limit, and leaves everything else alone."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import update
+
+from app.db import pipeline_run as pipeline_run_db
+from app.jobs import expire_stale_runs as job
+from app.jobs.timeouts import STALE_RUN_AFTER
+from app.jobs.worker import WorkerSettings
+from app.models.pipeline_run import PipelineRun
+from tests.helpers import make_user
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _run_created_ago(db_session, user_id, kind: str, age: timedelta, status="pending"):
+    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=user_id, kind=kind)
+    await db_session.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run.id)
+        .values(created_at=datetime.now(UTC) - age, status=status)
+    )
+    await db_session.commit()
+    return run
+
+
+async def test_only_runs_past_their_kinds_limit_are_failed(db_session, monkeypatch):
+    @asynccontextmanager
+    async def fake_factory():
+        yield db_session
+
+    monkeypatch.setattr(job, "async_session_factory", fake_factory)
+    user_id = await make_user(db_session, "sweep@runs.test")
+    outreach_limit = STALE_RUN_AFTER["outreach_draft"]
+    stale = await _run_created_ago(
+        db_session, user_id, "outreach_draft", outreach_limit + timedelta(minutes=1)
+    )
+    fresh = await _run_created_ago(db_session, user_id, "outreach_draft", timedelta(minutes=1))
+    # Older than the outreach limit, but a match run is allowed far longer.
+    match = await _run_created_ago(
+        db_session, user_id, "company_match", outreach_limit + timedelta(minutes=1)
+    )
+    done = await _run_created_ago(
+        db_session, user_id, "outreach_draft", outreach_limit * 2, status="completed"
+    )
+
+    report = await job.expire_stale_runs({})
+
+    assert report["outreach_draft"] == 1
+    statuses = {}
+    for run in (stale, fresh, match, done):
+        fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
+        await db_session.refresh(fetched)
+        statuses[run.id] = (fetched.status, fetched.error_code)
+    assert statuses[stale.id] == ("failed", "run_expired")
+    assert statuses[fresh.id] == ("pending", None)
+    assert statuses[match.id] == ("pending", None)
+    assert statuses[done.id] == ("completed", None)
+
+
+def test_the_worker_runs_the_sweep_every_five_minutes():
+    (cron,) = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.expire_stale_runs]
+    assert cron.minute == set(range(0, 60, 5))
+    assert (cron.unique, cron.job_id) == (True, job.JOB_ID)

@@ -23,10 +23,21 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
-from app.services.connectors import apollo_oauth, gmail_oauth, hunter
-from app.services.connectors.oauth import OAuthTokens, create_connect_state, verify_connect_state
+from app.services.connectors import apollo_oauth, gmail_oauth, hunter, llm_keys
+from app.services.connectors.oauth import (
+    OAuthTokens,
+    connect_state_return_to,
+    create_connect_state,
+    verify_connect_state,
+)
 
-_VALIDATORS = {"hunter": hunter.validate_key}
+_VALIDATORS = {
+    "hunter": hunter.validate_key,
+    "openai": llm_keys.validate_openai,
+    "groq": llm_keys.validate_groq,
+    "modelscope": llm_keys.validate_modelscope,
+    "gemini": llm_keys.validate_gemini,
+}
 
 # Every module here exposes the same four functions the flow needs, so the
 # routes are one pair for all of them rather than a pair per provider.
@@ -92,12 +103,26 @@ async def list_connection_status(db: AsyncSession, *, user_id: UUID) -> list[Con
     return await connections_db.list_connections(db, user_id=user_id)
 
 
+async def mark_connection_invalid(db: AsyncSession, *, user_id: UUID, provider: str) -> None:
+    """Record that a stored key stopped working, so the UI can prompt a
+    re-connect. Called when the provider rejects the key on a live request,
+    not at save time (a bad key is never saved in the first place)."""
+    await connections_db.set_connection_status(
+        db, user_id=user_id, provider=provider, status="invalid"
+    )
+
+
 async def delete_connection(db: AsyncSession, *, user_id: UUID, provider: str) -> None:
     deleted = await connections_db.delete_connection(db, user_id=user_id, provider=provider)
     if not deleted:
         raise AppError(
             "connection_not_found", f"No {provider} connection to remove", status_code=404
         )
+
+
+async def get_connection_status(db: AsyncSession, *, user_id: UUID, provider: str) -> str | None:
+    connection = await connections_db.get_connection(db, user_id=user_id, provider=provider)
+    return connection.status if connection is not None else None
 
 
 async def get_decrypted_key(db: AsyncSession, *, user_id: UUID, provider: str) -> str | None:
@@ -136,7 +161,7 @@ async def get_valid_oauth_access_token(
     return tokens.access_token
 
 
-def start_oauth(provider: str, user_id: UUID) -> str:
+def start_oauth(provider: str, user_id: UUID, *, return_to: str) -> str:
     """The authorize URL to send the browser at, not a redirect: the caller
     is a fetch from an authenticated page, and only an already-signed-in
     Inroad user can start a connect."""
@@ -147,7 +172,13 @@ def start_oauth(provider: str, user_id: UUID) -> str:
             f"Connecting {provider} isn't configured on this server",
             status_code=503,
         )
-    return module.authorize_url(create_connect_state(user_id, provider=provider))
+    return module.authorize_url(
+        create_connect_state(user_id, provider=provider, return_to=return_to)
+    )
+
+
+def oauth_return_to(state: str | None, *, provider: str) -> str | None:
+    return connect_state_return_to(state, provider=provider)
 
 
 async def complete_oauth(db: AsyncSession, *, provider: str, code: str, state: str) -> Connection:

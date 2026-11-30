@@ -2,16 +2,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
 
-# One value today (company_match); typed as a list so outreach drafting has
-# somewhere to add a second kind later without a column-shape change.
-PIPELINE_RUN_KINDS = ("company_match",)
+PIPELINE_RUN_KINDS = ("company_match", "outreach_draft", "career_arc_parse")
 PIPELINE_RUN_STATUSES = ("pending", "running", "completed", "failed")
 
 
@@ -26,7 +25,13 @@ class PipelineRun(Base):
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    # What this run is for, e.g. an outreach run's person and sequence
+    # position. None for a kind that is one per user (company_match).
+    params: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # `error` is the message shown to the user; `error_code` is what a caller
+    # branches on.
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import cast, func, select
+from sqlalchemy import cast, func, null, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,9 @@ async def upsert_profile(db: AsyncSession, *, user_id: UUID, values: dict[str, A
     # update - a caller can only ever touch their own row.
     # updated_at is set by hand because onupdate=now() never fires on the DO
     # UPDATE arm of an upsert.
+    # A bare None would be stored as a JSON null, not SQL NULL.
+    if "career_arc_parsed_json" in values and values["career_arc_parsed_json"] is None:
+        values = {**values, "career_arc_parsed_json": null()}
     insert_statement = insert(Profile).values(user_id=user_id, **values)
     update_values = {**values, "updated_at": func.now()}
     if "resume_parsed_json" in values:
@@ -37,6 +40,20 @@ async def upsert_profile(db: AsyncSession, *, user_id: UUID, values: dict[str, A
     ).returning(Profile)
     # Without populate_existing, RETURNING hands back the identity map's
     # pre-update instance and a save appears to no-op.
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    await db.commit()
+    return result.scalar_one()
+
+
+async def update_career_arc(
+    db: AsyncSession, *, user_id: UUID, document: dict[str, Any]
+) -> Profile:
+    statement = (
+        update(Profile)
+        .where(Profile.user_id == user_id)
+        .values(career_arc_parsed_json=document, updated_at=func.now())
+        .returning(Profile)
+    )
     result = await db.execute(statement, execution_options={"populate_existing": True})
     await db.commit()
     return result.scalar_one()

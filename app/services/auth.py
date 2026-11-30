@@ -37,6 +37,9 @@ _EMAIL_TAKEN = AppError("email_taken", "An account with this email already exist
 _INVALID_REFRESH_TOKEN = AppError(
     "invalid_refresh_token", "Refresh token is invalid or expired", status_code=401
 )
+_WRONG_CURRENT_PASSWORD = AppError(
+    "invalid_current_password", "Your current password is not correct", status_code=400
+)
 _EMAIL_NOT_VERIFIED = AppError(
     "email_not_verified",
     "Confirm your email address before signing in. Check your inbox for the link.",
@@ -197,6 +200,22 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> Toke
     # isn't caught by the sweep it triggers.
     await users_db.revoke_all_refresh_tokens(db, user_id=row.user_id)
     return await _issue_tokens(db, user_id=row.user_id)
+
+
+async def change_password(
+    db: AsyncSession, *, user_id: UUID, current_password: str | None, new_password: str
+) -> TokenPair:
+    """Sets the first password of a Google-only account, or replaces one after
+    checking the current one. Every other session is signed out, as on a
+    reset; the caller gets a fresh pair."""
+    user = await get_user(db, user_id=user_id)
+    if user.hashed_password is not None and not (
+        current_password and verify_password(current_password, user.hashed_password)
+    ):
+        raise _WRONG_CURRENT_PASSWORD
+    await users_db.set_password(db, user_id=user_id, hashed_password=hash_password(new_password))
+    await users_db.revoke_all_refresh_tokens(db, user_id=user_id)
+    return await _issue_tokens(db, user_id=user_id)
 
 
 async def sign_in_with_google(db: AsyncSession, *, google_sub: str, email: str) -> TokenPair:

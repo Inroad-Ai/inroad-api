@@ -10,13 +10,33 @@ rules.
 Inroad. A platform for people job hunting who have decided the job board is a
 dead end: build a profile once, and the platform finds companies that fit,
 researches each one properly, and drafts outreach that sounds like a real
-person did the homework. This repo is the FastAPI backend, one of three
+person did the homework. This repo is the FastAPI backend, one of five
 repos under the `Inroad-Ai` GitHub org:
 
-- `inroad-api` (this repo) — FastAPI backend
-- `inroad-web` — Next.js frontend (App Router)
-- `inroad-docs` — architecture docs, project history, and the enforceable
-  rules this file mirrors
+- `inroad-api` (this repo) — FastAPI backend plus its arq worker: users,
+  auth, profile and resume, personalized workflows (matching and ranking,
+  saved companies, outreach, Gmail, Apollo/Hunter enrichment). The only API
+  the web calls.
+- `inroad-web` — Next.js frontend (App Router). Talks only to `inroad-api`.
+- `inroad-sourcing` — FastAPI service plus its arq worker that reads the
+  outside world: company discovery, crawling, Olostep, LLM extraction with
+  evidence, ATS job boards, public people, news and signals. Owns the
+  `sourcing` Postgres schema. Never holds user data. Called by this repo,
+  and by `inroad-intelligence` for the signal feed only, with an Ed25519
+  service token.
+- `inroad-intelligence` — FastAPI service plus its arq worker, port 8002:
+  matching and recommendation. Today the opportunity feed: reads sourcing's
+  public signal feed, scores it against opted-in users' profile snapshots,
+  keeps matches with their reasons. Owns the `intel` schema. Called only by
+  `inroad-api`; calls only `inroad-sourcing`.
+- `inroad-docs` — architecture docs, project history, local full-stack
+  setup, and the enforceable rules this file mirrors
+
+`inroad-docs`'s `docs/architecture/system-architecture.md` is the
+current-state reference for how the services fit together;
+`docs/architecture/sourcing-migration.md` has the migration detail, flags and
+open gaps. Read them before changing anything that crosses a service
+boundary.
 
 This file is a repo-scoped copy of the canonical `CLAUDE.md` in
 `inroad-docs`. If the two ever drift, `inroad-docs`'s copy is the one to
@@ -76,6 +96,63 @@ If you're unsure which layer something belongs in: does it know about HTTP?
 routers/. Does it know about SQL? db/. Does it define a graph or a node?
 pipelines/. Otherwise, services/.
 
+## Research and matching go through inroad-sourcing
+
+By default this repo does not crawl or extract company data itself:
+
+- `INROAD_RESEARCH_BACKEND=sourcing` (default): company research is a
+  sourcing run (`POST /v1/company-research` with `max_age_seconds` reuse,
+  then `GET .../{id}/dossier`, dossier v2), mapped into the company record,
+  with the user's own Apollo/Hunter overlay applied here.
+  `INROAD_MATCH_DISCOVERY_BACKEND=sourcing` (default): matching Stage A is
+  sourcing's `/v1/company-discovery`; Stage B ranking
+  (`services/match_discovery.py`) stays here. `legacy` on either selects the
+  old in-API Olostep/LLM path. Neither backend falls back to the other.
+- `INROAD_RESEARCH_ORCHESTRATION=job` (default): the streamed research route
+  enqueues `complete_company_research` on this repo's arq queue and replays
+  the job's progress log from Redis, so the browser can reconnect
+  (`X-Inroad-Research-Resumable: 1`). The API worker
+  (`arq app.jobs.worker.WorkerSettings`, running `complete_company_research`
+  and `match_companies`) is therefore required for research as well as
+  matching.
+- `services/sourcing_client.py` is the only way to call sourcing. It signs
+  every call with a short-lived Ed25519 service token
+  (`core/service_tokens.py`), configured by `INROAD_SOURCING_BASE_URL` and
+  `INROAD_SERVICE_TOKEN_ISSUER` / `_KEY_ID` / `_PRIVATE_KEY` /
+  `_LIFETIME_SECONDS` (keypair from `scripts/generate_service_keypair.py`;
+  the public key goes into sourcing's `SERVICE_AUTH_TRUSTED_ISSUERS`). Empty
+  leaves sourcing unconfigured.
+- Only a domain and a request id cross for research; for discovery at most
+  4 target roles, 6 generic skill terms, a city and a remote flag. Never
+  send sourcing a `user_id`, resume or profile text, saved companies, or
+  Apollo/Hunter results; the user's saved companies are filtered out here
+  after discovery.
+
+## Opportunity alerts go through inroad-intelligence
+
+`inroad-docs`'s `docs/architecture/opportunity-feed.md` is the design. Here:
+
+- `user_settings.opportunity_alerts_enabled` (default false) is the opt-in.
+  While it is false nothing about the user crosses to intelligence.
+- `jobs/sync_opportunities.py` (cron, every 10 minutes, fixed job id) runs
+  `services/opportunity_sync.py`: pushes each opted-in user's snapshot when
+  its hash changes (`opportunity_snapshots`, no foreign key to users, so a
+  deleted account still gets its copy deleted there), deletes the copy of
+  anyone no longer opted in, pulls new matches into `notifications` from the
+  cursor in `sync_cursors`, and forwards what users did with them
+  (`feedback_version` ahead of `feedback_synced_version`).
+- The snapshot is target roles, skills, location, work preference, saved
+  company domains, years worked (a number from `match_fit`) and the country
+  codes the user left out (`services/opportunity_sync.py`'s
+  `build_profile`). Never resume text,
+  work history, name or contact details.
+- `services/intelligence_client.py` is the only way to call intelligence,
+  signed with the same A-03 key as sourcing calls
+  (`INROAD_INTELLIGENCE_BASE_URL`; empty makes the sync a no-op).
+- `/api/notifications` (list with cursor, unread count, mark seen, actions)
+  reads only this repo's tables, so the list works while intelligence is
+  down.
+
 ## Database rules
 
 - PostgreSQL only, accessed through SQLAlchemy 2.0 async plus asyncpg.
@@ -100,15 +177,37 @@ pipelines/. Otherwise, services/.
 - The JWT signing secret and the Fernet encryption key are two independent
   secrets, generated separately. Never derive one from the other. A leak of
   one must not compromise the other.
+- The Ed25519 service-token signing key (`INROAD_SERVICE_TOKEN_PRIVATE_KEY`;
+  this repo signs, `inroad-sourcing` verifies) is a third independent
+  secret. Never derive it from `JWT_SECRET`. Only this repo holds the
+  private key; `inroad-sourcing` and `inroad-intelligence` hold only its
+  public key.
 - Real secrets live in `.env` only, never committed. See "What's tracked vs
   local only" below.
 
 ## LLM and pipeline rules
 
-- One interface, `BaseLLMProvider`, for all model calls. Any LangGraph node
-  that needs a model call goes through it. Never call the OpenAI or
-  Anthropic SDKs directly from a node or a service, that's how a codebase
-  ends up with two generations of client code doing the same job.
+- One interface, `BaseLLMProvider`, for all model calls in this repo
+  (resume parsing, outreach drafts, and the legacy research and
+  match-discovery paths). Any LangGraph node that needs a model call goes
+  through it. Never call the OpenAI or Anthropic SDKs directly from a node
+  or a service, that's how a codebase ends up with two generations of
+  client code doing the same job.
+- Research extraction LLM calls live in `inroad-sourcing`, behind its own
+  provider interface and per-run budget. The sourcing-backed research path
+  makes no model call in this repo.
+- Resume parsing always runs on the platform key, on
+  `RESUME_PARSE_LLM_PROVIDER` (default `gemini`, so `GEMINI_API_KEY` must be
+  set). It is never routed to a user's key.
+- Outreach drafting resolves a provider per request via
+  `services/llm_resolver.require_llm_provider(purpose)`: a user's own
+  assigned key (stored encrypted in `connections`, mapped per purpose in
+  `llm_assignments`) overrides the platform default for that user only. A
+  deleted key falls back to the default. A rejected key is marked `invalid`
+  and every later call fails with `llm_user_key_rejected` until the user
+  updates it or clears the assignment; rate limits and refused requests on a
+  user key get their own codes. None of these ever retry on the platform
+  key. Shared sourcing research never holds a user key.
 - Retries on LLM calls go through tenacity with exponential backoff, not a
   hand-rolled retry loop.
 - Long-running pipeline work (research, outreach drafting) runs as an arq
@@ -172,6 +271,15 @@ and pipeline code against a fake socket, `httpx.MockTransport`, never the
 real network and never a manual live-API script run by hand. A test file
 that only works when run manually against a live API key is not part of the
 suite.
+
+Database tests run against `API_TEST_DB_NAME` (default `inroad_test`),
+migrated by Alembic, each test in a rolled-back transaction. `DATABASE_URL`
+and `REDIS_URL` must be set; when another stack shares the machine, use a
+disposable database and a spare Redis DB, e.g.
+`API_TEST_DB_NAME=<disposable db> REDIS_URL=redis://localhost:6379/7 uv run pytest`.
+`tests/conftest.py` blanks every provider key and `INROAD_SOURCING_BASE_URL`
+and refuses any non-loopback DNS lookup or connection, so a missing mock
+fails instead of calling a provider. Never weaken it.
 
 Confirm `/openapi.json` still reflects reality before committing, it's what
 the frontend's typed client is generated from.

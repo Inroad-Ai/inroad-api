@@ -174,6 +174,56 @@ async def test_google_only_account_cannot_log_in_with_a_password(db_session):
     assert exc_info.value.code == "invalid_credentials"
 
 
+# --- changing a password while signed in ---
+
+
+async def test_a_google_only_account_sets_its_first_password(db_session):
+    tokens = await auth_service.sign_in_with_google(
+        db_session, google_sub="google-pw", email="firstpw@example.com"
+    )
+    user_id = uuid.UUID(decode_access_token(tokens.access_token)["sub"])
+
+    await auth_service.change_password(
+        db_session, user_id=user_id, current_password=None, new_password="a-first-password"
+    )
+
+    assert await auth_service.login(
+        db_session, email="firstpw@example.com", password="a-first-password"
+    )
+    assert (await auth_service.get_user(db_session, user_id=user_id)).has_password
+
+
+async def test_changing_a_password_needs_the_current_one(db_session):
+    user_id = await make_user(db_session, "change@example.com")
+
+    for wrong in (None, "not-the-password"):
+        with pytest.raises(AppError) as exc_info:
+            await auth_service.change_password(
+                db_session, user_id=user_id, current_password=wrong, new_password="a-new-password"
+            )
+        assert exc_info.value.code == "invalid_current_password"
+
+    await auth_service.change_password(
+        db_session, user_id=user_id, current_password=TEST_PASSWORD, new_password="a-new-password"
+    )
+    assert await auth_service.login(
+        db_session, email="change@example.com", password="a-new-password"
+    )
+
+
+async def test_changing_a_password_signs_out_other_sessions(db_session):
+    user_id = await make_user(db_session, "others@example.com")
+    other = await auth_service.login(db_session, email="others@example.com", password=TEST_PASSWORD)
+
+    fresh = await auth_service.change_password(
+        db_session, user_id=user_id, current_password=TEST_PASSWORD, new_password="a-new-password"
+    )
+
+    with pytest.raises(AppError):
+        await auth_service.refresh(db_session, refresh_token=other.refresh_token)
+    assert await auth_service.refresh(db_session, refresh_token=fresh.refresh_token)
+
+
 # --- password reset ---
 
 

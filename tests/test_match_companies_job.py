@@ -12,6 +12,7 @@ import pytest
 from app.core.llm.base import BaseLLMProvider
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs import match_companies as match_companies_module
+from app.jobs import pipeline_job
 from tests.helpers import make_user
 
 
@@ -28,7 +29,7 @@ def _patch_session_factory(monkeypatch, db_session) -> None:
     async def fake_factory():
         yield db_session
 
-    monkeypatch.setattr(match_companies_module, "async_session_factory", fake_factory)
+    monkeypatch.setattr(pipeline_job, "async_session_factory", fake_factory)
 
 
 async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):

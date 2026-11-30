@@ -23,7 +23,7 @@ from app.services.sources.base import SourceContext
 from app.services.sources.careers_page import enrich_careers_page_roles  # noqa: F401
 from app.services.sources.registry import ATS_SOURCES, CAREERS_PAGE, ats_source_by_name
 from app.utils.domain import company_name, company_slug
-from app.utils.http_client import get_client
+from app.utils.http_client import get_public_web_client
 
 _OLOSTEP_HIRING_PLATFORMS = (
     # (source name, host filter on the returned URL, search query template)
@@ -44,7 +44,7 @@ async def _probe_olostep_platform(
 
 
 async def check_hiring(domain: str, client: httpx.AsyncClient | None = None) -> HiringResult:
-    client = client or get_client()
+    client = client or get_public_web_client()
     ctx = SourceContext(
         domain=domain,
         slug=company_slug(domain),

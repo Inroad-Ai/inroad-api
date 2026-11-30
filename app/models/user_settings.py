@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,7 +19,7 @@ def _in_list(column: str, values: tuple[str, ...]) -> str:
 
 class UserSettings(Base):
     """One row per user, created on first write. Reading before that row
-    exists just means the caller gets the default cadence back."""
+    exists just means the caller gets the defaults back."""
 
     __tablename__ = "user_settings"
 
@@ -33,6 +33,11 @@ class UserSettings(Base):
         unique=True,
     )
     follow_up_cadence: Mapped[str] = mapped_column(Text, nullable=False, server_default="standard")
+    # In-app opportunity notifications. Opt-in: while false nothing about the
+    # user is sent to inroad-intelligence.
+    opportunity_alerts_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

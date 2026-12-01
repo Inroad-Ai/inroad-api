@@ -1,6 +1,6 @@
 """Discover query cards: sourcing owns the catalog, intelligence ranks a card's
 matches for the signed-in user. Only the card's filters, the user id and, for
-an opted-in user, the same profile snapshot the sync sends leave for
+the user, the same profile snapshot the sync sends leave for
 intelligence."""
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.db import opportunity_sync as sync_db
 from app.schemas.discover import DiscoverQueryOut, DiscoverQueryResultsOut
 from app.schemas.intelligence import IntelligenceProfile
 from app.services.intelligence_client import IntelligenceClient, IntelligenceError
@@ -49,10 +48,7 @@ async def list_queries(
 
 
 async def profile_for(db: AsyncSession, user_id: UUID) -> IntelligenceProfile | None:
-    """The snapshot to rank with, only for a user opted in to opportunity
-    alerts: the same consent that gates the sync."""
-    if not await sync_db.is_opted_in(db, user_id=user_id):
-        return None
+    """The snapshot to rank with. Alerts consent gates the sync, not ranking."""
     return await build_profile(db, user_id=user_id)
 
 

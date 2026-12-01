@@ -337,23 +337,23 @@ async def test_the_profile_is_sent_to_intelligence_when_given(upstreams):
     assert set(upstreams.intel_bodies[0]["profile"]) == set(JAVA_PROFILE.model_dump())
 
 
-async def test_only_an_opted_in_user_has_a_profile_to_send(db_session):
+async def test_a_profile_is_sent_whether_or_not_alerts_are_on(db_session):
     from app.services import settings as settings_service
     from tests.helpers import make_user
 
     user_id = await make_user(db_session, "disc@profile.test")
-    assert await svc.profile_for(db_session, user_id) is None
-
-    await settings_service.update_settings(
-        db_session, user_id=user_id, opportunity_alerts_enabled=True
-    )
     profile = await svc.profile_for(db_session, user_id)
     assert profile is not None and profile.target_roles == []
 
     await settings_service.update_settings(
+        db_session, user_id=user_id, opportunity_alerts_enabled=True
+    )
+    assert await svc.profile_for(db_session, user_id) is not None
+
+    await settings_service.update_settings(
         db_session, user_id=user_id, opportunity_alerts_enabled=False
     )
-    assert await svc.profile_for(db_session, user_id) is None
+    assert await svc.profile_for(db_session, user_id) is not None
 
 
 def test_post_rejects_a_bad_slug_and_limit(client):

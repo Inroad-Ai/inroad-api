@@ -24,6 +24,7 @@ from app.schemas.intelligence import (
     IntelligenceProfile,
     IntelligenceRatings,
 )
+from app.schemas.opportunities import OpportunitiesOut
 
 INTELLIGENCE_AUDIENCE = "inroad-intelligence"
 SCOPE_PROFILES_WRITE = "profiles:write"
@@ -160,6 +161,27 @@ class IntelligenceClient:
             return DiscoverQueryResultsOut.model_validate(response.json())
         except (ValueError, ValidationError):
             raise IntelligenceError("response is not query results") from None
+
+    async def opportunities(
+        self, user_id: UUID, limit: int, profile: IntelligenceProfile | None = None
+    ) -> OpportunitiesOut:
+        """Stored ATS postings ranked for one user, for the Opportunities
+        page. The profile travels with the request: the page is open to
+        everyone, while a snapshot stored there means opted into alerts."""
+        payload: dict[str, Any] = {"user_id": str(user_id), "limit": limit}
+        if profile is not None:
+            payload["profile"] = profile.model_dump()
+        response = await self._send(
+            "POST",
+            "/v1/opportunities",
+            scope=SCOPE_MATCHES_READ,
+            json=payload,
+            expected=(200,),
+        )
+        try:
+            return OpportunitiesOut.model_validate(response.json())
+        except (ValueError, ValidationError):
+            raise IntelligenceError("response is not opportunities") from None
 
     async def _send(
         self,

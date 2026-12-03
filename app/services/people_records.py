@@ -6,6 +6,7 @@ changes, picking a primary contact) go through afterward.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
+from app.schemas.dossier import EmailStatus
 from app.schemas.people import (
     PersonDetail,
     PersonListItem,
@@ -105,15 +107,22 @@ async def update_person_stage(
     return updated
 
 
-async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonModel:
+@dataclass(frozen=True)
+class EnrichResult:
+    person: PersonModel
+    found: bool
+
+
+async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> EnrichResult:
     """On-demand, one person at a time - the person profile page's own
     "Find contact info" action, distinct from the automatic pass every
     research run makes over everyone still missing an email right after
     they're found (services/connectors/enrichment.enrich_missing_contacts).
     Tries every connector the caller has connected, in priority order (see
     connectors/enrichment.py). Only ever fills a gap: an existing
-    email/linkedin_url is never overwritten, and if nothing connected has
-    anything new the person comes back unchanged rather than failing."""
+    email/linkedin_url is never overwritten (a bounced email counts as a
+    gap, but the same address is never put back). If nothing connected has
+    anything new the person comes back unchanged with found=False."""
     person = await get_person(db, user_id=user_id, person_id=person_id)
     company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
     if company is None:
@@ -129,18 +138,25 @@ async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> 
 
     values: dict[str, object] = {}
     if match is not None:
-        if match.email and not person.email:
-            values["email"] = match.email
+        bounced = person.email_status == EmailStatus.bounced.value
+        if match.email and (not person.email or bounced) and match.email != person.email:
+            values.update(
+                email=match.email,
+                email_status=(match.email_status or EmailStatus.unknown).value,
+                email_confidence=match.email_confidence,
+                email_provider=provider,
+                email_checked_at=datetime.now(UTC),
+            )
         if match.linkedin_url and not person.linkedin_url:
             values["linkedin_url"] = match.linkedin_url
     if not values:
-        return person
+        return EnrichResult(person=person, found=False)
 
     values["source"] = f"{person.source}+{provider}" if person.source else provider
     updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
     if updated is None:
         raise _PERSON_NOT_FOUND
-    return updated
+    return EnrichResult(person=updated, found=True)
 
 
 async def set_primary_contact(

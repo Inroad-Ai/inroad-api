@@ -20,7 +20,9 @@ from app.db import notifications as notifications_db
 from app.db import opportunity_sync as sync_db
 from app.db import profiles as profiles_db
 from app.models.notification import Notification
+from app.pipelines.state import ProfileSnapshot
 from app.schemas.intelligence import IntelligenceMatch, IntelligenceProfile
+from app.services import match_fit, match_ratings
 from app.services.intelligence_client import (
     IntelligenceClient,
     IntelligenceMatchNotFound,
@@ -51,7 +53,9 @@ def _strings(values: Any, *, max_items: int, max_chars: int) -> list[str]:
 
 async def build_profile(db: AsyncSession, *, user_id: UUID) -> IntelligenceProfile:
     """The snapshot that crosses to intelligence: roles, skills, location,
-    work preference and saved company domains. Nothing else."""
+    work preference, saved company domains, the years worked (a number
+    worked out here; the history itself never crosses) and the countries
+    the person left out. Nothing else."""
     profile = await profiles_db.get_profile_by_user_id(db, user_id=user_id)
     resume = (profile.resume_parsed_json or {}) if profile else {}
     return IntelligenceProfile(
@@ -66,6 +70,23 @@ async def build_profile(db: AsyncSession, *, user_id: UUID) -> IntelligenceProfi
         followed_domains=await companies_db.followed_domains(
             db, user_id=user_id, limit=MAX_FOLLOWED_DOMAINS
         ),
+        years_experience=_years(resume),
+        excluded_countries=sorted(
+            match_fit.excluded_countries(profile.excluded_places if profile else [])
+        ),
+    )
+
+
+def _years(resume: dict[str, Any]) -> float | None:
+    history = resume.get("work_history")
+    summary = resume.get("summary")
+    return match_fit.experience_years(
+        ProfileSnapshot(
+            work_history=[e for e in history if isinstance(e, dict)]
+            if isinstance(history, list)
+            else [],
+            summary=summary if isinstance(summary, str) else None,
+        )
     )
 
 
@@ -121,6 +142,8 @@ def _notification_values(match: IntelligenceMatch) -> dict[str, Any]:
         "event_start": match.event_start,
         "score": match.score,
         "reasons": match.reasons,
+        "intent": match.intent,
+        "evidence": [item.model_dump(mode="json") for item in match.evidence],
     }
 
 
@@ -178,8 +201,9 @@ async def forward_feedback(sessions: Sessions, client: IntelligenceClient) -> in
 
 async def sync(sessions: Sessions, client: IntelligenceClient) -> dict[str, int]:
     """Profiles first, so a new opt-in is scored by intelligence's next run;
-    then matches; then feedback."""
+    then matches; then feedback; then any ratings the per-rating job missed."""
     report = await push_profiles(sessions, client)
     report["notified"] = await pull_matches(sessions, client)
     report["feedback_forwarded"] = await forward_feedback(sessions, client)
+    report |= await match_ratings.push_ratings(sessions, client)
     return report

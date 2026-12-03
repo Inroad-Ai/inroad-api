@@ -16,6 +16,12 @@ from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import (
+    CONTACT_SEARCH_PER_USER,
+    MATCH_PER_USER,
+    RESEARCH_PER_USER,
+)
 from app.core.settings import settings
 from app.core.telemetry import capture_product_event
 from app.db.session import async_session_factory, get_db
@@ -26,20 +32,27 @@ from app.schemas.company import (
     CompanySort,
     CompanyStage,
     CompanyUpdate,
+    OverviewInsights,
     OverviewStats,
     PrimaryContactUpdate,
     ResearchStatus,
     StageUpdate,
 )
-from app.schemas.pipeline import MatchRunResult, PipelineRunOut
+from app.schemas.funded import RecentlyFundedOut
+from app.schemas.match_rating import RatingIn, RatingOut
+from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
+from app.services import contacts as contacts_service
+from app.services import funded_companies as funded_companies_service
+from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
+from app.services import overview_insights as overview_insights_service
 from app.services import people_records as people_records_service
 from app.services import profile as profile_service
 from app.services import research_jobs
 from app.services.connectors import enrichment as enrichment_service
 from app.services.llm_usage import UsageRecordingProvider
-from app.services.research import apply_caller_enrichment, run_research
+from app.services.research import run_research
 from app.services.sourcing_research import research_via_sourcing
 from app.utils.domain import is_valid_domain, normalize_domain
 
@@ -83,6 +96,26 @@ async def list_companies(
     )
 
 
+@router.get("/insights", response_model=OverviewInsights)
+async def overview_insights(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OverviewInsights:
+    """The Overview's view of the caller's companies: next steps, roles that
+    fit, hiring momentum and skills in demand."""
+    return await overview_insights_service.overview(db, user_id=user_id)
+
+
+@router.get("/recently-funded", response_model=RecentlyFundedOut)
+async def recently_funded(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> RecentlyFundedOut:
+    """Companies that raised money in the last year and have an open role
+    that fits the caller, newest money first."""
+    return await funded_companies_service.recently_funded(db, user_id=user_id)
+
+
 @router.get("/overview", response_model=OverviewStats)
 async def get_overview(
     user_id: UUID = Depends(require_user_id),
@@ -94,7 +127,12 @@ async def get_overview(
     )
 
 
-@router.post("/research", response_model=CompanyOut, status_code=201)
+@router.post(
+    "/research",
+    response_model=CompanyOut,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))],
+)
 async def research_domain(
     domain: str = Query(
         ...,
@@ -121,11 +159,7 @@ async def research_domain(
     # whether it uses the legacy or sourcing backend.
     capture_product_event(user_id=user_id, event="research_started")
     if settings.research_backend == "sourcing":
-        dossier = await apply_caller_enrichment(
-            await research_via_sourcing(normalized, refresh=refresh),
-            user_id=user_id,
-            credentials=enrichment_credentials,
-        )
+        dossier = await research_via_sourcing(normalized, refresh=refresh)
     else:
         dossier = await run_research(
             normalized,
@@ -156,7 +190,7 @@ async def research_status(
     return ResearchStatus(domain=normalized, **state)
 
 
-@router.post("/research/stream")
+@router.post("/research/stream", dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))])
 async def stream_research_domain(
     domain: str = Query(..., min_length=3, max_length=253),
     refresh: bool = Query(default=False),
@@ -189,13 +223,9 @@ async def stream_research_domain(
                     capture_product_event(user_id=user_id, event="research_started")
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
-                        # caller's own Apollo/Hunter overlay is applied here.
-                        dossier = await apply_caller_enrichment(
-                            await research_via_sourcing(
-                                normalized, on_progress=queue.put_nowait, refresh=refresh
-                            ),
-                            user_id=user_id,
-                            credentials=credentials,
+                        # caller's own Apollo/Hunter lookup runs on save.
+                        dossier = await research_via_sourcing(
+                            normalized, on_progress=queue.put_nowait, refresh=refresh
                         )
                     else:
                         dossier = await run_research(
@@ -276,7 +306,12 @@ def _sse(events: AsyncIterator[str], extra: dict[str, str] | None = None) -> Str
     )
 
 
-@router.post("/match", response_model=PipelineRunOut, status_code=201)
+@router.post(
+    "/match",
+    response_model=PipelineRunOut,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
+)
 async def start_match(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
@@ -288,6 +323,29 @@ async def start_match(
     await profile_service.get_profile(db, user_id=user_id)
     run = await matching_service.start_match_run(db, user_id=user_id)
     return PipelineRunOut.model_validate(run)
+
+
+@router.get("/match", response_model=MatchRunListResponse)
+async def list_matches(
+    limit: int = Query(default=20, ge=1, le=50),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MatchRunListResponse:
+    """The caller's match runs, newest first, each in the shape of
+    GET /match/{run_id}. Empty list when they have never run one."""
+    return await matching_service.list_match_runs(db, user_id=user_id, limit=limit)
+
+
+@router.get("/match/latest", response_model=MatchRunResult)
+async def get_latest_match(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MatchRunResult:
+    """The caller's most recent match run: its saved matches and how many
+    are researched. When that run failed or saved nothing, `last_with_matches`
+    is the id of the latest earlier run that saved matches (fetch it with
+    GET /match/{run_id}). 404 when they have never run one."""
+    return await matching_service.get_latest_match_run(db, user_id=user_id)
 
 
 @router.get("/match/{run_id}", response_model=MatchRunResult)
@@ -332,6 +390,46 @@ async def update_primary_contact(
         db, user_id=user_id, company_id=company_id, person_id=body.person_id
     )
     return CompanyOut.model_validate(company)
+
+
+@router.post(
+    "/{company_id}/contacts/search",
+    response_model=CompanyDetail,
+    dependencies=[Depends(limit_by_user(CONTACT_SEARCH_PER_USER))],
+)
+async def search_more_contacts(
+    company_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyDetail:
+    """One Hunter domain search with the caller's own key, then who to
+    contact is chosen again. Spends the caller's Hunter credits."""
+    await contacts_service.find_more_contacts(db, user_id=user_id, company_id=company_id)
+    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
+
+
+@router.put("/{company_id}/ratings", response_model=RatingOut)
+async def rate_match(
+    company_id: UUID,
+    body: RatingIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> RatingOut:
+    """Good fit or not for me, on the company (no role_key) or one of its
+    fitting roles. Rating it again replaces the earlier verdict."""
+    return await match_ratings_service.rate(db, user_id=user_id, company_id=company_id, body=body)
+
+
+@router.delete("/{company_id}/ratings", status_code=204)
+async def withdraw_rating(
+    company_id: UUID,
+    role_key: str = Query(default="", max_length=64),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await match_ratings_service.withdraw(
+        db, user_id=user_id, company_id=company_id, role_key=role_key
+    )
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)

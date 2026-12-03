@@ -5,10 +5,7 @@ notification routes' service layer. Real Postgres; no real request."""
 
 from __future__ import annotations
 
-import json
 import uuid
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from inspect import unwrap
 from typing import Any
 
@@ -31,101 +28,8 @@ from app.services import notifications as notifications_service
 from app.services import opportunity_sync
 from app.services import settings as settings_service
 from app.services.intelligence_client import IntelligenceClient
+from tests.fake_intelligence import BASE, FakeIntelligence, same_session
 from tests.helpers import make_user
-
-BASE = "http://intelligence.test"
-SCOPES = {
-    "/v1/profiles": "profiles:write",
-    "/v1/matches": "matches:read",
-    "/v1/feedback": "feedback:write",
-}
-
-
-class FakeIntelligence:
-    """Answers like inroad-intelligence and records what it was sent."""
-
-    def __init__(self) -> None:
-        self.profiles: dict[str, dict[str, Any]] = {}
-        self.matches: list[dict[str, Any]] = []
-        self.feedback: list[tuple[str, str]] = []
-        self.requests: list[str] = []
-        self.reject: set[str] = set()
-        self.missing: set[str] = set()
-        self.down = False
-        self.signed = False
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        self.requests.append(f"{request.method} {path}")
-        token = request.headers["authorization"]
-        if self.signed:
-            assert token.startswith("Bearer ey")
-        else:
-            (scope,) = (s for prefix, s in SCOPES.items() if path.startswith(prefix))
-            assert token == f"Bearer token-for-{scope}"
-        if self.down:
-            return httpx.Response(503, json={"error": {"code": "unavailable"}})
-        if path.startswith("/v1/profiles/"):
-            user_id = path.rsplit("/", 1)[1]
-            if request.method == "DELETE":
-                self.profiles.pop(user_id, None)
-            elif user_id in self.reject:
-                return httpx.Response(422, json={"error": {"code": "validation_error"}})
-            else:
-                self.profiles[user_id] = json.loads(request.content)
-            return httpx.Response(204)
-        if path == "/v1/matches":
-            cursor = request.url.params.get("cursor")
-            start = int(cursor) if cursor else 0
-            items = self.matches[start : start + int(request.url.params["limit"])]
-            next_cursor = str(start + len(items)) if items else cursor
-            return httpx.Response(200, json={"items": items, "next_cursor": next_cursor})
-        body = json.loads(request.content)
-        if body["match_id"] in self.missing:
-            return httpx.Response(404, json={"error": {"code": "match_not_found"}})
-        self.feedback.append((body["match_id"], body["action"]))
-        return httpx.Response(204)
-
-    def client(self) -> IntelligenceClient:
-        async def tokens(*, audience: str, scope: str) -> str:
-            assert audience == "inroad-intelligence"
-            return f"token-for-{scope}"
-
-        return IntelligenceClient(
-            BASE, tokens, http=httpx.AsyncClient(transport=httpx.MockTransport(self))
-        )
-
-    def add_match(self, user_id: uuid.UUID, **overrides: Any) -> str:
-        match = {
-            "match_id": str(uuid.uuid4()),
-            "user_id": str(user_id),
-            "signal_id": str(uuid.uuid4()),
-            "domain": "acme.com",
-            "kind": "hiring_fit",
-            "signal_type": "hiring_announcement",
-            "provider": "hn_hiring",
-            "title": "Acme | Backend Engineer | Remote",
-            "url": "https://news.ycombinator.com/item?id=1",
-            "excerpt": "Acme | Backend Engineer | Remote",
-            "event_start": "2026-10-01",
-            "score": 0.82,
-            "reasons": ["You target Backend Engineer", "Remote"],
-            "created_at": datetime.now(UTC).isoformat(),
-            **overrides,
-        }
-        self.matches.append(match)
-        return str(match["match_id"])
-
-
-def same_session(db):  # type: ignore[no-untyped-def]
-    """The sync opens sessions itself; in a test they are the test's own
-    session, whose commits are savepoints rolled back at the end."""
-
-    @asynccontextmanager
-    async def sessions():  # type: ignore[no-untyped-def]
-        yield db
-
-    return sessions
 
 
 async def opted_in_user(db, email: str, **profile: Any) -> uuid.UUID:  # type: ignore[no-untyped-def]
@@ -155,7 +59,7 @@ async def sync(db, fake: FakeIntelligence) -> dict[str, int]:  # type: ignore[no
 # --- the snapshot ---------------------------------------------------------------------
 
 
-async def test_the_snapshot_holds_only_roles_skills_location_preference_and_saved_domains(
+async def test_the_snapshot_holds_only_roles_skills_location_preference_domains_and_years(
     db_session,
 ):
     user_id = await opted_in_user(
@@ -164,7 +68,9 @@ async def test_the_snapshot_holds_only_roles_skills_location_preference_and_save
         resume={
             "skills": ["Python", "x" * 101, 7, "  Go "],
             "summary": "Private summary text",
-            "work_history": [{"company": "Secret Corp"}],
+            "work_history": [
+                {"company": "Secret Corp", "start_date": "Jan 2020", "end_date": "Dec 2022"}
+            ],
         },
     )
     db_session.add_all(
@@ -183,6 +89,8 @@ async def test_the_snapshot_holds_only_roles_skills_location_preference_and_save
         "location": "Berlin, Germany",
         "work_preference": ["remote"],
         "followed_domains": ["acme.com"],
+        "years_experience": 3.0,  # the history stays here; only the years cross
+        "excluded_countries": [],
     }
 
 
@@ -192,6 +100,7 @@ async def test_a_user_without_a_profile_still_gets_their_saved_companies(db_sess
     await db_session.flush()
     profile = await opportunity_sync.build_profile(db_session, user_id=user_id)
     assert (profile.target_roles, profile.followed_domains) == ([], ["acme.com"])
+    assert profile.years_experience is None
 
 
 # --- pushing snapshots ----------------------------------------------------------------
@@ -266,6 +175,42 @@ async def test_matches_become_notifications_for_users_still_opted_in(db_session,
     first = page.items[0]
     assert first.reasons == ["You target Backend Engineer", "Remote"]
     assert first.event_start is not None and first.event_start.isoformat() == "2026-10-01"
+
+
+async def test_a_match_keeps_its_companys_hiring_evidence(db_session):
+    fake = FakeIntelligence()
+    user_id = await opted_in_user(db_session, "evidence@opps.test")
+    evidence = [
+        {
+            "signal_id": str(uuid.uuid4()),
+            "signal_type": "funding",
+            "title": "Acme raises a $12M Series A",
+            "url": "https://acme.com/blog/series-a",
+            "happened_on": "2026-11-10",
+        }
+    ]
+    fake.add_match(user_id, intent=0.88, evidence=evidence)
+    await sync(db_session, fake)
+
+    page = await notifications_service.list_notifications(
+        db_session, user_id=user_id, cursor=None, limit=20
+    )
+    (item,) = page.items
+    assert item.intent == 0.88
+    assert [(e.signal_type, e.title, e.happened_on.isoformat()) for e in item.evidence] == [
+        ("funding", "Acme raises a $12M Series A", "2026-11-10")
+    ]
+
+
+async def test_a_match_from_before_evidence_reads_with_none(db_session):
+    fake = FakeIntelligence()
+    user_id = await opted_in_user(db_session, "old-match@opps.test")
+    fake.add_match(user_id)
+    await sync(db_session, fake)
+    page = await notifications_service.list_notifications(
+        db_session, user_id=user_id, cursor=None, limit=20
+    )
+    assert (page.items[0].intent, page.items[0].evidence) == (None, [])
 
 
 async def test_rereading_a_match_never_duplicates_it(db_session):
@@ -364,6 +309,8 @@ async def test_the_job_signs_its_calls_and_reports_what_it_did(db_session, monke
         "rejected": 0,
         "notified": 1,
         "feedback_forwarded": 0,
+        "ratings_pushed": 0,
+        "ratings_rejected": 0,
     }
 
 
@@ -475,3 +422,17 @@ async def test_alerts_are_off_by_default_and_toggle_without_touching_the_cadence
 
     nothing = await settings_service.update_settings(db_session, user_id=user_id)
     assert nothing == on
+
+
+async def test_places_left_out_cross_as_country_codes(db_session):
+    user_id = await opted_in_user(db_session, "away@opps.test")
+    profile = await db_session.get(
+        Profile,
+        (
+            await db_session.execute(select(Profile.id).where(Profile.user_id == user_id))
+        ).scalar_one(),
+    )
+    profile.excluded_places = ["IN", "north_america"]
+    await db_session.flush()
+    built = await opportunity_sync.build_profile(db_session, user_id=user_id)
+    assert built.excluded_countries == ["CA", "IN", "US"]

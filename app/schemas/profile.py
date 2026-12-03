@@ -4,8 +4,10 @@ import uuid
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.models.profile import EXCLUDED_REGION_VALUES
+from app.schemas.career_arc import CareerArcDocument
 from app.schemas.resume import (
     CertificateEntry,
     EducationEntry,
@@ -38,6 +40,18 @@ class WorkPreferenceOption(StrEnum):
     relocation = "relocation"
 
 
+class RegionOption(StrEnum):
+    pakistan = "pakistan"
+    middle_east = "middle_east"
+    gulf_saudi = "gulf_saudi"
+    uae = "uae"
+    europe = "europe"
+    uk = "uk"
+    us = "us"
+    canada = "canada"
+    worldwide = "worldwide"
+
+
 class ProfileUpsert(BaseModel):
     first_name: str = Field(min_length=1, max_length=200)
     last_name: str = Field(min_length=1, max_length=200)
@@ -49,7 +63,20 @@ class ProfileUpsert(BaseModel):
     portfolio_url: str | None = Field(default=None, max_length=500)
     x_url: str | None = Field(default=None, max_length=500)
     work_preference: list[WorkPreferenceOption] = Field(default_factory=list)
+    # Where someone open to relocation would move. Only meaningful with
+    # "relocation" in work_preference.
+    regions: list[RegionOption] = Field(default_factory=list, max_length=9)
     target_roles: list[str] = Field(default_factory=list)
+    excluded_places: list[str] | None = Field(
+        default=None,
+        max_length=60,
+        description=(
+            "Countries (ISO 3166-1 alpha-2) and regions whose roles are never shown: "
+            "onsite, relocation, or remote only there. Omit to leave the saved list "
+            "untouched; send an empty list to clear it. Regions: "
+            + ", ".join(EXCLUDED_REGION_VALUES)
+        ),
+    )
     # None and [] mean different things here, which is why these don't default
     # to empty lists like the two above.
     skills: list[str] | None = Field(default=None, description=_OMIT_VS_EMPTY)
@@ -63,6 +90,29 @@ class ProfileUpsert(BaseModel):
         max_length=5000,
         description=_SUMMARY_OMIT_VS_EMPTY,
     )
+    career_arc: CareerArcDocument | None = Field(
+        default=None,
+        description=(
+            "Stored in career_arc_parsed_json. Omit to leave the saved career arc "
+            "untouched; send null to clear it."
+        ),
+    )
+
+    @field_validator("excluded_places")
+    @classmethod
+    def _known_places(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        kept: list[str] = []
+        for value in values:
+            place = value.strip()
+            place = place.upper() if len(place) == 2 else place.lower()
+            # Any two-letter code: the web's country list is wider than ours.
+            if place not in EXCLUDED_REGION_VALUES and not (len(place) == 2 and place.isalpha()):
+                raise ValueError(f"unknown country or region: {value[:40]}")
+            if place not in kept:
+                kept.append(place)
+        return kept
 
 
 class ProfileOut(BaseModel):
@@ -81,7 +131,10 @@ class ProfileOut(BaseModel):
     x_url: str | None
     resume_parsed_json: dict[str, Any] | None
     career_arc_parsed_json: dict[str, Any] | None
+    career_arc: CareerArcDocument | None = None
     work_preference: list[WorkPreferenceOption]
+    regions: list[RegionOption] = Field(default_factory=list)
+    excluded_places: list[str] = Field(default_factory=list)
     target_roles: list[str]
     summary: str | None = None
     skills: list[str] = Field(default_factory=list)
@@ -120,5 +173,10 @@ class ProfileOut(BaseModel):
                 "languages": [
                     LanguageEntry.model_validate(entry) for entry in parsed.get("languages") or []
                 ],
+                "career_arc": (
+                    CareerArcDocument.model_validate(profile.career_arc_parsed_json)
+                    if profile.career_arc_parsed_json
+                    else None
+                ),
             }
         )

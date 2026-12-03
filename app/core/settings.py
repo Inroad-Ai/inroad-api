@@ -144,6 +144,21 @@ class Settings(BaseSettings):
         default="arq:intelligence", validation_alias="INROAD_INTELLIGENCE_ARQ_QUEUE_NAME"
     )
 
+    # Request limits (core/rate_limit_policies.py), counted in Redis.
+    rate_limit_enabled: bool = Field(default=True, validation_alias="INROAD_RATE_LIMIT_ENABLED")
+    # How many reverse proxies in front of this API append to X-Forwarded-For.
+    # 0 trusts no header and uses the socket address; set it to the real hop
+    # count when deployed, or every user shares the proxy's address.
+    trusted_proxy_hops: int = Field(
+        default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
+    )
+
+    # Provider lookups (Apollo, Hunter) one user may spend per calendar month
+    # on their own keys; each provider call counts one. 0 blocks them all.
+    enrichment_monthly_cap: int = Field(
+        default=100, ge=0, validation_alias="INROAD_ENRICHMENT_MONTHLY_CAP"
+    )
+
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.
     app_url: str = "http://localhost:3000"

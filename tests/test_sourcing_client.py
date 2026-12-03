@@ -128,7 +128,8 @@ async def test_wait_polls_through_pending_and_running_to_completion():
     run = await client.wait_for_run(RUN_ID, poll_interval=2.0, timeout=60.0)
 
     assert run.status is SourcingRunStatus.completed
-    assert sleeps == [2.0, 2.0]
+    # Starts fast and backs off.
+    assert sleeps == [0.25, 0.5]
     assert tokens.calls[-1] == (sc.SOURCING_AUDIENCE, sc.SCOPE_RESEARCH_READ)
 
 
@@ -154,7 +155,20 @@ async def test_wait_gives_up_at_its_deadline():
 
     with pytest.raises(sc.SourcingWaitTimeout):
         await client.wait_for_run(RUN_ID, poll_interval=2.0, timeout=5.0, clock=lambda: now[0])
-    assert len(recorder.requests) == 3
+    # Reads at 0, 0.25, 0.75, 1.75 and 3.75 s; the next would pass 5 s.
+    assert len(recorder.requests) == 5
+
+
+async def test_the_wait_backs_off_to_its_cap():
+    recorder = Recorder(
+        *[httpx.Response(200, json=run_body("running")) for _ in range(6)],
+        httpx.Response(200, json=run_body("completed")),
+    )
+    client, sleeps = make_client(recorder)
+
+    await client.wait_for_run(RUN_ID, poll_interval=1.0, timeout=60.0)
+
+    assert sleeps == [0.25, 0.5, 1.0, 1.0, 1.0, 1.0]
 
 
 @pytest.mark.parametrize(
@@ -315,6 +329,10 @@ async def test_only_the_sourcing_research_service_imports_the_client():
     ]
     assert sorted(importers) == [
         "pipelines/discover_candidates.py",
+        "services/company_backers.py",
+        "services/company_funding.py",
+        "services/discover_queries.py",
+        "services/funded_companies.py",
         "services/match_discovery.py",
         "services/sourcing_research.py",
     ]

@@ -104,6 +104,7 @@ async def test_mapping_fills_the_report_from_evidence_only():
     dossier = await _research(Sourcing())
 
     assert dossier.research_backend == "sourcing"
+    assert dossier.homepage.logo_url == "https://acme.com/apple-touch-icon.png"
     assert dossier.profile.what_it_does == "Acme builds delivery robots."
     assert dossier.profile.tech_stack == ["Rust"]
     # Nothing invented: no fact states funding, size or a reason to reach out.
@@ -199,3 +200,25 @@ async def test_an_old_sourcing_without_the_dossier_route_falls_back_to_results()
 async def test_another_dossier_version_is_refused():
     with pytest.raises(sc.SourcingProtocolError):
         await _research(Sourcing(dossier={**FIXTURE, "schema_version": 3}))
+
+
+async def test_openings_read_off_the_careers_page_count_as_hiring():
+    body = json.loads(json.dumps(FIXTURE))
+    body["hiring"]["boards"] = []
+    body["hiring"]["openings"] = [
+        {
+            "title": "Backend Engineer",
+            "url": "https://acme.com/careers",
+            "provider": "careers_page",
+            "locations": ["Europe / Remote"],
+            "first_seen_at": "2026-11-02T09:00:00Z",
+            "last_seen_at": "2026-11-02T09:00:00Z",
+            "availability": "listed_on_careers_page",
+        }
+    ]
+
+    dossier = await _research(Sourcing(dossier=body))
+
+    assert dossier.hiring.is_hiring is True
+    assert dossier.hiring.open_roles == 1
+    assert dossier.hiring.role_postings[0].availability == "listed_on_careers_page"

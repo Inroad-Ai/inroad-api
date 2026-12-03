@@ -67,3 +67,37 @@ async def test_an_http_error_status_raises():
             access_token="token",
             client=_client_for(handler),
         )
+
+
+async def _match(person: dict):
+    return await match_person(
+        name="Jane Doe",
+        organization_name="Acme",
+        domain="acme.com",
+        access_token="token",
+        client=_client_for(lambda request: httpx.Response(200, json={"person": person})),
+    )
+
+
+@pytest.mark.parametrize(
+    ("apollo_status", "expected"),
+    [("verified", "verified"), ("unverified", "unverified"), ("unavailable", "unverified")],
+)
+async def test_a_match_maps_apollos_email_status(apollo_status, expected):
+    match = await _match({"email": "found@acme.com", "email_status": apollo_status})
+
+    assert match.email_status.value == expected
+    assert match.provider == "apollo"
+    assert match.email_confidence is None
+
+
+async def test_a_match_without_an_email_status_is_unknown():
+    match = await _match({"email": "found@acme.com"})
+
+    assert match.email_status.value == "unknown"
+
+
+async def test_no_email_means_no_status():
+    match = await _match({"email": None, "email_status": "verified"})
+
+    assert match.email_status is None

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,7 +31,38 @@ class PipelineRunOut(BaseModel):
     finished_at: datetime | None = None
 
 
+class LeftOut(BaseModel):
+    """Openings a scan checked and did not keep, by why, in plain words."""
+
+    reason: str
+    count: int
+
+
 class MatchRunResult(PipelineRunOut):
-    # Empty until status is completed - and stays empty on a completed run
-    # that matched nothing, which is a valid, honest outcome, not a failure.
+    # Filled as soon as the matches are saved, while their research is still
+    # running; empty on a run that matched nothing, which is a valid, honest
+    # outcome, not a failure.
     matched_company_ids: list[UUID] = Field(default_factory=list)
+    # The matched companies whose research has finished so far.
+    researched_company_ids: list[UUID] = Field(default_factory=list)
+    # How many openings the scan checked, and why the rest were left out,
+    # most common first: "No new matches" with no reason reads as broken.
+    checked: int = 0
+    left_out: list[LeftOut] = Field(default_factory=list)
+    # Why the list may be incomplete, in words for the user (searches that did
+    # not answer): an empty result must not read as "nothing fits you".
+    notes: list[str] = Field(default_factory=list)
+    # Where the scan is, for a progress line: "searching" until the job-board
+    # search and checks are done, "ranking" until the matches are saved,
+    # "researching" while their reports are written, "done" when it ended.
+    stage: Literal["searching", "ranking", "researching", "done"] = "searching"
+    # Set only on GET /match/latest, when the newest run failed or saved no
+    # matches but an earlier run did: that earlier run's id, so the page can
+    # still show its matches. Null otherwise.
+    last_with_matches: UUID | None = None
+
+
+class MatchRunListResponse(BaseModel):
+    """The caller's match runs, newest first."""
+
+    items: list[MatchRunResult]

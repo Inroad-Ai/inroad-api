@@ -3,6 +3,7 @@ Postgres."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -17,15 +18,27 @@ from app.models.company import Company
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
+    CompanyMatchOut,
     CompanyOut,
     CompanySort,
     CompanyStage,
+    FittingRoleOut,
+    MatchPartOut,
     OverviewStats,
     ResearchRunSummary,
+    RoleMatchOut,
+    RoleTeamOut,
+    SkillMatchOut,
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
 from app.schemas.people import PersonOut
+from app.services import company_backers, company_funding, company_insights
+from app.services import contacts as contacts_service
+from app.services import match_ratings as match_ratings_service
+from app.services import people_status as people_status_service
+from app.services.match_score import CompanyScore, MatchScore
+from app.services.profile import find_snapshot
 
 # Display caps for the profile history list and the Overview trend chart.
 # Not query limits callers tune.
@@ -59,8 +72,9 @@ async def list_companies(
         page=page,
         page_size=page_size,
     )
+    items = [CompanyOut.model_validate(row) for row in rows]
     return CompanyListResponse(
-        items=[CompanyOut.model_validate(row) for row in rows],
+        items=await company_funding.attach(items),
         page=page,
         page_size=page_size,
         total=total,
@@ -90,21 +104,63 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
         (person for person in people if person.id == company.primary_contact_id), None
     )
 
+    latest = CompanyDossier.model_validate(runs[0].raw_response) if runs else None
+    taught = await match_ratings_service.taught(db, user_id=user_id)
+    found = company_insights.insights(
+        company, latest, await find_snapshot(db, user_id=user_id), taught.at(company.id)
+    )
+
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
     # model_dump() keys by field name ("profile"), but that field reads via
     # validation_alias="profile_json", so re-validating that dict through
     # CompanyDetail(**...) silently drops it back to the default (None) - the
     # alias only matches the ORM attribute, not the dumped dict's key.
-    return CompanyDetail.model_validate(company).model_copy(
+    detail = CompanyDetail.model_validate(company)
+    return detail.model_copy(
         update={
-            "latest_research": (
-                CompanyDossier.model_validate(runs[0].raw_response) if runs else None
-            ),
+            "funding_round": (await company_funding.attach([detail]))[0].funding_round,
+            "latest_research": latest,
             "research_run_count": run_count,
             "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
             "people": people,
+            "people_status": people_status_service.status_for_company(latest, len(people)),
             "primary_contact": primary_contact,
+            "fitting_roles": [
+                FittingRoleOut(
+                    title=f.title, url=f.url, reason=f.reason, key=f.key, match=role_match(f.match)
+                )
+                for f in found.fitting
+            ],
+            "old_roles": found.old_roles,
+            "contact_search_title": found.search_title,
+            "match": company_match(found.score) if found.score else None,
+            "skill_match": SkillMatchOut(**asdict(found.skill_match))
+            if found.skill_match
+            else None,
+            "role_team": RoleTeamOut(**asdict(found.role_team)) if found.role_team else None,
+            "ratings": await match_ratings_service.for_company(
+                db, user_id=user_id, company_id=company.id
+            ),
+            "backed_by": await company_backers.for_domain(company.domain),
         }
+    )
+
+
+def role_match(found: MatchScore) -> RoleMatchOut:
+    return RoleMatchOut(
+        score=found.score,
+        band=found.band,
+        parts=[MatchPartOut(**asdict(part)) for part in found.parts],
+        matched_skills=list(found.matched),
+        missing_skills=list(found.missing),
+    )
+
+
+def company_match(found: CompanyScore) -> CompanyMatchOut:
+    return CompanyMatchOut(
+        score=found.score,
+        band=found.band,
+        parts=[MatchPartOut(**asdict(part)) for part in found.parts],
     )
 
 
@@ -115,7 +171,10 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
     hiring = dossier.hiring
     return {
         "homepage_url": homepage.final_url if homepage else None,
-        "homepage_title": homepage.title if homepage else None,
+        # The job board's own name when the site gave no title: better than
+        # showing the bare domain.
+        "homepage_title": (homepage.title if homepage else None)
+        or (hiring.company_name if hiring else None),
         "homepage_description": homepage.description if homepage else None,
         "logo_url": homepage.logo_url if homepage else None,
         "is_hiring": hiring.is_hiring if hiring else None,
@@ -130,9 +189,11 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 async def save_research_result(
     db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
 ) -> Company:
-    """Upserts the company on (user_id, domain), its found people, and
-    appends its research_runs row, all in one transaction. The only place a
-    company is created."""
+    """Upserts the company on (user_id, domain), its found people and who to
+    contact, and appends its research_runs row, all in one transaction. One
+    of two places a company is created; the other is save_matched_company.
+    After the commit, the first pick's email is looked up with the user's
+    own Hunter or Apollo key, if they connected one."""
     company = await companies_db.upsert_company(
         db,
         user_id=user_id,
@@ -143,6 +204,7 @@ async def save_research_result(
         await people_db.upsert_people(
             db, user_id=user_id, company_id=company.id, people=dossier.people.people
         )
+    await contacts_service.choose_contacts(db, user_id=user_id, company=company, dossier=dossier)
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,
@@ -153,6 +215,7 @@ async def save_research_result(
         elapsed_ms=dossier.elapsed_ms,
     )
     await db.commit()
+    await contacts_service.enrich_first_pick(db, user_id=user_id, company_id=company.id)
     return company
 
 
@@ -191,32 +254,30 @@ async def update_notes(
     return updated
 
 
-async def set_matched_role(
+async def save_matched_company(
     db: AsyncSession,
     *,
     user_id: UUID,
-    company_id: UUID,
+    domain: str,
     matched_role_title: str | None,
     matched_role_url: str | None,
     matched_posted_text: str | None,
 ) -> Company:
-    """Stamps the three fields that distinguish a company the company-match
-    pipeline found from one manually researched by URL. Called once, right
-    after the company itself is saved - not part of save_research_result,
-    since a manual domain research save has no matched role to record."""
-    updated = await companies_db.update_company(
+    """A company the match pipeline found, saved before its research so the
+    person sees it at once: no research run yet, which the company page
+    already shows as not researched. Research saves onto the same row."""
+    company = await companies_db.upsert_company(
         db,
         user_id=user_id,
-        company_id=company_id,
+        domain=domain,
         values={
             "matched_role_title": matched_role_title,
             "matched_role_url": matched_role_url,
             "matched_posted_text": matched_posted_text,
         },
     )
-    if updated is None:
-        raise _COMPANY_NOT_FOUND
-    return updated
+    await db.commit()
+    return company
 
 
 async def get_overview_stats(

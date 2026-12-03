@@ -4,7 +4,7 @@ new field there must not break a parse here."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
@@ -54,6 +54,8 @@ class SourcingResearchRun(BaseModel):
     jobs: dict[str, Any] | None = None
     # True when sourcing answered with an earlier run (freshness reuse).
     reused: bool = False
+    # Step by step while running ({"site": {"status": "done", "count": 8}}).
+    progress: dict[str, Any] | None = None
 
     @property
     def is_terminal(self) -> bool:
@@ -165,6 +167,7 @@ class SourcingPeopleEvidence(BaseModel):
 
     page_url: str
     excerpt: str | None = None
+    observed_at: datetime | None = None
 
 
 class SourcingRole(BaseModel):
@@ -201,10 +204,22 @@ class SourcingPerson(BaseModel):
     channels: list[SourcingChannel] = Field(default_factory=list)
 
 
+class SourcingPeopleCoverage(BaseModel):
+    """What the last collection attempt for one provider did (sourcing's
+    last_attempt_outcome: succeeded, no_sources, partial, failed, disabled)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str
+    last_attempt_outcome: str | None = None
+    last_failure_code: str | None = None
+
+
 class SourcingPeopleList(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     domain: str
+    coverage: list[SourcingPeopleCoverage] = Field(default_factory=list)
     people: list[SourcingPerson] = Field(default_factory=list)
     next_cursor: str | None = None
 
@@ -251,6 +266,16 @@ class DossierLeaderV2(BaseModel):
     evidence: list[DossierEvidenceV2] = Field(default_factory=list)
 
 
+class DossierPostingContactV2(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class DossierJobOpeningV2(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -265,7 +290,14 @@ class DossierJobOpeningV2(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     availability: str
+    country: str | None = None
     description_excerpt: str | None = None
+    contacts: list[DossierPostingContactV2] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    # The posting's own words on a visa or relocation help: offered,
+    # not_offered or not_stated.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class DossierJobBoardV2(BaseModel):
@@ -344,6 +376,7 @@ class SourcingResearchDossier(BaseModel):
     requested_at: datetime
     researched_at: datetime | None = None
     company_name: str | None = None
+    logo_url: str | None = None
     homepage_url: str | None = None
     overview: list[DossierFactV2] = Field(default_factory=list)
     products: list[DossierProductV2] = Field(default_factory=list)
@@ -366,8 +399,15 @@ class SourcingDiscoveryRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=255)
     roles: list[str] = Field(min_length=1, max_length=4)
     keywords: list[str] = Field(default_factory=list, max_length=6)
+    # The skills each role's search carries, aligned with `roles`.
+    role_skills: list[list[str]] = Field(default_factory=list, max_length=4)
+    # The city, then the country.
     locations: list[str] = Field(default_factory=list, max_length=2)
     remote: bool = False
+    onsite: bool = False
+    relocation: bool = False
+    # Region names a relocation search asks for ("Canada", "Europe").
+    relocation_places: list[str] = Field(default_factory=list, max_length=4)
     max_candidates: int = Field(default=10, ge=1, le=15)
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
@@ -380,6 +420,91 @@ class SourcingDiscoveryEvidence(BaseModel):
     snippet: str | None = None
 
 
+class SourcingDiscoveredPosting(BaseModel):
+    """Public facts sourcing read from the company's own ATS board."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    url: str
+    locations: list[str] = Field(default_factory=list)
+    country: str | None = None
+    workplace_type: str | None = None
+    employment_type: str | None = None
+    posted_at: datetime | None = None
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+    # Technologies the posting names; filled for researched postings.
+    skills: list[str] = Field(default_factory=list)
+
+
+class SourcingFundingSource(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str
+    url: str
+    title: str
+
+
+class SourcingFundingRound(BaseModel):
+    """One round in sourcing's funding index, with the company's open roles
+    (postings in discovery's shape)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    company_name: str | None = None
+    stage: str | None = None
+    amount_usd: int | None = None
+    announced_on: date
+    date_basis: str
+    sources: list[SourcingFundingSource] = Field(default_factory=list)
+    open_roles: list[SourcingDiscoveredPosting] = Field(default_factory=list)
+    backed_by: list[str] = Field(default_factory=list)
+
+
+class SourcingBacker(BaseModel):
+    """An investor that lists the company on its own portfolio page."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    portfolio_url: str
+
+
+class SourcingCompanyBackers(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    backers: list[SourcingBacker] = Field(default_factory=list)
+
+
+class SourcingCompanyBackersList(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SourcingCompanyBackers] = Field(default_factory=list)
+
+
+class SourcingFundingRounds(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SourcingFundingRound] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class SourcingCompanyEvidence(BaseModel):
+    """What the company says beyond one posting (its other postings, its
+    Hacker News hiring posts, its careers page), and whether it is on the UK
+    register of licensed sponsors. Sent for relocation requests only."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
+    url: str | None = None
+    uk_licensed_sponsor: bool | None = None
+
+
 class SourcingDiscoveredCompany(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -389,7 +514,11 @@ class SourcingDiscoveredCompany(BaseModel):
     resolution: str
     confidence: str
     ats_provider: str | None = None
+    proof_url: str | None = None
     role_titles: list[str] = Field(default_factory=list)
+    posting: SourcingDiscoveredPosting | None = None
+    alternatives: list[SourcingDiscoveredPosting] = Field(default_factory=list)
+    company_evidence: SourcingCompanyEvidence | None = None
     evidence: list[SourcingDiscoveryEvidence] = Field(default_factory=list)
 
 
@@ -399,11 +528,14 @@ class SourcingDiscoveryRun(BaseModel):
     id: UUID
     request_id: str
     status: SourcingRunStatus
+    created_at: datetime | None = None
+    started_at: datetime | None = None
     error: SourcingRunError | None = None
     candidates: list[SourcingDiscoveredCompany] = Field(default_factory=list)
     rejected: dict[str, int] = Field(default_factory=dict)
     usage: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list)
+    timings: list[dict[str, Any]] = Field(default_factory=list)
 
     @property
     def is_terminal(self) -> bool:

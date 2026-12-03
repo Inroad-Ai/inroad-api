@@ -1,6 +1,6 @@
 """Wires the company-match nodes together. Imports node functions, defines
-no logic inline - build_search_queries -> discover_candidates -> [fan out
-one research_candidate per candidate] -> save_matches."""
+no logic inline - build_search_queries -> discover_candidates ->
+save_matches -> [fan out one research_candidate per saved company]."""
 
 from __future__ import annotations
 
@@ -14,12 +14,10 @@ from app.pipelines.save_matches import save_matches
 from app.pipelines.state import CompanyMatchState
 
 
-def _fan_out_to_candidates(state: CompanyMatchState) -> list[Send] | str:
-    """No candidates today is a normal outcome (see project-overview.md
-    phase 16), not a failure - routes straight to save_matches, which
-    handles an empty researched list by saving nothing."""
-    if not state.candidates:
-        return "save_matches"
+def _fan_out_to_research(state: CompanyMatchState) -> list[Send] | str:
+    """No candidates is a normal outcome, not a failure: the run just ends."""
+    if not state.saved_company_ids:
+        return END
     # No db in the payload: research_candidate opens its own session, since
     # Send runs every branch concurrently and one AsyncSession can't be
     # shared across them.
@@ -29,10 +27,12 @@ def _fan_out_to_candidates(state: CompanyMatchState) -> list[Send] | str:
             {
                 "provider": state.provider,
                 "pipeline_run_id": state.pipeline_run_id,
+                "user_id": state.user_id,
+                "company_id": company_id,
                 "candidate": candidate,
             },
         )
-        for candidate in state.candidates
+        for candidate, company_id in zip(state.candidates, state.saved_company_ids, strict=True)
     ]
 
 
@@ -41,15 +41,13 @@ def build_company_match_graph():
 
     graph.add_node("build_search_queries", build_search_queries)
     graph.add_node("discover_candidates", discover_candidates)
-    graph.add_node("research_candidate", research_candidate)
     graph.add_node("save_matches", save_matches)
+    graph.add_node("research_candidate", research_candidate)
 
     graph.add_edge(START, "build_search_queries")
     graph.add_edge("build_search_queries", "discover_candidates")
-    graph.add_conditional_edges(
-        "discover_candidates", _fan_out_to_candidates, ["research_candidate", "save_matches"]
-    )
-    graph.add_edge("research_candidate", "save_matches")
-    graph.add_edge("save_matches", END)
+    graph.add_edge("discover_candidates", "save_matches")
+    graph.add_conditional_edges("save_matches", _fan_out_to_research, ["research_candidate", END])
+    graph.add_edge("research_candidate", END)
 
     return graph.compile()

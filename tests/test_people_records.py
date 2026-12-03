@@ -13,7 +13,7 @@ import pytest
 from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import people as people_db
-from app.schemas.dossier import Person, PersonRole
+from app.schemas.dossier import EmailStatus, Person, PersonRole
 from app.schemas.people import PersonStage
 from app.services import people_records as people_records_service
 from app.services.connectors.contact_match import ContactMatch
@@ -64,6 +64,50 @@ async def test_re_upserting_the_same_person_updates_the_row_not_duplicates_it(db
     rows = await people_db.list_people_for_company(db_session, user_id=owner, company_id=company.id)
     assert len(rows) == 1
     assert rows[0].title == "Co-CEO"
+
+
+async def test_re_research_without_an_email_keeps_the_enriched_one(db_session):
+    owner = await make_user(db_session, "keep-email@people.test")
+    company = await _make_company(db_session, owner)
+    enriched = JANE.model_copy(
+        update={
+            "email": "jane@acme.com",
+            "linkedin_url": "https://linkedin.com/in/jane",
+            "source": "team-page+hunter",
+        }
+    )
+    await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[enriched]
+    )
+
+    bare = JANE.model_copy(update={"title": None})
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[bare])
+
+    [row] = await people_db.list_people_for_company(
+        db_session, user_id=owner, company_id=company.id
+    )
+    assert row.email == "jane@acme.com"
+    assert row.linkedin_url == "https://linkedin.com/in/jane"
+    assert row.title == "CEO"
+    assert row.source == "team-page+hunter"
+
+
+async def test_a_newly_found_email_replaces_the_stored_one_and_its_source(db_session):
+    owner = await make_user(db_session, "new-email@people.test")
+    company = await _make_company(db_session, owner)
+    old = JANE.model_copy(update={"email": "old@acme.com", "source": "team-page+hunter"})
+    await people_db.upsert_people(db_session, user_id=owner, company_id=company.id, people=[old])
+
+    published = JANE.model_copy(update={"email": "jane@acme.com", "source": "team-page"})
+    await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[published]
+    )
+
+    [row] = await people_db.list_people_for_company(
+        db_session, user_id=owner, company_id=company.id
+    )
+    assert row.email == "jane@acme.com"
+    assert row.source == "team-page"
 
 
 async def test_re_upserting_does_not_reset_stage_or_contacted_at(db_session):
@@ -333,13 +377,18 @@ async def test_enrich_person_fills_missing_email_and_linkedin(db_session, monkey
         "hunter",
     )
 
-    updated = await people_records_service.enrich_person(
+    result = await people_records_service.enrich_person(
         db_session, user_id=owner, person_id=person.id
     )
 
+    updated = result.person
+    assert result.found is True
     assert updated.email == "jane@acme.com"
     assert updated.linkedin_url == "https://linkedin.com/in/jane"
     assert updated.source == "team-page+hunter"
+    assert updated.email_status == "unknown"
+    assert updated.email_provider == "hunter"
+    assert updated.email_checked_at is not None
 
 
 async def test_enrich_person_never_overwrites_an_existing_email(db_session, monkeypatch):
@@ -355,15 +404,15 @@ async def test_enrich_person_never_overwrites_an_existing_email(db_session, monk
         "apollo",
     )
 
-    updated = await people_records_service.enrich_person(
+    result = await people_records_service.enrich_person(
         db_session, user_id=owner, person_id=person.id
     )
 
-    assert updated.email == "already-known@acme.com"
-    assert updated.linkedin_url == "https://linkedin.com/in/jane"
+    assert result.person.email == "already-known@acme.com"
+    assert result.person.linkedin_url == "https://linkedin.com/in/jane"
 
 
-async def test_enrich_person_returns_unchanged_when_nothing_new_is_found(db_session, monkeypatch):
+async def test_enrich_person_reports_not_found_when_nothing_new_is_found(db_session, monkeypatch):
     owner = await make_user(db_session, "enrich3@people.test")
     company = await _make_company(db_session, owner)
     [person] = await people_db.upsert_people(
@@ -371,12 +420,13 @@ async def test_enrich_person_returns_unchanged_when_nothing_new_is_found(db_sess
     )
     _find_contact_info_returns(monkeypatch, None, None)
 
-    updated = await people_records_service.enrich_person(
+    result = await people_records_service.enrich_person(
         db_session, user_id=owner, person_id=person.id
     )
 
-    assert updated.email is None
-    assert updated.source == "team-page"
+    assert result.found is False
+    assert result.person.email is None
+    assert result.person.source == "team-page"
 
 
 async def test_enrich_person_propagates_errors_from_find_contact_info(db_session, monkeypatch):
@@ -400,3 +450,31 @@ async def test_enrich_person_propagates_errors_from_find_contact_info(db_session
         await people_records_service.enrich_person(db_session, user_id=owner, person_id=person.id)
 
     assert exc_info.value.code == "no_enrichment_provider_connected"
+
+
+async def test_enrich_person_stores_the_providers_verdict_with_the_email(db_session, monkeypatch):
+    owner = await make_user(db_session, "enrich-trust@people.test")
+    company = await _make_company(db_session, owner)
+    [person] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE]
+    )
+    _find_contact_info_returns(
+        monkeypatch,
+        ContactMatch(
+            email="jane@acme.com",
+            linkedin_url=None,
+            email_status=EmailStatus.accept_all,
+            email_confidence=61,
+        ),
+        "hunter",
+    )
+
+    result = await people_records_service.enrich_person(
+        db_session, user_id=owner, person_id=person.id
+    )
+
+    assert (
+        result.person.email_status,
+        result.person.email_confidence,
+        result.person.email_provider,
+    ) == ("accept_all", 61, "hunter")

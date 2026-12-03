@@ -16,7 +16,7 @@ import pytest
 
 from app.core.settings import settings
 from app.routers import companies
-from app.schemas.dossier import CompanyDossier, CompanyProfile
+from app.schemas.dossier import CompanyDossier, CompanyProfile, ResearchCoverage
 from app.schemas.sourcing import SourcingSignalList
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
@@ -29,6 +29,7 @@ REQUEST_ID = "company-research:stripe.com:2026102314"
 HOME_ID, ABOUT_ID, CAREERS_ID = uuid4(), uuid4(), uuid4()
 
 # What the frontend's parser accepts (inroad-web lib/api-client/client.ts).
+STEPS = {"site", "jobs", "facts", "news", "people"}
 PHASES = {"verified", "gathering", "creating_brief", "saving"}
 SOURCES = {"homepage", "news", "hiring", "people"}
 
@@ -253,7 +254,9 @@ async def test_submit_poll_fetch_results_and_map():
     sourcing = Sourcing(
         httpx.Response(202, json=run_body("pending")),
         httpx.Response(200, json=run_body("running")),
-        httpx.Response(200, json=run_body("completed")),
+        httpx.Response(
+            200, json={**run_body("completed"), "started_at": "2026-10-23T14:05:02.500Z"}
+        ),
         httpx.Response(200, json=results_body()),
     )
     events: list = []
@@ -275,6 +278,15 @@ async def test_submit_poll_fetch_results_and_map():
     assert sourcing.requests[0].headers["Authorization"] == "Bearer token-for-research:collect"
     assert sourcing.requests[1].headers["Authorization"] == "Bearer token-for-research:read"
     assert (dossier.research_backend, dossier.sourcing_run_id) == ("sourcing", str(RUN_ID))
+    steps = [e for e in events if e["type"] == "step"]
+    events = [e for e in events if e["type"] != "step"]
+    assert {(e["step"], e["status"]) for e in steps} >= {
+        ("site", "done"),
+        ("jobs", "done"),
+        ("facts", "done"),
+        ("news", "done"),
+        ("people", "done"),
+    }
     assert events == [
         {"type": "phase", "phase": "gathering"},
         {"type": "source", "source": "homepage", "status": "done"},
@@ -292,7 +304,8 @@ async def test_submit_poll_fetch_results_and_map():
     ]
     scopes = {r.url.path: r.headers["Authorization"] for r in sourcing.requests}
     assert scopes["/v1/company-signals"].endswith(("signals:collect", "signals:read"))
-    assert set(dossier.stage_ms) == {"research", "signals", "people"}
+    assert set(dossier.stage_ms) == {"research", "research_queue", "signals", "people"}
+    assert dossier.stage_ms["research_queue"] == 2500
 
 
 async def test_the_mapping_keeps_evidence_and_invents_nothing():
@@ -570,6 +583,8 @@ async def test_the_stream_on_sourcing_speaks_the_frontend_contract(monkeypatch, 
     for event in events[:-1]:
         if event["type"] == "phase":
             assert event["phase"] in PHASES
+        elif event["type"] == "step":
+            assert event["step"] in STEPS and event["status"] in {"running", "done"}
         else:
             assert event["type"] == "source" and event["source"] in SOURCES
             assert event["status"] in {"done", "failed", "not_collected"}
@@ -870,15 +885,15 @@ def person(name, title, *, seniority="individual", function="engineering", chann
 async def test_people_from_the_company_site_become_contacts_with_their_source():
     people = [
         person(
-            "Patrick Collison",
+            "Cleo Founder",
             "CEO",
             seniority="founder",
             function="executive",
             channels=[
-                {"kind": "email", "value": "patrick@stripe.com", "origin": "page_mailto"},
+                {"kind": "email", "value": "cleo@stripe.com", "origin": "page_mailto"},
                 {
                     "kind": "profile_link",
-                    "value": "https://www.linkedin.com/in/pc",
+                    "value": "https://www.linkedin.com/in/cleo-founder-example",
                     "origin": "page_link",
                 },
             ],
@@ -901,7 +916,7 @@ async def test_people_from_the_company_site_become_contacts_with_their_source():
 
     roles = {p.name: p.role_category.value for p in dossier.people.people}
     assert roles == {
-        "Patrick Collison": "founder",
+        "Cleo Founder": "founder",
         "Ada Recruiter": "recruiter",
         "Vee Pee": "executive",
         "Ivy Engineer": "employee",
@@ -909,12 +924,12 @@ async def test_people_from_the_company_site_become_contacts_with_their_source():
     ceo = dossier.people.people[0]
     assert (ceo.title, ceo.email, ceo.linkedin_url, ceo.source) == (
         "CEO",
-        "patrick@stripe.com",
-        "https://www.linkedin.com/in/pc",
+        "cleo@stripe.com",
+        "https://www.linkedin.com/in/cleo-founder-example",
         "company-site",
     )
     assert dossier.sourced_people[0].page_url == "https://stripe.com/about"
-    assert dossier.sourced_people[0].excerpt == "Patrick Collison, CEO"
+    assert dossier.sourced_people[0].excerpt == "Cleo Founder, CEO"
     assert "people" not in dossier.not_collected
 
 
@@ -951,34 +966,146 @@ async def test_a_suppressed_domain_lists_no_people():
     assert dossier.people is None
     # Not researched, not "nothing stated": the company's pages were never read for people.
     assert dossier.coverage["people"].status == "not_researched"
+    assert dossier.coverage["people"].reason == "this company asked not to have its people listed"
 
 
-async def test_the_stream_applies_the_callers_own_enrichment(monkeypatch, sourcing_backend):
-    seen = {}
+async def test_each_progress_change_becomes_one_step_event():
+    events = []
+    relay = sr._step_relay(events.append)
 
-    async def research_via_sourcing(domain, *, on_progress=None, refresh=False):
-        return CompanyDossier(domain=domain, research_backend="sourcing")
+    def run(progress):
+        return sr.SourcingResearchRun.model_validate(
+            {
+                "id": str(RUN_ID),
+                "request_id": REQUEST_ID,
+                "domain": "stripe.com",
+                "status": "running",
+                "created_at": "2026-11-02T09:00:00Z",
+                "progress": progress,
+            }
+        )
 
-    async def credentials(_db, *, user_id):
-        return {"hunter": "user-key"}
+    relay(run({"site": {"status": "running"}}))
+    relay(run({"site": {"status": "running"}}))
+    relay(run({"site": {"status": "done", "count": 8}, "jobs": {"status": "running"}}))
 
-    async def overlay(dossier, *, user_id, credentials):
-        seen.update(user_id=user_id, credentials=credentials)
-        return dossier
+    assert events == [
+        {"type": "step", "step": "site", "status": "running"},
+        {"type": "step", "step": "site", "status": "done", "count": 8},
+        {"type": "step", "step": "jobs", "status": "running"},
+    ]
 
-    async def fake_save(_db, *, user_id, dossier):
-        return SimpleNamespace(id=uuid4())
 
-    monkeypatch.setattr(companies, "async_session_factory", FakeSession)
-    monkeypatch.setattr(companies, "research_via_sourcing", research_via_sourcing)
-    monkeypatch.setattr(companies, "apply_caller_enrichment", overlay)
-    monkeypatch.setattr(companies.enrichment_service, "resolve_credentials", credentials)
-    monkeypatch.setattr(companies.companies_service, "save_research_result", fake_save)
-    user_id = uuid4()
+def _people_listing(coverage, people=()):
+    return {"domain": "stripe.com", "coverage": coverage, "people": list(people)}
 
-    response = await companies.stream_research_domain(
-        domain="stripe.com", user_id=user_id, provider=None
+
+async def _research_with_people(listing):
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[
+            httpx.Response(202, json=collection_run(PEOPLE_RUN_ID)),
+            httpx.Response(200, json=listing),
+        ],
     )
-    await read_events(response)
+    return await research(sourcing)
 
-    assert seen == {"user_id": user_id, "credentials": {"hunter": "user-key"}}
+
+async def test_pages_read_with_nobody_listed_is_none_listed_not_not_collected():
+    dossier = await _research_with_people(
+        _people_listing([{"provider": "site", "last_attempt_outcome": "succeeded"}])
+    )
+
+    assert dossier.people_status.state.value == "none_listed"
+    # The older fields stay as they were.
+    assert dossier.not_collected["people"] == "no team page naming people was found"
+    # Pages were read and named nobody: not found, never "not researched".
+    assert dossier.coverage["people"].status == "not_found"
+    assert dossier.coverage["people"].reason == "nothing found on the pages read"
+
+
+async def test_no_candidate_page_is_no_page():
+    dossier = await _research_with_people(
+        _people_listing([{"provider": "site", "last_attempt_outcome": "no_sources"}])
+    )
+
+    assert dossier.people_status.state.value == "no_page"
+    assert dossier.coverage["people"].status == "not_found"
+    assert dossier.coverage["people"].reason == "no team page was found"
+
+
+async def test_people_found_is_found():
+    dossier = await _research_with_people(
+        _people_listing(
+            [{"provider": "site", "last_attempt_outcome": "succeeded"}],
+            [person("Ivy Engineer", "Engineer")],
+        )
+    )
+
+    assert dossier.people_status.state.value == "found"
+    assert dossier.coverage["people"].status in ("found_verified", "found_uncertain")
+    assert dossier.coverage["people"].items == 1
+
+
+async def test_a_listing_without_coverage_is_not_collected():
+    dossier = await _research_with_people({"domain": "stripe.com", "people": []})
+
+    assert dossier.people_status.state.value == "not_collected"
+    assert dossier.coverage["people"].status == "not_researched"
+
+
+async def test_a_suppressed_domain_has_the_suppressed_state():
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[httpx.Response(409, json={"error": {"code": "domain_suppressed"}})],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.people_status.state.value == "suppressed"
+
+
+async def test_a_failed_people_collection_has_the_failed_state():
+    sourcing = Sourcing(
+        *completed_research(),
+        people=[
+            httpx.Response(202, json=collection_run(PEOPLE_RUN_ID, "failed", error="run_abandoned"))
+        ],
+    )
+
+    dossier = await research(sourcing)
+
+    assert dossier.people_status.state.value == "failed"
+    assert "people" in dossier.errors
+
+
+async def test_an_address_the_page_published_is_marked_published_with_its_source_page():
+    seen = "2026-11-20T08:00:00Z"
+    listed = person(
+        "Cleo Founder",
+        "CEO",
+        channels=[{"kind": "email", "value": "cleo@stripe.com", "origin": "page_mailto"}],
+    )
+    listed["affiliations"][0]["roles"][0]["evidence"][0]["observed_at"] = seen
+    quiet = person("Ivy Engineer", "Engineer")
+
+    dossier = await _research_with_people(_people_listing([], [listed, quiet]))
+
+    cleo, ivy = dossier.people.people
+    assert cleo.email_status.value == "published"
+    assert cleo.source_url == "https://stripe.com/about"
+    assert cleo.last_seen_at.isoformat().startswith("2026-11-20T08:00:00")
+    assert (ivy.email, ivy.email_status, ivy.last_seen_at) == (None, None, None)
+
+
+async def test_leadership_coverage_says_no_page_was_found_not_that_nothing_was_researched():
+    dossier = CompanyDossier(
+        domain="stripe.com",
+        coverage={
+            "leadership": ResearchCoverage(status="not_researched", reason="not collected"),
+        },
+    )
+
+    sr._collection_coverage(dossier)
+
+    assert dossier.coverage["leadership"].reason == "no leadership page was found"

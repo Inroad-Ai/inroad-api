@@ -20,8 +20,6 @@ from arq.jobs import Job, JobStatus
 from app.core.settings import settings
 from app.db.session import async_session_factory
 from app.services import companies as companies_service
-from app.services.connectors import enrichment as enrichment_service
-from app.services.research import apply_caller_enrichment
 from app.services.sourcing_research import request_id_for, research_via_sourcing
 
 logger = logging.getLogger(__name__)
@@ -219,8 +217,6 @@ async def complete_company_research(
             on_run=record_run,
         )
         async with async_session_factory() as db:
-            credentials = await enrichment_service.resolve_credentials(db, user_id=owner)
-            dossier = await apply_caller_enrichment(dossier, user_id=owner, credentials=credentials)
             log.emit({"type": "phase", "phase": "saving"})
             company = await companies_service.save_research_result(
                 db, user_id=owner, dossier=dossier

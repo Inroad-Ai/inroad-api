@@ -14,9 +14,15 @@ from app.core.telemetry import capture_exception, init_observability
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
 from app.jobs.match_companies import match_companies
+from app.jobs.parse_career_arc import parse_career_arc_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
 from app.jobs.sync_opportunities import sync_opportunities
-from app.jobs.timeouts import JOB_TIMEOUT_SECONDS, OUTREACH_DRAFT_TIMEOUT_SECONDS
+from app.jobs.sync_ratings import sync_ratings
+from app.jobs.timeouts import (
+    CAREER_ARC_PARSE_TIMEOUT_SECONDS,
+    JOB_TIMEOUT_SECONDS,
+    OUTREACH_DRAFT_TIMEOUT_SECONDS,
+)
 from app.services.research_jobs import complete_company_research
 
 
@@ -50,7 +56,10 @@ class WorkerSettings:
         _observe_job(match_companies),
         _observe_job(complete_company_research),
         _observe_job(sync_opportunities),
+        # No kept result: the same job id must be free for the next rating.
+        func(_observe_job(sync_ratings), keep_result=0),
         func(_observe_job(draft_outreach_job), timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
+        func(_observe_job(parse_career_arc_job), timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
     ]
     cron_jobs = [_observe_cron(sync_opportunities_cron()), _observe_cron(expire_stale_runs_cron())]
     on_startup = _on_startup

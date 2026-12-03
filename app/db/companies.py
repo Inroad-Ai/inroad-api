@@ -45,6 +45,14 @@ async def list_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
     return set(result.scalars().all())
 
 
+async def ids_by_domain(db: AsyncSession, *, user_id: UUID) -> dict[str, tuple[UUID, str]]:
+    """This user's companies by domain: (company id, stage)."""
+    result = await db.execute(
+        select(Company.domain, Company.id, Company.stage).where(Company.user_id == user_id)
+    )
+    return {domain: (company_id, stage) for domain, company_id, stage in result.all()}
+
+
 async def followed_domains(db: AsyncSession, *, user_id: UUID, limit: int) -> list[str]:
     """The user's saved companies still in play: closed and rejected ones are
     not followed for opportunity alerts."""

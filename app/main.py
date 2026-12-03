@@ -21,8 +21,10 @@ from app.core.settings import settings as api_settings
 from app.core.telemetry import capture_exception, init_observability
 from app.routers import (
     auth,
+    career_arc,
     companies,
     connections,
+    discover_queries,
     health,
     notifications,
     outreach,
@@ -87,9 +89,11 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(resume.router)
+    app.include_router(career_arc.router)
     app.include_router(connections.router)
     app.include_router(settings_router.router)
     app.include_router(notifications.router)
+    app.include_router(discover_queries.router)
     # The public image starts with this disabled. Admin routes only exist in
     # the separate admin deployment, so they cannot leak through the public
     # hostname or its OpenAPI document.
@@ -102,6 +106,7 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, exc.details),
+            headers=exc.headers or None,
         )
 
     @app.exception_handler(StarletteHTTPException)

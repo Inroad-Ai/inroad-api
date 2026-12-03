@@ -26,6 +26,7 @@ from app.db.history import history
 from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
 from app.services import research as research_service
+from app.services.connectors import enrichment as enrichment_service
 
 
 @pytest.fixture(autouse=True)
@@ -33,11 +34,36 @@ def reset_state():
     """Give every test an empty cache and history, before and after."""
     cache.clear()
     restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
     yield
     cache.clear()
     restricted_cache.clear()
+    enrichment_service._misses.clear()
     history.clear()
+
+
+class MemoryCounterStore:
+    """Stands in for Redis so request limits never carry over between tests
+    or test runs. Windows never expire here; tests that need expiry set it."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.ttl: dict[str, int] = {}
+
+    async def increment(self, key: str, window_seconds: int) -> tuple[int, int]:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self.ttl.setdefault(key, window_seconds)
+        return self.counts[key], self.ttl[key]
+
+
+@pytest.fixture(autouse=True)
+def rate_limit_store(monkeypatch) -> MemoryCounterStore:
+    from app.core import rate_limit
+
+    memory = MemoryCounterStore()
+    monkeypatch.setattr(rate_limit, "store", memory)
+    return memory
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +105,10 @@ def no_paid_providers(monkeypatch):
     ):
         monkeypatch.setattr(pg_settings, name, "")
     monkeypatch.setattr(pg_settings, "sourcing_base_url", "")
+    # The funding window is cached in-process: no test inherits another's.
+    from app.services import company_funding
+
+    company_funding.clear_cache()
     monkeypatch.setattr(pg_settings, "intelligence_base_url", "")
     # The shared object, not the module attribute: modules hold a reference.
     monkeypatch.setattr(research_config.settings, "olostep_api_key", "")

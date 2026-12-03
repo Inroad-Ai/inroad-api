@@ -10,12 +10,13 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
 from app.models.user import User
+from app.schemas.career_arc import CareerArcDocument
 from app.schemas.profile import ProfileOut, ProfileUpsert, WorkPreferenceOption
 from app.schemas.resume import (
     CertificateEntry,
@@ -26,6 +27,7 @@ from app.schemas.resume import (
 )
 from app.services import auth as auth_service
 from app.services import profile as profile_service
+from tests.career_arc_builders import document, role, story
 from tests.helpers import make_user
 
 
@@ -328,3 +330,122 @@ async def test_get_user_rejects_an_unknown_id(db_session):
         await auth_service.get_user(db_session, user_id=uuid.uuid4())
 
     assert exc_info.value.status_code == 401
+
+
+async def test_relocation_regions_are_saved_once_each_and_only_from_the_list(db_session):
+    user_id = await make_user(db_session, "regions@profile.test")
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(work_preference=["relocation"], regions=["canada", "uk", "canada"]),
+    )
+    assert ProfileOut.from_profile(saved).regions == ["canada", "uk"]
+
+    with pytest.raises(ValueError):
+        _submission(regions=["mars"])
+
+
+async def test_excluded_places_are_saved_normalized_and_kept_when_omitted(db_session):
+    user_id = await make_user(db_session, "excluded@profile.test")
+    saved = await profile_service.save_profile(
+        db_session,
+        user_id=user_id,
+        data=_submission(excluded_places=["in", " IN", "Asia_Pacific"]),
+    )
+    assert ProfileOut.from_profile(saved).excluded_places == ["IN", "asia_pacific"]
+
+    # A form that does not carry the list leaves it alone.
+    saved = await profile_service.save_profile(db_session, user_id=user_id, data=_submission())
+    assert saved.excluded_places == ["IN", "asia_pacific"]
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(excluded_places=[])
+    )
+    assert saved.excluded_places == []
+
+
+@pytest.mark.parametrize("place", ["I1", "mars", "India"])
+def test_excluded_places_must_be_a_country_code_or_a_listed_region(place):
+    with pytest.raises(ValueError):
+        _submission(excluded_places=[place])
+
+
+def _arc(title: str = "Checkout queue") -> CareerArcDocument:
+    return document(role("Payly", story(title)))
+
+
+async def test_a_profile_save_can_carry_a_career_arc(db_session):
+    user_id = await make_user(db_session, "arc-carry@example.com")
+    arc = _arc()
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=arc)
+    )
+
+    assert saved.career_arc_parsed_json["roles"][0]["stories"][0]["title"] == "Checkout queue"
+    assert ProfileOut.from_profile(saved).career_arc == arc
+
+
+async def test_a_profile_save_without_a_career_arc_leaves_the_saved_one_alone(db_session):
+    user_id = await make_user(db_session, "arc-omit@example.com")
+    arc = _arc()
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=arc)
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(first_name="Grace")
+    )
+
+    assert saved.first_name == "Grace"
+    assert ProfileOut.from_profile(saved).career_arc == arc
+
+
+async def test_sending_a_null_career_arc_clears_it_to_sql_null(db_session):
+    user_id = await make_user(db_session, "arc-null@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=_arc())
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=None)
+    )
+
+    assert saved.career_arc_parsed_json is None
+    assert ProfileOut.from_profile(saved).career_arc is None
+    stored = await db_session.execute(
+        text("SELECT career_arc_parsed_json IS NULL FROM profiles WHERE user_id = :id"),
+        {"id": user_id},
+    )
+    assert stored.scalar_one() is True
+
+
+async def test_a_new_career_arc_replaces_the_old_one_instead_of_merging(db_session):
+    user_id = await make_user(db_session, "arc-replace@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=_arc("Old"))
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=_arc("New"))
+    )
+
+    titles = [s["title"] for r in saved.career_arc_parsed_json["roles"] for s in r["stories"]]
+    assert titles == ["New"]
+
+
+async def test_saving_a_career_arc_does_not_disturb_the_resume_data(db_session):
+    user_id = await make_user(db_session, "arc-resume@example.com")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(skills=["Python"])
+    )
+
+    saved = await profile_service.save_profile(
+        db_session, user_id=user_id, data=_submission(career_arc=_arc())
+    )
+
+    assert saved.resume_parsed_json == {"skills": ["Python"]}
+
+
+def test_a_profile_with_no_career_arc_reads_back_as_none():
+    assert ProfileUpsert.model_validate(_submission().model_dump()).career_arc is None

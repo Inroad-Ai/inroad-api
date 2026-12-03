@@ -4,10 +4,12 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    SmallInteger,
     Text,
     UniqueConstraint,
     func,
@@ -32,6 +34,13 @@ STAGE_VALUES = (
     "contacted",
     "replied",
     "closed",
+)
+
+
+OUTCOME_VALUES = (
+    "bounced",
+    "wrong_person",
+    "no_reply",
 )
 
 
@@ -64,10 +73,32 @@ class Person(Base):
     email: Mapped[str | None] = mapped_column(Text, nullable=True)
     linkedin_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Trust in `email` (services/email_trust.py) and where it came from; the
+    # four move together with the email they describe.
+    email_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_confidence: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    email_provider: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    first_found_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The page that lists the person.
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What the user found out reaching this person (services/person_outcomes.py).
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # sha1(company_id:name.lower())[:16] - what a re-research upserts onto,
     # so finding the same person again updates this row instead of
     # duplicating it. Computed by the persistence layer, not by the model.
     dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    # Who to contact about the role, 1 first (services/contact_picker.py); null otherwise.
+    contact_rank: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    contact_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # A way in, not the person deciding on the hire (contact_picker's fallback).
+    contact_fallback: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'found'"))
     # First transition into 'contacted' only, same rule as companies.contacted_at.
     contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -82,5 +113,12 @@ class Person(Base):
         UniqueConstraint("company_id", "dedup_key", name="people_company_dedup_key_key"),
         CheckConstraint(_in_list("role_category", ROLE_VALUES), name="people_role_category_check"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="people_stage_check"),
+        CheckConstraint(
+            "contact_rank is null or contact_rank between 1 and 3",
+            name="people_contact_rank_check",
+        ),
+        CheckConstraint(
+            f"outcome is null or {_in_list('outcome', OUTCOME_VALUES)}", name="people_outcome_check"
+        ),
         Index("people_user_company_idx", "user_id", "company_id"),
     )

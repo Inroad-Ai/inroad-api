@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.schemas.dossier import PersonRole
+from app.schemas.dossier import EmailStatus, PersonRole
 
 
 class PersonStage(StrEnum):
@@ -19,6 +19,12 @@ class PersonStage(StrEnum):
     contacted = "contacted"
     replied = "replied"
     closed = "closed"
+
+
+class PersonOutcomeValue(StrEnum):
+    bounced = "bounced"
+    wrong_person = "wrong_person"
+    no_reply = "no_reply"
 
 
 class PersonOut(BaseModel):
@@ -32,6 +38,18 @@ class PersonOut(BaseModel):
     email: str | None = None
     linkedin_url: str | None = None
     source: str | None = None
+    email_status: EmailStatus | None = None
+    email_confidence: int | None = None
+    email_provider: str | None = None
+    email_checked_at: datetime | None = None
+    source_url: str | None = None
+    first_found_at: datetime | None = None
+    last_seen_at: datetime | None = None
+    outcome: PersonOutcomeValue | None = None
+    outcome_at: datetime | None = None
+    contact_rank: int | None = None
+    contact_reason: str | None = None
+    contact_fallback: bool = False
     stage: PersonStage
     contacted_at: datetime | None = None
     created_at: datetime
@@ -40,6 +58,19 @@ class PersonOut(BaseModel):
 
 class PersonStageUpdate(BaseModel):
     stage: PersonStage
+
+
+class PersonOutcomeUpdate(BaseModel):
+    """null clears the person's current outcome."""
+
+    outcome: PersonOutcomeValue | None
+
+
+class PersonEnrichOut(PersonOut):
+    """The person after a lookup. `found` is false when no connected provider
+    had anything new for them (the person comes back unchanged)."""
+
+    found: bool
 
 
 class PersonListItem(PersonOut):

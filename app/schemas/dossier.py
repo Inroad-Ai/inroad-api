@@ -60,6 +60,17 @@ class NewsResult(BaseModel):
     items: list[NewsItem] = Field(default_factory=list)
 
 
+class PostingContact(BaseModel):
+    """Someone a posting itself names: who the role reports to
+    (relation "reports_to"), or who to contact about it ("hiring_contact")."""
+
+    relation: str
+    name: str | None = None
+    title: str | None = None
+    email: str | None = None
+    excerpt: str
+
+
 class RolePosting(BaseModel):
     """One open role with its own application link, when the source hands
     one back. careers-page extraction only sees titles in scraped markdown,
@@ -87,6 +98,16 @@ class RolePosting(BaseModel):
     # Sourcing's job availability (listed_in_latest_complete_scan,
     # listed_in_latest_scan, not_seen_in_latest_scan); None for other sources.
     availability: str | None = None
+    # ISO country code from the ATS, where it gives one.
+    country: str | None = None
+    workplace_type: str | None = None
+    contacts: list[PostingContact] = Field(default_factory=list)
+    # Technologies the posting names, canonical names from sourcing.
+    skills: list[str] = Field(default_factory=list)
+    # What the posting says about a visa or relocation help (offered,
+    # not_offered, not_stated); match_fit reads it for relocation.
+    visa_sponsorship: str = "not_stated"
+    relocation_support: str = "not_stated"
 
 
 class HiringResult(BaseModel):
@@ -140,6 +161,16 @@ class PersonRole(StrEnum):
     employee = "employee"
 
 
+class EmailStatus(StrEnum):
+    published = "published"
+    verified = "verified"
+    accept_all = "accept_all"
+    unverified = "unverified"
+    guessed = "guessed"
+    bounced = "bounced"
+    unknown = "unknown"
+
+
 class Person(BaseModel):
     """One named person found at the company. `email`/`linkedin_url` are
     only ever what a source actually published next to their name - never
@@ -153,11 +184,40 @@ class Person(BaseModel):
     title: str | None = None
     linkedin_url: str | None = None
     email: str | None = None
-    source: str = Field(description="team-page | linkedin-search, possibly suffixed +apollo")
+    source: str = Field(
+        description="company-site | job-posting | team-page | linkedin-search, possibly suffixed "
+        "+apollo or +hunter"
+    )
+    # How far `email` can be trusted, and where it came from. Null on people
+    # stored before these were recorded.
+    email_status: EmailStatus | None = None
+    email_confidence: int | None = Field(default=None, ge=0, le=100)
+    email_provider: str | None = None
+    email_checked_at: datetime | None = None
+    # The page that lists the person, and when the source last saw them there.
+    source_url: str | None = None
+    last_seen_at: datetime | None = None
 
 
 class PeopleResult(BaseModel):
     people: list[Person] = Field(default_factory=list)
+
+
+class PeopleState(StrEnum):
+    found = "found"
+    none_listed = "none_listed"
+    no_page = "no_page"
+    not_collected = "not_collected"
+    suppressed = "suppressed"
+    failed = "failed"
+
+
+class PeopleStatus(BaseModel):
+    """Why a company shows the people it shows, or none: nobody listed on the
+    pages read is not the same as no page to read, or collection being off."""
+
+    state: PeopleState
+    reason: str
 
 
 class CompanyProfile(BaseModel):
@@ -303,6 +363,7 @@ class CompanyDossier(BaseModel):
     hiring: HiringResult | None = None
     linkedin: LinkedInCompanyResult | None = None
     people: PeopleResult | None = None
+    people_status: PeopleStatus | None = None
     profile: CompanyProfile | None = None
     errors: dict[str, str] = Field(
         default_factory=dict,

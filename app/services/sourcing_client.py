@@ -11,12 +11,13 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any, TypeVar
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception_type,
@@ -30,10 +31,13 @@ from app.core.service_tokens import (
     ServiceTokensNotConfigured,
 )
 from app.core.settings import settings
+from app.schemas.discover import DiscoverQueryOut
 from app.schemas.sourcing import (
     SourcingCollectionRun,
+    SourcingCompanyBackersList,
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
+    SourcingFundingRounds,
     SourcingPeopleList,
     SourcingResearchDossier,
     SourcingResearchRequest,
@@ -45,6 +49,8 @@ from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+_CARDS = TypeAdapter(list[DiscoverQueryOut])
+_Run = TypeVar("_Run", SourcingResearchRun, SourcingCollectionRun, SourcingDiscoveryRun)
 
 SOURCING_AUDIENCE = "inroad-sourcing"
 SCOPE_RESEARCH_COLLECT = "research:collect"
@@ -54,6 +60,11 @@ SCOPE_SIGNALS_READ = "signals:read"
 SCOPE_PEOPLE_COLLECT = "people:collect"
 SCOPE_PEOPLE_READ = "people:read"
 
+# Status reads start fast and back off: a fixed 2 s cost every short stage up
+# to 2 s (2026-10-31 matching baseline), a fixed short one multiplies the read
+# load by every run a match waits on at once.
+POLL_START_SECONDS = 0.25
+POLL_INTERVAL_SECONDS = 2.0
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 # 503s that mean "turned off", not "try again".
 _DISABLED_CODES = frozenset(
@@ -270,18 +281,17 @@ class SourcingClient:
         self,
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 180.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> SourcingDiscoveryRun:
-        deadline = clock() + timeout
-        while True:
-            run = await self.get_discovery(run_id)
-            if run.is_terminal:
-                return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"discovery still {run.status.value}")
-            await self._sleep(poll_interval)
+        return await self._poll(
+            lambda: self.get_discovery(run_id),
+            "discovery",
+            max_interval=poll_interval,
+            timeout=timeout,
+            clock=clock,
+        )
 
     async def retry_run(self, run_id: UUID) -> SourcingResearchRun:
         """Re-offers a run that failed for a retryable reason, under the same
@@ -318,6 +328,38 @@ class SourcingClient:
         )
         return self._parse(response, SourcingSignalList, "signal list")
 
+    async def list_funding_rounds(self, *, since: date, limit: int = 100) -> SourcingFundingRounds:
+        query = urlencode({"since": since.isoformat(), "limit": limit})
+        response = await self._send(
+            "GET", f"/v1/funding-rounds?{query}", scope=SCOPE_SIGNALS_READ, expected=(200,)
+        )
+        return self._parse(response, SourcingFundingRounds, "funding rounds")
+
+    async def company_backers(self, domains: list[str]) -> SourcingCompanyBackersList:
+        query = urlencode([("domain", d) for d in domains])
+        response = await self._send(
+            "GET", f"/v1/company-backers?{query}", scope=SCOPE_SIGNALS_READ, expected=(200,)
+        )
+        return self._parse(response, SourcingCompanyBackersList, "company backers")
+
+    async def list_domain_queries(self, category: str | None = None) -> list[DiscoverQueryOut]:
+        path = "/v1/domain-queries"
+        if category:
+            path += f"?{urlencode({'category': category})}"
+        response = await self._send("GET", path, scope=SCOPE_SIGNALS_READ, expected=(200,))
+        try:
+            return _CARDS.validate_python(response.json())
+        except (ValueError, ValidationError):
+            raise SourcingProtocolError("response is not a query list") from None
+
+    async def get_domain_query(self, slug: str) -> DiscoverQueryOut:
+        """SourcingRunNotFound when the catalog has no such slug."""
+        response = await self._send(
+            "GET", f"/v1/domain-queries/{quote(slug, safe='')}", scope=SCOPE_SIGNALS_READ,
+            expected=(200,),
+        )  # fmt: skip
+        return self._parse(response, DiscoverQueryOut, "domain query")
+
     async def submit_people(self, domain: str, request_id: str) -> SourcingCollectionRun:
         return await self._submit_collection(
             "/v1/company-people/runs", SCOPE_PEOPLE_COLLECT, domain, request_id
@@ -342,18 +384,13 @@ class SourcingClient:
         get: Callable[[UUID], Awaitable[SourcingCollectionRun]],
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 180.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> SourcingCollectionRun:
-        deadline = clock() + timeout
-        while True:
-            run = await get(run_id)
-            if run.is_terminal:
-                return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"run still {run.status.value}")
-            await self._sleep(poll_interval)
+        return await self._poll(
+            lambda: get(run_id), "run", max_interval=poll_interval, timeout=timeout, clock=clock
+        )
 
     async def _submit_collection(
         self, path: str, scope: str, domain: str, request_id: str
@@ -391,20 +428,47 @@ class SourcingClient:
         self,
         run_id: UUID,
         *,
-        poll_interval: float = 2.0,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 420.0,
         clock: Callable[[], float] = time.monotonic,
+        on_update: Callable[[SourcingResearchRun], None] | None = None,
     ) -> SourcingResearchRun:
         """Polls until the run is completed or failed and returns it either
-        way; a failed run is a result to inspect, not an exception."""
+        way; a failed run is a result to inspect, not an exception.
+        `on_update` sees every read, for live progress."""
+        return await self._poll(
+            lambda: self.get_run(run_id),
+            "run",
+            max_interval=poll_interval,
+            timeout=timeout,
+            clock=clock,
+            on_read=on_update,
+        )
+
+    async def _poll(
+        self,
+        read: Callable[[], Awaitable[_Run]],
+        what: str,
+        *,
+        max_interval: float,
+        timeout: float,
+        clock: Callable[[], float],
+        on_read: Callable[[_Run], None] | None = None,
+    ) -> _Run:
+        """Reads until terminal, waiting POLL_START_SECONDS first and doubling
+        up to max_interval."""
         deadline = clock() + timeout
+        interval = min(POLL_START_SECONDS, max_interval)
         while True:
-            run = await self.get_run(run_id)
+            run = await read()
+            if on_read is not None:
+                on_read(run)
             if run.is_terminal:
                 return run
-            if clock() + poll_interval > deadline:
-                raise SourcingWaitTimeout(f"run still {run.status.value}")
-            await self._sleep(poll_interval)
+            if clock() + interval > deadline:
+                raise SourcingWaitTimeout(f"{what} still {run.status.value}")
+            await self._sleep(interval)
+            interval = min(interval * 2, max_interval)
 
     async def _send(
         self,

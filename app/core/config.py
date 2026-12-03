@@ -25,6 +25,10 @@ def _float_env(name: str, default: float) -> float:
         return default
 
 
+# A match run never lists more companies than this, whatever the env says.
+MAX_MATCHED_COMPANIES = 5
+
+
 def _int_env(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -87,6 +91,11 @@ class Settings:
     # second connector only if the first one fails), run concurrently
     # across people, not chained with a scrape or an extraction call.
     contact_enrichment_timeout: float
+    # Each lookup spends the user's own Apollo/Hunter credits, so one research
+    # looks up at most this many people, and a person a provider had nothing
+    # for is not asked again until the miss expires.
+    contact_enrichment_batch_max: int
+    contact_enrichment_miss_ttl_seconds: float
 
     # How many of the profile's target_roles feed build_search_queries, and
     # how many companies one match run saves. Bounded so a profile with a
@@ -143,8 +152,18 @@ class Settings:
             people_timeout=_float_env("PEOPLE_TIMEOUT_SECONDS", 35.0),
             apollo_base_url=os.getenv("APOLLO_BASE_URL", "https://api.apollo.io/api/v1"),
             contact_enrichment_timeout=_float_env("CONTACT_ENRICHMENT_TIMEOUT_SECONDS", 15.0),
+            contact_enrichment_batch_max=max(0, _int_env("CONTACT_ENRICHMENT_BATCH_MAX", 8)),
+            contact_enrichment_miss_ttl_seconds=_float_env(
+                "CONTACT_ENRICHMENT_MISS_TTL_SECONDS", 7 * 24 * 3600.0
+            ),
             match_max_target_roles=_int_env("MATCH_MAX_TARGET_ROLES", 5),
-            match_default_company_count=_int_env("MATCH_DEFAULT_COMPANY_COUNT", 5),
+            match_default_company_count=max(
+                1,
+                min(
+                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", MAX_MATCHED_COMPANIES),
+                    MAX_MATCHED_COMPANIES,
+                ),
+            ),
             match_max_search_hits=_int_env("MATCH_MAX_SEARCH_HITS", 20),
         )
 

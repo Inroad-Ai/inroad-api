@@ -4,17 +4,22 @@ design is written up in project-overview.md; this is the implementation."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.errors import AppError
-from app.schemas.dossier import PeopleResult, Person
-from app.services.connectors import apollo_enrichment, hunter
+from app.schemas.dossier import EmailStatus, PeopleResult, Person
+from app.services.connectors import apollo_enrichment, enrichment_budget, hunter
 from app.services.connectors import connections as connections_service
 from app.services.connectors.contact_match import ContactMatch
+from app.services.connectors.miss_cache import MissCache
 from app.utils.http_client import get_client
 
 logger = logging.getLogger(__name__)
@@ -23,6 +28,10 @@ logger = logging.getLogger(__name__)
 # just email). Extend here when a third connector ships - nothing else
 # needs to change, provider modules are looked up by name.
 _PRIORITY = ("apollo", "hunter")
+
+# People every connected provider answered "nothing" for. Keyed by the
+# connected accounts too, so connecting another provider asks again.
+_misses = MissCache()
 
 _NO_PROVIDER_CONNECTED = AppError(
     "no_enrichment_provider_connected",
@@ -90,8 +99,22 @@ async def resolve_credentials(db: AsyncSession, *, user_id: UUID) -> dict[str, s
     return credentials
 
 
+def _miss_key(
+    credentials: dict[str, str], name: str, organization_name: str | None, domain: str | None
+) -> str:
+    accounts = hashlib.sha256(
+        "|".join(f"{provider}={credentials[provider]}" for provider in sorted(credentials)).encode()
+    ).hexdigest()[:16]
+    return f"{accounts}:{(domain or organization_name or '').lower()}:{name.strip().lower()}"
+
+
 async def waterfall(
-    credentials: dict[str, str], *, name: str, organization_name: str | None, domain: str | None
+    credentials: dict[str, str],
+    *,
+    name: str,
+    organization_name: str | None,
+    domain: str | None,
+    before_lookup: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[ContactMatch | None, str | None]:
     """(None, None) means at least one connected provider was tried and none
     had anything new - not an error. Raises if every provider that was
@@ -100,7 +123,14 @@ async def waterfall(
     Every attempted provider's failure reason is kept, not just the last
     one: Apollo failing on a scope issue and Hunter merely being
     unreachable are both worth telling the caller, since only one of those
-    is actionable by them."""
+    is actionable by them.
+
+    `before_lookup` runs before each provider call (never for a remembered
+    miss), so a caller can count the lookup or refuse it by raising."""
+    miss_key = _miss_key(credentials, name, organization_name, domain)
+    if await _misses.has(miss_key):
+        return None, None
+
     clean_attempt = False
     failures: list[str] = []
 
@@ -108,6 +138,8 @@ async def waterfall(
         credential = credentials.get(provider)
         if credential is None:
             continue
+        if before_lookup is not None:
+            await before_lookup()
         try:
             match = await _lookup(provider, credential, name, organization_name, domain)
         except httpx.HTTPStatusError as exc:
@@ -134,6 +166,8 @@ async def waterfall(
 
     if not clean_attempt and failures:
         raise AppError("enrichment_failed", " ".join(failures), status_code=502)
+    if clean_attempt and not failures:
+        await _misses.add(miss_key)
     return None, None
 
 
@@ -141,12 +175,21 @@ async def find_contact_info(
     db: AsyncSession, *, user_id: UUID, name: str, organization_name: str | None, domain: str | None
 ) -> tuple[ContactMatch | None, str | None]:
     """The on-demand path's entry point - resolves credentials from db
-    itself, then runs the same waterfall the batch pipeline uses."""
+    itself, then runs the same waterfall the batch pipeline uses, counting
+    each provider call against the user's monthly cap."""
     credentials = await resolve_credentials(db, user_id=user_id)
     if not credentials:
         raise _NO_PROVIDER_CONNECTED
+
+    async def spend() -> None:
+        await enrichment_budget.spend_lookup(db, user_id=user_id)
+
     return await waterfall(
-        credentials, name=name, organization_name=organization_name, domain=domain
+        credentials,
+        name=name,
+        organization_name=organization_name,
+        domain=domain,
+        before_lookup=spend,
     )
 
 
@@ -162,6 +205,16 @@ async def enrich_missing_contacts(
     is the on-demand button's job (find_contact_info), not this pass's."""
     missing = [person for person in people_result.people if not person.email]
     if not missing or not credentials:
+        return people_result
+    if len(missing) > settings.contact_enrichment_batch_max:
+        logger.info(
+            "enriching %d of %d people without an email for %s",
+            settings.contact_enrichment_batch_max,
+            len(missing),
+            domain,
+        )
+        missing = missing[: settings.contact_enrichment_batch_max]
+    if not missing:
         return people_result
 
     async def _match_one(person: Person) -> tuple[ContactMatch | None, str | None]:
@@ -184,14 +237,14 @@ async def enrich_missing_contacts(
     # let one person's match silently overwrite another's, or even a
     # different person's *existing* email, since the final pass below
     # checked every person in the full list, not just those in `missing`.
-    found: dict[int, tuple[str, str]] = {}  # id(person) -> (email, provider)
+    found: dict[int, tuple[ContactMatch, str]] = {}  # id(person) -> (match, provider)
     for person, outcome in zip(missing, outcomes, strict=True):
         if isinstance(outcome, Exception):
             logger.warning("enrichment failed for %r: %s", person.name, outcome)
             continue
         match, provider = outcome
         if match and match.email:
-            found[id(person)] = (match.email, provider)
+            found[id(person)] = (match, provider)
 
     if not found:
         return people_result
@@ -199,7 +252,11 @@ async def enrich_missing_contacts(
     updated_people = [
         person.model_copy(
             update={
-                "email": found[id(person)][0],
+                "email": found[id(person)][0].email,
+                "email_status": found[id(person)][0].email_status or EmailStatus.unknown,
+                "email_confidence": found[id(person)][0].email_confidence,
+                "email_provider": found[id(person)][1],
+                "email_checked_at": datetime.now(UTC),
                 "source": f"{person.source}+{found[id(person)][1]}",
             }
         )

@@ -5,14 +5,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome
+from app.core.admin_audit import AdminAuditAction
 from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
 from app.core.admin_permissions import AdminPermission
 from app.core.errors import AppError
 from app.core.settings import settings
-from app.db.admin import audit_events
 from app.db.session import get_db
-from app.schemas.admin.phase3 import (
+from app.schemas.admin.sourcing import (
     AdminQueuedAction,
     AdminSourceActionIn,
     AdminSourcingSource,
@@ -20,6 +19,7 @@ from app.schemas.admin.phase3 import (
     AdminSourcingStats,
 )
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
+from app.services.admin.source_actions import run_source_action
 
 router = APIRouter(prefix="/admin/sourcing", tags=["admin-sourcing"])
 _read = require_admin_permission(AdminPermission.SOURCING_READ)
@@ -70,57 +70,6 @@ async def sources(
     )
 
 
-async def _write_action(
-    *,
-    request: Request,
-    db: AsyncSession,
-    actor: AdminActor,
-    source_id: UUID,
-    action: AdminAuditAction,
-    path: str,
-    body: AdminSourceActionIn,
-) -> dict:
-    try:
-        response = await _client().request(
-            "POST",
-            path,
-            scope="admin:write",
-            json_body={"confirm": body.confirm} if body.confirm is not None else None,
-            actor_id=str(actor.user.id),
-            reason=body.reason.value,
-        )
-    except AdminPeerError as exc:
-        await audit_events.record(
-            db,
-            action=action,
-            outcome=AdminAuditOutcome.FAILED,
-            admin_user_id=actor.user.id,
-            target_type="source",
-            target_id=str(source_id),
-            reason=body.reason,
-            note=body.note,
-            request_id=getattr(request.state, "request_id", None),
-            details={"error_code": exc.code},
-        )
-        await db.commit()
-        raise AppError(
-            exc.code, "The sourcing service is unavailable.", status_code=exc.status_code
-        ) from None
-    await audit_events.record(
-        db,
-        action=action,
-        admin_user_id=actor.user.id,
-        target_type="source",
-        target_id=str(source_id),
-        reason=body.reason,
-        note=body.note,
-        request_id=getattr(request.state, "request_id", None),
-        details={"operation": action.value},
-    )
-    await db.commit()
-    return response
-
-
 @router.post("/sources/{source_id}/pause", response_model=AdminSourcingSource)
 async def pause_source(
     source_id: UUID,
@@ -130,15 +79,16 @@ async def pause_source(
     _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSourcingSource:
-    return await _write_action(
-        request=request,
-        db=db,
+    result = await run_source_action(
+        db,
         actor=actor,
         source_id=source_id,
         action=AdminAuditAction.SOURCING_PAUSE_SOURCE,
-        path=f"/internal/admin/sources/{source_id}/pause",
+        operation="pause",
         body=body,
+        request_id=getattr(request.state, "request_id", None),
     )
+    return AdminSourcingSource.model_validate(result)
 
 
 @router.post("/sources/{source_id}/resume", response_model=AdminSourcingSource)
@@ -150,15 +100,16 @@ async def resume_source(
     _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSourcingSource:
-    return await _write_action(
-        request=request,
-        db=db,
+    result = await run_source_action(
+        db,
         actor=actor,
         source_id=source_id,
         action=AdminAuditAction.SOURCING_RESUME_SOURCE,
-        path=f"/internal/admin/sources/{source_id}/resume",
+        operation="resume",
         body=body,
+        request_id=getattr(request.state, "request_id", None),
     )
+    return AdminSourcingSource.model_validate(result)
 
 
 @router.post(
@@ -174,13 +125,13 @@ async def scan_source(
     _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> AdminQueuedAction:
-    response = await _write_action(
-        request=request,
-        db=db,
+    response = await run_source_action(
+        db,
         actor=actor,
         source_id=source_id,
         action=AdminAuditAction.SOURCING_TRIGGER_SCAN,
-        path=f"/internal/admin/sources/{source_id}/scan",
+        operation="scan",
         body=body,
+        request_id=getattr(request.state, "request_id", None),
     )
     return AdminQueuedAction.model_validate(response)

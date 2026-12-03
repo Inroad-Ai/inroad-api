@@ -1,4 +1,4 @@
-"""Phase 2 read-only administrator statistics orchestration."""
+"""Read-only administrator statistics."""
 
 from __future__ import annotations
 
@@ -7,14 +7,18 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.admin import stats as stats_db
+from app.db.admin import stats_timeseries
 from app.schemas.admin.stats import (
+    AdminFunnelKey,
     AdminFunnelStep,
     AdminMetricValue,
+    AdminStatsBucket,
     AdminStatsFunnel,
     AdminStatsOverview,
     AdminStatsRange,
     AdminStatsTimeseries,
     AdminTimeseriesMetric,
+    AdminTimeseriesPoint,
 )
 
 _RANGE_LENGTHS: dict[AdminStatsRange, timedelta] = {
@@ -22,7 +26,7 @@ _RANGE_LENGTHS: dict[AdminStatsRange, timedelta] = {
     "30d": timedelta(days=30),
     "90d": timedelta(days=90),
 }
-_FUNNEL_LABELS = {
+_FUNNEL_LABELS: dict[AdminFunnelKey, str] = {
     "signups": "Signed up",
     "verified": "Verified email",
     "activated": "Added a resume",
@@ -43,9 +47,7 @@ def _metric(value: float | int, previous_value: float | int) -> AdminMetricValue
     previous = float(previous_value)
     current_display = int(current) if current.is_integer() else round(current, 2)
     previous_display = int(previous) if previous.is_integer() else round(previous, 2)
-    delta_percent = (
-        None if previous == 0 else round((current - previous) / previous * 100, 2)
-    )
+    delta_percent = None if previous == 0 else round((current - previous) / previous * 100, 2)
     return AdminMetricValue(
         value=current_display,
         previous_value=previous_display,
@@ -81,20 +83,20 @@ async def get_timeseries(
     *,
     metric: AdminTimeseriesMetric,
     range_: AdminStatsRange,
-    bucket: str,
+    bucket: AdminStatsBucket,
     now: datetime | None = None,
 ) -> AdminStatsTimeseries:
     start_at, end_at, _ = _bounds(range_, now)
-    points = await stats_db.timeseries(
+    points = await stats_timeseries.timeseries(
         db, metric=metric, bucket=bucket, start_at=start_at, end_at=end_at
     )
     return AdminStatsTimeseries(
         metric=metric,
         range=range_,
-        bucket=bucket,  # type: ignore[arg-type]
+        bucket=bucket,
         start_at=start_at,
         end_at=end_at,
-        points=points,
+        points=[AdminTimeseriesPoint.model_validate(point) for point in points],
     )
 
 
@@ -113,7 +115,7 @@ async def get_funnel(
         end_at=end_at,
         steps=[
             AdminFunnelStep(
-                key=key,  # type: ignore[arg-type]
+                key=key,
                 label=_FUNNEL_LABELS[key],
                 users=values[key],
                 conversion_rate=round(values[key] / signups * 100, 2) if signups else None,

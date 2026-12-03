@@ -1,4 +1,4 @@
-"""Typed, local-only statistics returned by the Phase 2 administrator API."""
+"""Typed, local-only statistics returned by the administrator API."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from pydantic import BaseModel
 AdminStatsRange = Literal["7d", "30d", "90d"]
 AdminStatsBucket = Literal["day", "week"]
 AdminTimeseriesMetric = Literal["signups", "research_runs", "pipeline_outcomes"]
+AdminFunnelKey = Literal[
+    "signups", "verified", "activated", "researched", "saved_company", "outreach_sent"
+]
 
 
 class AdminMetricValue(BaseModel):
@@ -66,7 +69,7 @@ class AdminStatsTimeseries(BaseModel):
 
 
 class AdminFunnelStep(BaseModel):
-    key: Literal["signups", "verified", "activated", "researched", "saved_company", "outreach_sent"]
+    key: AdminFunnelKey
     label: str
     users: int
     conversion_rate: float | None = None

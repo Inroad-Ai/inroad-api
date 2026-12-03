@@ -47,8 +47,10 @@ class FakeRedis:
     async def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 
-    async def delete(self, key):
-        self.hashes.pop(key, None)
+    async def delete(self, *keys):
+        for key in keys:
+            self.hashes.pop(key, None)
+            self.lists.pop(key, None)
 
 
 class FakeSession:
@@ -196,6 +198,25 @@ async def test_a_failure_is_a_terminal_event_not_a_hang(stubs, monkeypatch):
     assert "sourcing said no" not in json.dumps(events)
     assert (await rj.status(redis, user_id=user, domain="acme.com"))["status"] == "failed"
     assert stubs.saved == []
+
+
+async def test_a_failed_api_job_requeues_with_a_new_arq_id_and_reuses_the_sourcing_request(stubs):
+    redis, user = FakeRedis(), uuid4()
+    first = await rj.start(redis, user_id=user, domain="acme.com")
+    await rj._set_state(redis, user, "acme.com", request_id=first.request_id, status="failed")
+    await redis.rpush(first.events_key, json.dumps({"type": "error", "message": "old failure"}))
+
+    retry = await rj.start(redis, user_id=user, domain="acme.com")
+
+    assert retry.created
+    assert retry.request_id == first.request_id
+    assert retry.arq_job_id == rj.retry_job_id(user, "acme.com", first.request_id, 1)
+    assert retry.arq_job_id != first.arq_job_id
+    assert retry.events_key not in redis.lists
+
+    await _run_job(redis, retry.arq_job_id)
+    assert (await _collect(redis, retry))[-1]["type"] == "complete"
+    assert stubs.calls[-1]["request_id"] == first.request_id
 
 
 async def test_the_stream_route_hands_research_to_the_worker(stubs, monkeypatch):

@@ -22,9 +22,7 @@ class AdminPermission(StrEnum):
     RUNS_READ = "runs.read"
     SOURCING_READ = "sourcing.read"
     INTEL_READ = "intel.read"
-    USERS_REVEAL_PII = "users.reveal_pii"
     USERS_FORCE_LOGOUT = "users.force_logout"
-    USERS_MARK_VERIFIED = "users.mark_verified"
     USERS_DISABLE = "users.disable"
     USERS_ENABLE = "users.enable"
     USERS_EXPORT = "users.export"
@@ -32,7 +30,6 @@ class AdminPermission(StrEnum):
     RUNS_RETRY = "runs.retry"
     RUNS_CANCEL = "runs.cancel"
     COMPANIES_RERUN_RESEARCH = "companies.rerun_research"
-    INTEL_REBUILD_FEED = "intel.rebuild_feed"
     SOURCING_PAUSE_SOURCE = "sourcing.pause_source"
     SOURCING_RESUME_SOURCE = "sourcing.resume_source"
     SOURCING_TRIGGER_SCAN = "sourcing.trigger_scan"
@@ -50,9 +47,7 @@ MIN_ROLE: dict[AdminPermission, AdminRole] = {
     AdminPermission.RUNS_READ: AdminRole.VIEWER,
     AdminPermission.SOURCING_READ: AdminRole.VIEWER,
     AdminPermission.INTEL_READ: AdminRole.VIEWER,
-    AdminPermission.USERS_REVEAL_PII: AdminRole.SUPPORT,
     AdminPermission.USERS_FORCE_LOGOUT: AdminRole.SUPPORT,
-    AdminPermission.USERS_MARK_VERIFIED: AdminRole.SUPPORT,
     AdminPermission.USERS_DISABLE: AdminRole.OPERATOR,
     AdminPermission.USERS_ENABLE: AdminRole.OPERATOR,
     AdminPermission.USERS_EXPORT: AdminRole.OPERATOR,
@@ -60,7 +55,6 @@ MIN_ROLE: dict[AdminPermission, AdminRole] = {
     AdminPermission.RUNS_RETRY: AdminRole.OPERATOR,
     AdminPermission.RUNS_CANCEL: AdminRole.OPERATOR,
     AdminPermission.COMPANIES_RERUN_RESEARCH: AdminRole.OPERATOR,
-    AdminPermission.INTEL_REBUILD_FEED: AdminRole.OPERATOR,
     AdminPermission.SOURCING_PAUSE_SOURCE: AdminRole.OPERATOR,
     AdminPermission.SOURCING_RESUME_SOURCE: AdminRole.OPERATOR,
     AdminPermission.SOURCING_TRIGGER_SCAN: AdminRole.OPERATOR,

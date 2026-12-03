@@ -1,4 +1,4 @@
-"""Phase 3 health reads and polling. Health reads are intentionally not audited."""
+"""Service health reads. They are intentionally not audited."""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.db.admin import health_samples
-from app.schemas.admin.health import AdminHealthHistory, AdminHealthSample, AdminQueueStatus
+from app.models.service_health_sample import ServiceHealthSample
+from app.schemas.admin.health import (
+    AdminHealthHistory,
+    AdminHealthRange,
+    AdminHealthSample,
+    AdminQueueStatus,
+)
 
 _RANGES = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
@@ -18,13 +24,15 @@ async def latest(db: AsyncSession) -> list[AdminHealthSample]:
     return [_sample(row) for row in await health_samples.latest(db)]
 
 
-async def history(db: AsyncSession, *, service: str, range_: str) -> AdminHealthHistory:
+async def history(
+    db: AsyncSession, *, service: str, range_: AdminHealthRange
+) -> AdminHealthHistory:
     if range_ not in _RANGES:
         raise ValueError("unsupported health range")
     rows = await health_samples.history(
         db, service=service, after=datetime.now(UTC) - _RANGES[range_]
     )
-    return AdminHealthHistory(service=service, range=range_, items=[_sample(row) for row in rows])  # type: ignore[arg-type]
+    return AdminHealthHistory(service=service, range=range_, items=[_sample(row) for row in rows])
 
 
 async def queues(names: list[str]) -> list[AdminQueueStatus]:
@@ -43,11 +51,5 @@ async def queues(names: list[str]) -> list[AdminQueueStatus]:
     return result
 
 
-def _sample(row: object) -> AdminHealthSample:
-    return AdminHealthSample(
-        checked_at=row.checked_at,
-        service=row.service,
-        status=row.status,
-        latency_ms=row.latency_ms,
-        details=row.details,  # type: ignore[attr-defined]
-    )
+def _sample(row: ServiceHealthSample) -> AdminHealthSample:
+    return AdminHealthSample.model_validate(row, from_attributes=True)

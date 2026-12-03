@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome, AdminReason
@@ -10,9 +9,8 @@ from app.core.admin_auth import AdminActor
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db.admin import audit_events
-from app.models.company import Company
-from app.models.research_run import ResearchRun
-from app.schemas.admin.phase3 import (
+from app.db.admin import companies as companies_db
+from app.schemas.admin.companies import (
     AdminGlobalCompanyDetail,
     AdminGlobalCompanyItem,
     AdminGlobalCompanyPage,
@@ -30,24 +28,12 @@ async def list_companies(
     cursor: str | None,
     limit: int,
 ) -> AdminGlobalCompanyPage:
-    statement = (
-        select(
-            Company.domain,
-            func.count(func.distinct(Company.id)),
-            func.max(ResearchRun.created_at),
-        )
-        .outerjoin(ResearchRun, ResearchRun.company_id == Company.id)
-        .group_by(Company.domain)
-        .order_by(Company.domain)
-        .limit(limit + 1)
+    items = await companies_db.list_domains_page(
+        db,
+        query=query,
+        after_domain=_decode_cursor(cursor) if cursor else None,
+        limit=limit,
     )
-    if query:
-        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(Company.domain.ilike(f"{escaped}%", escape="\\"))
-    if cursor:
-        statement = statement.where(Company.domain > _decode_cursor(cursor))
-    rows = await db.execute(statement)
-    items = list(rows)
     page, extra = items[:limit], len(items) > limit
     await audit_events.record(
         db,
@@ -59,28 +45,21 @@ async def list_companies(
     await db.commit()
     return AdminGlobalCompanyPage(
         items=[
-            AdminGlobalCompanyItem(domain=domain, saved_by_count=int(count), last_research_at=last)
-            for domain, count, last in page
+            AdminGlobalCompanyItem(
+                domain=item.domain,
+                saved_by_count=item.saved_by_count,
+                last_research_at=item.last_research_at,
+            )
+            for item in page
         ],
-        next_cursor=_encode_cursor(page[-1][0]) if extra and page else None,
+        next_cursor=_encode_cursor(page[-1].domain) if extra and page else None,
     )
 
 
 async def local_detail(
     db: AsyncSession, *, actor: AdminActor, request_id: str | None, domain: str
 ) -> AdminGlobalCompanyDetail | None:
-    row = (
-        await db.execute(
-            select(
-                Company.domain,
-                func.count(func.distinct(Company.id)),
-                func.max(ResearchRun.created_at),
-            )
-            .outerjoin(ResearchRun, ResearchRun.company_id == Company.id)
-            .where(Company.domain == domain)
-            .group_by(Company.domain)
-        )
-    ).one_or_none()
+    row = await companies_db.domain_summary(db, domain=domain)
     if row is None:
         return None
     await audit_events.record(
@@ -94,7 +73,7 @@ async def local_detail(
     )
     await db.commit()
     return AdminGlobalCompanyDetail(
-        domain=row[0], saved_by_count=int(row[1]), last_research_at=row[2]
+        domain=row.domain, saved_by_count=row.saved_by_count, last_research_at=row.last_research_at
     )
 
 
@@ -121,12 +100,7 @@ async def rerun_research(
     request_id: str | None,
 ) -> str:
     """Queue a forced refresh through the normal user-scoped research path."""
-    company = await db.scalar(
-        select(Company)
-        .where(Company.domain == domain)
-        .order_by(Company.updated_at.desc(), Company.id.desc())
-        .limit(1)
-    )
+    company = await companies_db.latest_saved_company(db, domain=domain)
     if company is None:
         raise AppError("admin_company_not_found", "Company was not found", status_code=404)
     await audit_events.record(

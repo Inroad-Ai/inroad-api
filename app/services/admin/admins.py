@@ -9,8 +9,21 @@ from app.core.admin_auth import AdminActor
 from app.core.errors import AppError
 from app.db.admin import admin_users, audit_events
 from app.models.admin_user import AdminUser
+from app.schemas.admin.admins import AdminItem, AdminListPage
 from app.services.admin.auth import normalize_admin_email
+from app.services.admin.pagination import decode_cursor, encode_cursor
 from app.services.admin.slack_notify import notify
+
+
+async def list_admins(db: AsyncSession, *, cursor: str | None, limit: int) -> AdminListPage:
+    rows = await admin_users.list_page(
+        db, before=decode_cursor(cursor) if cursor else None, limit=limit
+    )
+    page, has_more = rows[:limit], len(rows) > limit
+    return AdminListPage(
+        items=[AdminItem.model_validate(row) for row in page],
+        next_cursor=encode_cursor(page[-1].created_at, page[-1].id) if has_more else None,
+    )
 
 
 async def invite(

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.admin_job import AdminJob
@@ -12,6 +12,21 @@ from app.models.admin_job import AdminJob
 
 def hash_download_token(token: str) -> str:
     return sha256(token.encode("utf-8")).hexdigest()
+
+
+async def create(
+    db: AsyncSession,
+    *,
+    kind: str,
+    user_id: UUID,
+    requested_by: UUID,
+    reason: str,
+    note: str | None,
+) -> AdminJob:
+    job = AdminJob(kind=kind, user_id=user_id, requested_by=requested_by, reason=reason, note=note)
+    db.add(job)
+    await db.flush()
+    return job
 
 
 async def get(db: AsyncSession, job_id: UUID) -> AdminJob | None:
@@ -98,3 +113,11 @@ async def consume_export(db: AsyncSession, *, job_id: UUID, token: str) -> Admin
     job.downloaded_at = now
     await db.flush()
     return job
+
+
+async def clear_expired_exports(db: AsyncSession, *, now: datetime) -> None:
+    await db.execute(
+        update(AdminJob)
+        .where(AdminJob.kind == "export", AdminJob.expires_at < now)
+        .values(payload=None, download_token_hash=None)
+    )

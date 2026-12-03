@@ -20,6 +20,11 @@ class AdminItem(BaseModel):
     last_login_at: datetime | None
 
 
+class AdminListPage(BaseModel):
+    items: list[AdminItem]
+    next_cursor: str | None = None
+
+
 class AdminInviteIn(BaseModel):
     email: EmailStr = Field(max_length=320)
     name: str | None = Field(default=None, min_length=1, max_length=200)

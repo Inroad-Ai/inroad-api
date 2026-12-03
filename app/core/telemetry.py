@@ -1,4 +1,4 @@
-"""Opt-in, privacy-preserving Phase 6 observability helpers.
+"""Opt-in, privacy-preserving observability helpers.
 
 No telemetry client is configured without deployment credentials. Error
 reporting deliberately has zero tracing/profiling and strips request data.

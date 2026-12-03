@@ -1,4 +1,4 @@
-"""Read-only Phase 2 platform statistics for approved administrators."""
+"""Read-only platform statistics for approved administrators."""
 
 from __future__ import annotations
 
@@ -28,9 +28,7 @@ async def overview(
     _: AdminActor = Depends(_read),
     db: AsyncSession = Depends(get_db),
 ) -> AdminStatsOverview:
-    return await stats_service.get_overview(
-        db, range_=range_
-    )
+    return await stats_service.get_overview(db, range_=range_)
 
 
 @router.get("/timeseries", response_model=AdminStatsTimeseries)
@@ -55,6 +53,4 @@ async def funnel(
     _: AdminActor = Depends(_read),
     db: AsyncSession = Depends(get_db),
 ) -> AdminStatsFunnel:
-    return await stats_service.get_funnel(
-        db, range_=range_
-    )
+    return await stats_service.get_funnel(db, range_=range_)

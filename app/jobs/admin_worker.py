@@ -15,12 +15,7 @@ from app.services.admin.jobs import process_admin_job, recover_stale_admin_jobs
 
 
 async def admin_worker_ready(_: dict) -> None:
-    """Phase 0 queue readiness job.
-
-    arq refuses to start a worker with no registered functions. Keeping one
-    side-effect-free function lets local and deployed admin workers prove the
-    dedicated queue is healthy before later phases add privileged jobs.
-    """
+    """Side-effect-free job that proves the admin queue is consumed."""
 
 
 class WorkerSettings:

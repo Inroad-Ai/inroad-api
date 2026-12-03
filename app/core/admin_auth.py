@@ -71,7 +71,7 @@ def require_admin_permission(permission: AdminPermission):
             )
         return actor
 
-    # Kept on the dependency itself so the Phase 0 route-policy test can
+    # Kept on the dependency itself so the route-policy test can
     # prove that every non-auth admin route declares a central permission.
     # This is metadata only; authorization remains enforced at request time.
     dependency.admin_permission = permission  # type: ignore[attr-defined]

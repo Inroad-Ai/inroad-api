@@ -10,17 +10,13 @@ from app.core.admin_audit import AdminReason
 from app.schemas.admin.llm import AdminLLMUsageEventItem, AdminLLMUsageTotals
 
 
-class MaskedValue(BaseModel):
-    masked: str
-
-
 class CursorPage(BaseModel):
     next_cursor: str | None = None
 
 
 class AdminUserListItem(BaseModel):
     id: UUID
-    email: MaskedValue
+    email: str
     status: Literal["active", "disabled", "unverified"]
     created_at: datetime
 
@@ -31,7 +27,7 @@ class AdminUserListPage(CursorPage):
 
 class AdminUserDetail(BaseModel):
     id: UUID
-    email: MaskedValue
+    email: str
     created_at: datetime
     email_verified: bool
     disabled: bool = False
@@ -43,16 +39,15 @@ class AdminUserDetail(BaseModel):
 
 
 class AdminProfileOut(BaseModel):
-    first_name: MaskedValue | None = None
-    last_name: MaskedValue | None = None
-    email: MaskedValue | None = None
-    phone: MaskedValue | None = None
-    # Location may identify a person just as much as a name or phone number.
-    # Do not expose it in a routine support view.
-    location: MaskedValue | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    location: str | None = None
     target_roles: list[str]
     work_preference: list[str]
     has_resume: bool
+    resume: dict[str, Any] | None = None
 
 
 class AdminCompanyItem(BaseModel):
@@ -89,6 +84,7 @@ class AdminOutreachItem(BaseModel):
     channel: str
     sequence_index: int
     subject: str | None
+    body: str
     sent_at: datetime | None
     created_at: datetime
 
@@ -141,18 +137,6 @@ class AdminNotificationItem(BaseModel):
 
 class AdminNotificationPage(CursorPage):
     items: list[AdminNotificationItem]
-
-
-class RevealUserFieldIn(BaseModel):
-    field: Literal["email", "phone", "resume", "outreach_body"]
-    item_id: UUID | None = None
-    reason: AdminReason
-    note: str | None = Field(default=None, max_length=500)
-
-
-class RevealUserFieldOut(BaseModel):
-    field: str
-    value: str | dict[str, Any] | None
 
 
 class AdminUserActionIn(BaseModel):

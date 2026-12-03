@@ -6,7 +6,6 @@ import hmac
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome, AdminReason
@@ -16,11 +15,12 @@ from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.admin import audit_events
 from app.db.admin import jobs as jobs_db
+from app.db.admin import users as users_db
 from app.db.session import async_session_factory
 from app.models.admin_job import AdminJob
-from app.models.user import User
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
 from app.services.admin.slack_notify import notify
+from app.services.admin.user_export_pdf import render_user_data_export_pdf
 from app.services.user_data_export import build_user_data_export
 
 
@@ -83,18 +83,17 @@ async def create_export(
     note: str | None,
     request_id: str | None,
 ) -> AdminJob:
-    user = await db.get(User, user_id)
+    user = await users_db.get_user(db, user_id=user_id)
     if user is None:
         raise AppError("admin_user_not_found", "User was not found.", status_code=404)
-    job = AdminJob(
+    job = await jobs_db.create(
+        db,
         kind="export",
         user_id=user_id,
         requested_by=actor.user.id,
         reason=reason.value,
         note=note,
     )
-    db.add(job)
-    await db.flush()
     await audit_events.record(
         db,
         action=AdminAuditAction.USERS_EXPORT,
@@ -143,18 +142,21 @@ async def create_delete(
     confirm: str | None,
     request_id: str | None,
 ) -> AdminJob:
-    user = await db.get(User, user_id)
+    user = await users_db.get_user(db, user_id=user_id)
     if user is None:
         raise AppError("admin_user_not_found", "User was not found.", status_code=404)
     if confirm != user.email:
         raise AppError(
             "confirmation_mismatch", "Type the user's email to confirm.", status_code=422
         )
-    job = AdminJob(
-        kind="delete", user_id=user_id, requested_by=actor.user.id, reason=reason.value, note=note
+    job = await jobs_db.create(
+        db,
+        kind="delete",
+        user_id=user_id,
+        requested_by=actor.user.id,
+        reason=reason.value,
+        note=note,
     )
-    db.add(job)
-    await db.flush()
     await audit_events.record(
         db,
         action=AdminAuditAction.USERS_DELETE,
@@ -197,10 +199,33 @@ async def _execute_job(
     db: AsyncSession, job: AdminJob, *, peer_client: AdminPeerClient | None = None
 ) -> None:
     if job.kind == "export":
-        user = await db.get(User, job.user_id)
+        user = await users_db.get_user(db, user_id=job.user_id)
         if user is None:
             raise AppError("admin_user_not_found", "User was not found.", status_code=404)
-        job.payload = await build_user_data_export(db, user=user)
+        export = await build_user_data_export(db, user=user)
+        try:
+            client = peer_client or AdminPeerClient(
+                base_url=settings.intelligence_base_url, audience="inroad-intelligence"
+            )
+            export["intelligence_feed"] = await client.request(
+                "GET",
+                f"/internal/admin/users/{job.user_id}/feed",
+                scope="admin:read",
+            )
+        except AdminPeerError as exc:
+            # The report remains useful when Intelligence is temporarily down,
+            # but it must state that the external section could not be read.
+            export["intelligence_feed"] = {
+                "status": "unavailable",
+                "error_code": exc.code,
+                "items": [],
+            }
+        pdf = render_user_data_export_pdf(export, user_id=str(user.id))
+        job.payload = {
+            "content_type": "application/pdf",
+            "filename": f"inroad-user-{user.id}.pdf",
+            "content_base64": base64.b64encode(pdf).decode("ascii"),
+        }
         job.expires_at = datetime.now(UTC) + timedelta(hours=1)
         job.download_token_hash = jobs_db.hash_download_token(download_token(job))
         return
@@ -215,7 +240,7 @@ async def _execute_job(
             actor_id=str(job.requested_by),
             reason=job.reason,
         )
-        await db.execute(delete(User).where(User.id == job.user_id))
+        await users_db.delete_user(db, user_id=job.user_id)
         return
     raise RuntimeError("unknown_admin_job")
 
@@ -237,7 +262,7 @@ async def process_admin_job_in_session(
         await db.commit()
     except Exception as exc:
         await db.rollback()
-        failed = await db.get(AdminJob, job_id)
+        failed = await jobs_db.get(db, job_id)
         if failed is None:
             return
         failed.status = "failed"

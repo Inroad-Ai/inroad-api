@@ -57,4 +57,6 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     health_check_interval = 60
+    # An admin cancelling a run aborts its job; arq ignores aborts without this.
+    allow_abort_jobs = True
     job_timeout = JOB_TIMEOUT_SECONDS

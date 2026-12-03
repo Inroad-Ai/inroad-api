@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from app.core.admin_audit import AdminAuditAction, AdminReason
+from app.core.admin_audit import AdminAuditAction
 from app.core.admin_auth import AdminActor
 from app.models.admin_audit_event import AdminAuditEvent
 from app.models.admin_user import AdminUser
@@ -15,7 +15,7 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.profile import Profile
 from app.models.user import User
-from app.schemas.admin.users import RevealUserFieldIn
+from app.services.admin import user_records
 from app.services.admin import users as users_service
 
 
@@ -28,7 +28,7 @@ def _actor(admin: AdminUser) -> AdminActor:
 
 
 @pytest.mark.asyncio
-async def test_user_list_is_masked_keyset_paginated_and_filterable(db_session):
+async def test_user_list_shows_full_email_keyset_paginated_and_filterable(db_session):
     admin = AdminUser(email="owner@example.test", name="Owner", role="owner", status="active")
     now = datetime.now(UTC)
     first = User(email="alex@example.test", created_at=now - timedelta(minutes=3))
@@ -50,7 +50,7 @@ async def test_user_list_is_masked_keyset_paginated_and_filterable(db_session):
     )
 
     assert len(page.items) == 2
-    assert page.items[0].email.masked == "a***@example.test"
+    assert page.items[0].email == "april@example.test"
     assert page.next_cursor is not None
     second_page = await users_service.list_users(
         db_session,
@@ -64,7 +64,7 @@ async def test_user_list_is_masked_keyset_paginated_and_filterable(db_session):
         limit=2,
     )
     assert [item.id for item in page.items + second_page.items] == [third.id, second.id, first.id]
-    assert "alex@example.test" not in f"{page.model_dump_json()}{second_page.model_dump_json()}"
+    assert second_page.items[0].email == "alex@example.test"
 
 
 @pytest.mark.asyncio
@@ -117,7 +117,7 @@ async def test_active_filter_excludes_unverified_accounts_and_company_lists_are_
         cursor=None,
         limit=25,
     )
-    companies = await users_service.get_companies(
+    companies = await user_records.get_companies(
         db_session,
         actor=_actor(admin),
         user_id=active.id,
@@ -129,7 +129,7 @@ async def test_active_filter_excludes_unverified_accounts_and_company_lists_are_
     assert [row.id for row in users.items] == [active.id]
     assert len(companies.items) == 1
     assert companies.next_cursor is not None
-    next_companies = await users_service.get_companies(
+    next_companies = await user_records.get_companies(
         db_session,
         actor=_actor(admin),
         user_id=active.id,
@@ -142,7 +142,7 @@ async def test_active_filter_excludes_unverified_accounts_and_company_lists_are_
 
 
 @pytest.mark.asyncio
-async def test_detail_never_serializes_sensitive_user_or_profile_fields(db_session):
+async def test_detail_returns_profile_values_without_authentication_secrets(db_session):
     admin = AdminUser(email="owner@example.test", name="Owner", role="owner", status="active")
     user = User(email="person@example.test", hashed_password="secret", google_sub="google-sub")
     db_session.add_all((admin, user))
@@ -154,7 +154,7 @@ async def test_detail_never_serializes_sensitive_user_or_profile_fields(db_sessi
             last_name="Example",
             email=user.email,
             phone="+92 300 1234567",
-            resume_parsed_json={"private": "resume"},
+            resume_parsed_json={"summary": "resume"},
             target_roles=["Engineer"],
             work_preference=[],
         )
@@ -168,7 +168,13 @@ async def test_detail_never_serializes_sensitive_user_or_profile_fields(db_sessi
         db_session, actor=_actor(admin), user_id=user.id, request_id="request-profile"
     )
     serialized = f"{detail.model_dump_json()}{profile.model_dump_json()}"
-    for forbidden in ("hashed_password", "google_sub", "secret", '"private"'):
+    assert detail.email == user.email
+    assert profile.first_name == "Person"
+    assert profile.last_name == "Example"
+    assert profile.email == user.email
+    assert profile.phone == "+92 300 1234567"
+    assert profile.resume == {"summary": "resume"}
+    for forbidden in ("hashed_password", "google_sub", "secret"):
         assert forbidden not in serialized
 
 
@@ -198,34 +204,8 @@ async def test_user_detail_reports_latest_user_owned_activity(db_session):
 
 
 @pytest.mark.asyncio
-async def test_reveal_returns_value_only_to_caller_and_audits_field_not_value(db_session):
-    admin = AdminUser(email="support@example.test", name="Support", role="support", status="active")
-    user = User(email="person@example.test")
-    db_session.add_all((admin, user))
-    await db_session.flush()
-
-    revealed = await users_service.reveal(
-        db_session,
-        actor=_actor(admin),
-        user_id=user.id,
-        body=RevealUserFieldIn(field="email", reason=AdminReason.SUPPORT_REQUEST),
-        request_id="request-reveal",
-    )
-
-    assert revealed.value == "person@example.test"
-    event = await db_session.scalar(
-        select(AdminAuditEvent).where(
-            AdminAuditEvent.action == AdminAuditAction.USERS_REVEAL_PII.value
-        )
-    )
-    assert event is not None
-    assert event.details == {"field": "email", "item_id": None}
-    assert "person@example.test" not in str(event.details)
-
-
-@pytest.mark.asyncio
-async def test_reveal_supports_phone_resume_and_owned_outreach_body(db_session):
-    admin = AdminUser(email="support@example.test", name="Support", role="support", status="active")
+async def test_profile_and_outreach_return_full_values_and_audit_the_read(db_session):
+    admin = AdminUser(email="viewer@example.test", name="Viewer", role="viewer", status="active")
     user = User(email="person@example.test")
     db_session.add_all((admin, user))
     await db_session.flush()
@@ -248,35 +228,46 @@ async def test_reveal_supports_phone_resume_and_owned_outreach_body(db_session):
                 last_name="Example",
                 email=user.email,
                 phone="+92 300 1234567",
-                resume_parsed_json={"summary": "private"},
+                resume_parsed_json={"summary": "Backend engineer"},
                 target_roles=[],
                 work_preference=[],
             ),
         )
     )
     await db_session.flush()
-    draft = OutreachDraft(
-        user_id=user.id,
-        person_id=person.id,
-        channel="email",
-        sequence_index=0,
-        body="Private draft body",
+    db_session.add(
+        OutreachDraft(
+            user_id=user.id,
+            person_id=person.id,
+            channel="email",
+            sequence_index=0,
+            body="Hello from the draft body",
+        )
     )
-    db_session.add(draft)
     await db_session.flush()
 
-    for field, item_id, expected in (
-        ("phone", None, "+92 300 1234567"),
-        ("resume", None, {"summary": "private"}),
-        ("outreach_body", draft.id, "Private draft body"),
-    ):
-        revealed = await users_service.reveal(
-            db_session,
-            actor=_actor(admin),
-            user_id=user.id,
-            body=RevealUserFieldIn(
-                field=field, item_id=item_id, reason=AdminReason.SUPPORT_REQUEST
-            ),
-            request_id=f"request-{field}",
+    profile = await users_service.get_profile(
+        db_session, actor=_actor(admin), user_id=user.id, request_id="request-profile"
+    )
+    outreach = await user_records.get_outreach(
+        db_session,
+        actor=_actor(admin),
+        user_id=user.id,
+        request_id="request-outreach",
+        cursor=None,
+        limit=10,
+    )
+
+    assert profile.email == "person@example.test"
+    assert profile.phone == "+92 300 1234567"
+    assert profile.resume == {"summary": "Backend engineer"}
+    assert outreach.items[0].body == "Hello from the draft body"
+    operations = (
+        await db_session.scalars(
+            select(AdminAuditEvent.details).where(
+                AdminAuditEvent.action == AdminAuditAction.USERS_VIEW.value
+            )
         )
-        assert revealed.value == expected
+    ).all()
+    assert {"operation": "profile"} in operations
+    assert {"operation": "outreach"} in operations

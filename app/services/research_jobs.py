@@ -40,6 +40,7 @@ class ResearchTicket:
     user_id: UUID
     domain: str
     request_id: str
+    arq_job_id: str
     created: bool
 
     @property
@@ -59,6 +60,16 @@ def job_id(user_id: UUID, domain: str, request_id: str) -> str:
     return f"research:{user_id}:{domain}:{request_id}"
 
 
+def retry_job_id(user_id: UUID, domain: str, request_id: str, attempt: int) -> str:
+    """Return a fresh API job id for a retry of the same Sourcing request.
+
+    Sourcing owns idempotency for public company research, so retries keep the
+    same request id and reuse its completed result. ARQ retains completed job
+    ids, however, so the API execution needs a distinct id after a failure.
+    """
+    return f"{job_id(user_id, domain, request_id)}:retry:{attempt}"
+
+
 async def start(redis: Any, *, user_id: UUID, domain: str, refresh: bool = False) -> ResearchTicket:
     """Enqueues the job, or attaches to the one already running or finished
     for this user, domain and sourcing request id."""
@@ -66,29 +77,56 @@ async def start(redis: Any, *, user_id: UUID, domain: str, refresh: bool = False
     # bucket boundary must reattach to the active job, not start another.
     current = await status(redis, user_id=user_id, domain=domain) or {}
     active = current.get("request_id", "")
-    if (
+    has_active_job = (
         current.get("status") in ("queued", "running")
         and active
         and ((":refresh:" in active) == refresh)
-    ):
+    )
+    if has_active_job:
         request_id = active
+        arq_job_id = job_id(user_id, domain, request_id)
     else:
-        request_id = request_id_for(domain, refresh=refresh)
+        # A failed API wait must be retryable immediately. Keep Sourcing's
+        # request id, which lets the retry fetch its already-completed run,
+        # but give ARQ a fresh id because it retains completed job results.
+        retry_attempt = 0
+        if current.get("status") == "failed" and active:
+            request_id = active
+            retry_attempt = int(current.get("retry_attempt", "0")) + 1
+            await redis.delete(state_key(user_id, domain))
+            await redis.delete(events_key(user_id, domain, request_id))
+        else:
+            request_id = request_id_for(domain, refresh=refresh)
+        arq_job_id = (
+            retry_job_id(user_id, domain, request_id, retry_attempt)
+            if retry_attempt
+            else job_id(user_id, domain, request_id)
+        )
+
     job = await redis.enqueue_job(
         JOB_NAME,
         str(user_id),
         domain,
         request_id,
         refresh,
-        _job_id=job_id(user_id, domain, request_id),
+        _job_id=arq_job_id,
     )
     if job is not None:
         # A fresh hash: the previous run's company_id and sourcing_run_id are not this one's.
-        with contextlib.suppress(Exception):
-            await redis.delete(state_key(user_id, domain))
-        await _set_state(redis, user_id, domain, request_id=request_id, status="queued")
+        await _set_state(
+            redis,
+            user_id,
+            domain,
+            request_id=request_id,
+            status="queued",
+            **({"retry_attempt": str(retry_attempt)} if retry_attempt else {}),
+        )
     return ResearchTicket(
-        user_id=user_id, domain=domain, request_id=request_id, created=job is not None
+        user_id=user_id,
+        domain=domain,
+        request_id=request_id,
+        arq_job_id=arq_job_id,
+        created=job is not None,
     )
 
 
@@ -112,7 +150,7 @@ async def follow(
         if raw:
             last = now
         elif index == 0 and not ticket.created and now - started > _ORPHAN_SECONDS:
-            job = Job(job_id(ticket.user_id, ticket.domain, ticket.request_id), redis)
+            job = Job(ticket.arq_job_id, redis)
             if await job.status() is JobStatus.not_found:
                 yield _FAILED
                 return

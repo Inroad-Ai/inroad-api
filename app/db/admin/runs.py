@@ -5,13 +5,19 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import case, literal, or_, select, union_all
+from sqlalchemy import case, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.models.research_run import ResearchRun
+from app.models.user import User
+
+
+async def get_user_id_by_email(db: AsyncSession, *, email: str) -> UUID | None:
+    """Resolve an admin-supplied email without leaking it into run/audit records."""
+    return await db.scalar(select(User.id).where(func.lower(User.email) == email.strip().lower()))
 
 
 def _combined_runs():
@@ -106,3 +112,16 @@ async def list_steps(db: AsyncSession, *, pipeline_run_id: UUID) -> list[Pipelin
             )
         ).all()
     )
+
+
+async def add_retry(db: AsyncSession, *, original: PipelineRun) -> PipelineRun:
+    """Leaves the commit to the caller so the run and its audit record land together."""
+    retry = PipelineRun(
+        user_id=original.user_id,
+        kind=original.kind,
+        params=original.params,
+        status="pending",
+    )
+    db.add(retry)
+    await db.flush()
+    return retry

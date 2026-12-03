@@ -8,12 +8,9 @@ from app.core.admin_permissions import AdminPermission
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.session import get_db
-from app.schemas.admin.phase3 import (
-    AdminGlobalCompanyDetail,
-    AdminGlobalCompanyPage,
-    AdminQueuedAction,
-)
+from app.schemas.admin.companies import AdminGlobalCompanyDetail, AdminGlobalCompanyPage
 from app.schemas.admin.runs import AdminRunActionIn
+from app.schemas.admin.sourcing import AdminQueuedAction
 from app.services.admin import companies
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
 

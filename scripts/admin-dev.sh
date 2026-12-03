@@ -69,7 +69,7 @@ cleanup() {
   kill "$ADMIN_API_PID" "$ADMIN_WORKER_PID" 2>/dev/null || true
   wait "$ADMIN_API_PID" "$ADMIN_WORKER_PID" 2>/dev/null || true
 }
-trap cleanup EXIT
+trap cleanup EXIT  
 trap 'exit 130' INT TERM
 
 echo "Admin backend is running from one command:"

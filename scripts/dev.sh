@@ -11,7 +11,36 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-docker compose -f ../docker-compose.yml up -d postgres redis
+port_open() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1
+}
+
+redis_ready() {
+  command -v redis-cli >/dev/null 2>&1 \
+    && redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1
+}
+
+wait_for_port() {
+  local port="$1" name="$2"
+  for _ in $(seq 1 30); do
+    port_open "$port" && return 0
+    sleep 1
+  done
+  echo "$name did not become ready on port $port" >&2
+  return 1
+}
+
+# Reuse a locally managed PostgreSQL or Redis instance when it is already
+# listening. Docker starts only dependencies that are genuinely absent, so a
+# local Redis on :6379 never conflicts with the Compose port mapping.
+missing_services=()
+port_open 5432 || missing_services+=(postgres)
+redis_ready || port_open 6379 || missing_services+=(redis)
+if ((${#missing_services[@]})); then
+  docker compose -f docker-compose.yml up -d "${missing_services[@]}"
+fi
+wait_for_port 5432 PostgreSQL
+wait_for_port 6379 Redis
 
 source .venv/bin/activate
 

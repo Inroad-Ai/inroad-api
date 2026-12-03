@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_auth import AdminActor, require_admin_permission, require_admin_write
@@ -17,6 +18,7 @@ from app.schemas.admin.runs import (
     AdminRunDetail,
     AdminRunPage,
 )
+from app.services.admin import run_actions
 from app.services.admin import runs as runs_service
 
 router = APIRouter(prefix="/admin", tags=["admin-runs"])
@@ -34,7 +36,7 @@ async def list_runs(
     request: Request,
     kind: str | None = None,
     status: str | None = None,
-    user_id: UUID | None = None,
+    user_email: EmailStr | None = Query(default=None, max_length=320),
     created_from: datetime | None = Query(default=None, alias="from"),
     created_to: datetime | None = Query(default=None, alias="to"),
     cursor: str | None = None,
@@ -48,7 +50,8 @@ async def list_runs(
         request_id=_request_id(request),
         kind=kind,
         status=status,
-        user_id=user_id,
+        user_id=None,
+        user_email=str(user_email) if user_email is not None else None,
         created_from=created_from,
         created_to=created_to,
         cursor=cursor,
@@ -94,7 +97,7 @@ async def retry_run(
     _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> AdminRunActionOut:
-    retry = await runs_service.retry_run(
+    retry = await run_actions.retry_run(
         db,
         actor=actor,
         run_id=run_id,
@@ -114,7 +117,7 @@ async def cancel_run(
     _: AdminActor = Depends(require_admin_write),
     db: AsyncSession = Depends(get_db),
 ) -> AdminRunActionOut:
-    run = await runs_service.cancel_run(
+    run = await run_actions.cancel_run(
         db,
         actor=actor,
         run_id=run_id,

@@ -21,6 +21,7 @@ async def list_audit(
     admin_user_id: UUID | None = None,
     action: str | None = Query(default=None, max_length=100),
     target_user_id: UUID | None = None,
+    email: str | None = Query(default=None, min_length=3, max_length=320),
     cursor: str | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     actor: AdminActor = Depends(_read),
@@ -33,6 +34,7 @@ async def list_audit(
         admin_user_id=admin_user_id,
         action=action,
         target_user_id=target_user_id,
+        email=email,
         cursor=cursor,
         limit=limit,
     )

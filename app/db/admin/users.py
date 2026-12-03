@@ -1,11 +1,12 @@
-"""Cross-user read queries used only by the feature-flagged admin API."""
+"""Cross-user queries used only by the feature-flagged admin API."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, union_all
+from sqlalchemy import Select, delete, func, or_, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
@@ -16,8 +17,21 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
 from app.models.user import User
+
+# Every user-owned table the admin record pages through or counts.
+_UserOwned = (
+    type[Company]
+    | type[Person]
+    | type[OutreachDraft]
+    | type[PipelineRun]
+    | type[ResearchRun]
+    | type[Connection]
+    | type[LLMAssignment]
+    | type[Notification]
+)
 
 
 async def list_users_page(
@@ -39,9 +53,7 @@ async def list_users_page(
     if status == "unverified":
         statement = statement.where(User.email_verified_at.is_(None))
     if status == "active":
-        statement = statement.where(
-            User.email_verified_at.is_not(None), User.disabled_at.is_(None)
-        )
+        statement = statement.where(User.email_verified_at.is_not(None), User.disabled_at.is_(None))
     if status == "disabled":
         statement = statement.where(User.disabled_at.is_not(None))
     if created_from:
@@ -65,11 +77,9 @@ async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile | None:
 
 
 async def user_counts(db: AsyncSession, *, user_id: UUID) -> tuple[int, int, int, int]:
-    async def count(model: object) -> int:
-        return int(
-            await db.scalar(select(func.count()).select_from(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
-            or 0
-        )
+    async def count(model: _UserOwned) -> int:
+        statement = select(func.count()).select_from(model).where(model.user_id == user_id)
+        return int(await db.scalar(statement) or 0)
 
     return (
         await count(Company),
@@ -101,16 +111,18 @@ async def last_user_activity_at(db: AsyncSession, *, user_id: UUID) -> datetime 
     return await db.scalar(select(func.max(activity.c.occurred_at)))
 
 
-def _page_after(statement, model: object, before: tuple[datetime, UUID] | None, limit: int):
+def _page_after(
+    statement: Select[Any], model: _UserOwned, before: tuple[datetime, UUID] | None, limit: int
+) -> Select[Any]:
     """Apply the standard stable admin keyset contract to a child collection."""
     if before:
         statement = statement.where(
             or_(
-                model.created_at < before[0],  # type: ignore[attr-defined]
-                (model.created_at == before[0]) & (model.id < before[1]),  # type: ignore[attr-defined]
+                model.created_at < before[0],
+                (model.created_at == before[0]) & (model.id < before[1]),
             )
         )
-    return statement.order_by(model.created_at.desc(), model.id.desc()).limit(limit + 1)  # type: ignore[attr-defined]
+    return statement.order_by(model.created_at.desc(), model.id.desc()).limit(limit + 1)
 
 
 async def list_companies(
@@ -187,3 +199,22 @@ async def list_notifications(
         select(Notification).where(Notification.user_id == user_id), Notification, before, limit
     )
     return list((await db.scalars(statement)).all())
+
+
+async def revoke_refresh_tokens(db: AsyncSession, *, user_id: UUID, at: datetime) -> int:
+    """Unlike app.db.users, leaves the commit to the caller: the revocation
+    and its audit record share one transaction."""
+    result = await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=at)
+    )
+    return int(result.rowcount or 0)
+
+
+async def set_disabled_at(db: AsyncSession, *, user_id: UUID, at: datetime | None) -> None:
+    await db.execute(update(User).where(User.id == user_id).values(disabled_at=at))
+
+
+async def delete_user(db: AsyncSession, *, user_id: UUID) -> None:
+    await db.execute(delete(User).where(User.id == user_id))

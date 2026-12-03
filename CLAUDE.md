@@ -151,6 +151,27 @@ By default this repo does not crawl or extract company data itself:
   reads only this repo's tables, so the list works while intelligence is
   down.
 
+## Admin deployment
+
+The same image runs twice. Public: `INROAD_ADMIN_ENABLED=false`, and the
+`/admin/*` router is never registered. Admin (port 8003 locally,
+`scripts/admin-dev.sh`): flag on, its own `INROAD_ADMIN_JWT_SECRET`, its own
+Ed25519 key signing as `inroad-admin`, and its own arq queue and worker
+(`app/jobs/admin_worker.py`). Settings refuse to start if the admin secret or
+key equals the public one.
+
+- Admin code lives only in `app/core/admin_*`, `app/routers/admin/`,
+  `app/services/admin/`, `app/db/admin/`, `app/schemas/admin/` and
+  `app/jobs/admin_*`. `app/db/admin/` holds the only cross-user queries, and
+  `tests/admin/test_admin_boundary.py` fails if anything else imports it.
+- Every route declares a permission from `app/core/admin_permissions.py`,
+  the single role matrix. The UI only hides what `/admin/me` disallows.
+- Every user-data read and every write records one `admin_audit_events` row
+  through `app/db/admin/audit_events.record`, committed with the change; a
+  write that calls sourcing or intelligence is audited before the call.
+- Sourcing and intelligence are reached only through
+  `services/admin/service_client.AdminPeerClient` on `/internal/admin/*`.
+
 ## Database rules
 
 - PostgreSQL only, accessed through SQLAlchemy 2.0 async plus asyncpg.
@@ -197,6 +218,13 @@ By default this repo does not crawl or extract company data itself:
 - Resume parsing always runs on the platform key, on
   `RESUME_PARSE_LLM_PROVIDER` (default `gemini`, so `GEMINI_API_KEY` must be
   set). It is never routed to a user's key.
+- Every billable model call records an `llm_usage_events` row with a
+  `purpose` (`services/llm_usage.py`). The admin AI usage page groups by
+  purpose and always shows `resume_parse` and `career_arc_parse`. The Career
+  Arc reader (`jobs/parse_career_arc.py` on `upstream/main`) must record its
+  calls as `career_arc_parse`. It reads sections concurrently, so write each
+  event in its own short session, as `_record_failed_attempt` does. Never
+  flush the job's shared session from parallel tasks.
 - Outreach drafting resolves a provider per request via
   `services/llm_resolver.require_llm_provider(purpose)`: a user's own
   assigned key (stored encrypted in `connections`, mapped per purpose in

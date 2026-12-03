@@ -29,7 +29,9 @@ def _alembic_config(database_url: str) -> Config:
 
 
 async def _index_names(database_url: str) -> set[str]:
-    connection = await asyncpg.connect(database_url.replace("postgresql+asyncpg://", "postgresql://"))
+    connection = await asyncpg.connect(
+        database_url.replace("postgresql+asyncpg://", "postgresql://")
+    )
     try:
         return {
             row["indexname"]

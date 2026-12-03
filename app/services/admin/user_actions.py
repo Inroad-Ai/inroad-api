@@ -5,14 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_audit import AdminAuditAction, AdminReason
 from app.core.admin_auth import AdminActor
 from app.core.errors import AppError
 from app.db.admin import audit_events
-from app.models.refresh_token import RefreshToken
+from app.db.admin import users as users_db
 from app.models.user import User
 from app.services.admin.slack_notify import notify
 
@@ -27,7 +26,7 @@ async def _notify(action: AdminAuditAction) -> None:
 
 
 async def _user(db: AsyncSession, user_id: UUID) -> User:
-    row = await db.get(User, user_id)
+    row = await users_db.get_user(db, user_id=user_id)
     if row is None:
         raise AppError("admin_user_not_found", "User was not found.", status_code=404)
     return row
@@ -68,11 +67,7 @@ async def force_logout(
     request_id: str | None,
 ) -> None:
     await _user(db, user_id)
-    result = await db.execute(
-        update(RefreshToken)
-        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=datetime.now(UTC))
-    )
+    revoked = await users_db.revoke_refresh_tokens(db, user_id=user_id, at=datetime.now(UTC))
     await _record(
         db,
         actor=actor,
@@ -81,40 +76,10 @@ async def force_logout(
         reason=reason,
         note=note,
         request_id=request_id,
-        details={"revoked_refresh_tokens": int(result.rowcount or 0)},
+        details={"revoked_refresh_tokens": revoked},
     )
     await db.commit()
     await _notify(AdminAuditAction.USERS_FORCE_LOGOUT)
-
-
-async def mark_verified(
-    db: AsyncSession,
-    *,
-    actor: AdminActor,
-    user_id: UUID,
-    reason: AdminReason,
-    note: str | None,
-    request_id: str | None,
-) -> None:
-    user = await _user(db, user_id)
-    await db.execute(
-        update(User).where(User.id == user_id).values(email_verified_at=datetime.now(UTC))
-    )
-    await _record(
-        db,
-        actor=actor,
-        action=AdminAuditAction.USERS_MARK_VERIFIED,
-        user_id=user_id,
-        reason=reason,
-        note=note,
-        request_id=request_id,
-        details={
-            "before": {"email_verified": user.email_verified},
-            "after": {"email_verified": True},
-        },
-    )
-    await db.commit()
-    await _notify(AdminAuditAction.USERS_MARK_VERIFIED)
 
 
 async def set_disabled(
@@ -134,15 +99,10 @@ async def set_disabled(
             "confirmation_mismatch", "Type the user's email to confirm.", status_code=422
         )
     now = datetime.now(UTC)
-    await db.execute(
-        update(User).where(User.id == user_id).values(disabled_at=now if disabled else None)
-    )
+    was_disabled = user.disabled_at is not None
+    await users_db.set_disabled_at(db, user_id=user_id, at=now if disabled else None)
     if disabled:
-        await db.execute(
-            update(RefreshToken)
-            .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
-            .values(revoked_at=now)
-        )
+        await users_db.revoke_refresh_tokens(db, user_id=user_id, at=now)
     await _record(
         db,
         actor=actor,
@@ -152,7 +112,7 @@ async def set_disabled(
         note=note,
         request_id=request_id,
         details={
-            "before": {"disabled": user.disabled_at is not None},
+            "before": {"disabled": was_disabled},
             "after": {"disabled": disabled},
         },
     )

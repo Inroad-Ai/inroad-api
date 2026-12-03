@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+AdminHealthRange = Literal["24h", "7d", "30d"]
+
 
 class AdminHealthSample(BaseModel):
     checked_at: datetime
@@ -16,7 +18,7 @@ class AdminHealthSample(BaseModel):
 
 class AdminHealthHistory(BaseModel):
     service: str
-    range: Literal["24h", "7d", "30d"]
+    range: AdminHealthRange
     items: list[AdminHealthSample]
 
 

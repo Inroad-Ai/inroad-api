@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome, AdminReason
 from app.models.admin_audit_event import AdminAuditEvent
+from app.models.admin_user import AdminUser
+from app.models.user import User
 
 
 async def record(
@@ -58,6 +60,9 @@ async def list_page(
     admin_user_id: UUID | None,
     action: str | None,
     target_user_id: UUID | None,
+    email_admin_user_id: UUID | None,
+    email_target_user_id: UUID | None,
+    email_filter_active: bool,
     before: tuple[datetime, UUID] | None,
     limit: int,
 ) -> list[AdminAuditEvent]:
@@ -69,6 +74,15 @@ async def list_page(
         statement = statement.where(AdminAuditEvent.action == action)
     if target_user_id:
         statement = statement.where(AdminAuditEvent.target_user_id == target_user_id)
+    if email_filter_active:
+        email_matches = []
+        if email_admin_user_id is not None:
+            email_matches.append(AdminAuditEvent.admin_user_id == email_admin_user_id)
+        if email_target_user_id is not None:
+            email_matches.append(AdminAuditEvent.target_user_id == email_target_user_id)
+        if not email_matches:
+            return []
+        statement = statement.where(or_(*email_matches))
     if before:
         statement = statement.where(
             or_(
@@ -80,3 +94,39 @@ async def list_page(
         AdminAuditEvent.created_at.desc(), AdminAuditEvent.id.desc()
     ).limit(limit + 1)
     return list((await db.scalars(statement)).all())
+
+
+async def resolve_email_ids(db: AsyncSession, *, email: str) -> tuple[UUID | None, UUID | None]:
+    """Resolve an exact email without adding PII to immutable audit records."""
+    admin_user_id = await db.scalar(select(AdminUser.id).where(AdminUser.email == email))
+    target_user_id = await db.scalar(select(User.id).where(User.email == email))
+    return admin_user_id, target_user_id
+
+
+async def email_labels(
+    db: AsyncSession,
+    *,
+    admin_user_ids: set[UUID],
+    target_user_ids: set[UUID],
+) -> tuple[dict[UUID, str], dict[UUID, str]]:
+    admins = (
+        dict(
+            (
+                await db.execute(
+                    select(AdminUser.id, AdminUser.email).where(AdminUser.id.in_(admin_user_ids))
+                )
+            ).all()
+        )
+        if admin_user_ids
+        else {}
+    )
+    users = (
+        dict(
+            (
+                await db.execute(select(User.id, User.email).where(User.id.in_(target_user_ids)))
+            ).all()
+        )
+        if target_user_ids
+        else {}
+    )
+    return admins, users

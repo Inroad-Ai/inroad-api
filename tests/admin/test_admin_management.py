@@ -319,3 +319,25 @@ async def test_final_active_owner_cannot_be_demoted_or_disabled(
             note=None,
             request_id=None,
         )
+
+
+@pytest.mark.asyncio
+async def test_admin_list_pages_newest_first_without_repeats(db_session):
+    now = datetime.now(UTC)
+    for age in range(3):
+        db_session.add(
+            AdminUser(
+                email=f"page-{age}@example.test",
+                name="Page",
+                role="viewer",
+                created_at=now - timedelta(minutes=age),
+            )
+        )
+    await db_session.flush()
+
+    first = await admins_service.list_admins(db_session, cursor=None, limit=2)
+    second = await admins_service.list_admins(db_session, cursor=first.next_cursor, limit=2)
+
+    emails = [item.email for item in (*first.items, *second.items)]
+    assert emails == [f"page-{age}@example.test" for age in range(3)]
+    assert first.next_cursor is not None and second.next_cursor is None

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from inspect import unwrap
 
 import pytest
 from sqlalchemy import update
@@ -65,6 +66,6 @@ async def test_only_runs_past_their_kinds_limit_are_failed(db_session, monkeypat
 
 
 def test_the_worker_runs_the_sweep_every_five_minutes():
-    (cron,) = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.expire_stale_runs]
+    (cron,) = [c for c in WorkerSettings.cron_jobs if unwrap(c.coroutine) is job.expire_stale_runs]
     assert cron.minute == set(range(0, 60, 5))
     assert (cron.unique, cron.job_id) == (True, job.JOB_ID)

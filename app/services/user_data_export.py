@@ -13,9 +13,11 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.admin_audit_event import AdminAuditEvent
 from app.models.company import Company
 from app.models.connection import Connection
 from app.models.llm_assignment import LLMAssignment
+from app.models.llm_usage_event import LLMUsageEvent
 from app.models.notification import Notification
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -61,8 +63,30 @@ async def build_user_data_export(db: AsyncSession, *, user: User) -> dict[str, A
         ("pipeline_runs", PipelineRun, frozenset()),
     )
     for key, model, excluded in collections:
-        items = (await db.scalars(select(model).where(model.user_id == user_id))).all()
+        items = (
+            await db.scalars(
+                select(model).where(model.user_id == user_id).order_by(model.created_at.asc())
+            )
+        ).all()
         payload[key] = [_row(item, exclude=excluded) for item in items]
+
+    usage_events = (
+        await db.scalars(
+            select(LLMUsageEvent)
+            .where(LLMUsageEvent.user_id == user_id)
+            .order_by(LLMUsageEvent.created_at.asc(), LLMUsageEvent.id.asc())
+        )
+    ).all()
+    payload["llm_usage"] = [_row(item) for item in usage_events]
+
+    audit_events = (
+        await db.scalars(
+            select(AdminAuditEvent)
+            .where(AdminAuditEvent.target_user_id == user_id)
+            .order_by(AdminAuditEvent.created_at.asc(), AdminAuditEvent.id.asc())
+        )
+    ).all()
+    payload["audit_history"] = [_row(item) for item in audit_events]
 
     run_ids = [item["id"] for item in payload["pipeline_runs"]]
     if run_ids:

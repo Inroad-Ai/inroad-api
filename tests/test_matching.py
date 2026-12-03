@@ -22,7 +22,7 @@ class FakePool:
     def __init__(self) -> None:
         self.enqueued: list[tuple[str, tuple]] = []
 
-    async def enqueue_job(self, function: str, *args) -> None:
+    async def enqueue_job(self, function: str, *args, _job_id: str) -> None:
         self.enqueued.append((function, args))
 
 

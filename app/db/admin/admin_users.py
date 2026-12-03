@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.admin_session import AdminSession
 from app.models.admin_user import AdminUser
 
 
@@ -43,10 +45,13 @@ async def active_owner_count(db: AsyncSession) -> int:
     return int(result.scalar_one())
 
 
-async def list_all(db: AsyncSession) -> list[AdminUser]:
-    return list(
-        (await db.scalars(select(AdminUser).order_by(AdminUser.created_at, AdminUser.id))).all()
-    )
+async def list_page(
+    db: AsyncSession, *, before: tuple[datetime, UUID] | None, limit: int
+) -> list[AdminUser]:
+    statement = select(AdminUser).order_by(AdminUser.created_at.desc(), AdminUser.id.desc())
+    if before:
+        statement = statement.where(tuple_(AdminUser.created_at, AdminUser.id) < tuple_(*before))
+    return list((await db.scalars(statement.limit(limit + 1))).all())
 
 
 async def lock_all(db: AsyncSession) -> list[AdminUser]:
@@ -56,12 +61,6 @@ async def lock_all(db: AsyncSession) -> list[AdminUser]:
 
 
 async def revoke_sessions(db: AsyncSession, *, admin_user_id: UUID) -> None:
-    from datetime import UTC, datetime
-
-    from sqlalchemy import update
-
-    from app.models.admin_session import AdminSession
-
     await db.execute(
         update(AdminSession)
         .where(AdminSession.admin_user_id == admin_user_id, AdminSession.revoked_at.is_(None))

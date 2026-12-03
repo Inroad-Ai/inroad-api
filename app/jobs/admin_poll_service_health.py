@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from time import perf_counter
+from typing import Any
 
 import httpx
 
@@ -22,9 +23,7 @@ def _targets() -> dict[str, tuple[str, str]]:
     }
 
 
-async def _probe(
-    name: str, base_url: str, queue_name: str
-) -> tuple[str, str, int | None, dict]:
+async def _probe(name: str, base_url: str, queue_name: str) -> tuple[str, str, int | None, dict]:
     if not base_url:
         return name, "down", None, {"code": "not_configured", "queue_depth": None}
     started = perf_counter()
@@ -41,7 +40,7 @@ async def _probe(
             if response.status_code == 503
             else "down"
         )
-        details = {"http_status": response.status_code}
+        details: dict[str, Any] = {"http_status": response.status_code}
         try:
             details["queue_depth"] = int(await get_arq_pool().zcard(queue_name))
         except Exception:  # queue telemetry must not discard a readiness sample
@@ -54,10 +53,15 @@ async def _probe(
             details["dependencies"] = dependencies
         return name, status, latency_ms, details
     except httpx.HTTPError as exc:
-        return name, "down", round((perf_counter() - started) * 1000), {
-            "error": type(exc).__name__,
-            "queue_depth": None,
-        }
+        return (
+            name,
+            "down",
+            round((perf_counter() - started) * 1000),
+            {
+                "error": type(exc).__name__,
+                "queue_depth": None,
+            },
+        )
 
 
 async def poll_service_health(_: dict) -> None:

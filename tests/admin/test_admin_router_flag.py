@@ -232,9 +232,9 @@ async def test_phase_two_stats_routes_reject_values_outside_the_fixed_contract(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "role,expected",
-    (("viewer", 403), ("support", 200), ("operator", 200), ("owner", 200)),
+    (("viewer", 403), ("support", 204), ("operator", 204), ("owner", 204)),
 )
-async def test_pii_reveal_route_enforces_role_at_http_boundary(
+async def test_support_write_route_enforces_role_at_http_boundary(
     monkeypatch, db_session, role: str, expected: int
 ):
     monkeypatch.setattr(settings, "admin_enabled", True)
@@ -273,9 +273,9 @@ async def test_pii_reveal_route_enforces_role_at_http_boundary(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
             response = await client.post(
-                f"/admin/users/{user.id}/reveal",
+                f"/admin/users/{user.id}/force-logout",
                 headers={"Authorization": f"Bearer {token}"},
-                json={"field": "email", "reason": "support_request"},
+                json={"reason": "support_request"},
             )
         assert response.status_code == expected
     finally:

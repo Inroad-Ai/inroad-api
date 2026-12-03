@@ -91,7 +91,7 @@ class Settings(BaseSettings):
     fernet_key: str = ""
     env: str = "development"
 
-    # Phase 6 observability is intentionally opt-in. DSNs and project keys
+    # Observability is intentionally opt-in. DSNs and project keys
     # come from the deployment secret store; empty values make the clients
     # no-ops in local development and tests.
     sentry_dsn: SecretStr = Field(default=SecretStr(""), validation_alias="SENTRY_DSN")
@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     admin_arq_queue_name: str = Field(
         default="arq:admin", validation_alias="INROAD_ADMIN_ARQ_QUEUE_NAME"
     )
-    # Reserved for the admin deployment's Phase 3 service-to-service calls.
+    # Used only by the admin deployment's service-to-service calls.
     # Keeping it separate now prevents the public API's signing identity from
     # ever gaining admin scopes later.
     admin_service_token_key_id: str = Field(
@@ -125,7 +125,7 @@ class Settings(BaseSettings):
     # The unprivileged runtime database role. A migration may revoke mutation
     # rights on the audit table from this role; migrations run as an owner.
     admin_db_role: str = Field(default="", validation_alias="INROAD_ADMIN_DB_ROLE")
-    # Optional Phase 0 audit-alert destination. It is deliberately not
+    # Optional audit-alert destination. It is deliberately not
     # required for local development and remains unused until sensitive
     # operational action routes are introduced.
     admin_slack_webhook_url: SecretStr = Field(

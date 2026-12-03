@@ -12,10 +12,12 @@ class AdminAuditEventOut(BaseModel):
     id: UUID
     created_at: datetime
     admin_user_id: UUID | None
+    admin_email: str | None
     action: str
     target_type: str | None
     target_id: str | None
     target_user_id: UUID | None
+    target_user_email: str | None
     reason: str | None
     note: str | None
     outcome: str

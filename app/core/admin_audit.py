@@ -1,4 +1,4 @@
-"""Closed vocabulary for the Phase 0 administrator audit trail."""
+"""Closed vocabulary for the administrator audit trail."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ class AdminAuditAction(StrEnum):
     LOGIN_SUCCEEDED = "admin.login_succeeded"
     LOGOUT = "admin.logout"
     USERS_VIEW = "users.view"
+    # Retired: user data is no longer masked. Kept so older audit rows still parse.
     USERS_REVEAL_PII = "users.reveal_pii"
     COMPANIES_VIEW = "companies.view"
     RUNS_VIEW = "runs.view"

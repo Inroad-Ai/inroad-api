@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import httpx
+import pdfplumber
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
@@ -25,6 +28,7 @@ from app.models.connection import Connection
 from app.models.user import User
 from app.services.admin import jobs as jobs_service
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
+from app.services.admin.user_export_pdf import render_user_data_export_pdf
 
 
 def _actor(admin: AdminUser) -> AdminActor:
@@ -159,11 +163,18 @@ async def test_export_is_safe_audited_and_downloads_once(db_session, monkeypatch
         note="requested by account holder",
         request_id="request-export",
     )
-    await jobs_service.process_admin_job_in_session(db_session, job.id)
+    peer = _Peer(db_session, user.id)
+    await jobs_service.process_admin_job_in_session(db_session, job.id, peer_client=peer)  # type: ignore[arg-type]
     await db_session.refresh(job)
 
     assert job.status == "succeeded"
-    serialized = str(job.payload)
+    assert job.payload is not None
+    assert job.payload["content_type"] == "application/pdf"
+    pdf = base64.b64decode(job.payload["content_base64"])
+    assert pdf.startswith(b"%PDF")
+    with pdfplumber.open(BytesIO(pdf)) as document:
+        exported_text = "\n".join(page.extract_text() or "" for page in document.pages)
+    serialized = exported_text
     for forbidden in (
         "never-export-this-password-hash",
         "never-export-this-google-sub",
@@ -173,8 +184,7 @@ async def test_export_is_safe_audited_and_downloads_once(db_session, monkeypatch
         "encrypted_api_key",
     ):
         assert forbidden not in serialized
-    assert job.payload is not None
-    assert job.payload["user"]["email"] == user.email
+    assert user.email in exported_text
 
     event = await db_session.scalar(
         select(AdminAuditEvent).where(AdminAuditEvent.action == AdminAuditAction.USERS_EXPORT)
@@ -189,6 +199,55 @@ async def test_export_is_safe_audited_and_downloads_once(db_session, monkeypatch
     assert first is not None
     await db_session.commit()
     assert await jobs_db.consume_export(db_session, job_id=job.id, token=token) is None
+
+
+def test_pdf_export_renders_every_section_and_nested_value() -> None:
+    payload = {
+        "user": {"email": "customer@example.test", "email_verified": True},
+        "profile": {"first_name": "Amina", "target_roles": ["Platform Engineer"]},
+        "settings": {"timezone": "Asia/Karachi"},
+        "companies": [{"domain": "example.test", "stage": "researching"}],
+        "people": [{"name": "Jordan Lee", "title": "VP Engineering"}],
+        "outreach": [{"subject": "Introduction", "channel": "email"}],
+        "connections": [{"provider": "gmail", "status": "connected"}],
+        "notifications": [{"title": "Hiring signal", "seen_at": None}],
+        "llm_assignments": [{"purpose": "resume_parse", "model": "model-a"}],
+        "llm_usage": [{"provider": "gemini", "model": "gemini-test", "total_tokens": 321}],
+        "research_runs": [{"domain": "example.test", "partial": False}],
+        "pipeline_runs": [{"kind": "company_match", "status": "succeeded"}],
+        "pipeline_steps": [{"step_name": "discover_candidates", "status": "succeeded"}],
+        "audit_history": [{"action": "users.view", "outcome": "success"}],
+        "intelligence_feed": {
+            "status": "available",
+            "items": [{"headline": "Platform hiring signal"}],
+        },
+    }
+
+    pdf = render_user_data_export_pdf(payload, user_id="user-reference")
+    with pdfplumber.open(BytesIO(pdf)) as document:
+        text = "\n".join(page.extract_text() or "" for page in document.pages)
+
+    for expected in (
+        "customer@example.test",
+        "Amina",
+        "Platform Engineer",
+        "Asia/Karachi",
+        "example.test",
+        "Jordan Lee",
+        "VP Engineering",
+        "Introduction",
+        "gmail",
+        "Hiring signal",
+        "resume_parse",
+        "model-a",
+        "gemini-test",
+        "321",
+        "company_match",
+        "discover_candidates",
+        "users.view",
+        "Platform hiring signal",
+    ):
+        assert expected in text
 
 
 @pytest.mark.asyncio
@@ -262,7 +321,11 @@ async def test_export_download_is_private_and_not_cacheable(db_session, monkeypa
         user_id=user.id,
         requested_by=admin.id,
         reason=AdminReason.DATA_REQUEST.value,
-        payload={"user": {"id": str(user.id)}},
+        payload={
+            "content_type": "application/pdf",
+            "filename": f"inroad-user-{user.id}.pdf",
+            "content_base64": base64.b64encode(b"%PDF-1.4 test artifact").decode("ascii"),
+        },
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     db_session.add(job)
@@ -280,13 +343,28 @@ async def test_export_download_is_private_and_not_cacheable(db_session, monkeypa
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            response = await client.get(
+            speculative_get = await client.get(
                 f"/admin/exports/{job.id}?token={download}",
                 headers={"Authorization": f"Bearer {token}"},
             )
+            response = await client.post(
+                f"/admin/exports/{job.id}/download?token={download}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            repeated = await client.post(
+                f"/admin/exports/{job.id}/download?token={download}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert speculative_get.status_code == 200
+        assert speculative_get.headers["content-type"].startswith("application/json")
+        assert speculative_get.json()["download_url"].endswith(f"/download?token={download}")
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store, private"
         assert response.headers["pragma"] == "no-cache"
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["content-disposition"].endswith(f'inroad-user-{user.id}.pdf"')
+        assert response.content.startswith(b"%PDF")
+        assert repeated.status_code == 410
     finally:
         app.dependency_overrides.clear()
 
@@ -424,6 +502,16 @@ def test_export_and_delete_permissions_match_proposal() -> None:
         for role in ("viewer", "support", "operator")
     )
     assert has_permission("owner", AdminPermission.USERS_DELETE)
+
+
+def test_removed_user_actions_are_not_published(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "admin_enabled", True)
+    schema = create_app().openapi()
+    assert "/admin/users/{user_id}/mark-verified" not in schema["paths"]
+    assert "/admin/users/{user_id}/rebuild-feed" not in schema["paths"]
+    permission_values = set(schema["components"]["schemas"]["AdminPermission"]["enum"])
+    assert "users.mark_verified" not in permission_values
+    assert "intel.rebuild_feed" not in permission_values
 
 
 @pytest.mark.asyncio

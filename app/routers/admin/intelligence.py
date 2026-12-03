@@ -8,7 +8,7 @@ from app.core.admin_auth import AdminActor, require_admin_permission
 from app.core.admin_permissions import AdminPermission
 from app.core.errors import AppError
 from app.core.settings import settings
-from app.schemas.admin.phase3 import AdminIntelligenceStats
+from app.schemas.admin.intelligence import AdminFeed, AdminIntelligenceStats
 from app.services.admin.service_client import AdminPeerClient, AdminPeerError
 
 router = APIRouter(prefix="/admin/intelligence", tags=["admin-intelligence"])
@@ -31,6 +31,6 @@ async def stats(_: AdminActor = Depends(_read)) -> AdminIntelligenceStats:
     return await _call("GET", "/internal/admin/stats", scope="admin:read")
 
 
-@router.get("/users/{user_id}/feed")
-async def feed(user_id: UUID, _: AdminActor = Depends(_read)) -> dict:
+@router.get("/users/{user_id}/feed", response_model=AdminFeed)
+async def feed(user_id: UUID, _: AdminActor = Depends(_read)) -> AdminFeed:
     return await _call("GET", f"/internal/admin/users/{user_id}/feed", scope="admin:read")

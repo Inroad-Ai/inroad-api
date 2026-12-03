@@ -599,7 +599,7 @@ class FakePool:
     def __init__(self) -> None:
         self.enqueued: list[tuple[str, tuple]] = []
 
-    async def enqueue_job(self, function: str, *args) -> None:
+    async def enqueue_job(self, function: str, *args, _job_id: str) -> None:
         self.enqueued.append((function, args))
 
 
@@ -800,7 +800,7 @@ async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_ses
     from app.db import pipeline_run as pipeline_run_db
 
     class DownPool:
-        async def enqueue_job(self, function: str, *args) -> None:
+        async def enqueue_job(self, function: str, *args, _job_id: str) -> None:
             raise RedisConnectionError("redis is down")
 
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: DownPool())

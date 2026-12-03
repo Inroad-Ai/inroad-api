@@ -119,7 +119,7 @@ async def test_when_the_queue_is_down_the_text_is_removed_and_the_run_is_failed(
     user_id = await make_user(db_session, "queue-down@example.com")
     fake = FakeRedis()
 
-    async def down(function, *args):
+    async def down(function, *args, _job_id=None):
         raise RedisError("down")
 
     fake.enqueue_job = down

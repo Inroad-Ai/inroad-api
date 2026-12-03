@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,14 +44,14 @@ async def get_overview(
         by_provider=[AdminLLMUsageProvider.model_validate(row) for row in providers],
         daily=[AdminLLMUsagePoint.model_validate(row) for row in daily],
         by_purpose=_by_purpose(
-            purposes, purpose_daily, days=[point["bucket_start"] for point in daily]
+            purposes, purpose_daily, days=[cast(datetime, point["bucket_start"]) for point in daily]
         ),
     )
 
 
 def _by_purpose(
-    purposes: list[dict[str, int | str]],
-    purpose_daily: list[dict[str, int | str | datetime]],
+    purposes: list[dict[str, Any]],
+    purpose_daily: list[dict[str, Any]],
     *,
     days: list[datetime],
 ) -> list[AdminLLMUsagePurpose]:
@@ -69,7 +69,7 @@ def _by_purpose(
                 "users": 0,
             },
         )
-    by_day: dict[tuple[str, datetime], dict[str, int | str | datetime]] = {
+    by_day: dict[tuple[str, datetime], dict[str, Any]] = {
         (str(row["purpose"]), _naive_utc(row["bucket_start"])): row for row in purpose_daily
     }
     result = []

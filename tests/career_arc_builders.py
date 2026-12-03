@@ -101,5 +101,5 @@ class FakeRedis:
     async def expire(self, key: str, seconds: int) -> None:
         return None
 
-    async def enqueue_job(self, function: str, *args: Any) -> None:
+    async def enqueue_job(self, function: str, *args: Any, _job_id: str | None = None) -> None:
         self.enqueued.append((function, args))

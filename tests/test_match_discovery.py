@@ -77,10 +77,14 @@ async def test_the_request_carries_only_minimized_criteria():
     moving = PROFILE.model_copy(
         update={"work_preference": ["relocation"], "regions": ["canada", "worldwide", "uk"]}
     )
-    assert md.discovery_request(moving, run_id=run_id, wanted=5).relocation_places == [
-        "Canada",
-        "UK",
-    ]
+    assert md.discovery_request(moving, run_id=run_id, wanted=5).relocation_places == []
+    several = PROFILE.model_copy(
+        update={
+            "work_preference": ["relocation"],
+            "regions": ["canada", "uk", "us", "europe", "uae", "pakistan"],
+        }
+    )
+    assert len(md.discovery_request(several, run_id=run_id, wanted=5).relocation_places) == 6
     assert request.exclude_domains == []  # saved companies are filtered here, never sent
     assert request.request_id == f"match:{run_id}"
     for private in ("SecretCorp", "Private summary", "jane", "Punjab"):

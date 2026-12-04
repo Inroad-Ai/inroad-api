@@ -4,6 +4,7 @@ as the web sees them. Upstream fields we do not show are ignored."""
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,6 +20,25 @@ class DiscoverQueryOut(BaseModel):
     label: str
     category: str
     filters: dict[str, FilterValue]
+
+
+class ChipOut(BaseModel):
+    """One Discover chip. Personalized chips have slug "p-<hash>"; starter chips
+    are catalog cards and keep their sourcing slug."""
+
+    slug: str
+    label: str
+    category: str
+    filters: dict[str, FilterValue]
+    kind: Literal["role", "location", "workplace", "region", "skill", "starter"]
+    reason: str
+    relevance: Literal["best", "good", "explore"]
+
+
+class ChipsOut(BaseModel):
+    chips: list[ChipOut]
+    complete: bool
+    missing_fields: list[str]
 
 
 class DiscoverQueryResultsIn(BaseModel):

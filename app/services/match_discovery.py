@@ -79,7 +79,7 @@ def _generic(values: list[str], *, limit: int, max_chars: int) -> list[str]:
     return kept
 
 
-# How a relocation search names each onboarding region; "worldwide" adds none.
+# How a relocation search names each onboarding region.
 _REGION_SEARCH_NAMES = {
     "pakistan": "Pakistan",
     "middle_east": "Middle East",
@@ -103,6 +103,12 @@ def discovery_request(
     role_skills = [
         _generic(skills, limit=2, max_chars=40) for skills in skills_for_roles(profile, roles)
     ]
+    # "worldwide" means no region filter.
+    places = (
+        []
+        if "worldwide" in profile.regions
+        else [_REGION_SEARCH_NAMES[r] for r in profile.regions if r in _REGION_SEARCH_NAMES]
+    )
     return SourcingDiscoveryRequest(
         request_id=f"match:{run_id}",
         roles=roles,
@@ -114,9 +120,7 @@ def discovery_request(
         remote="remote" in preferences,
         onsite=bool(preferences & {"onsite", "hybrid"}),
         relocation="relocation" in preferences,
-        relocation_places=[
-            _REGION_SEARCH_NAMES[r] for r in profile.regions if r in _REGION_SEARCH_NAMES
-        ][:4],
+        relocation_places=places,
         # Room for Stage B's fit check, which rejects most of what the open
         # web offers (2026-10-31 baseline). The user's saved companies are
         # filtered out here, after discovery: which companies someone is

@@ -3,6 +3,7 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.outreach_draft import OutreachDraft
+from app.models.person import Person
 
 
 async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:
@@ -146,3 +148,44 @@ async def clear_sent(
     else:
         await db.flush()
     return draft
+
+
+async def last_sent_by_company(
+    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+) -> dict[UUID, datetime]:
+    """When the user last sent anything to someone at each company."""
+    if not company_ids:
+        return {}
+    result = await db.execute(
+        select(Person.company_id, func.max(OutreachDraft.sent_at))
+        .join(Person, Person.id == OutreachDraft.person_id)
+        .where(
+            OutreachDraft.user_id == user_id,
+            Person.user_id == user_id,
+            Person.company_id.in_(company_ids),
+            OutreachDraft.sent_at.is_not(None),
+        )
+        .group_by(Person.company_id)
+    )
+    return {company_id: sent for company_id, sent in result.all()}
+
+
+async def next_unsent_by_person(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, OutreachDraft]:
+    """Each person's earliest draft still to send, email before LinkedIn."""
+    if not person_ids:
+        return {}
+    result = await db.execute(
+        select(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id.in_(person_ids),
+            OutreachDraft.sent_at.is_(None),
+        )
+        .order_by(OutreachDraft.sequence_index.asc(), OutreachDraft.channel.asc())
+    )
+    first: dict[UUID, OutreachDraft] = {}
+    for draft in result.scalars().all():
+        first.setdefault(draft.person_id, draft)
+    return first

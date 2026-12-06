@@ -30,6 +30,7 @@ from app.routers import (
     profile,
     research,
     resume,
+    today,
 )
 from app.routers import settings as settings_router
 from app.routers.companies import RESUMABLE_HEADER
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_router.router)
     app.include_router(notifications.router)
     app.include_router(discover_queries.router)
+    app.include_router(today.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

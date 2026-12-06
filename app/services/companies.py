@@ -14,6 +14,7 @@ from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import research_run as research_run_db
+from app.db import today_item_states as today_item_states_db
 from app.models.company import Company
 from app.schemas.company import (
     CompanyDetail,
@@ -230,6 +231,7 @@ async def update_stage(
     db: AsyncSession, *, user_id: UUID, company_id: UUID, new_stage: CompanyStage
 ) -> Company:
     current = await get_company(db, user_id=user_id, company_id=company_id)
+    previous_stage = current.stage
 
     values: dict[str, Any] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
@@ -240,6 +242,9 @@ async def update_stage(
     )
     if updated is None:
         raise _COMPANY_NOT_FOUND
+    if previous_stage != new_stage.value:
+        await today_item_states_db.clear_for_company(db, user_id=user_id, company_id=company_id)
+        await db.commit()
     return updated
 
 

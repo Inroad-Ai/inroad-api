@@ -1,7 +1,7 @@
 """Business logic for per-user, per-provider connections. Each provider is
 either API-key (paste a key, validated against the provider before it's
 saved - see _VALIDATORS) or OAuth (_OAUTH_MODULES) - never both for the
-same provider. Apollo and Gmail are OAuth; Hunter is API-key; Lusha and
+same provider. Apollo and Gmail are OAuth; Hunter and Prospeo are API-key; Lusha and
 ContactOut are expected to be API-key too when they ship, slotting into
 _VALIDATORS, not a schema change (see schemas/connection.py).
 
@@ -23,7 +23,7 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
-from app.services.connectors import apollo_oauth, gmail_oauth, hunter, llm_keys
+from app.services.connectors import apollo_oauth, gmail_oauth, hunter, llm_keys, prospeo
 from app.services.connectors.oauth import (
     OAuthTokens,
     connect_state_return_to,
@@ -33,6 +33,7 @@ from app.services.connectors.oauth import (
 
 _VALIDATORS = {
     "hunter": hunter.validate_key,
+    "prospeo": prospeo.validate_key,
     "openai": llm_keys.validate_openai,
     "groq": llm_keys.validate_groq,
     "modelscope": llm_keys.validate_modelscope,

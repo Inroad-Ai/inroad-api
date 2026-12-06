@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 # don't need a migration when this grows, only this literal. The LLM
 # providers (openai/groq/modelscope/gemini) store a key here too, for the
 # bring-your-own-key feature; they validate at save time like hunter.
-ConnectionProvider = Literal["apollo", "gmail", "hunter", "openai", "groq", "modelscope", "gemini"]
+ConnectionProvider = Literal[
+    "apollo", "gmail", "hunter", "openai", "groq", "modelscope", "gemini", "prospeo"
+]
 
 # The subset that connects by redirect rather than a pasted key. Narrower
 # than ConnectionProvider on purpose: it's the path param on the OAuth

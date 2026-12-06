@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import AppError
 from app.schemas.dossier import EmailStatus, PeopleResult, Person
-from app.services.connectors import apollo_enrichment, enrichment_budget, hunter
+from app.services.connectors import apollo_enrichment, enrichment_budget, hunter, prospeo
 from app.services.connectors import connections as connections_service
 from app.services.connectors.contact_match import ContactMatch
 from app.services.connectors.miss_cache import MissCache
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # Apollo first: richer data when it's available (title, seniority, etc, not
 # just email). Extend here when a third connector ships - nothing else
 # needs to change, provider modules are looked up by name.
-_PRIORITY = ("apollo", "hunter")
+_PRIORITY = ("apollo", "hunter", "prospeo")
 
 # People every connected provider answered "nothing" for. Keyed by the
 # connected accounts too, so connecting another provider asks again.
@@ -35,7 +35,7 @@ _misses = MissCache()
 
 _NO_PROVIDER_CONNECTED = AppError(
     "no_enrichment_provider_connected",
-    "Connect an enrichment connector (Apollo, Hunter) on the Integrations page first.",
+    "Connect an enrichment connector (Apollo, Hunter, Prospeo) on the Integrations page first.",
     status_code=400,
 )
 
@@ -54,6 +54,14 @@ async def _lookup(
         )
     if provider == "hunter":
         return await hunter.find_contact(
+            name=name,
+            organization_name=organization_name,
+            domain=domain,
+            api_key=credential,
+            client=client,
+        )
+    if provider == "prospeo":
+        return await prospeo.find_contact(
             name=name,
             organization_name=organization_name,
             domain=domain,
@@ -96,6 +104,12 @@ async def resolve_credentials(db: AsyncSession, *, user_id: UUID) -> dict[str, s
     )
     if hunter_key:
         credentials["hunter"] = hunter_key
+    prospeo_key = await _safe_credential(
+        connections_service.get_decrypted_key(db, user_id=user_id, provider="prospeo"),
+        provider="prospeo",
+    )
+    if prospeo_key:
+        credentials["prospeo"] = prospeo_key
     return credentials
 
 

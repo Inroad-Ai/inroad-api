@@ -15,6 +15,7 @@ from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
+from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
 
@@ -38,6 +39,7 @@ __all__ = [
     "RefreshToken",
     "ResearchRun",
     "SyncCursor",
+    "TodayItemState",
     "User",
     "UserSettings",
 ]

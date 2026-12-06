@@ -170,3 +170,21 @@ def _rank(step: NextStep) -> tuple[int, int, bool]:
     """The best match first (no fitting role scores lowest), then how fast
     the company is hiring, then a contact ready to write to."""
     return (step.match_score or -1, step.new_roles_30d, step.contact is not None)
+
+
+async def steps_by_company(
+    db: AsyncSession, *, user_id: UUID, companies: list[Company]
+) -> dict[UUID, NextStep]:
+    """The same next step the Overview shows, for exactly these companies."""
+    ids = [company.id for company in companies]
+    taught = await match_ratings_service.taught(db, user_id=user_id)
+    raw = await research_run_db.latest_raw_by_company(db, user_id=user_id, company_ids=ids)
+    picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids)
+    profile = await find_snapshot(db, user_id=user_id)
+    rated = await match_ratings_service.by_role(db, user_id=user_id)
+    steps: dict[UUID, NextStep] = {}
+    for company in companies:
+        latest = CompanyDossier.model_validate(raw[company.id]) if company.id in raw else None
+        insight = company_insights.insights(company, latest, profile, taught.at(company.id))
+        steps[company.id] = _step(company, insight, picks.get(company.id), rated)
+    return steps

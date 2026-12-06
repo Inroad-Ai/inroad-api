@@ -505,3 +505,99 @@ async def test_batch_pass_marks_an_email_without_a_provider_status_unknown(monke
     )
 
     assert result.people[0].email_status is EmailStatus.unknown
+
+
+# --------------------------------------------------------------------------
+# prospeo: third in the waterfall
+# --------------------------------------------------------------------------
+
+PROSPEO_MATCH = ContactMatch(email="prospeo@acme.com", linkedin_url=None, provider="prospeo")
+
+
+async def test_prospeo_runs_third_after_apollo_and_hunter_miss(monkeypatch):
+    calls: list[str] = []
+
+    async def apollo_miss(**kwargs):
+        calls.append("apollo")
+        return EMPTY
+
+    async def hunter_miss(**kwargs):
+        calls.append("hunter")
+        return EMPTY
+
+    async def prospeo_hit(**kwargs):
+        calls.append("prospeo")
+        return PROSPEO_MATCH
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", apollo_miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_miss)
+    monkeypatch.setattr(enrichment.prospeo, "find_contact", prospeo_hit)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a", "hunter": "h", "prospeo": "p"},
+        name="Prospeo Order",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert calls == ["apollo", "hunter", "prospeo"]
+    assert match == PROSPEO_MATCH
+    assert provider == "prospeo"
+
+
+async def test_prospeo_is_not_called_when_an_earlier_provider_matches(monkeypatch):
+    async def hunter_hit(**kwargs):
+        return HUNTER_MATCH
+
+    async def prospeo_unreachable(**kwargs):
+        raise AssertionError("prospeo should not run once hunter matched")
+
+    monkeypatch.setattr(enrichment.hunter, "find_contact", hunter_hit)
+    monkeypatch.setattr(enrichment.prospeo, "find_contact", prospeo_unreachable)
+
+    _, provider = await enrichment.waterfall(
+        {"hunter": "h", "prospeo": "p"},
+        name="Prospeo Early",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert provider == "hunter"
+
+
+async def test_every_provider_missing_returns_none_none(monkeypatch):
+    async def miss(**kwargs):
+        return EMPTY
+
+    monkeypatch.setattr(enrichment.apollo_enrichment, "match_person", miss)
+    monkeypatch.setattr(enrichment.hunter, "find_contact", miss)
+    monkeypatch.setattr(enrichment.prospeo, "find_contact", miss)
+
+    match, provider = await enrichment.waterfall(
+        {"apollo": "a", "hunter": "h", "prospeo": "p"},
+        name="Prospeo Nobody",
+        organization_name="Acme",
+        domain="acme.com",
+    )
+
+    assert (match, provider) == (None, None)
+
+
+async def test_resolve_credentials_includes_the_prospeo_key(db_session, monkeypatch):
+    user_id = await make_user(db_session, "prospeo@enrich.test")
+
+    async def always_valid(api_key, client):
+        return True
+
+    monkeypatch.setitem(connections_service._VALIDATORS, "prospeo", always_valid)
+    await connections_service.save_connection(
+        db_session,
+        user_id=user_id,
+        provider="prospeo",
+        api_key="prospeo-key",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+    )
+
+    credentials = await enrichment.resolve_credentials(db_session, user_id=user_id)
+
+    assert credentials == {"prospeo": "prospeo-key"}

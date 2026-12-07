@@ -20,7 +20,7 @@ from app.schemas.discover import (
     FilterValue,
 )
 from app.schemas.intelligence import IntelligenceProfile
-from app.services import profile_chips
+from app.services import ai_chips, profile_chips
 from app.services.intelligence_client import IntelligenceClient, IntelligenceError
 from app.services.opportunity_sync import build_profile
 from app.services.sourcing_client import SourcingClient, SourcingError, SourcingRunNotFound
@@ -60,9 +60,13 @@ async def list_chips(
     *,
     sourcing_factory: Callable[[], SourcingClient] = SourcingClient.from_settings,
 ) -> ChipsOut:
-    """Chips from the user's profile. The catalog is read only when the profile
-    is too thin, and if it is down the personalized chips still return."""
+    """AI chips when the model is up, else plain profile chips. The catalog is
+    read only when the profile is too thin, and if it is down the personalized
+    chips still return."""
     data = profile_chips.chip_input(await profiles_db.get_profile_by_user_id(db, user_id=user_id))
+    ai = await ai_chips.get_or_generate(data)
+    if ai:
+        return ChipsOut(chips=ai, complete=True, missing_fields=profile_chips.missing_fields(data))
     chips = profile_chips.build_chips(data)
     if chips.complete:
         return chips
@@ -81,7 +85,7 @@ async def profile_chip_filters(
     for chip in profile_chips.personalized_chips(data):
         if chip.slug == slug:
             return chip.filters
-    return None
+    return await ai_chips.cached_filters(data, slug)
 
 
 async def profile_for(db: AsyncSession, user_id: UUID) -> IntelligenceProfile | None:

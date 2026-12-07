@@ -146,6 +146,9 @@ class Settings(BaseSettings):
     # how a resume comes back truncated but still valid JSON.
     llm_max_output_tokens: int = 8192
     llm_timeout_seconds: float = 120.0
+    # AI Discover chips: cache lifetime and the longest the model may take.
+    ai_chips_cache_ttl_seconds: int = 86400
+    ai_chips_timeout_seconds: float = 20.0
 
     openai_api_key: str = ""
     # Small and fast on purpose, same reasoning as groq_model: this interface

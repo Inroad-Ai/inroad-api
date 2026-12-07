@@ -38,6 +38,10 @@ class MatchCandidate(BaseModel):
     matched_posted_text: str | None = None
     # Why the posting fits the person (location rule), from match_fit.
     fit_reason: str | None = None
+    fit_score: int | None = None
+    fit_reasons: list[str] = Field(default_factory=list)
+    verified_via: str | None = None
+    match_source: str | None = None
 
 
 class CompanyMatchState(BaseModel):
@@ -69,19 +73,3 @@ class CompanyMatchState(BaseModel):
     # What sourcing said went wrong with the search ("2 of 4 searches failed").
     # Kept in the discover step's output.
     search_warnings: list[str] = Field(default_factory=list)
-
-
-class ResearchCandidateInput(BaseModel):
-    """What research_candidate actually receives: LangGraph delivers a Send
-    fan-out's payload as a plain dict, not validated against a schema, so
-    this is validated explicitly at the top of that node, same as any other
-    external input at a boundary."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    db: AsyncSession
-    provider: BaseLLMProvider | None
-    pipeline_run_id: UUID
-    user_id: UUID
-    company_id: UUID
-    candidate: MatchCandidate

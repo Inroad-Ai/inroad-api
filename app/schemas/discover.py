@@ -30,7 +30,7 @@ class ChipOut(BaseModel):
     label: str
     category: str
     filters: dict[str, FilterValue]
-    kind: Literal["role", "location", "workplace", "region", "skill", "starter"]
+    kind: Literal["role", "location", "workplace", "region", "skill", "starter", "ai"]
     reason: str
     relevance: Literal["best", "good", "explore"]
 

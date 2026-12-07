@@ -162,6 +162,26 @@ def no_live_people_lookup(monkeypatch):
     monkeypatch.setattr(research_service, "find_company_people", fake_find_company_people)
 
 
+@pytest.fixture(autouse=True)
+def no_ai_chips(monkeypatch):
+    """AI chips off by default: no model call, no Redis. Their own tests
+    patch ai_chips.get_llm_provider and get_arq_pool."""
+    from app.core.llm.base import LLMError
+    from app.services import ai_chips
+
+    def unavailable():
+        raise LLMError("no model in tests")
+
+    def no_redis():
+        raise RuntimeError("no redis in tests")
+
+    monkeypatch.setattr(ai_chips, "get_llm_provider", unavailable)
+    monkeypatch.setattr(ai_chips, "get_arq_pool", no_redis)
+    ai_chips._local.clear()
+    yield
+    ai_chips._local.clear()
+
+
 # --- Real Postgres fixtures for the native auth stack (users, refresh_tokens) ---
 #
 # Everything else in this suite mocks httpx, since the rest of the app talks

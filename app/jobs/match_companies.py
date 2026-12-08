@@ -14,6 +14,8 @@ from app.core.settings import settings
 from app.jobs.pipeline_job import run_pipeline_job
 from app.pipelines.company_match_graph import build_company_match_graph
 from app.pipelines.state import CompanyMatchState
+from app.services import match_ready_email
+from app.services import matching as matching_service
 from app.services.profile import get_profile, snapshot
 
 
@@ -35,5 +37,14 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str) -> Non
             profile=snapshot(profile),
         )
         await build_company_match_graph().ainvoke(state)
+        result = await matching_service.get_match_run(
+            db, user_id=UUID(user_id), run_id=UUID(run_id)
+        )
+        await match_ready_email.send_if_first(
+            db,
+            user_id=UUID(user_id),
+            run_id=UUID(run_id),
+            ready=result.researched_company_ids,
+        )
 
     await run_pipeline_job("match_companies", UUID(run_id), work)

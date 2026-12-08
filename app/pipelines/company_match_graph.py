@@ -7,9 +7,11 @@ from __future__ import annotations
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
+from app.core.settings import settings as api_settings
 from app.pipelines.build_search_queries import build_search_queries
 from app.pipelines.discover_candidates import discover_candidates
 from app.pipelines.research_candidate import research_candidate
+from app.pipelines.research_pool import ResearchPool
 from app.pipelines.save_matches import save_matches
 from app.pipelines.state import CompanyMatchState
 
@@ -21,6 +23,9 @@ def _fan_out_to_research(state: CompanyMatchState) -> list[Send] | str:
     # No db in the payload: research_candidate opens its own session, since
     # Send runs every branch concurrently and one AsyncSession can't be
     # shared across them.
+    pool = ResearchPool(
+        limit=api_settings.match_research_concurrency, spares=state.spare_candidates
+    )
     return [
         Send(
             "research_candidate",
@@ -30,6 +35,7 @@ def _fan_out_to_research(state: CompanyMatchState) -> list[Send] | str:
                 "user_id": state.user_id,
                 "company_id": company_id,
                 "candidate": candidate,
+                "pool": pool,
             },
         )
         for candidate, company_id in zip(state.candidates, state.saved_company_ids, strict=True)

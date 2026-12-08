@@ -25,8 +25,12 @@ CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_sec
 
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
-RESEARCH_PER_USER = RateLimit("research:user", limit=30, window_seconds=_HOUR)
-MATCH_PER_USER = RateLimit("match:user", limit=10, window_seconds=_HOUR)
+# Research and match also draw on sourcing's shared hourly quota (30 research
+# runs, 20 discovery runs for the whole service), so these two are sized so
+# one person cannot use it all: 10 research runs is a third of it, and a scan
+# (one discovery plus up to three researches) 5 times is a quarter of discovery.
+RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
+MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)

@@ -120,6 +120,17 @@ async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     assert ranked.rejected == {"sales role": 1, "location": 1, "no_posting": 1}
 
 
+async def test_ranking_leaves_out_a_role_that_only_barely_matches(monkeypatch):
+    company = SourcingDiscoveredCompany.model_validate(
+        _candidate("plain.com", ["Backend Engineer"])
+    )
+    assert md.rank([company], PROFILE, wanted=5).candidates
+    monkeypatch.setattr(md.match_score, "MIN_MATCH_SCORE", 101)
+    ranked = md.rank([company], PROFILE, wanted=5)
+    assert ranked.candidates == []
+    assert ranked.rejected == {"weak fit": 1}
+
+
 async def test_ranking_leaves_out_what_the_persons_ratings_ruled_out():
     php = _candidate("php.com", ["PHP Backend Engineer"])
     candidates = [
@@ -354,7 +365,7 @@ async def test_one_unreadable_candidate_does_not_fail_the_match(monkeypatch):
 
     monkeypatch.setattr(node, "research_via_sourcing", failed)
     # The company stays saved, unresearched; the other matches go on.
-    assert await node._research_candidate.__wrapped__(state) == {"researched_company_ids": []}
+    assert (await node._research_candidate.__wrapped__(state))["researched_company_ids"] == []
 
     async def unconfigured(domain):
         raise SourcingNotConfigured("no url")
@@ -381,3 +392,119 @@ async def test_profile_links_and_phone_numbers_never_leave_as_criteria():
         "CI/CD",
         "ISO 27001",
     ]
+
+
+class TwoSearches(Discovery):
+    """Sourcing answers the first search and the widened one differently."""
+
+    def __init__(self, first, widened):
+        super().__init__(first)
+        self.first, self.widened = first, widened
+        self._pass = "first"
+
+    def __call__(self, request):
+        if request.method == "POST":
+            self._pass = (
+                "widened"
+                if json.loads(request.content)["request_id"].endswith(".widened")
+                else "first"
+            )
+        self.candidates = self.widened if self._pass == "widened" else self.first
+        return super().__call__(request)
+
+
+def _posts(discovery):
+    return [json.loads(r.content) for r in discovery.requests if r.method == "POST"]
+
+
+async def test_a_scan_that_finds_nothing_searches_again_with_adjacent_roles(
+    db_session, monkeypatch, sourcing_backends
+):
+    owner = await make_user(db_session, "widen@pipeline.test")
+    discovery = TwoSearches([], [_candidate("wide.com", ["Full Stack Engineer"], snippet="Python")])
+    _use(monkeypatch, discovery)
+    monkeypatch.setattr(research_config.settings, "match_default_company_count", 1)
+
+    result = await _run_graph(db_session, owner)
+
+    first, second = _posts(discovery)
+    assert first["roles"] == ["Backend Engineer"]
+    assert second["roles"] == ["Full Stack Engineer", "Software Engineer"]
+    assert second["request_id"].endswith(".widened") and second["request_id"] != first["request_id"]
+    assert [c.domain for c in result["candidates"]] == ["wide.com"]
+    assert sourcing_backends == ["wide.com"]
+
+
+async def test_a_scan_that_finds_a_fit_does_not_search_again(
+    db_session, monkeypatch, sourcing_backends
+):
+    owner = await make_user(db_session, "no-widen@pipeline.test")
+    discovery = TwoSearches([_candidate("acme.com", ["Backend Engineer"])], [])
+    _use(monkeypatch, discovery)
+    monkeypatch.setattr(research_config.settings, "match_default_company_count", 1)
+
+    await _run_graph(db_session, owner)
+
+    assert len(_posts(discovery)) == 1
+
+
+async def test_widening_can_be_turned_off(db_session, monkeypatch, sourcing_backends):
+    owner = await make_user(db_session, "widen-off@pipeline.test")
+    discovery = TwoSearches([], [_candidate("wide.com", ["Full Stack Engineer"])])
+    _use(monkeypatch, discovery)
+    monkeypatch.setattr(api_settings, "match_widen_below", 0)
+
+    result = await _run_graph(db_session, owner)
+
+    assert len(_posts(discovery)) == 1
+    assert result["candidates"] == []
+
+
+async def test_the_widened_search_never_lowers_the_fit_rules(
+    db_session, monkeypatch, sourcing_backends
+):
+    owner = await make_user(db_session, "widen-fit@pipeline.test")
+    us_only = {"locations": ["Remote - United States"]}
+    discovery = TwoSearches(
+        [],
+        [
+            _candidate("us-only.com", ["Full Stack Engineer"], **us_only),
+            _candidate("sales.com", ["Account Executive"]),
+        ],
+    )
+    _use(monkeypatch, discovery)
+
+    result = await _run_graph(db_session, owner)
+
+    assert result["candidates"] == []
+    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    assert latest.matched_company_ids == []
+    assert any("Open to relocation" in line for line in latest.suggestions)
+
+
+def test_every_chosen_region_is_searched_not_just_four():
+    from app.services.match_discovery import relocation_places
+
+    regions = ["pakistan", "uae", "europe", "uk", "us", "canada"]
+
+    assert relocation_places(regions) == [
+        "Pakistan", "UAE", "Europe", "UK", "United States", "Canada",
+    ]  # fmt: skip
+
+
+def test_anywhere_searches_everywhere_even_with_other_regions_saved():
+    from app.services.match_discovery import relocation_places
+
+    assert relocation_places(["uk", "worldwide", "us"]) == []
+
+
+def test_a_staffing_firm_is_not_a_match():
+    from app.schemas.sourcing import SourcingDiscoveredCompany
+    from app.services.match_discovery import is_agency
+
+    def company(domain: str, name: str | None = None):
+        return SourcingDiscoveredCompany.model_construct(domain=domain, company_name=name)
+
+    assert is_agency(company("truetalentsolutionspartners.com"))
+    assert is_agency(company("acme.io", "Acme Staffing"))
+    assert not is_agency(company("supabase.com", "Supabase"))

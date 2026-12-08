@@ -9,10 +9,11 @@ from app.core.settings import settings
 from app.services.sourcing_research import COLLECTION_TIMEOUT_SECONDS
 
 # arq's default (300 s) is shorter than one research wait; a job it kills
-# leaves the user's stream waiting with no terminal event. Room for discovery,
+# leaves the user's stream waiting with no terminal event. Room for two discoveries (the
+# second widens the roles),
 # the research wait, signals/people collection and the save.
 JOB_TIMEOUT_SECONDS = int(
-    settings.sourcing_discovery_timeout_seconds
+    2 * settings.sourcing_discovery_timeout_seconds
     + settings.sourcing_research_timeout_seconds
     + COLLECTION_TIMEOUT_SECONDS
     + 300

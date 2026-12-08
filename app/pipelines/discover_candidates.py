@@ -8,6 +8,7 @@ project-overview.md phase 16."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.config import settings
@@ -15,7 +16,7 @@ from app.core.settings import settings as api_settings
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
-from app.services import match_discovery, match_ratings
+from app.services import match_discovery, match_ratings, match_suggestions, role_widening
 from app.services import matching as matching_service
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
@@ -138,33 +139,95 @@ async def _resolve_domain(posting: ExtractedPosting) -> str | None:
     return None
 
 
-async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
-    existing = await matching_service.list_existing_company_domains(state.db, user_id=state.user_id)
-    wanted = settings.match_default_company_count
+@dataclass(frozen=True)
+class _Pass:
+    ranked: match_discovery.Ranked
+    # Prefixed by where each was left out: "sourcing.<why>" and "fit.<why>".
+    rejected: dict[str, int]
+    warnings: list[str]
+    timings: list[dict[str, Any]]
+    domains: set[str]
+
+
+def _add(totals: dict[str, int], more: dict[str, int]) -> dict[str, int]:
+    return {key: totals.get(key, 0) + more.get(key, 0) for key in [*totals, *more]}
+
+
+async def _discover_pass(
+    state: CompanyMatchState,
+    client: SourcingClient,
+    *,
+    wanted: int,
+    skip: set[str],
+    search_roles: list[str] | None = None,
+    pass_name: str = "",
+) -> _Pass | None:
     request = match_discovery.discovery_request(
-        state.profile, run_id=state.pipeline_run_id, wanted=wanted
+        state.profile,
+        run_id=state.pipeline_run_id,
+        wanted=wanted,
+        search_roles=search_roles,
+        pass_name=pass_name,
     )
     if not request.roles:
-        return {"candidates": []}
+        return None
     timings = StageTimings()
-    client = SourcingClient.from_settings()
-    try:
-        with timings.stage("sourcing_discovery"):
-            run = await match_discovery.discover(client, request)
-    finally:
-        await client.aclose()
-    fresh = [c for c in run.candidates if c.domain not in existing]
+    with timings.stage(f"sourcing_discovery{pass_name}"):
+        run = await match_discovery.discover(client, request)
+    fresh = [c for c in run.candidates if c.domain not in skip]
     taught = await match_ratings.taught(state.db, user_id=state.user_id)
     ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
     already_saved = len(run.candidates) - len(fresh)
-    return {
-        "candidates": ranked.candidates,
-        "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
+    return _Pass(
+        ranked=ranked,
+        rejected={f"sourcing.{k}": v for k, v in run.rejected.items()}
         | {f"fit.{k}": v for k, v in ranked.rejected.items()}
         | ({"already_saved": already_saved} if already_saved else {}),
-        "search_warnings": list(run.warnings),
-        "timings": timings.stages + match_discovery.sourcing_timings(run),
+        warnings=list(run.warnings),
+        timings=timings.stages + match_discovery.sourcing_timings(run),
+        domains={c.domain for c in run.candidates},
+    )
+
+
+async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
+    existing = await matching_service.list_existing_company_domains(state.db, user_id=state.user_id)
+    wanted = settings.match_default_company_count
+    client = SourcingClient.from_settings()
+    try:
+        first = await _discover_pass(state, client, wanted=wanted, skip=existing)
+        if first is None:
+            return {"candidates": []}
+        passes = [first]
+        wider = role_widening.adjacent_roles(state.profile.target_roles)
+        if wider and len(first.ranked.candidates) < api_settings.match_widen_below:
+            second = await _discover_pass(
+                state,
+                client,
+                wanted=wanted,
+                skip=existing | first.domains,
+                search_roles=wider,
+                pass_name=".widened",
+            )
+            if second is not None:
+                passes.append(second)
+    finally:
+        await client.aclose()
+
+    ranked = passes[0].ranked
+    rejected = passes[0].rejected
+    for extra in passes[1:]:
+        ranked = match_discovery.merge_ranked(ranked, extra.ranked, wanted=wanted)
+        rejected = _add(rejected, extra.rejected)
+    result: dict[str, Any] = {
+        "candidates": ranked.candidates,
+        "spare_candidates": ranked.spares,
+        "rejected": rejected,
+        "search_warnings": list(dict.fromkeys(w for p in passes for w in p.warnings)),
+        "timings": [t for p in passes for t in p.timings],
     }
+    if not ranked.candidates:
+        result["suggestions"] = match_suggestions.suggest(state.profile, rejected)
+    return result
 
 
 @logged_step("discover_candidates")

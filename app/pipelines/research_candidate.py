@@ -6,6 +6,7 @@ the others."""
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import Any
 
 from app.core.settings import settings
@@ -37,7 +38,11 @@ async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
             logger.warning(
                 "candidate research failed for %s: %s", state.candidate.domain, type(exc).__name__
             )
-            return {"researched_company_ids": []}
+            return {
+                "company_id": state.company_id,
+                "replaces": state.replaces,
+                "researched_company_ids": [],
+            }
     else:
         dossier = await run_research(state.candidate.domain, provider=state.provider)
     await companies_service.save_research_result(state.db, user_id=state.user_id, dossier=dossier)
@@ -48,7 +53,38 @@ async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
         "research_reused": dossier.research_reused,
         "provider_usage": [u.model_dump() for u in dossier.provider_usage],
     }
-    return {"researched_company_ids": [state.company_id], "research_reports": [report]}
+    return {
+        "company_id": state.company_id,
+        "replaces": state.replaces,
+        "researched_company_ids": [state.company_id],
+        "research_reports": [report],
+    }
+
+
+async def _research_or_replace(state: ResearchCandidateInput) -> dict[str, Any]:
+    """Researches the company; if that fails, the next spare match takes its
+    place, so a scan ends with as many researched companies as it can."""
+    result = await _research_candidate(state)
+    current = state
+    while not result["researched_company_ids"] and (
+        spare := state.pool.take_spare() if state.pool else None
+    ):
+        await companies_service.discard_unresearched_match(
+            state.db, user_id=state.user_id, company_id=current.company_id
+        )
+        company = await companies_service.save_matched_company(
+            state.db,
+            user_id=state.user_id,
+            domain=spare.domain,
+            matched_role_title=spare.matched_role_title,
+            matched_role_url=spare.matched_role_url,
+            matched_posted_text=spare.matched_posted_text,
+        )
+        current = state.model_copy(
+            update={"company_id": company.id, "candidate": spare, "replaces": current.company_id}
+        )
+        result = await _research_candidate(current)
+    return result
 
 
 async def research_candidate(raw: dict[str, Any]) -> dict[str, Any]:
@@ -62,4 +98,10 @@ async def research_candidate(raw: dict[str, Any]) -> dict[str, Any]:
     each branch needs its own connection for the step-logging writes."""
     async with async_session_factory() as db:
         state = ResearchCandidateInput.model_validate({**raw, "db": db})
-        return await _research_candidate(state)
+        async with state.pool.slot() if state.pool else nullcontext():
+            result = await _research_or_replace(state)
+        return {
+            key: result[key]
+            for key in ("researched_company_ids", "research_reports")
+            if key in result
+        }

@@ -60,6 +60,26 @@ class Settings(BaseSettings):
     match_discovery_backend: Literal["legacy", "sourcing"] = Field(
         default="sourcing", validation_alias="INROAD_MATCH_DISCOVERY_BACKEND"
     )
+    # How many matched companies are researched at once. Each one starts its own
+    # people run, and sourcing runs only a few of those at a time.
+    # A scan that finds fewer than this many fitting companies searches again with
+    # the adjacent roles the person's target accepts. 0 turns that off.
+    match_widen_below: int = Field(
+        default=1, ge=0, le=5, validation_alias="INROAD_MATCH_WIDEN_BELOW"
+    )
+    # The first scan starts on the server when a profile is saved for the first
+    # time, so it runs even if the browser closes. The browser then finds that
+    # run instead of starting another.
+    match_start_on_profile_save: bool = Field(
+        default=True, validation_alias="INROAD_MATCH_START_ON_PROFILE_SAVE"
+    )
+    # One email when a person's first scan has researched companies for them.
+    match_ready_email_enabled: bool = Field(
+        default=True, validation_alias="INROAD_MATCH_READY_EMAIL_ENABLED"
+    )
+    match_research_concurrency: int = Field(
+        default=2, ge=1, le=5, validation_alias="INROAD_MATCH_RESEARCH_CONCURRENCY"
+    )
     sourcing_discovery_timeout_seconds: float = Field(
         default=180.0, gt=0, validation_alias="INROAD_SOURCING_DISCOVERY_TIMEOUT_SECONDS"
     )

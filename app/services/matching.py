@@ -4,6 +4,7 @@ one back with its result."""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
@@ -18,6 +20,8 @@ from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
 from app.services import pipeline_runs as pipeline_runs_service
+
+logger = logging.getLogger(__name__)
 
 _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
@@ -29,6 +33,18 @@ async def start_match_run(db: AsyncSession, *, user_id: UUID) -> PipelineRun:
     return await pipeline_runs_service.start_run(
         db, user_id=user_id, kind=_KIND, job_name="match_companies", job_args=(str(user_id),)
     )
+
+
+async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
+    """The first scan, started when the profile is first saved. It must never
+    fail the save: if the queue is down the browser's own start (or a retry)
+    still works, so this only logs."""
+    if not settings.match_start_on_profile_save:
+        return
+    try:
+        await start_match_run(db, user_id=user_id)
+    except Exception:  # noqa: BLE001 - the profile is saved; the scan is a bonus
+        logger.warning("first match scan was not started for user %s", user_id, exc_info=True)
 
 
 async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MatchRunResult:
@@ -63,9 +79,12 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     each research step that saved its company adds to the researched list."""
     steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
     matched: list[UUID] = []
+    swapped_in: list[UUID] = []
+    swapped_out: set[UUID] = set()
     researched: list[UUID] = []
     checked, left_out = 0, []
     notes: list[str] = []
+    suggestions: list[str] = []
     discovered = False
     for step in steps:
         if step.status != "succeeded" or not step.output:
@@ -73,11 +92,16 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
         if step.step_name == "discover_candidates":
             checked, left_out = _left_out(step.output)
             notes = _search_notes(step.output.get("search_warnings") or [])
+            suggestions = list(step.output.get("suggestions") or [])
             discovered = True
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
         elif step.step_name == "research_candidate":
             researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
+            if step.output.get("replaces") and step.output.get("company_id"):
+                swapped_out.add(UUID(step.output["replaces"]))
+                swapped_in.append(UUID(step.output["company_id"]))
+    matched = [i for i in [*matched, *swapped_in] if i not in swapped_out]
     return MatchRunResult.model_validate(run).model_copy(
         update={
             "matched_company_ids": matched,
@@ -85,6 +109,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "checked": checked,
             "left_out": left_out,
             "notes": notes,
+            "suggestions": suggestions,
             "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
         }
     )
@@ -137,6 +162,10 @@ _LEFT_OUT_REASONS = {
         "listing asks for skills you do not list",
         "listings ask for skills you do not list",
     ),
+    "fit.weak fit": (
+        "listing was only a weak match for your role and skills",
+        "listings were only weak matches for your role and skills",
+    ),
     "fit.ruled out by your ratings": (
         "listing was ruled out by your ratings",
         "listings were ruled out by your ratings",
@@ -179,7 +208,7 @@ def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
             reason = _OTHER_ROLE
         counts[reason] = counts.get(reason, 0) + count
     items = [(forms[0] if n == 1 else forms[1], n) for forms, n in counts.items()]
-    kept = len(output.get("candidates") or [])
+    kept = len(output.get("candidates") or []) + len(output.get("spare_candidates") or [])
     ordered = sorted(items, key=lambda item: (-item[1], item[0]))
     return kept + sum(counts.values()), [LeftOut(reason=r, count=c) for r, c in ordered]
 

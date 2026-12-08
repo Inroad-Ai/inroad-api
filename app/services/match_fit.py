@@ -96,6 +96,7 @@ _MONTHS = {
 # Training roles count at this share of a month: a fellowship is not a job.
 _TRAINING = re.compile(r"\b(intern|internship|fellow|fellowship|trainee|apprentice)\b", re.I)
 _TRAINING_WEIGHT = 0.5
+_GRADUATE_WINDOW_YEARS = 2
 _STATED_YEARS = re.compile(r"\b(\d{1,2})(?:\.\d)?\+?\s*(?:years?|yrs?)\b", re.I)
 _PRESENT = re.compile(r"\b(present|current|now|today)\b", re.I)
 
@@ -296,7 +297,25 @@ def experience_years(profile: ProfileSnapshot, *, now: datetime | None = None) -
     if worked:
         return round(sum(worked.values()) / 12, 1)
     stated = _STATED_YEARS.search(profile.summary or "")
-    return float(stated.group(1)) if stated else None
+    if stated:
+        return float(stated.group(1))
+    return _years_since_graduating(profile, today)
+
+
+def _years_since_graduating(profile: ProfileSnapshot, today: datetime) -> float | None:
+    """A recent graduate with no dated job is early in their career, not unknown:
+    without this a fresh graduate is offered senior roles. An older degree says
+    nothing about experience, so only the last two years count."""
+    now = today.year * 12 + today.month - 1
+    ends = [
+        _month(entry.get("end_date"), today=today, end=True)
+        for entry in profile.education
+        if str(entry.get("end_date") or "").strip()
+    ]
+    since = [(now - end) / 12 for end in ends if end is not None]
+    if not since or min(since) > _GRADUATE_WINDOW_YEARS:
+        return None
+    return round(max(0.0, min(since)), 1)
 
 
 def _month(value: object, *, today: datetime, end: bool) -> int | None:

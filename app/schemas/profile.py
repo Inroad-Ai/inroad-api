@@ -98,6 +98,15 @@ class ProfileUpsert(BaseModel):
         ),
     )
 
+    @field_validator("regions")
+    @classmethod
+    def _anywhere_stands_alone(cls, values: list[RegionOption]) -> list[RegionOption]:
+        """ "Anywhere" already includes every region; beside others it would be
+        read as one more region."""
+        if RegionOption.worldwide in values:
+            return [RegionOption.worldwide]
+        return list(dict.fromkeys(values))
+
     @field_validator("excluded_places")
     @classmethod
     def _known_places(cls, values: list[str] | None) -> list[str] | None:

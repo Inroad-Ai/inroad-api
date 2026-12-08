@@ -27,6 +27,8 @@ def _float_env(name: str, default: float) -> float:
 
 # A match run never lists more companies than this, whatever the env says.
 MAX_MATCHED_COMPANIES = 5
+# A first scan researches this many in full; a handful done properly beats five half-filled.
+DEFAULT_MATCHED_COMPANIES = 3
 
 
 def _int_env(name: str, default: int) -> int:
@@ -160,7 +162,7 @@ class Settings:
             match_default_company_count=max(
                 1,
                 min(
-                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", MAX_MATCHED_COMPANIES),
+                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", DEFAULT_MATCHED_COMPANIES),
                     MAX_MATCHED_COMPANIES,
                 ),
             ),

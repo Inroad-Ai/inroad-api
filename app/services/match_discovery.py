@@ -92,25 +92,37 @@ _REGION_SEARCH_NAMES = {
 }
 
 
+def relocation_places(regions: list[str]) -> list[str]:
+    """Every chosen region, named for the search; they share one search, so
+    more places cost nothing extra. "Anywhere" means all of them: no place
+    narrows the search, even if others were saved beside it."""
+    if "worldwide" in regions:
+        return []
+    return [_REGION_SEARCH_NAMES[r] for r in regions if r in _REGION_SEARCH_NAMES]
+
+
 def discovery_request(
-    profile: ProfileSnapshot, *, run_id: UUID, wanted: int
+    profile: ProfileSnapshot,
+    *,
+    run_id: UUID,
+    wanted: int,
+    search_roles: list[str] | None = None,
+    pass_name: str = "",
 ) -> SourcingDiscoveryRequest:
+    """`search_roles` replaces the profile's roles in the request only; the
+    fit checks keep reading the profile's own."""
     city = (profile.location or "").split(",")[0].strip()
     code = country_code(profile.location or "")
     country = country_name(code) if code else None
     preferences = {pref.lower() for pref in profile.work_preference}
-    roles = _generic(profile.target_roles, limit=4, max_chars=80)
+    roles = _generic(
+        profile.target_roles if search_roles is None else search_roles, limit=4, max_chars=80
+    )
     role_skills = [
         _generic(skills, limit=2, max_chars=40) for skills in skills_for_roles(profile, roles)
     ]
-    # "worldwide" means no region filter.
-    places = (
-        []
-        if "worldwide" in profile.regions
-        else [_REGION_SEARCH_NAMES[r] for r in profile.regions if r in _REGION_SEARCH_NAMES]
-    )
     return SourcingDiscoveryRequest(
-        request_id=f"match:{run_id}",
+        request_id=f"match:{run_id}{pass_name}",
         roles=roles,
         keywords=_generic(
             [s for skills in role_skills for s in skills] + profile.skills, limit=6, max_chars=40
@@ -120,7 +132,7 @@ def discovery_request(
         remote="remote" in preferences,
         onsite=bool(preferences & {"onsite", "hybrid"}),
         relocation="relocation" in preferences,
-        relocation_places=places,
+        relocation_places=relocation_places(profile.regions),
         # Room for Stage B's fit check, which rejects most of what the open
         # web offers (2026-10-31 baseline). The user's saved companies are
         # filtered out here, after discovery: which companies someone is
@@ -152,11 +164,44 @@ def sourcing_timings(run: SourcingDiscoveryRun) -> list[dict[str, Any]]:
     return queued + [{**t, "stage": f"sourcing.{t.get('stage')}"} for t in run.timings]
 
 
+MAX_SPARES = 3
+
+
 @dataclass(frozen=True)
 class Ranked:
     candidates: list[MatchCandidate]
+    # Fit the person as well as `candidates` do, ranked after them.
+    spares: list[MatchCandidate]
     # Why the rest were dropped, by reason: kept in the step output.
     rejected: dict[str, int]
+
+
+def merge_ranked(first: Ranked, second: Ranked, *, wanted: int) -> Ranked:
+    """The first search's matches come first: the second only runs when the
+    first found too few, so there is nothing better to interleave."""
+    seen: set[str] = set()
+    ordered = []
+    for candidate in [*first.candidates, *first.spares, *second.candidates, *second.spares]:
+        if candidate.domain not in seen:
+            seen.add(candidate.domain)
+            ordered.append(candidate)
+    rejected = dict(first.rejected)
+    for reason, count in second.rejected.items():
+        rejected[reason] = rejected.get(reason, 0) + count
+    return Ranked(ordered[:wanted], ordered[wanted : wanted + MAX_SPARES], rejected)
+
+
+# A staffing or recruiting firm posts other companies' jobs, so it is not a
+# place to work. Read off the company's own name and domain only.
+_AGENCY = re.compile(
+    r"staffing|recruit|headhunt|manpower|talent[-_ ]?(?:solutions|partners|acquisition|source)|"
+    r"placement|executive[-_ ]?search",
+    re.IGNORECASE,
+)
+
+
+def is_agency(candidate: SourcingDiscoveredCompany) -> bool:
+    return bool(_AGENCY.search(f"{candidate.company_name or ''} {candidate.domain}"))
 
 
 def rank(
@@ -175,6 +220,9 @@ def rank(
     rejected: dict[str, int] = {}
     scored: list[tuple[float, MatchCandidate]] = []
     for candidate in candidates:
+        if is_agency(candidate):
+            rejected["staffing agency"] = rejected.get("staffing agency", 0) + 1
+            continue
         if candidate.posting is None:
             rejected["no_posting"] = rejected.get("no_posting", 0) + 1
             continue
@@ -214,6 +262,9 @@ def rank(
             rejected[key] = rejected.get(key, 0) + 1
             continue
         score = score_of(posting)
+        if score < match_score.MIN_MATCH_SCORE:
+            rejected["weak fit"] = rejected.get("weak fit", 0) + 1
+            continue
         scored.append(
             (
                 score,
@@ -229,7 +280,8 @@ def rank(
             )
         )
     scored.sort(key=lambda item: (-item[0], item[1].domain))
-    return Ranked([candidate for _, candidate in scored[:wanted]], rejected)
+    ordered = [candidate for _, candidate in scored]
+    return Ranked(ordered[:wanted], ordered[wanted : wanted + MAX_SPARES], rejected)
 
 
 def _taught_fit(learned: Learned, posting: SourcingDiscoveredPosting) -> match_fit.Fit | None:

@@ -28,6 +28,9 @@ ALLOWED_KEYS = frozenset({"role_keyword", "keywords", "city", "country", "workpl
 MAX_FILTERS = 3
 _VALUE_MAX = 60
 
+LABEL_MAX = 36
+REASON_MAX = 60
+
 _local = TTLCache(ttl_seconds=settings.ai_chips_cache_ttl_seconds)
 
 PROMPT = """You are helping a job seeker find companies to apply to. Given their \
@@ -56,7 +59,10 @@ Rules:
 - The first 2-3 suggestions are the strongest matches (relevance: "best"). The \
 next 2-3 are good alternatives (relevance: "good"). The last 1-2 can be \
 exploratory (relevance: "explore").
-- Labels read like natural search phrases, not database queries.
+- Labels are short: 2 to 5 words, 32 characters at most, like "Spring Boot, remote" \
+or "Node + React, anywhere". No filler words such as "roles", "jobs" or "positions".
+- Reasons are one short phrase of 8 words at most, like "Matches your Spring Boot work". \
+Do not repeat the label or write "best match" or "explore".
 - Do not repeat the same filter combination twice.
 - Generate exactly {count} suggestions."""
 
@@ -139,12 +145,21 @@ def _clean_filters(raw: dict[str, str | list[str]]) -> dict[str, FilterValue] | 
     return out or None
 
 
+def _shorten(text: str, limit: int) -> str:
+    """Whitespace-collapsed text cut at a word boundary, with an ellipsis."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-+") or text[: limit - 1]
+    return f"{cut}…"
+
+
 def _to_chips(result: AiChipsResult) -> list[ChipOut]:
     chips: list[ChipOut] = []
     seen: set[str] = set()
     for item in result.chips:
         filters = _clean_filters(item.filters)
-        label = " ".join(item.label.split())
+        label = _shorten(item.label, LABEL_MAX)
         if filters is None or not label:
             continue
         slug = chip_slug(filters)
@@ -154,11 +169,11 @@ def _to_chips(result: AiChipsResult) -> list[ChipOut]:
         chips.append(
             ChipOut(
                 slug=slug,
-                label=label[:80],
+                label=label,
                 category="profile",
                 filters=filters,
                 kind="ai",
-                reason=" ".join(item.reason.split())[:160],
+                reason=_shorten(item.reason, REASON_MAX),
                 relevance=item.relevance,
             )
         )

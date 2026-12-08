@@ -111,14 +111,22 @@ class Upstreams:
         self.intel_bodies: list[dict[str, Any]] = []
         self.intel_scopes: list[str] = []
         self.sourcing_down = False
+        self.index_down = False
+        self.jobs: list[dict[str, Any]] = []
+        self.index_bodies: list[dict[str, Any]] = []
         self.intel_down = False
 
     def sourcing(self, request: httpx.Request) -> httpx.Response:
         scope = request.headers["authorization"].removeprefix("Bearer ")
         self.sourcing_seen.append((request.method, request.url.raw_path.decode(), scope))
+        path = request.url.path
+        if path == "/v1/job-index/search":
+            self.index_bodies.append(json.loads(request.content))
+            if self.index_down:
+                return httpx.Response(503, json={"error": {"code": "unavailable"}})
+            return httpx.Response(200, json={"results": self.jobs})
         if self.sourcing_down:
             return httpx.Response(503, json={"error": {"code": "unavailable"}})
-        path = request.url.path
         if path == "/v1/domain-queries":
             category = request.url.params.get("category")
             cards = [c for c in CATALOG if category in (None, c["category"])]
@@ -163,6 +171,13 @@ class Upstreams:
         )
 
 
+@pytest.fixture(autouse=True)
+def _fresh_results_cache():
+    svc._local.clear()
+    yield
+    svc._local.clear()
+
+
 @pytest.fixture
 def upstreams() -> Upstreams:
     return Upstreams()
@@ -190,7 +205,7 @@ async def test_a_card_runs_for_each_user_with_the_cards_own_filters(upstreams, u
         intelligence_factory=upstreams.intelligence_factory(),
     )
     assert upstreams.intel_bodies == [
-        {"user_id": str(user), "filters": CATALOG[2]["filters"], "limit": 20}
+        {"user_id": str(user), "filters": CATALOG[2]["filters"], "limit": 40}
     ]
     assert upstreams.intel_scopes == ["queries:read"]
     assert out.personalized is (user != NO_PROFILE)
@@ -206,7 +221,7 @@ async def test_results_keep_scores_reasons_and_flags(upstreams):
         sourcing_factory=upstreams.sourcing_factory(),
         intelligence_factory=upstreams.intelligence_factory(),
     )
-    assert upstreams.intel_bodies[0]["limit"] == 5
+    assert upstreams.intel_bodies[0]["limit"] == 10
     assert out.truncated is True
     assert out.ignored_filters == ["region"]
     assert out.items[0].score == 0.77
@@ -233,8 +248,9 @@ async def test_sourcing_down_is_a_503_without_leaking_details(upstreams):
     assert "unavailable" not in err.value.message.lower().replace("unavailable right now", "")
 
 
-async def test_intelligence_down_is_a_503(upstreams):
+async def test_both_sources_down_is_a_503(upstreams):
     upstreams.intel_down = True
+    upstreams.index_down = True
     with pytest.raises(AppError) as err:
         await svc.run_query(
             JAVA,
@@ -291,6 +307,16 @@ def test_the_routes_need_a_signed_in_user(client):
     assert client.post("/api/discover/query-results", json={"slug": "x"}).status_code == 401
 
 
+def test_the_live_search_and_save_routes_need_a_signed_in_user(client):
+    assert (
+        client.post("/api/discover/query-results/live-search", json={"slug": "x"}).status_code
+        == 401
+    )
+    assert client.get(f"/api/discover/query-results/live-search/{uuid4()}").status_code == 401
+    body = {"items": [{"domain": "a.example"}]}
+    assert client.post("/api/discover/query-results/save", json=body).status_code == 401
+
+
 def test_get_queries_returns_the_cards(client):
     response = client.get("/api/discover/queries?category=role", headers=auth(JAVA))
     assert response.status_code == 200
@@ -311,6 +337,9 @@ def test_post_query_results_ranks_for_the_caller_only(client, upstreams):
         "matched",
         "truncated",
         "items",
+        "available_filters",
+        "cached",
+        "cached_at",
     }
     assert [i["domain"] for i in body["items"]] == ["javashop.example", "kotlinco.example"]
     assert upstreams.intel_bodies[0]["user_id"] == str(JAVA)

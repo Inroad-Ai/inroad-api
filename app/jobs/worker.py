@@ -7,6 +7,7 @@ from arq import func
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
+from app.jobs.chip_live_search import chip_live_search_job
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
 from app.jobs.match_companies import match_companies
@@ -25,6 +26,7 @@ from app.services.research_jobs import complete_company_research
 class WorkerSettings:
     functions = [
         match_companies,
+        chip_live_search_job,
         complete_company_research,
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.

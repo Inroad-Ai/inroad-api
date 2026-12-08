@@ -441,6 +441,22 @@ class SourcingDiscoveredPosting(BaseModel):
     city: str | None = None
 
 
+class SourcingJobIndexResult(BaseModel):
+    """One posting from sourcing's job index, found by a chip's filters."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    title: str
+    url: str
+    provider: str | None = None
+    posting_date: date | None = None
+    city: str | None = None
+    country: str | None = None
+    workplace_type: str | None = None
+    description_snippet: str | None = None
+
+
 class SourcingFundingSource(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

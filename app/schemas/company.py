@@ -70,6 +70,13 @@ class CompanyOut(BaseModel):
     matched_role_title: str | None = None
     matched_role_url: str | None = None
     matched_posted_text: str | None = None
+    # 0 to 100, from the matched role; null for companies added by domain.
+    fit_score: int | None = None
+    fit_reasons: list[str] | None = None
+    # ats_proof or domain_check
+    verified_via: str | None = None
+    # index, ats_search or register
+    match_source: str | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None
     notes: str | None = None
@@ -211,6 +218,15 @@ class OverviewStats(BaseModel):
     contacted_within_prior_window: int
     # Oldest first, zero-filled so the chart has no gaps.
     companies_by_week: list[WeeklyCompanyCount]
+
+
+class ResearchBatchIn(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=20)
+
+
+class ResearchBatchOut(BaseModel):
+    started: int
+    skipped: list[str] = Field(default_factory=list)
 
 
 class ResearchStatus(BaseModel):

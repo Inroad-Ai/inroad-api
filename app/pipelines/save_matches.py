@@ -1,6 +1,6 @@
 """Node: saves each matched company as soon as discovery has proven it and
 Stage B found it fits, before any research, so the person sees it at once.
-Research then fills each company in on its own (research_candidate)."""
+Research is started by the person, on the companies they pick."""
 
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ async def save_matches(state: CompanyMatchState) -> dict[str, Any]:
             matched_role_title=candidate.matched_role_title,
             matched_role_url=candidate.matched_role_url,
             matched_posted_text=candidate.matched_posted_text,
+            fit_score=candidate.fit_score,
+            fit_reasons=candidate.fit_reasons or None,
+            verified_via=candidate.verified_via,
+            match_source=candidate.match_source,
         )
         company_ids.append(company.id)
     return {"saved_company_ids": company_ids}

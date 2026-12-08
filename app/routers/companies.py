@@ -23,6 +23,7 @@ from app.core.rate_limit_policies import (
     RESEARCH_PER_USER,
 )
 from app.core.settings import settings
+from app.db import companies as companies_db
 from app.db.session import async_session_factory, get_db
 from app.schemas.company import (
     CompanyDetail,
@@ -34,6 +35,8 @@ from app.schemas.company import (
     OverviewInsights,
     OverviewStats,
     PrimaryContactUpdate,
+    ResearchBatchIn,
+    ResearchBatchOut,
     ResearchStatus,
     StageUpdate,
 )
@@ -165,6 +168,39 @@ async def research_domain(
         )
     company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
     return CompanyOut.model_validate(company)
+
+
+@router.post(
+    "/research-batch",
+    response_model=ResearchBatchOut,
+    dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))],
+)
+async def research_batch(
+    body: ResearchBatchIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchBatchOut:
+    """Starts research for companies already in the caller's list, one job each.
+
+    Only saved domains are accepted, so this cannot spend research on
+    arbitrary domains. Others come back in skipped."""
+    if not (settings.research_backend == "sourcing" and settings.research_orchestration == "job"):
+        raise HTTPException(status_code=409, detail="Batch research needs the sourcing job backend")
+    saved = await companies_db.list_domains(db, user_id=user_id)
+    started = 0
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for raw in body.domains:
+        domain = normalize_domain(raw)
+        if domain in seen:
+            continue
+        seen.add(domain)
+        if domain not in saved:
+            skipped.append(raw)
+            continue
+        await research_jobs.start(get_arq_pool(), user_id=user_id, domain=domain)
+        started += 1
+    return ResearchBatchOut(started=started, skipped=skipped)
 
 
 @router.get("/research/status", response_model=ResearchStatus)

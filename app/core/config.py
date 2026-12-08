@@ -26,7 +26,7 @@ def _float_env(name: str, default: float) -> float:
 
 
 # A match run never lists more companies than this, whatever the env says.
-MAX_MATCHED_COMPANIES = 5
+MAX_MATCHED_COMPANIES = 10
 
 
 def _int_env(name: str, default: int) -> int:

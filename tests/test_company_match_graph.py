@@ -6,7 +6,6 @@ logging, not any of the tools those nodes call."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from uuid import UUID
 
 import pytest
@@ -17,12 +16,12 @@ from app.core.settings import settings as api_settings
 from app.db import pipeline_run as pipeline_run_db
 from app.models.pipeline_step import PipelineStep
 from app.pipelines import discover_candidates as discover_candidates_module
-from app.pipelines import research_candidate as research_candidate_module
 from app.pipelines.company_match_graph import build_company_match_graph
 from app.pipelines.state import CompanyMatchState, ProfileSnapshot
 from app.schemas.dossier import CompanyDossier
 from app.schemas.match import ExtractedPosting, ExtractedPostings, SearchQueries
 from app.services import companies as companies_service
+from app.services import research as research_module
 from app.services.olostep_client import SearchHit
 from tests.helpers import make_user
 
@@ -53,20 +52,7 @@ async def _steps_for(db_session, run_id: UUID) -> list[PipelineStep]:
     return list(result.scalars().all())
 
 
-def _patch_research_candidate_session(monkeypatch, db_session) -> None:
-    """research_candidate opens its own session (each Send branch runs
-    concurrently, so it can't share the graph's one AsyncSession) - point
-    that at the test's own session so its writes land in the same rolled-
-    back transaction instead of leaking to the real database."""
-
-    @asynccontextmanager
-    async def fake_factory():
-        yield db_session
-
-    monkeypatch.setattr(research_candidate_module, "async_session_factory", fake_factory)
-
-
-async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypatch):
+async def test_graph_discovers_and_saves_a_match_without_researching_it(db_session, monkeypatch):
     owner = await make_user(db_session, "match@pipeline.test")
     run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
@@ -99,13 +85,10 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
 
     monkeypatch.setattr(discover_candidates_module, "search", fake_search)
 
-    async def fake_run_research(
-        domain, client=None, *, use_cache=True, user_id=None, provider=None
-    ):
-        return CompanyDossier(domain=domain, partial=False, elapsed_ms=1)
+    async def unreachable_run_research(*args, **kwargs):
+        raise AssertionError("matching must not start research")
 
-    monkeypatch.setattr(research_candidate_module, "run_research", fake_run_research)
-    _patch_research_candidate_session(monkeypatch, db_session)
+    monkeypatch.setattr(research_module, "run_research", unreachable_run_research)
 
     graph = build_company_match_graph()
     state = CompanyMatchState(
@@ -129,13 +112,12 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
     assert step_names == {
         "build_search_queries",
         "discover_candidates",
-        "research_candidate",
         "save_matches",
     }
     assert all(step.status == "succeeded" for step in steps)
 
 
-async def test_graph_handles_no_candidates_without_researching_anything(db_session, monkeypatch):
+async def test_graph_handles_no_candidates(db_session, monkeypatch):
     owner = await make_user(db_session, "no-match@pipeline.test")
     run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
 
@@ -150,11 +132,6 @@ async def test_graph_handles_no_candidates_without_researching_anything(db_sessi
         return []
 
     monkeypatch.setattr(discover_candidates_module, "search", fake_search)
-
-    async def unreachable_run_research(*args, **kwargs):
-        raise AssertionError("research_candidate should not run with no candidates")
-
-    monkeypatch.setattr(research_candidate_module, "run_research", unreachable_run_research)
 
     graph = build_company_match_graph()
     state = CompanyMatchState(
@@ -201,11 +178,6 @@ async def test_graph_skips_a_candidate_already_saved_for_the_user(db_session, mo
         return [SearchHit(url="https://indeed.com/x", title="Acme")]
 
     monkeypatch.setattr(discover_candidates_module, "search", fake_search)
-
-    async def unreachable_run_research(*args, **kwargs):
-        raise AssertionError("an already-saved domain should never reach research")
-
-    monkeypatch.setattr(research_candidate_module, "run_research", unreachable_run_research)
 
     graph = build_company_match_graph()
     state = CompanyMatchState(

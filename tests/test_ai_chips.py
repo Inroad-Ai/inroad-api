@@ -108,6 +108,26 @@ async def test_bad_filters_are_dropped_and_duplicates_removed(monkeypatch):
     assert [c.filters for c in chips] == [{"city": "leeds"}]
 
 
+async def test_long_label_and_reason_are_cut_at_a_word(monkeypatch):
+    long_label = (
+        "Software Engineer roles featuring TypeScript and Tailwind CSS in worldwide locations"
+    )
+    long_reason = (
+        "Exploratory option highlighting modern frontend approaches relevant to backend engineers"
+    )
+    item = {**suggestion(long_label, {"city": "leeds"}), "reason": long_reason}
+    use_llm(monkeypatch, result(item))
+    (chip,) = await ai_chips.generate_ai_chips(DATA)
+    assert len(chip.label) <= ai_chips.LABEL_MAX and chip.label.endswith("…")
+    assert long_label.startswith(chip.label[:-1])
+    assert " " not in chip.label[-2:] and len(chip.reason) <= ai_chips.REASON_MAX
+    assert long_reason.startswith(chip.reason[:-1].rstrip())
+
+
+def test_short_text_is_left_alone():
+    assert ai_chips._shorten("  Spring Boot,   remote ", 36) == "Spring Boot, remote"
+
+
 async def test_prompt_carries_profile_and_no_one_else(monkeypatch):
     llm = use_llm(monkeypatch, GOOD)
     await ai_chips.generate_ai_chips(DATA)

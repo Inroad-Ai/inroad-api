@@ -20,8 +20,7 @@ logger = logging.getLogger(__name__)
 
 class HasPipelineContext(Protocol):
     """What logged_step needs from a node's state, regardless of whether
-    that state is the graph's root CompanyMatchState or a Send fan-out's
-    validated ResearchCandidateInput - both expose these two."""
+    that state is the graph's root CompanyMatchState or another node state."""
 
     db: AsyncSession
     pipeline_run_id: UUID

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
     UniqueConstraint,
     func,
@@ -63,6 +64,12 @@ class Company(Base):
     matched_role_title: Mapped[str | None] = mapped_column(Text, nullable=True)
     matched_role_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     matched_posted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # How well the matched role fits the person (0 to 100) and why, how the
+    # company was verified (ats_proof, domain_check) and where it was found.
+    fit_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fit_reasons: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
+    verified_via: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    match_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # Who the user has picked as the outreach target for this company. A
     # person's own stage tracks that individual's outreach progress; this is
     # a separate, explicit "this is the one" pointer, not inferred from it.
@@ -84,6 +91,10 @@ class Company(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
         CheckConstraint(in_list("stage", STAGE_VALUES), name="companies_stage_check"),
+        CheckConstraint(
+            "fit_score IS NULL OR (fit_score >= 0 AND fit_score <= 100)",
+            name="companies_fit_score_range",
+        ),
         Index("companies_user_stage_idx", "user_id", "stage"),
         Index("companies_user_contacted_at_idx", "user_id", "contacted_at"),
         Index("companies_user_created_at_idx", "user_id", "created_at"),

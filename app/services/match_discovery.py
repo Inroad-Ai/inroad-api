@@ -176,7 +176,11 @@ def rank(
     scored: list[tuple[float, MatchCandidate]] = []
     for candidate in candidates:
         if candidate.posting is None:
-            rejected["no_posting"] = rejected.get("no_posting", 0) + 1
+            lead = _unverified_lead(candidate)
+            if lead is None:
+                rejected["no_posting"] = rejected.get("no_posting", 0) + 1
+            else:
+                scored.append((REGISTER_LEAD_SCORE, lead))
             continue
         # The searched posting and the board's other postings for the same
         # roles: of those that fit, the best scoring is the match.
@@ -190,8 +194,13 @@ def rank(
             for option in options
         ]
 
-        def score_of(option, _candidate=candidate) -> int:
-            text = " ".join(filter(None, [option.title, *(e.snippet for e in _candidate.evidence)]))
+        def full_score(option, _candidate=candidate) -> match_score.MatchScore:
+            text = " ".join(
+                filter(
+                    None,
+                    [option.title, option.description, *(e.snippet for e in _candidate.evidence)],
+                )
+            )
             return match_score.score_role(
                 who,
                 title=option.title,
@@ -199,7 +208,10 @@ def rank(
                 posted_at=option.posted_at,
                 text=text,
                 adjustment=learned.adjust(preference_fit.facts(option)),
-            ).score
+            )
+
+        def score_of(option) -> int:
+            return full_score(option).score
 
         fresh_fits = [(o, v) for o, v in verdicts if v.ok and not role_fit.is_old(o)]
         if fresh_fits:
@@ -213,7 +225,8 @@ def rank(
             key = "location" if verdict.reason.startswith("location") else verdict.reason
             rejected[key] = rejected.get(key, 0) + 1
             continue
-        score = score_of(posting)
+        result = full_score(posting)
+        score = result.score
         scored.append(
             (
                 score,
@@ -225,11 +238,51 @@ def rank(
                         posting.posted_at.date().isoformat() if posting.posted_at else None
                     ),
                     fit_reason=verdict.reason,
+                    fit_score=score,
+                    fit_reasons=fit_reasons(result, verdict.reason),
+                    verified_via=candidate.verified_via or "ats_proof",
+                    match_source=_match_source(candidate),
                 ),
             )
         )
     scored.sort(key=lambda item: (-item[0], item[1].domain))
     return Ranked([candidate for _, candidate in scored[:wanted]], rejected)
+
+
+# A company whose site was checked but with no open role shown: always below a scored role.
+REGISTER_LEAD_SCORE = 20
+
+
+def _match_source(candidate: SourcingDiscoveredCompany) -> str:
+    if candidate.origin:
+        return candidate.origin
+    return "index" if candidate.source == "index" else "ats_search"
+
+
+def _unverified_lead(candidate: SourcingDiscoveredCompany) -> MatchCandidate | None:
+    """A register lead sourcing checked by domain only: kept, scored low."""
+    if candidate.verified_via != "domain_check":
+        return None
+    return MatchCandidate(
+        domain=candidate.domain,
+        fit_score=REGISTER_LEAD_SCORE,
+        fit_reasons=["Company site checked", "No open role verified yet"],
+        verified_via="domain_check",
+        match_source=candidate.origin or "register",
+    )
+
+
+def fit_reasons(result: match_score.MatchScore, where: str) -> list[str]:
+    """Short, plain lines for the list: the parts that count in the person's favour."""
+    reasons: list[str] = []
+    for part in result.parts:
+        if part.value is None or part.value < 0.5:
+            continue
+        if part.name in ("Role", "Skills", "Level", "Posted"):
+            reasons.append(part.detail)
+    if where:
+        reasons.append(where)
+    return reasons[:4]
 
 
 def _taught_fit(learned: Learned, posting: SourcingDiscoveredPosting) -> match_fit.Fit | None:

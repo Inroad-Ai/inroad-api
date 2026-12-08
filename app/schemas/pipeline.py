@@ -52,6 +52,9 @@ class MatchRunResult(PipelineRunOut):
     # Why the list may be incomplete, in words for the user (searches that did
     # not answer): an empty result must not read as "nothing fits you".
     notes: list[str] = Field(default_factory=list)
+    # What to change on the profile when nothing fit, from why the openings
+    # were left out: a way forward, never a lowered bar.
+    suggestions: list[str] = Field(default_factory=list)
     # Where the scan is, for a progress line: "searching" until the job-board
     # search and checks are done, "ranking" until the matches are saved,
     # "researching" while their reports are written, "done" when it ended.

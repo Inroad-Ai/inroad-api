@@ -46,6 +46,7 @@ def snapshot(profile: Profile) -> ProfileSnapshot:
         skills=resume.get("skills") or [],
         work_history=resume.get("work_history") or [],
         projects=resume.get("projects") or [],
+        education=resume.get("education") or [],
         summary=resume.get("summary"),
     )
 
@@ -85,3 +86,7 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
         )
 
     return await profiles_db.upsert_profile(db, user_id=user_id, values=values)
+
+
+async def has_profile(db: AsyncSession, *, user_id: UUID) -> bool:
+    return await profiles_db.get_profile_by_user_id(db, user_id=user_id) is not None

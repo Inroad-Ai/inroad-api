@@ -28,6 +28,7 @@ class ProfileSnapshot(BaseModel):
     skills: list[str] = Field(default_factory=list)
     work_history: list[dict[str, Any]] = Field(default_factory=list)
     projects: list[dict[str, Any]] = Field(default_factory=list)
+    education: list[dict[str, Any]] = Field(default_factory=list)
     summary: str | None = None
 
 
@@ -57,6 +58,8 @@ class CompanyMatchState(BaseModel):
 
     search_queries: list[str] = Field(default_factory=list)
     candidates: list[MatchCandidate] = Field(default_factory=list)
+    # Next-best postings that also fit, used when a researched company fails.
+    spare_candidates: list[MatchCandidate] = Field(default_factory=list)
     saved_company_ids: list[UUID] = Field(default_factory=list)
     # operator.add: parallel research_candidate branches (one per saved
     # company, fanned out via Send) each append their own result here rather
@@ -70,6 +73,27 @@ class CompanyMatchState(BaseModel):
     # Candidates dropped, by "sourcing.<reason>" (Stage A) and "fit.<reason>"
     # (Stage B). Kept in the discover step's output.
     rejected: dict[str, int] = Field(default_factory=dict)
+    # What the person can change when nothing fit. Kept in the discover step's output.
+    suggestions: list[str] = Field(default_factory=list)
     # What sourcing said went wrong with the search ("2 of 4 searches failed").
     # Kept in the discover step's output.
     search_warnings: list[str] = Field(default_factory=list)
+
+
+class ResearchCandidateInput(BaseModel):
+    """What research_candidate actually receives: LangGraph delivers a Send
+    fan-out's payload as a plain dict, not validated against a schema, so
+    this is validated explicitly at the top of that node, same as any other
+    external input at a boundary."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    db: AsyncSession
+    provider: BaseLLMProvider | None
+    pipeline_run_id: UUID
+    user_id: UUID
+    company_id: UUID
+    candidate: MatchCandidate
+    pool: Any = None
+    # The failed match this one took the place of, kept in the step output.
+    replaces: UUID | None = None

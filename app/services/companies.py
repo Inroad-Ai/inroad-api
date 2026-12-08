@@ -293,6 +293,14 @@ async def save_matched_company(
     return company
 
 
+async def discard_unresearched_match(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> bool:
+    """A match whose research failed and was replaced by a spare. Only a
+    company with no research at all goes, never one the person worked on."""
+    removed = await companies_db.delete_if_unresearched(db, user_id=user_id, company_id=company_id)
+    await db.commit()
+    return removed
+
+
 async def get_overview_stats(
     db: AsyncSession, *, user_id: UUID, contacted_window_days: int
 ) -> OverviewStats:

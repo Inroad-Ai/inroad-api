@@ -1109,3 +1109,20 @@ async def test_leadership_coverage_says_no_page_was_found_not_that_nothing_was_r
     sr._collection_coverage(dossier)
 
     assert dossier.coverage["leadership"].reason == "no leadership page was found"
+
+
+async def test_named_leaders_fill_in_when_the_people_collector_found_nobody():
+    from app.schemas.dossier import SourcedLeader
+    from app.schemas.sourcing import SourcingPeopleList
+
+    dossier = CompanyDossier(domain="veeam.com")
+    dossier.leadership = [
+        SourcedLeader(name="Dustin Driggs", title="Chief Financial Officer"),
+        SourcedLeader(name="Lucy Hur", title="Chief People Officer"),
+        SourcedLeader(name="Mika", title="General Manager"),
+        SourcedLeader(name="John Jester"),
+    ]
+    sr.apply_people(dossier, ("ok", SourcingPeopleList(domain="veeam.com", people=[], coverage=[])))
+    names = [person.name for person in dossier.people.people]
+    assert names == ["Lucy Hur", "Dustin Driggs"]
+    assert dossier.people_status.state != "not_found"

@@ -7,11 +7,12 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
+from app.models.research_run import ResearchRun
 from app.schemas.company import CompanySort
 
 _SORT_TO_COLUMN = {
@@ -130,6 +131,16 @@ async def upsert_company(
     # pre-update instance and the change appears to no-op.
     result = await db.execute(statement, execution_options={"populate_existing": True})
     return result.scalar_one()
+
+
+async def delete_if_unresearched(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> bool:
+    """Removes a saved match nothing was ever researched for. A company with
+    any research run stays, whoever saved it."""
+    researched = select(ResearchRun.id).where(ResearchRun.company_id == Company.id).exists()
+    result = await db.execute(
+        delete(Company).where(Company.id == company_id, Company.user_id == user_id, ~researched)
+    )
+    return result.rowcount > 0
 
 
 async def update_company(

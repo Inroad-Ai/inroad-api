@@ -26,8 +26,8 @@ def _float_env(name: str, default: float) -> float:
 
 
 # A match run never lists more companies than this, whatever the env says.
-MAX_MATCHED_COMPANIES = 5
-# A first scan researches this many in full; a handful done properly beats five half-filled.
+MAX_MATCHED_COMPANIES = 10
+# A first scan researches this many in full; a handful done properly beats ten half-filled.
 DEFAULT_MATCHED_COMPANIES = 3
 
 

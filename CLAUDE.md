@@ -208,6 +208,10 @@ By default this repo does not crawl or extract company data itself:
   updates it or clears the assignment; rate limits and refused requests on a
   user key get their own codes. None of these ever retry on the platform
   key. Shared sourcing research never holds a user key.
+- Discover chips (services/ai_chips.py) are written by the platform default
+  provider from the user's profile and cached 24 hours per profile state (Redis,
+  with an in-process fallback). Any model or cache failure falls back to the
+  plain chips from profile_chips.py.
 - Retries on LLM calls go through tenacity with exponential backoff, not a
   hand-rolled retry loop.
 - Long-running pipeline work (research, outreach drafting) runs as an arq

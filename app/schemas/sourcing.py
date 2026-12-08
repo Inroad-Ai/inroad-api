@@ -436,6 +436,9 @@ class SourcingDiscoveredPosting(BaseModel):
     relocation_support: str = "not_stated"
     # Technologies the posting names; filled for researched postings.
     skills: list[str] = Field(default_factory=list)
+    # Posting text (trimmed by sourcing) and the first location's city.
+    description: str | None = None
+    city: str | None = None
 
 
 class SourcingFundingSource(BaseModel):
@@ -515,6 +518,9 @@ class SourcingDiscoveredCompany(BaseModel):
     confidence: str
     ats_provider: str | None = None
     proof_url: str | None = None
+    # ats_proof or domain_check; origin is index, ats_search or register.
+    verified_via: str | None = None
+    origin: str | None = None
     role_titles: list[str] = Field(default_factory=list)
     posting: SourcingDiscoveredPosting | None = None
     alternatives: list[SourcingDiscoveredPosting] = Field(default_factory=list)

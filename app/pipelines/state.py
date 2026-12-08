@@ -39,6 +39,10 @@ class MatchCandidate(BaseModel):
     matched_posted_text: str | None = None
     # Why the posting fits the person (location rule), from match_fit.
     fit_reason: str | None = None
+    fit_score: int | None = None
+    fit_reasons: list[str] = Field(default_factory=list)
+    verified_via: str | None = None
+    match_source: str | None = None
 
 
 class CompanyMatchState(BaseModel):

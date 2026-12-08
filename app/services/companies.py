@@ -267,6 +267,10 @@ async def save_matched_company(
     matched_role_title: str | None,
     matched_role_url: str | None,
     matched_posted_text: str | None,
+    fit_score: int | None = None,
+    fit_reasons: list[str] | None = None,
+    verified_via: str | None = None,
+    match_source: str | None = None,
 ) -> Company:
     """A company the match pipeline found, saved before its research so the
     person sees it at once: no research run yet, which the company page
@@ -279,6 +283,10 @@ async def save_matched_company(
             "matched_role_title": matched_role_title,
             "matched_role_url": matched_role_url,
             "matched_posted_text": matched_posted_text,
+            "fit_score": fit_score,
+            "fit_reasons": fit_reasons,
+            "verified_via": verified_via,
+            "match_source": match_source,
         },
     )
     await db.commit()

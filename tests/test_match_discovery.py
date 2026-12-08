@@ -15,6 +15,7 @@ import pytest
 from app.core import config as research_config
 from app.core.settings import settings as api_settings
 from app.db import pipeline_run as pipeline_run_db
+from app.models.company import Company
 from app.pipelines import discover_candidates as discover_candidates_module
 from app.pipelines import research_candidate as research_candidate_module
 from app.pipelines.company_match_graph import build_company_match_graph
@@ -300,6 +301,10 @@ async def test_matching_end_to_end_without_an_llm(db_session, monkeypatch, sourc
         [company_id],
         [company_id],
     )
+    saved = await db_session.get(Company, company_id)
+    assert saved.fit_score is not None and 0 <= saved.fit_score <= 100
+    assert saved.fit_reasons
+    assert (saved.verified_via, saved.match_source) == ("ats_proof", "ats_search")
 
 
 async def test_a_users_saved_companies_are_excluded_for_that_user_only(
@@ -508,3 +513,45 @@ def test_a_staffing_firm_is_not_a_match():
     assert is_agency(company("truetalentsolutionspartners.com"))
     assert is_agency(company("acme.io", "Acme Staffing"))
     assert not is_agency(company("supabase.com", "Supabase"))
+
+
+async def test_every_ranked_match_carries_a_fit_score_and_where_it_came_from():
+    best = _candidate("best.com", ["Backend Engineer II"], snippet="Python and Kafka at scale")
+    best["origin"] = "index"
+    best["verified_via"] = "ats_proof"
+    plain = _candidate("plain.com", ["Backend Engineer"])
+    ranked = md.rank(
+        [SourcingDiscoveredCompany.model_validate(c) for c in (plain, best)], PROFILE, wanted=5
+    )
+    top, other = ranked.candidates
+    assert (top.domain, top.match_source, top.verified_via) == ("best.com", "index", "ats_proof")
+    assert other.match_source == "ats_search"  # no origin sent: derived from the source
+    assert 0 <= other.fit_score <= top.fit_score <= 100
+    assert top.fit_reasons and len(top.fit_reasons) <= 4
+
+
+async def test_a_posting_description_counts_toward_the_skills_score():
+    bare = _candidate("bare.com", ["Backend Engineer"])
+    rich = _candidate("rich.com", ["Backend Engineer"])
+    rich["posting"]["description"] = "We use Python, PostgreSQL and Kafka every day."
+    ranked = md.rank(
+        [SourcingDiscoveredCompany.model_validate(c) for c in (bare, rich)], PROFILE, wanted=5
+    )
+    scores = {c.domain: c.fit_score for c in ranked.candidates}
+    assert scores["rich.com"] > scores["bare.com"]
+    assert ranked.candidates[0].domain == "rich.com"
+
+
+async def test_a_boardless_site_check_is_kept_and_scores_below_a_real_role():
+    lead = _candidate("lead.com", ["Backend Engineer"], posting=False)
+    lead.update(source="register", verified_via="domain_check", origin="register")
+    role = _candidate("role.com", ["Backend Engineer"])
+    ranked = md.rank(
+        [SourcingDiscoveredCompany.model_validate(c) for c in (lead, role)], PROFILE, wanted=5
+    )
+    assert [c.domain for c in ranked.candidates] == ["role.com", "lead.com"]
+    kept = ranked.candidates[1]
+    assert kept.fit_score == md.REGISTER_LEAD_SCORE < ranked.candidates[0].fit_score
+    assert (kept.verified_via, kept.match_source) == ("domain_check", "register")
+    assert kept.matched_role_title is None and kept.fit_reasons
+    assert "no_posting" not in ranked.rejected

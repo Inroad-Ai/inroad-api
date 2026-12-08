@@ -1,6 +1,6 @@
 """Async SQLAlchemy engine and session. Routers get a session via get_db as
 a FastAPI dependency; pipeline nodes that need their own session per
-concurrent branch (see pipelines/research_candidate.py) use
+concurrent branch use
 async_session_factory directly. See core/settings.py for DATABASE_URL."""
 
 from __future__ import annotations

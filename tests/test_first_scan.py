@@ -15,7 +15,7 @@ from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.services import email as email_service
 from app.services import match_ready_email
 from app.services import pipeline_runs as pipeline_runs_service
-from tests.goal_helpers import goal_for
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -81,7 +81,9 @@ async def test_the_switch_turns_the_server_start_off(db_session, monkeypatch):
 
 
 async def _company(db, user, domain):
-    company = await companies_db.upsert_company(db, user_id=user, domain=domain, values={})
+    company = await companies_db.upsert_company(
+        db, user_id=user, domain=domain, values={}, goal_id=await goal_id_for(db, user)
+    )
     await db.commit()
     return company.id
 

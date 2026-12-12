@@ -14,19 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
-from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import (
     CONTACT_SEARCH_PER_USER,
-    MATCH_PER_USER,
     RESEARCH_PER_USER,
 )
 from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db.session import async_session_factory, get_db
-from app.journeys.job_seeker import service as job_seeker_service
+from app.journeys.job_seeker.scope import current_goal_id
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -44,22 +42,19 @@ from app.schemas.company import (
 )
 from app.schemas.funded import RecentlyFundedOut
 from app.schemas.match_rating import RatingIn, RatingOut
-from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import funded_companies as funded_companies_service
 from app.services import match_ratings as match_ratings_service
-from app.services import matching as matching_service
 from app.services import overview_insights as overview_insights_service
 from app.services import people_records as people_records_service
-from app.services import profile as profile_service
 from app.services import research_jobs
 from app.services.connectors import enrichment as enrichment_service
 from app.services.research import run_research
 from app.services.sourcing_research import research_via_sourcing
 from app.utils.domain import is_valid_domain, normalize_domain
 
-router = APIRouter(prefix="/api/companies", tags=["companies"])
+router = APIRouter(prefix="/companies", tags=["companies"])
 # Set on a stream the browser may re-open: the worker owns the research and
 # the stream only replays it. A legacy stream is never resumable (re-opening
 # would start a second, possibly billable, run).
@@ -78,6 +73,7 @@ def get_research_llm_provider() -> BaseLLMProvider | None:
 
 @router.get("", response_model=CompanyListResponse)
 async def list_companies(
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     search: str | None = Query(
@@ -96,37 +92,41 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
+        goal_id=goal_id,
     )
 
 
 @router.get("/insights", response_model=OverviewInsights)
 async def overview_insights(
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> OverviewInsights:
     """The Overview's view of the caller's companies: next steps, roles that
     fit, hiring momentum and skills in demand."""
-    return await overview_insights_service.overview(db, user_id=user_id)
+    return await overview_insights_service.overview(db, user_id=user_id, goal_id=goal_id)
 
 
 @router.get("/recently-funded", response_model=RecentlyFundedOut)
 async def recently_funded(
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> RecentlyFundedOut:
     """Companies that raised money in the last year and have an open role
     that fits the caller, newest money first."""
-    return await funded_companies_service.recently_funded(db, user_id=user_id)
+    return await funded_companies_service.recently_funded(db, user_id=user_id, goal_id=goal_id)
 
 
 @router.get("/overview", response_model=OverviewStats)
 async def get_overview(
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     contacted_window_days: int = Query(default=14, ge=1, le=365),
 ) -> OverviewStats:
     return await companies_service.get_overview_stats(
-        db, user_id=user_id, contacted_window_days=contacted_window_days
+        db, user_id=user_id, contacted_window_days=contacted_window_days, goal_id=goal_id
     )
 
 
@@ -147,6 +147,7 @@ async def research_domain(
     refresh: bool = Query(
         default=False, description="Research again even if fresh shared research exists."
     ),
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     provider: BaseLLMProvider | None = Depends(get_research_llm_provider),
@@ -168,7 +169,9 @@ async def research_domain(
                 db, user_id=user_id
             ),
         )
-    company = await companies_service.save_research_result(db, user_id=user_id, dossier=dossier)
+    company = await companies_service.save_research_result(
+        db, user_id=user_id, dossier=dossier, goal_id=goal_id
+    )
     return CompanyOut.model_validate(company)
 
 
@@ -179,6 +182,7 @@ async def research_domain(
 )
 async def research_batch(
     body: ResearchBatchIn,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> ResearchBatchOut:
@@ -188,7 +192,7 @@ async def research_batch(
     arbitrary domains. Others come back in skipped."""
     if not (settings.research_backend == "sourcing" and settings.research_orchestration == "job"):
         raise HTTPException(status_code=409, detail="Batch research needs the sourcing job backend")
-    saved = await companies_db.list_domains(db, user_id=user_id)
+    saved = await companies_db.list_domains(db, user_id=user_id, goal_id=goal_id)
     started = 0
     skipped: list[str] = []
     seen: set[str] = set()
@@ -200,7 +204,7 @@ async def research_batch(
         if domain not in saved:
             skipped.append(raw)
             continue
-        await research_jobs.start(get_arq_pool(), user_id=user_id, domain=domain)
+        await research_jobs.start(get_arq_pool(), user_id=user_id, goal_id=goal_id, domain=domain)
         started += 1
     return ResearchBatchOut(started=started, skipped=skipped)
 
@@ -208,12 +212,15 @@ async def research_batch(
 @router.get("/research/status", response_model=ResearchStatus)
 async def research_status(
     domain: str = Query(..., min_length=3, max_length=253),
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
 ) -> ResearchStatus:
     """The caller's latest research of the domain, readable from any API
     process: what a reconnecting browser checks before re-attaching."""
     normalized = normalize_domain(domain)
-    state = await research_jobs.status(get_arq_pool(), user_id=user_id, domain=normalized)
+    state = await research_jobs.status(
+        get_arq_pool(), user_id=user_id, goal_id=goal_id, domain=normalized
+    )
     if state is None:
         raise HTTPException(status_code=404, detail="No recent research for this domain")
     return ResearchStatus(domain=normalized, **state)
@@ -223,6 +230,7 @@ async def research_status(
 async def stream_research_domain(
     domain: str = Query(..., min_length=3, max_length=253),
     refresh: bool = Query(default=False),
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     provider: BaseLLMProvider | None = Depends(get_research_llm_provider),
 ) -> StreamingResponse:
@@ -237,7 +245,8 @@ async def stream_research_domain(
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
     if settings.research_backend == "sourcing" and settings.research_orchestration == "job":
         return _sse(
-            _job_events(normalized, user_id=user_id, refresh=refresh), {RESUMABLE_HEADER: "1"}
+            _job_events(normalized, user_id=user_id, goal_id=goal_id, refresh=refresh),
+            {RESUMABLE_HEADER: "1"},
         )
 
     async def events() -> AsyncIterator[str]:
@@ -265,7 +274,7 @@ async def stream_research_domain(
                         )
                     queue.put_nowait({"type": "phase", "phase": "saving"})
                     company = await companies_service.save_research_result(
-                        db, user_id=user_id, dossier=dossier
+                        db, user_id=user_id, dossier=dossier, goal_id=goal_id
                     )
                 queue.put_nowait({"type": "complete", "company_id": str(company.id)})
             except Exception:  # noqa: BLE001 - send a terminal event after a streaming response starts
@@ -297,11 +306,15 @@ async def stream_research_domain(
     )
 
 
-async def _job_events(domain: str, *, user_id: UUID, refresh: bool) -> AsyncIterator[str]:
+async def _job_events(
+    domain: str, *, user_id: UUID, goal_id: UUID, refresh: bool
+) -> AsyncIterator[str]:
     yield f"data: {json.dumps({'type': 'phase', 'phase': 'verified'})}\n\n"
     redis = get_arq_pool()
     try:
-        ticket = await research_jobs.start(redis, user_id=user_id, domain=domain, refresh=refresh)
+        ticket = await research_jobs.start(
+            redis, user_id=user_id, goal_id=goal_id, domain=domain, refresh=refresh
+        )
         async for event in research_jobs.follow(redis, ticket):
             yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
     except Exception:  # noqa: BLE001 - the response has started; end it with a terminal event
@@ -322,82 +335,28 @@ def _sse(events: AsyncIterator[str], extra: dict[str, str] | None = None) -> Str
     )
 
 
-@router.post(
-    "/match",
-    response_model=PipelineRunOut,
-    status_code=201,
-    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
-)
-async def start_match(
-    user_id: UUID = Depends(require_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> PipelineRunOut:
-    """No domain: this searches for companies matching the caller's own
-    profile instead. Pre-checks a profile exists so a caller who hasn't
-    finished onboarding gets a clear 404 instead of a job that will just
-    fail once picked up."""
-    await profile_service.get_profile(db, user_id=user_id)
-    goal = await job_seeker_service.default_goal(db, user_id=user_id)
-    run = await matching_service.start_match_run(db, user_id=user_id, goal_id=goal.id)
-    return PipelineRunOut.model_validate(run)
-
-
-@router.get("/match", response_model=MatchRunListResponse)
-async def list_matches(
-    limit: int = Query(default=20, ge=1, le=50),
-    user_id: UUID = Depends(require_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> MatchRunListResponse:
-    """The caller's match runs, newest first, each in the shape of
-    GET /match/{run_id}. Empty list when they have never run one."""
-    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
-    if goal is None:
-        return MatchRunListResponse(items=[])
-    return await matching_service.list_match_runs(db, user_id=user_id, goal_id=goal.id, limit=limit)
-
-
-@router.get("/match/latest", response_model=MatchRunResult)
-async def get_latest_match(
-    user_id: UUID = Depends(require_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> MatchRunResult:
-    """The caller's most recent match run: its saved matches and how many
-    are researched. When that run failed or saved nothing, `last_with_matches`
-    is the id of the latest earlier run that saved matches (fetch it with
-    GET /match/{run_id}). 404 when they have never run one."""
-    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
-    if goal is None:
-        raise AppError("match_run_not_found", "Match run not found", status_code=404)
-    return await matching_service.get_latest_match_run(db, user_id=user_id, goal_id=goal.id)
-
-
-@router.get("/match/{run_id}", response_model=MatchRunResult)
-async def get_match(
-    run_id: UUID,
-    user_id: UUID = Depends(require_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> MatchRunResult:
-    return await matching_service.get_match_run(db, user_id=user_id, run_id=run_id)
-
-
 @router.get("/{company_id}", response_model=CompanyDetail)
 async def get_company(
     company_id: UUID,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyDetail:
-    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
+    return await companies_service.get_company_detail(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
 
 
 @router.patch("/{company_id}/stage", response_model=CompanyOut)
 async def update_company_stage(
     company_id: UUID,
     body: StageUpdate,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyOut:
     company = await companies_service.update_stage(
-        db, user_id=user_id, company_id=company_id, new_stage=body.stage
+        db, user_id=user_id, company_id=company_id, new_stage=body.stage, goal_id=goal_id
     )
     return CompanyOut.model_validate(company)
 
@@ -406,11 +365,12 @@ async def update_company_stage(
 async def update_primary_contact(
     company_id: UUID,
     body: PrimaryContactUpdate,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyOut:
     company = await people_records_service.set_primary_contact(
-        db, user_id=user_id, company_id=company_id, person_id=body.person_id
+        db, user_id=user_id, company_id=company_id, person_id=body.person_id, goal_id=goal_id
     )
     return CompanyOut.model_validate(company)
 
@@ -422,36 +382,45 @@ async def update_primary_contact(
 )
 async def search_more_contacts(
     company_id: UUID,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyDetail:
     """One Hunter domain search with the caller's own key, then who to
     contact is chosen again. Spends the caller's Hunter credits."""
-    await contacts_service.find_more_contacts(db, user_id=user_id, company_id=company_id)
-    return await companies_service.get_company_detail(db, user_id=user_id, company_id=company_id)
+    await contacts_service.find_more_contacts(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
+    return await companies_service.get_company_detail(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
 
 
 @router.put("/{company_id}/ratings", response_model=RatingOut)
 async def rate_match(
     company_id: UUID,
     body: RatingIn,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> RatingOut:
     """Good fit or not for me, on the company (no role_key) or one of its
     fitting roles. Rating it again replaces the earlier verdict."""
-    return await match_ratings_service.rate(db, user_id=user_id, company_id=company_id, body=body)
+    return await match_ratings_service.rate(
+        db, user_id=user_id, company_id=company_id, body=body, goal_id=goal_id
+    )
 
 
 @router.delete("/{company_id}/ratings", status_code=204)
 async def withdraw_rating(
     company_id: UUID,
     role_key: str = Query(default="", max_length=64),
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await match_ratings_service.withdraw(
-        db, user_id=user_id, company_id=company_id, role_key=role_key
+        db, user_id=user_id, company_id=company_id, role_key=role_key, goal_id=goal_id
     )
 
 
@@ -459,10 +428,11 @@ async def withdraw_rating(
 async def update_company(
     company_id: UUID,
     body: CompanyUpdate,
+    goal_id: UUID = Depends(current_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> CompanyOut:
     company = await companies_service.update_notes(
-        db, user_id=user_id, company_id=company_id, notes=body.notes
+        db, user_id=user_id, company_id=company_id, notes=body.notes, goal_id=goal_id
     )
     return CompanyOut.model_validate(company)

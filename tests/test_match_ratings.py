@@ -13,6 +13,7 @@ from app.services import companies as companies_service
 from app.services import match_ratings, overview_insights
 from app.services.preference_fit import Learned
 from tests.fake_intelligence import FakeIntelligence, same_session
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 from tests.test_contacts import _owner
 
@@ -41,16 +42,22 @@ async def _company(db, owner, domain="acme.com", postings=POSTINGS):
     dossier = CompanyDossier(
         domain=domain, hiring=HiringResult(is_hiring=True, role_postings=postings)
     )
-    return await companies_service.save_research_result(db, user_id=owner, dossier=dossier)
+    return await companies_service.save_research_result(
+        db, user_id=owner, dossier=dossier, goal_id=await goal_id_for(db, owner)
+    )
 
 
 async def _rate(db, owner, company, verdict="down", reasons=(), role_key=""):
     body = RatingIn(role_key=role_key, verdict=verdict, reasons=list(reasons))
-    return await match_ratings.rate(db, user_id=owner, company_id=company.id, body=body)
+    return await match_ratings.rate(
+        db, user_id=owner, company_id=company.id, body=body, goal_id=await goal_id_for(db, owner)
+    )
 
 
 async def _detail(db, owner, company):
-    return await companies_service.get_company_detail(db, user_id=owner, company_id=company.id)
+    return await companies_service.get_company_detail(
+        db, user_id=owner, company_id=company.id, goal_id=await goal_id_for(db, owner)
+    )
 
 
 async def test_a_role_rated_not_for_me_leaves_the_fitting_roles_at_once(db_session, queued):
@@ -76,7 +83,13 @@ async def test_rating_again_replaces_and_undo_brings_the_role_back(db_session):
     await _rate(db_session, owner, company, verdict="up", role_key=key)
     assert [r.verdict for r in (await _detail(db_session, owner, company)).ratings] == ["up"]
 
-    await match_ratings.withdraw(db_session, user_id=owner, company_id=company.id, role_key=key)
+    await match_ratings.withdraw(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        role_key=key,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     detail = await _detail(db_session, owner, company)
     assert detail.ratings == [] and key in {role.key for role in detail.fitting_roles}
 
@@ -94,10 +107,18 @@ async def test_a_good_fit_role_moves_to_the_top(db_session):
 async def test_the_overview_knows_how_its_next_steps_were_rated(db_session):
     owner = await _owner(db_session, "seeded@ratings.test", skills=("Python",))
     company = await _company(db_session, owner)
-    (step,) = (await overview_insights.overview(db_session, user_id=owner)).next_steps
+    (step,) = (
+        await overview_insights.overview(
+            db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+        )
+    ).next_steps
     await _rate(db_session, owner, company, verdict="up", role_key=step.role_key)
 
-    (step,) = (await overview_insights.overview(db_session, user_id=owner)).next_steps
+    (step,) = (
+        await overview_insights.overview(
+            db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+        )
+    ).next_steps
 
     assert step.role_rating is not None and step.role_rating.verdict == "up"
     assert step.match_score is not None and step.match_band
@@ -110,7 +131,9 @@ async def test_a_company_rated_not_for_me_leaves_the_overview(db_session):
 
     rating = await _rate(db_session, owner, passed)
 
-    found = await overview_insights.overview(db_session, user_id=owner)
+    found = await overview_insights.overview(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
     assert rating.reasons == ["not_this_company"]
     assert [step.domain for step in found.next_steps] == ["kept.com"]
     assert found.companies_considered == 1
@@ -125,7 +148,9 @@ async def test_ratings_are_per_user(db_session):
         await _rate(db_session, other, company)
     assert error.value.code == "company_not_found"
 
-    found = await match_ratings.learning(db_session, user_id=other)
+    found = await match_ratings.learning(
+        db_session, user_id=other, goal_id=await goal_id_for(db_session, other)
+    )
     assert found.ratings == 0
 
 
@@ -160,7 +185,9 @@ async def test_the_sync_sends_role_facts_and_keeps_what_was_learned(db_session):
     assert sent["domain"] == "acme.com" and sent["skills"] == ["PHP"]
     assert (sent["family"], sent["level"], sent["reasons"]) == ("backend", "mid", ["wrong_stack"])
     assert not {"user_id", "target_roles", "location"} & sent.keys()
-    learned = await match_ratings.learning(db_session, user_id=owner)
+    learned = await match_ratings.learning(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
     assert [(i.label, i.evidence) for i in learned.showing_fewer] == [("PHP roles", 2)]
     assert (learned.ratings, learned.updating) == (1, False)
     # Unchanged since: nothing to send.
@@ -190,14 +217,24 @@ async def test_reset_forgets_everything_and_clears_intelligences_copy(db_session
     fake.learned = {"avoid_families": [{"value": "backend", "evidence": 2}]}
     await match_ratings.push_user(db_session, fake.client(), user_id=owner)
 
-    cleared = await match_ratings.reset(db_session, user_id=owner)
+    cleared = await match_ratings.reset(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert cleared.ratings == 0
-    assert (await match_ratings.taught(db_session, user_id=owner)).learned == Learned()
+    assert (
+        await match_ratings.taught(
+            db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+        )
+    ).learned == Learned()
     assert (await _detail(db_session, owner, company)).fitting_roles
     assert await match_ratings.push_user(db_session, fake.client(), user_id=owner)
     assert fake.ratings[str(owner)] == []
-    assert (await match_ratings.learning(db_session, user_id=owner)).showing_fewer == []
+    assert (
+        await match_ratings.learning(
+            db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+        )
+    ).showing_fewer == []
 
 
 async def test_one_rejected_user_does_not_hold_up_the_others(db_session):

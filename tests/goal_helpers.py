@@ -31,3 +31,7 @@ async def goal_for(db, user_id, journey: str = "job_seeker"):
     return await goals_db.create_goal(
         db, user_id=user_id, journey=journey, title=f"{journey} goal", intent={}
     )
+
+
+async def goal_id_for(db, user_id, journey: str = "job_seeker"):
+    return (await goal_for(db, user_id, journey)).id

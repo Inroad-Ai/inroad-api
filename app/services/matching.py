@@ -245,5 +245,7 @@ async def finish_pipeline_step(
     )
 
 
-async def list_existing_company_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
-    return await companies_db.list_domains(db, user_id=user_id)
+async def list_existing_company_domains(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> set[str]:
+    return await companies_db.list_domains(db, user_id=user_id, goal_id=goal_id)

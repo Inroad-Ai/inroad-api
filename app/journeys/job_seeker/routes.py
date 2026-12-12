@@ -10,7 +10,10 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.goals import service as goals_service
+from app.journeys.job_seeker.scope import current_goal_id
+from app.schemas.match_rating import LearningOut
 from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
+from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
 
 router = APIRouter(prefix="/api/goals/{goal_id}/job-seeker", tags=["job-seeker"])
@@ -61,3 +64,22 @@ async def get_match(
 ) -> MatchRunResult:
     await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     return await matching_service.get_match_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+
+
+@router.get("/ratings/learning", response_model=LearningOut)
+async def get_learning(
+    goal_id: UUID = Depends(current_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> LearningOut:
+    return await match_ratings_service.learning(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.delete("/ratings/learning", response_model=LearningOut)
+async def reset_learning(
+    goal_id: UUID = Depends(current_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> LearningOut:
+    """Forgets this goal's ratings, here and in inroad-intelligence."""
+    return await match_ratings_service.reset(db, user_id=user_id, goal_id=goal_id)

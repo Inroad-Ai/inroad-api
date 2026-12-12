@@ -22,6 +22,7 @@ from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import match_ratings as ratings_db
 from app.db import research_run as research_run_db
+from app.journeys.job_seeker import service as job_seeker_service
 from app.models.match_rating import MatchRating
 from app.schemas.dossier import CompanyDossier, RolePosting
 from app.schemas.intelligence import (
@@ -75,11 +76,17 @@ _WORKPLACE_LABELS = {"onsite": "Onsite", "hybrid": "Hybrid", "remote": "Remote"}
 _LEVEL_LABELS = {-1: "Senior and staff roles", 1: "Junior roles"}
 
 
-async def rate(db: AsyncSession, *, user_id: UUID, company_id: UUID, body: RatingIn) -> RatingOut:
-    company = await companies_service.get_company(db, user_id=user_id, company_id=company_id)
+async def rate(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, body: RatingIn
+) -> RatingOut:
+    company = await companies_service.get_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     values: dict[str, object] = {"verdict": body.verdict.value, "reasons": body.reasons}
     if body.role_key:
-        posting = await _posting(db, user_id=user_id, company_id=company.id, key=body.role_key)
+        posting = await _posting(
+            db, user_id=user_id, company_id=company.id, key=body.role_key, goal_id=goal_id
+        )
         facts = preference_fit.facts(role_fit.as_discovered(posting))
         values |= {
             "role_title": posting.title,
@@ -93,23 +100,32 @@ async def rate(db: AsyncSession, *, user_id: UUID, company_id: UUID, body: Ratin
     elif body.verdict is RatingVerdict.down:
         values["reasons"] = [RatingReason.not_this_company]
     row = await ratings_db.upsert(
-        db, user_id=user_id, company_id=company.id, role_key=body.role_key, values=values
+        db,
+        user_id=user_id,
+        company_id=company.id,
+        role_key=body.role_key,
+        values=values,
+        goal_id=goal_id,
     )
     await db.commit()
     await request_sync(user_id)
     return RatingOut.model_validate(row)
 
 
-async def withdraw(db: AsyncSession, *, user_id: UUID, company_id: UUID, role_key: str) -> None:
-    await ratings_db.remove(db, user_id=user_id, company_id=company_id, role_key=role_key)
+async def withdraw(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, role_key: str
+) -> None:
+    await ratings_db.remove(
+        db, user_id=user_id, company_id=company_id, role_key=role_key, goal_id=goal_id
+    )
     await db.commit()
     await request_sync(user_id)
 
 
-async def reset(db: AsyncSession, *, user_id: UUID) -> LearningOut:
+async def reset(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> LearningOut:
     """Forgets every rating at once. What intelligence learned stops applying
     now; its copy is cleared by the sync this requests."""
-    await ratings_db.remove_all(db, user_id=user_id)
+    await ratings_db.remove_all(db, user_id=user_id, goal_id=goal_id)
     if await ratings_db.get_sync(db, user_id=user_id) is not None:
         await ratings_db.save_sync(db, user_id=user_id, ratings_hash="", preferences={})
     await db.commit()
@@ -117,13 +133,15 @@ async def reset(db: AsyncSession, *, user_id: UUID) -> LearningOut:
     return LearningOut()
 
 
-async def for_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> list[RatingOut]:
-    rows = await ratings_db.for_company(db, user_id=user_id, company_id=company_id)
+async def for_company(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> list[RatingOut]:
+    rows = await ratings_db.for_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
     return [RatingOut.model_validate(row) for row in rows]
 
 
-async def taught(db: AsyncSession, *, user_id: UUID) -> Taught:
-    rows = [rating for rating, _ in await ratings_db.for_user(db, user_id=user_id)]
+async def taught(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Taught:
+    rows = [rating for rating, _ in await ratings_db.for_user(db, user_id=user_id, goal_id=goal_id)]
     sync = await ratings_db.get_sync(db, user_id=user_id)
     passed_companies = {
         r.company_id
@@ -138,9 +156,11 @@ async def taught(db: AsyncSession, *, user_id: UUID) -> Taught:
     )
 
 
-async def by_role(db: AsyncSession, *, user_id: UUID) -> dict[tuple[UUID, str], RatingOut]:
+async def by_role(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> dict[tuple[UUID, str], RatingOut]:
     """Every role rating the person has, by (company, role key)."""
-    rated = await ratings_db.for_user(db, user_id=user_id)
+    rated = await ratings_db.for_user(db, user_id=user_id, goal_id=goal_id)
     return {
         (rating.company_id, rating.role_key): RatingOut.model_validate(rating)
         for rating, _ in rated
@@ -152,8 +172,9 @@ def _keys(rows: list[MatchRating], verdict: RatingVerdict) -> set[tuple[UUID, st
     return {(r.company_id, r.role_key) for r in rows if r.role_key and r.verdict == verdict}
 
 
-async def learning(db: AsyncSession, *, user_id: UUID) -> LearningOut:
-    rated = await ratings_db.for_user(db, user_id=user_id)
+async def learning(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> LearningOut:
+    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
+    rated = await ratings_db.for_user(db, user_id=user_id, goal_id=goal.id) if goal else []
     sync = await ratings_db.get_sync(db, user_id=user_id)
     learned = IntelligencePreferences.model_validate(sync.preferences if sync else {})
     passed = sorted(
@@ -204,8 +225,12 @@ def _workplace_label(value: str) -> str:
     return f"{_WORKPLACE_LABELS.get(value, value.capitalize())} roles"
 
 
-async def _posting(db: AsyncSession, *, user_id: UUID, company_id: UUID, key: str) -> RolePosting:
-    raw = await research_run_db.latest_raw_by_company(db, user_id=user_id, company_ids=[company_id])
+async def _posting(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, key: str
+) -> RolePosting:
+    raw = await research_run_db.latest_raw_by_company(
+        db, user_id=user_id, company_ids=[company_id], goal_id=goal_id
+    )
     if company_id not in raw:
         raise _ROLE_NOT_FOUND
     hiring = CompanyDossier.model_validate(raw[company_id]).hiring
@@ -258,7 +283,8 @@ def _hash(ratings: IntelligenceRatings) -> str:
 async def push_user(db: AsyncSession, client: IntelligenceClient, *, user_id: UUID) -> bool:
     """Sends the user's ratings when they changed since the last sync and
     keeps what intelligence learned. True when something was sent."""
-    rated = await ratings_db.for_user(db, user_id=user_id)
+    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
+    rated = await ratings_db.for_user(db, user_id=user_id, goal_id=goal.id) if goal else []
     sync = await ratings_db.get_sync(db, user_id=user_id)
     ratings = _payload(rated)
     digest = _hash(ratings)

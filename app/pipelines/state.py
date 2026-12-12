@@ -93,6 +93,7 @@ class ResearchCandidateInput(BaseModel):
     provider: BaseLLMProvider | None
     pipeline_run_id: UUID
     user_id: UUID
+    goal_id: UUID
     company_id: UUID
     candidate: MatchCandidate
     pool: Any = None

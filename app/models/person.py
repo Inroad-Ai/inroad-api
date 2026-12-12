@@ -64,6 +64,9 @@ class Person(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     company_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
     )
@@ -110,6 +113,7 @@ class Person(Base):
     )
 
     __table_args__ = (
+        Index("people_user_goal_idx", "user_id", "goal_id"),
         UniqueConstraint("company_id", "dedup_key", name="people_company_dedup_key_key"),
         CheckConstraint(_in_list("role_category", ROLE_VALUES), name="people_role_category_check"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="people_stage_check"),

@@ -24,7 +24,7 @@ from app.schemas.dossier import CompanyDossier
 from app.schemas.match import ExtractedPosting, ExtractedPostings, SearchQueries
 from app.services import companies as companies_service
 from app.services.olostep_client import SearchHit
-from tests.goal_helpers import goal_for
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 
@@ -196,6 +196,7 @@ async def test_graph_skips_a_candidate_already_saved_for_the_user(db_session, mo
         db_session,
         user_id=owner,
         dossier=CompanyDossier(domain="acme.com", partial=False, elapsed_ms=1),
+        goal_id=await goal_id_for(db_session, owner),
     )
     run = await pipeline_run_db.create_pipeline_run(
         db_session,

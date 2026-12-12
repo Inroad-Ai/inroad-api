@@ -20,7 +20,7 @@ from app.services import matching as matching_service
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
 from app.services.sourcing_research import SourcingResearchFailed
-from tests.goal_helpers import goal_for
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -66,6 +66,7 @@ async def _start(db_session, domains, *, spares, limit=1):
             matched_role_title="Backend Engineer",
             matched_role_url=None,
             matched_posted_text=None,
+            goal_id=await goal_id_for(db_session, user_id),
         )
         for d in domains
     ]
@@ -75,6 +76,7 @@ async def _start(db_session, domains, *, spares, limit=1):
             "provider": None,
             "pipeline_run_id": run.id,
             "user_id": user_id,
+            "goal_id": await goal_id_for(db_session, user_id),
             "company_id": company.id,
             "candidate": _candidate(company.domain),
             "pool": pool,
@@ -93,7 +95,9 @@ async def test_a_failed_company_is_replaced_by_the_next_spare(db_session, resear
 
     results = [await rc.research_candidate(raw) for raw in raws]
 
-    domains = await companies_db.list_domains(db_session, user_id=user_id)
+    domains = await companies_db.list_domains(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     assert domains == {"b.com", "c.com"}  # a.com failed and was removed
     researched = [i for result in results for i in result["researched_company_ids"]]
     assert len(researched) == 2
@@ -116,7 +120,9 @@ async def test_the_run_reports_the_swap_as_matched_companies(db_session, researc
 
     result = await matching_service.get_match_run(db_session, user_id=user_id, run_id=run.id)
 
-    by_domain = await companies_db.ids_by_domain(db_session, user_id=user_id)
+    by_domain = await companies_db.ids_by_domain(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     assert set(result.matched_company_ids) == {by_domain["b.com"][0], by_domain["c.com"][0]}
     assert saved[0].id not in result.matched_company_ids
 
@@ -128,7 +134,9 @@ async def test_without_a_spare_the_failed_company_stays_saved(db_session, resear
     result = await rc.research_candidate(raws[0])
 
     assert result["researched_company_ids"] == []
-    assert await companies_db.list_domains(db_session, user_id=user_id) == {"a.com"}
+    assert await companies_db.list_domains(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    ) == {"a.com"}
 
 
 async def test_a_spare_that_also_fails_hands_over_to_the_next(db_session, research):
@@ -138,7 +146,9 @@ async def test_a_spare_that_also_fails_hands_over_to_the_next(db_session, resear
     result = await rc.research_candidate(raws[0])
 
     assert len(result["researched_company_ids"]) == 1
-    assert await companies_db.list_domains(db_session, user_id=user_id) == {"d.com"}
+    assert await companies_db.list_domains(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    ) == {"d.com"}
 
 
 async def test_a_company_with_research_is_never_discarded(db_session, research):
@@ -147,14 +157,20 @@ async def test_a_company_with_research_is_never_discarded(db_session, research):
         db_session,
         user_id=user_id,
         dossier=CompanyDossier(domain="a.com", partial=False, elapsed_ms=1),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     removed = await companies_service.discard_unresearched_match(
-        db_session, user_id=user_id, company_id=saved[0].id
+        db_session,
+        user_id=user_id,
+        company_id=saved[0].id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert removed is False
-    assert await companies_db.list_domains(db_session, user_id=user_id) == {"a.com"}
+    assert await companies_db.list_domains(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    ) == {"a.com"}
 
 
 async def test_the_pool_runs_only_as_many_at_once_as_its_limit():

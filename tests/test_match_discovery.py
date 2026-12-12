@@ -27,7 +27,7 @@ from app.services import match_discovery as md
 from app.services import matching as matching_service
 from app.services import sourcing_client as sc
 from app.services.preference_fit import Learned
-from tests.goal_helpers import goal_for
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -326,7 +326,10 @@ async def test_a_users_saved_companies_are_excluded_for_that_user_only(
     alice = await make_user(db_session, "alice-match@pipeline.test")
     bob = await make_user(db_session, "bob-match@pipeline.test")
     await companies_service.save_research_result(
-        db_session, user_id=alice, dossier=CompanyDossier(domain="acme.com")
+        db_session,
+        user_id=alice,
+        dossier=CompanyDossier(domain="acme.com"),
+        goal_id=await goal_id_for(db_session, alice),
     )
     alice_discovery = Discovery([_candidate("acme.com", ["Backend Engineer"])])
     _use(monkeypatch, alice_discovery)

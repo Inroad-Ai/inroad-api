@@ -559,7 +559,7 @@ async def test_the_stream_on_sourcing_speaks_the_frontend_contract(monkeypatch, 
     async def no_credentials(*_a, **_k):
         return {}  # the user has no Apollo/Hunter connection
 
-    async def fake_save(_db, *, user_id, dossier):
+    async def fake_save(_db, *, user_id, goal_id, dossier):
         saved.update(user_id=user_id, dossier=dossier)
         return SimpleNamespace(id=company_id)
 

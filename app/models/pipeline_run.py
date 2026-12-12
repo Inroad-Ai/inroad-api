@@ -29,6 +29,8 @@ class PipelineRun(Base):
     # Validated in code against the journey registry, not by a CHECK.
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    # Part of the one-active-run key, so per-person runs can run side by side.
+    subject: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     # What this run is for, e.g. an outreach run's person and sequence
     # position. None for a kind that is one per user (company_match).
     params: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
@@ -65,6 +67,7 @@ class PipelineRun(Base):
             "user_id",
             "goal_id",
             "kind",
+            "subject",
             unique=True,
             postgresql_where=text("goal_id IS NOT NULL AND status IN ('pending', 'running')"),
         ),

@@ -175,7 +175,7 @@ async def _discover_pass(
     with timings.stage(f"sourcing_discovery{pass_name}"):
         run = await match_discovery.discover(client, request)
     fresh = [c for c in run.candidates if c.domain not in skip]
-    taught = await match_ratings.taught(state.db, user_id=state.user_id)
+    taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
     ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
     already_saved = len(run.candidates) - len(fresh)
     return _Pass(
@@ -190,7 +190,9 @@ async def _discover_pass(
 
 
 async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
-    existing = await matching_service.list_existing_company_domains(state.db, user_id=state.user_id)
+    existing = await matching_service.list_existing_company_domains(
+        state.db, user_id=state.user_id, goal_id=state.goal_id
+    )
     wanted = settings.match_default_company_count
     client = SourcingClient.from_settings()
     try:
@@ -259,7 +261,7 @@ async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
     resolved_domains = await asyncio.gather(*(_resolve_domain(posting) for posting in attempted))
 
     existing_domains = await matching_service.list_existing_company_domains(
-        state.db, user_id=state.user_id
+        state.db, user_id=state.user_id, goal_id=state.goal_id
     )
     seen_this_run: set[str] = set()
     candidates: list[MatchCandidate] = []

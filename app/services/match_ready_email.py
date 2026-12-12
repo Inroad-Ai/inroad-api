@@ -48,7 +48,9 @@ async def send_if_first(
             return False
         domains = []
         for company_id in ready:
-            company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+            company = await companies_db.get_company(
+                db, user_id=user_id, company_id=company_id, goal_id=goal_id
+            )
             if company is not None:
                 domains.append(company.domain)
         if not domains:

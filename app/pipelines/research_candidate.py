@@ -45,7 +45,9 @@ async def _research_candidate(state: ResearchCandidateInput) -> dict[str, Any]:
             }
     else:
         dossier = await run_research(state.candidate.domain, provider=state.provider)
-    await companies_service.save_research_result(state.db, user_id=state.user_id, dossier=dossier)
+    await companies_service.save_research_result(
+        state.db, user_id=state.user_id, goal_id=state.goal_id, dossier=dossier
+    )
     report = {
         "domain": dossier.domain,
         "elapsed_ms": dossier.elapsed_ms,
@@ -70,11 +72,12 @@ async def _research_or_replace(state: ResearchCandidateInput) -> dict[str, Any]:
         spare := state.pool.take_spare() if state.pool else None
     ):
         await companies_service.discard_unresearched_match(
-            state.db, user_id=state.user_id, company_id=current.company_id
+            state.db, user_id=state.user_id, goal_id=state.goal_id, company_id=current.company_id
         )
         company = await companies_service.save_matched_company(
             state.db,
             user_id=state.user_id,
+            goal_id=state.goal_id,
             domain=spare.domain,
             matched_role_title=spare.matched_role_title,
             matched_role_url=spare.matched_role_url,

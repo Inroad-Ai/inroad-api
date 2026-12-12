@@ -4,7 +4,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,6 +44,9 @@ class MatchRating(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     company_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
     )
@@ -60,7 +72,10 @@ class MatchRating(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("user_id", "company_id", "role_key", name="match_ratings_user_role_key"),
+        Index("match_ratings_user_goal_idx", "user_id", "goal_id"),
+        UniqueConstraint(
+            "user_id", "goal_id", "company_id", "role_key", name="match_ratings_user_goal_role_key"
+        ),
         CheckConstraint(in_list("verdict", VERDICT_VALUES), name="match_ratings_verdict_check"),
         CheckConstraint(
             f"level is null or {in_list('level', LEVEL_VALUES)}", name="match_ratings_level_check"

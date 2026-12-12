@@ -55,7 +55,7 @@ _NOT_RESEARCHED = AppError(
 
 
 async def choose_contacts(
-    db: AsyncSession, *, user_id: UUID, company: Company, dossier: CompanyDossier
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company: Company, dossier: CompanyDossier
 ) -> None:
     """Runs inside save_research_result's transaction and does not commit.
     The people a pick adds (named in a posting, or a leader the team page
@@ -68,7 +68,9 @@ async def choose_contacts(
         return
     people = dossier.people.people if dossier.people else []
     not_picked = frozenset(p.name for p in dossier.sourced_people if p.kind in _NOT_PICKED_KINDS)
-    wrong_people = await people_db.wrong_person_names(db, user_id=user_id, company_id=company.id)
+    wrong_people = await people_db.wrong_person_names(
+        db, user_id=user_id, company_id=company.id, goal_id=goal_id
+    )
     choice = contact_picker.choose(
         role=role,
         people=people,
@@ -81,8 +83,12 @@ async def choose_contacts(
     listed = {person.name.lower() for person in people}
     added = [pick.person for pick in choice.picks if pick.person.name.lower() not in listed]
     if added:
-        await people_db.upsert_people(db, user_id=user_id, company_id=company.id, people=added)
-    rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company.id)
+        await people_db.upsert_people(
+            db, user_id=user_id, company_id=company.id, people=added, goal_id=goal_id
+        )
+    rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company.id, goal_id=goal_id
+    )
     id_by_name = {row.name.lower(): row.id for row in rows}
     picks = [
         (id_by_name[pick.person.name.lower()], pick.reason)
@@ -90,7 +96,12 @@ async def choose_contacts(
         if pick.person.name.lower() in id_by_name
     ]
     await people_db.set_contact_picks(
-        db, user_id=user_id, company_id=company.id, picks=picks, fallback=choice.fallback
+        db,
+        user_id=user_id,
+        company_id=company.id,
+        picks=picks,
+        fallback=choice.fallback,
+        goal_id=goal_id,
     )
     # A way in is shown, never made the company's outreach target by itself.
     if company.primary_contact_id is None and picks and not choice.fallback:
@@ -133,11 +144,15 @@ def search_title(
     ).search_title
 
 
-async def enrich_first_pick(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
+async def enrich_first_pick(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> None:
     """Spends one lookup of the user's own Hunter or Apollo credits, on the
     first pick only, when it has no email and decides on the hire (a way in
     is not worth a credit). Everyone else is on demand."""
-    rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
+    rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     first = next((row for row in rows if row.contact_rank == 1), None)
     if first is None or first.contact_fallback:
         return
@@ -148,21 +163,25 @@ async def enrich_first_pick(db: AsyncSession, *, user_id: UUID, company_id: UUID
     if not credentials:
         return
     try:
-        await enrich_person(db, user_id=user_id, person_id=first.id)
+        await enrich_person(db, user_id=user_id, person_id=first.id, goal_id=goal_id)
     except AppError as exc:
         # The research is saved either way; the user can retry from the person page.
         logger.warning("first-pick enrichment failed: %s", exc.code)
 
 
-async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
+async def find_more_contacts(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> None:
     """On demand: one Hunter domain search with the user's own key, for the
     departments that hire for their role, then who to contact is chosen
     again over everyone known. Never runs on its own: it spends credits."""
-    company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     if company is None:
         raise _COMPANY_NOT_FOUND
     runs, _count = await research_run_db.list_research_runs(
-        db, user_id=user_id, company_id=company_id, limit=1
+        db, user_id=user_id, company_id=company_id, limit=1, goal_id=goal_id
     )
     if not runs:
         raise _NOT_RESEARCHED
@@ -190,7 +209,9 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
     except httpx.HTTPError as exc:
         raise AppError("enrichment_failed", "Could not reach Hunter.", status_code=502) from exc
 
-    rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
+    rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     known = [_as_person(row) for row in rows]
     listed = {person.name.lower() for person in known}
     checked_at = datetime.now(UTC)
@@ -211,30 +232,38 @@ async def find_more_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUI
         if contact.name.lower() not in listed
     ]
     if new:
-        await people_db.upsert_people(db, user_id=user_id, company_id=company_id, people=new)
+        await people_db.upsert_people(
+            db, user_id=user_id, company_id=company_id, people=new, goal_id=goal_id
+        )
     everyone = dossier.model_copy(update={"people": PeopleResult(people=known + new)})
-    await choose_contacts(db, user_id=user_id, company=company, dossier=everyone)
+    await choose_contacts(db, user_id=user_id, company=company, dossier=everyone, goal_id=goal_id)
     await db.commit()
 
 
-async def repick_contacts(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
+async def repick_contacts(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> None:
     """Chooses who to contact again over everyone stored, from the latest
     research. Does not commit. Nothing to choose from before the first
     research."""
-    company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     if company is None:
         raise _COMPANY_NOT_FOUND
     runs, _count = await research_run_db.list_research_runs(
-        db, user_id=user_id, company_id=company_id, limit=1
+        db, user_id=user_id, company_id=company_id, limit=1, goal_id=goal_id
     )
     if not runs:
         return
     dossier = CompanyDossier.model_validate(runs[0].raw_response)
-    rows = await people_db.list_people_for_company(db, user_id=user_id, company_id=company_id)
+    rows = await people_db.list_people_for_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     everyone = dossier.model_copy(
         update={"people": PeopleResult(people=[_as_person(row) for row in rows])}
     )
-    await choose_contacts(db, user_id=user_id, company=company, dossier=everyone)
+    await choose_contacts(db, user_id=user_id, company=company, dossier=everyone, goal_id=goal_id)
 
 
 def _as_person(row: PersonModel) -> Person:

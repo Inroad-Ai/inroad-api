@@ -77,8 +77,9 @@ async def create_pipeline_run(
     goal_id: UUID | None,
     kind: str,
     params: dict[str, Any] | None = None,
+    subject: str = "",
 ) -> PipelineRun:
-    run = PipelineRun(user_id=user_id, goal_id=goal_id, kind=kind, params=params)
+    run = PipelineRun(user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject)
     db.add(run)
     await db.commit()
     await db.refresh(run)

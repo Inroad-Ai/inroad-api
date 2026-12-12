@@ -25,9 +25,11 @@ async def start_goal_run(
     goal_id: UUID,
     kind: str,
     params: dict[str, Any] | None = None,
+    subject: str = "",
 ) -> PipelineRun:
-    """One active run per user, goal and kind: a second start returns the run
-    already in flight."""
+    """One active run per user, goal, kind and subject: a second start returns
+    the run already in flight. The subject tells apart runs of one kind that
+    are about different things, like drafts for different people."""
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.status != "active":
         raise AppError("goal_not_active", "Resume this goal before running it.", status_code=409)
@@ -41,7 +43,7 @@ async def start_goal_run(
         return active
     try:
         run = await pipeline_run_db.create_pipeline_run(
-            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
         )
     except IntegrityError:
         # A concurrent start won the unique index: hand back its run.

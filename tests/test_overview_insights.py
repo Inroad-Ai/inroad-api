@@ -12,6 +12,7 @@ from app.schemas.dossier import (
 )
 from app.services import companies as companies_service
 from app.services import overview_insights
+from tests.goal_helpers import goal_id_for
 from tests.test_contacts import _owner
 
 REMOTE = {"location": "Remote - Worldwide", "workplace_type": "remote"}
@@ -36,6 +37,7 @@ async def test_companies_with_a_fitting_role_come_first_with_one_next_step(db_se
         dossier=_dossier(
             "nofit.com", [RolePosting(title="Account Executive", url="https://n/1", **REMOTE)]
         ),
+        goal_id=await goal_id_for(db_session, owner),
     )
     await companies_service.save_research_result(
         db_session,
@@ -45,9 +47,12 @@ async def test_companies_with_a_fitting_role_come_first_with_one_next_step(db_se
             [RolePosting(title="Backend Engineer", url="https://f/1", **REMOTE)],
             people=[founder],
         ),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    found = await overview_insights.overview(db_session, user_id=owner)
+    found = await overview_insights.overview(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
     first, second = found.next_steps
 
     assert (first.domain, first.role_title, first.fitting_roles) == (
@@ -66,7 +71,9 @@ async def test_companies_with_a_fitting_role_come_first_with_one_next_step(db_se
 async def test_no_companies_means_an_empty_overview(db_session):
     owner = await _owner(db_session, "empty@steps.test")
 
-    found = await overview_insights.overview(db_session, user_id=owner)
+    found = await overview_insights.overview(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert found.next_steps == [] and found.skills == [] and found.hiring == []
 
@@ -84,10 +91,15 @@ async def test_skills_in_demand_count_the_fitting_roles_and_mark_what_the_person
         ),
     ]
     await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier("skills.com", postings)
+        db_session,
+        user_id=owner,
+        dossier=_dossier("skills.com", postings),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    found = await overview_insights.overview(db_session, user_id=owner)
+    found = await overview_insights.overview(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert [(s.skill, s.roles, s.have) for s in found.skills] == [
         ("Kafka", 2, False),

@@ -27,6 +27,7 @@ from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
 from app.services import research as research_service
 from app.services.connectors import enrichment as enrichment_service
+from tests import goal_defaults  # noqa: F401
 
 
 @pytest.fixture(autouse=True)

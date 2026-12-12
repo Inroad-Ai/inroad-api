@@ -42,6 +42,9 @@ class OutreachDraft(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     person_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("people.id", ondelete="CASCADE"), nullable=False
     )
@@ -62,6 +65,7 @@ class OutreachDraft(Base):
     )
 
     __table_args__ = (
+        Index("outreach_drafts_user_goal_idx", "user_id", "goal_id"),
         UniqueConstraint(
             "person_id",
             "channel",

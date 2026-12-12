@@ -96,3 +96,45 @@ async def test_goal_columns_and_run_goal_id_exist_at_head(test_database_url):
     assert goals["user_id"] is False and goals["intent"] is False and goals["status"] is False
     assert "text" not in goals
     assert runs["goal_id"] is True
+
+
+_BEFORE_GOAL_SCOPE = "f6a9d2c47e85"
+
+
+async def test_goal_scope_backfills_existing_rows_and_reverses(test_database_url):
+    config = Config(str(_ALEMBIC_INI))
+    config.attributes["configure_url"] = test_database_url
+    user_id = uuid.uuid4()
+    p = {"u": user_id}
+
+    await asyncio.to_thread(command.downgrade, config, _BEFORE_GOAL_SCOPE)
+    try:
+        await _run_sql(
+            test_database_url,
+            [
+                ("INSERT INTO users (id, email) VALUES (:u, :e)", {**p, "e": f"{user_id}@t.dev"}),
+                ("INSERT INTO companies (user_id, domain) VALUES (:u, 'acme.com')", p),
+            ],
+        )
+        await asyncio.to_thread(command.upgrade, config, "head")
+
+        rows = await _run_sql(
+            test_database_url,
+            [
+                (
+                    "SELECT c.goal_id = g.id, g.journey FROM companies c"
+                    " JOIN goals g ON g.user_id = c.user_id WHERE c.user_id = :u",
+                    p,
+                )
+            ],
+        )
+        assert rows == [(True, "job_seeker")]
+
+        await asyncio.to_thread(command.downgrade, config, _BEFORE_GOAL_SCOPE)
+        left = await _run_sql(
+            test_database_url, [("SELECT count(*) FROM companies WHERE user_id = :u", p)]
+        )
+        assert left == [(1,)]
+    finally:
+        await asyncio.to_thread(command.upgrade, config, "head")
+        await _run_sql(test_database_url, [("DELETE FROM users WHERE id = :u", p)])

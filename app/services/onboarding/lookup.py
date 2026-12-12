@@ -16,15 +16,15 @@ from app.db import onboarding_drafts as drafts_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import users as users_db
 from app.schemas.onboarding import ROW_KEYS, FoundRow, LookupStatus
-from app.services.onboarding.sources import domain_site, github, gravatar
+from app.services.onboarding.sources import domain_site, github, gravatar, personal_site
 from app.services.sourcing_client import SourcingClient, SourcingError
-from app.utils.http_client import get_client
+from app.utils.http_client import get_client, get_public_web_client
 
 logger = logging.getLogger(__name__)
 
 _MAX_VALUE = 300
 _THIN_BELOW = 3
-_SPECIAL_KEYS = ("name",)
+_SPECIAL_KEYS = ("name", "about")
 
 
 def normalise(rows: list[FoundRow]) -> list[FoundRow]:
@@ -98,6 +98,16 @@ async def run_lookup(
                 settings.onboarding_lookup_timeout_seconds,
             )
 
+        site = next((row.value for row in rows if row.key == "website"), None)
+        if site and site.startswith(("http://", "https://")):
+            rows += await _timed_step(
+                db,
+                run_id,
+                "personal_site",
+                lambda: personal_site.read(build_public_web(), site),
+                settings.onboarding_lookup_timeout_seconds,
+            )
+
     found = normalise(rows)
     await drafts_db.set_found(
         db,
@@ -114,6 +124,10 @@ async def run_lookup(
 
 def build_http() -> httpx.AsyncClient:
     return get_client()
+
+
+def build_public_web() -> httpx.AsyncClient:
+    return get_public_web_client()
 
 
 def build_client() -> SourcingClient | None:

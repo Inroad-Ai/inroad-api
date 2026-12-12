@@ -34,8 +34,8 @@ from app.schemas.onboarding import (
 )
 from app.services import pipeline_runs
 from app.services import sourcing_client as sc
-from app.services.onboarding import drafts, lookup, understand
-from app.services.onboarding.sources import domain_site, github, google, gravatar
+from app.services.onboarding import drafts, link, lookup, understand
+from app.services.onboarding.sources import domain_site, github, google, gravatar, personal_site
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -579,6 +579,19 @@ def test_routes_need_a_session(client):
     assert client.get("/api/onboarding/draft").status_code == 401
     assert client.post("/api/onboarding/understand", json={"about": "x"}).status_code == 401
     assert client.post("/api/onboarding/lookup/retry").status_code == 401
+    assert client.post("/api/onboarding/lookup/link", json={"url": "a.co"}).status_code == 401
+
+
+def test_link_route_reads_a_pasted_site(client, monkeypatch):
+    from app.routers import onboarding as route
+
+    monkeypatch.setattr(route, "get_client", lambda: public_web(nothing_public))
+    monkeypatch.setattr(route, "get_public_web_client", lambda: public_web(html_ok))
+    response = client.post(
+        "/api/onboarding/lookup/link", json={"url": "https://ada.example"}, headers=headers()
+    )
+    assert response.status_code == 200
+    assert response.json()["about"] == "Backend engineer building payment systems & tools."
 
 
 def test_understand_rejects_an_empty_answer(client):
@@ -762,3 +775,121 @@ async def test_github_commits_by_two_accounts_are_not_a_match():
         )
 
     assert await github.read(public_web(handler), "ada@example.com") == []
+
+
+# --- own links and own site ---
+
+SITE_HTML = (
+    "<html><head><title>Ada</title>"
+    '<meta name="description" content="Backend engineer building payment systems &amp; tools.">'
+    "</head></html>"
+)
+
+
+def html_ok(request):
+    return httpx.Response(200, text=SITE_HTML, headers={"content-type": "text/html"})
+
+
+def test_site_description_comes_from_its_own_meta_tags():
+    assert (
+        personal_site.description_of(SITE_HTML)
+        == "Backend engineer building payment systems & tools."
+    )
+    assert personal_site.description_of("<html><body>nothing</body></html>") is None
+
+
+async def test_a_site_without_html_or_a_description_gives_nothing():
+    json_page = lambda r: httpx.Response(200, json={}, headers={"content-type": "application/json"})  # noqa: E731
+    assert await personal_site.read(public_web(json_page), "https://ada.example") == []
+    bare = lambda r: httpx.Response(200, text="<p>hi</p>", headers={"content-type": "text/html"})  # noqa: E731
+    assert await personal_site.read(public_web(bare), "https://ada.example") == []
+
+
+async def test_pasted_github_link_fills_rows_and_about_from_the_profile():
+    def handler(request):
+        assert request.url.path == "/users/ada"
+        return httpx.Response(
+            200,
+            json={
+                "html_url": "https://github.com/ada",
+                "name": "Ada Lovelace",
+                "company": "@engines",
+                "location": "London",
+                "blog": "",
+                "bio": "Writes compilers.",
+            },
+        )
+
+    out = await link.read_link(
+        "github.com/ada", github_http=public_web(handler), web_http=public_web(nothing_public)
+    )
+    assert {r.key: r.value for r in out.rows} == {
+        "company": "engines",
+        "location": "London",
+        "github": "https://github.com/ada",
+    }
+    assert out.name == "Ada Lovelace" and out.about == "Writes compilers."
+    assert all(r.source == "public" and r.source_url for r in out.rows)
+
+
+async def test_pasted_personal_site_gives_its_description_only():
+    out = await link.read_link(
+        "https://ada.example", github_http=public_web(nothing_public), web_http=public_web(html_ok)
+    )
+    assert out.rows == [] and out.about == "Backend engineer building payment systems & tools."
+
+
+@pytest.mark.parametrize(
+    "url", ["https://linkedin.com/in/ada", "x.com/ada", "https://youtu.be/abc", "hello"]
+)
+async def test_social_and_non_links_are_never_opened(url):
+    def unreachable(request):
+        raise AssertionError("must not be fetched")
+
+    out = await link.read_link(
+        url, github_http=public_web(unreachable), web_http=public_web(unreachable)
+    )
+    assert out.rows == [] and out.about is None and out.name is None
+
+
+async def test_a_github_path_that_is_not_a_username_is_not_fetched():
+    def unreachable(request):
+        raise AssertionError("must not be fetched")
+
+    out = await link.read_link(
+        "https://github.com/../etc",
+        github_http=public_web(unreachable),
+        web_http=public_web(unreachable),
+    )
+    assert out.rows == []
+
+
+async def test_lookup_fills_about_from_the_github_bio_and_the_found_site(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
+
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 1, "items": [{"login": "ada"}]})
+        if request.url.path == "/users/ada":
+            return httpx.Response(
+                200,
+                json={
+                    "html_url": "https://github.com/ada",
+                    "name": "Ada Lovelace",
+                    "blog": "https://ada.example",
+                    "email": "ada@gmail.com",
+                    "bio": None,
+                },
+            )
+        return nothing_public(request)
+
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
+    monkeypatch.setattr(lookup, "build_public_web", lambda: public_web(html_ok))
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None
+    assert out.about == "Backend engineer building payment systems & tools."
+    assert "about" not in [r.key for r in out.rows]

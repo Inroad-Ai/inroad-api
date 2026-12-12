@@ -10,17 +10,21 @@ from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import (
+    ONBOARDING_LINK_PER_USER,
     ONBOARDING_LOOKUP_RETRY_PER_USER,
     ONBOARDING_UNDERSTAND_PER_USER,
 )
 from app.db.session import get_db
 from app.schemas.onboarding import (
+    LinkReadIn,
+    LinkReadOut,
     OnboardingDraftIn,
     OnboardingDraftOut,
     UnderstandIn,
     UnderstandOut,
 )
-from app.services.onboarding import drafts, understand
+from app.services.onboarding import drafts, link, understand
+from app.utils.http_client import get_client, get_public_web_client
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
 
@@ -75,3 +79,14 @@ async def understand_text(
     provider: BaseLLMProvider = Depends(get_understand_provider),
 ) -> UnderstandOut:
     return await understand.understand(about=body.about, goal=body.goal, provider=provider)
+
+
+@router.post(
+    "/lookup/link",
+    response_model=LinkReadOut,
+    dependencies=[Depends(limit_by_user(ONBOARDING_LINK_PER_USER))],
+)
+async def read_link(body: LinkReadIn, user_id: UUID = Depends(require_user_id)) -> LinkReadOut:
+    return await link.read_link(
+        body.url, github_http=get_client(), web_http=get_public_web_client()
+    )

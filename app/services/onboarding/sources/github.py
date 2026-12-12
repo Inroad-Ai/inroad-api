@@ -80,23 +80,38 @@ async def read(http: httpx.AsyncClient, email: str) -> list[FoundRow]:
     except (httpx.HTTPError, ValueError) as exc:
         logger.info("onboarding lookup: github gave nothing (%s)", type(exc).__name__)
         return []
+    return profile_rows(user, email)
+
+
+def profile_rows(user: dict, email: str | None = None) -> list[FoundRow]:
+    """Rows from a GitHub user record. With an address, a profile that publishes a
+    different one is not this person."""
     url = str(user.get("html_url") or "")
     public_email = (user.get("email") or "").strip().lower()
-    if not url or (public_email and public_email != email):
+    if not url or (email and public_email and public_email != email):
         return []
     now = datetime.now(UTC)
     company = (user.get("company") or "").lstrip("@").strip()
+    twitter = user.get("twitter_username")
     rows = [
         _row("name", user.get("name"), url, now),
         _row("company", company, url, now),
         _row("location", user.get("location"), url, now),
         _row("github", url, url, now),
         _row("website", _website(user.get("blog")), url, now),
-        _row(
-            "x",
-            f"https://x.com/{user['twitter_username']}" if user.get("twitter_username") else None,
-            url,
-            now,
-        ),
+        _row("x", f"https://x.com/{twitter}" if twitter else None, url, now),
+        _row("about", user.get("bio"), url, now),
     ]
     return [r for r in rows if r is not None]
+
+
+async def read_login(http: httpx.AsyncClient, login: str) -> list[FoundRow]:
+    """The profile a person pointed us at themselves."""
+    try:
+        detail = await http.get(f"{_API}/users/{login}", headers=_HEADERS)
+        if detail.status_code != 200:
+            return []
+        return profile_rows(detail.json())
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.info("onboarding lookup: github profile gave nothing (%s)", type(exc).__name__)
+        return []

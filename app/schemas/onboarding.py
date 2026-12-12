@@ -102,3 +102,15 @@ class UnderstandOut(BaseModel):
     meaning: str
     suggested_journey: JourneyKey
     fields: UnderstandFields
+
+
+class LinkReadIn(BaseModel):
+    url: str = Field(min_length=3, max_length=300)
+
+
+class LinkReadOut(BaseModel):
+    """What a pasted link said, to merge into rows the person has not filled."""
+
+    rows: list[DraftRow]
+    name: str | None = None
+    about: str | None = None

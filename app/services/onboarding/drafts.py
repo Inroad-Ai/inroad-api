@@ -112,6 +112,7 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
         elif row is not None:
             rows.append(DraftRow(**row.model_dump()))
 
+    about_row = found.get("about")
     name_row = found.get("name")
     name = edits.get("name", name_row.value if name_row else None)
     return OnboardingDraftOut(
@@ -119,7 +120,7 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
         name=name,
         rows=rows,
         step=draft.step,
-        about=draft.about,
+        about=draft.about or (about_row.value if about_row and draft.step <= 2 else ""),
         goal=draft.goal,
         journey=draft.journey,
     )

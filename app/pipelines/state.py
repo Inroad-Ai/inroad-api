@@ -54,6 +54,7 @@ class CompanyMatchState(BaseModel):
     provider: BaseLLMProvider | None
     pipeline_run_id: UUID
     user_id: UUID
+    goal_id: UUID
     profile: ProfileSnapshot
 
     search_queries: list[str] = Field(default_factory=list)

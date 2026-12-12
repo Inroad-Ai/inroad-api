@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
+from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
@@ -25,6 +26,7 @@ from app.core.rate_limit_policies import (
 from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db.session import async_session_factory, get_db
+from app.journeys.job_seeker import service as job_seeker_service
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -335,7 +337,8 @@ async def start_match(
     finished onboarding gets a clear 404 instead of a job that will just
     fail once picked up."""
     await profile_service.get_profile(db, user_id=user_id)
-    run = await matching_service.start_match_run(db, user_id=user_id)
+    goal = await job_seeker_service.default_goal(db, user_id=user_id)
+    run = await matching_service.start_match_run(db, user_id=user_id, goal_id=goal.id)
     return PipelineRunOut.model_validate(run)
 
 
@@ -347,7 +350,10 @@ async def list_matches(
 ) -> MatchRunListResponse:
     """The caller's match runs, newest first, each in the shape of
     GET /match/{run_id}. Empty list when they have never run one."""
-    return await matching_service.list_match_runs(db, user_id=user_id, limit=limit)
+    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
+    if goal is None:
+        return MatchRunListResponse(items=[])
+    return await matching_service.list_match_runs(db, user_id=user_id, goal_id=goal.id, limit=limit)
 
 
 @router.get("/match/latest", response_model=MatchRunResult)
@@ -359,7 +365,10 @@ async def get_latest_match(
     are researched. When that run failed or saved nothing, `last_with_matches`
     is the id of the latest earlier run that saved matches (fetch it with
     GET /match/{run_id}). 404 when they have never run one."""
-    return await matching_service.get_latest_match_run(db, user_id=user_id)
+    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
+    if goal is None:
+        raise AppError("match_run_not_found", "Match run not found", status_code=404)
+    return await matching_service.get_latest_match_run(db, user_id=user_id, goal_id=goal.id)
 
 
 @router.get("/match/{run_id}", response_model=MatchRunResult)

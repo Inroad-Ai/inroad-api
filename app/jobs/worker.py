@@ -9,7 +9,6 @@ from arq.connections import RedisSettings
 from app.core.settings import settings
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
-from app.jobs.match_companies import match_companies
 from app.jobs.parse_career_arc import parse_career_arc_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
 from app.jobs.sync_opportunities import sync_opportunities
@@ -19,18 +18,19 @@ from app.jobs.timeouts import (
     JOB_TIMEOUT_SECONDS,
     OUTREACH_DRAFT_TIMEOUT_SECONDS,
 )
+from app.journeys.loader import worker_functions
 from app.services.research_jobs import complete_company_research
 
 
 class WorkerSettings:
     functions = [
-        match_companies,
         complete_company_research,
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.
         func(sync_ratings, keep_result=0),
         func(draft_outreach_job, timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
+        *worker_functions(),
     ]
     cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron()]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

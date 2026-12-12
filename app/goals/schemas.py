@@ -37,3 +37,7 @@ class GoalOut(BaseModel):
 class GoalListOut(BaseModel):
     items: list[GoalOut]
     max_active: int
+
+
+class RunCreate(BaseModel):
+    kind: str = Field(min_length=1, max_length=60)

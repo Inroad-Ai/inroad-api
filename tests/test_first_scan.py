@@ -14,6 +14,7 @@ from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.services import email as email_service
 from app.services import match_ready_email
 from app.services import pipeline_runs as pipeline_runs_service
+from tests.goal_helpers import goal_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -82,7 +83,9 @@ async def _company(db, user, domain):
 
 
 async def _run_with_matches(db, user, saved):
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db, user_id=user, goal_id=(await goal_for(db, user)).id, kind="company_match"
+    )
     step = await pipeline_step_db.start_step(db, pipeline_run_id=run.id, step_name="save_matches")
     await pipeline_step_db.finish_step(
         db,
@@ -90,6 +93,7 @@ async def _run_with_matches(db, user, saved):
         status="succeeded",
         output={"saved_company_ids": [str(i) for i in saved]},
     )
+    await pipeline_run_db.mark_finished(db, run_id=run.id, status="completed")
     return run.id
 
 
@@ -105,14 +109,22 @@ async def test_first_scan_sends_one_email_and_a_later_scan_does_not(db_session, 
 
     first = await _run_with_matches(db_session, user, [company])
     assert await match_ready_email.send_if_first(
-        db_session, user_id=user, run_id=first, ready=[company]
+        db_session,
+        user_id=user,
+        goal_id=(await goal_for(db_session, user)).id,
+        run_id=first,
+        ready=[company],
     )
     assert sent[0]["to"] == "ready@example.com"
     assert "acme.com" in sent[0]["body"]
 
     second = await _run_with_matches(db_session, user, [company])
     assert not await match_ready_email.send_if_first(
-        db_session, user_id=user, run_id=second, ready=[company]
+        db_session,
+        user_id=user,
+        goal_id=(await goal_for(db_session, user)).id,
+        run_id=second,
+        ready=[company],
     )
     assert len(sent) == 1
 
@@ -125,4 +137,10 @@ async def test_no_email_when_nothing_was_researched(db_session, monkeypatch):
     user = await make_user(db_session, "none@example.com")
     run = await _run_with_matches(db_session, user, [])
 
-    assert not await match_ready_email.send_if_first(db_session, user_id=user, run_id=run, ready=[])
+    assert not await match_ready_email.send_if_first(
+        db_session,
+        user_id=user,
+        goal_id=(await goal_for(db_session, user)).id,
+        run_id=run,
+        ready=[],
+    )

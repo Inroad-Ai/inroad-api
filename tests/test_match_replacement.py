@@ -20,6 +20,7 @@ from app.services import matching as matching_service
 from app.services import sourcing_client as sc
 from app.services import sourcing_research as sr
 from app.services.sourcing_research import SourcingResearchFailed
+from tests.goal_helpers import goal_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -52,7 +53,10 @@ def research(monkeypatch, db_session):
 async def _start(db_session, domains, *, spares, limit=1):
     user_id = await make_user(db_session, f"swap-{len(domains)}-{len(spares)}@pipeline.test")
     run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=user_id, kind="company_match"
+        db_session,
+        user_id=user_id,
+        goal_id=(await goal_for(db_session, user_id)).id,
+        kind="company_match",
     )
     saved = [
         await companies_service.save_matched_company(

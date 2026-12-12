@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.db.session import get_db
-from app.goals import service
-from app.goals.schemas import GoalCreate, GoalListOut, GoalOut, GoalUpdate
+from app.goals import runs, service
+from app.goals.schemas import GoalCreate, GoalListOut, GoalOut, GoalUpdate, RunCreate
+from app.schemas.pipeline import PipelineRunOut
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -72,3 +73,36 @@ async def delete_goal(
     goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
 ) -> None:
     await service.delete_goal(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.post("/{goal_id}/runs", response_model=PipelineRunOut, status_code=status.HTTP_201_CREATED)
+async def start_run(
+    goal_id: UUID,
+    body: RunCreate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/runs/latest", response_model=PipelineRunOut)
+async def latest_run(
+    goal_id: UUID,
+    kind: str,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.get_latest_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/runs/{run_id}", response_model=PipelineRunOut)
+async def get_run(
+    goal_id: UUID,
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.get_goal_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return PipelineRunOut.model_validate(run)

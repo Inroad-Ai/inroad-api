@@ -762,7 +762,7 @@ async def test_polling_a_run_under_another_person_404s(db_session, monkeypatch):
         db_session, user_id=user_id, person_id=person.id
     )
     match_run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=user_id, kind="company_match"
+        db_session, user_id=user_id, goal_id=None, kind="company_match"
     )
 
     for run_id, person_id in ((run.id, other.id), (match_run.id, person.id)):
@@ -815,7 +815,9 @@ async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_ses
 
     assert (exc_info.value.code, exc_info.value.status_code) == ("queue_unavailable", 503)
     assert (
-        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="outreach_draft")
+        await pipeline_run_db.find_active_run(
+            db_session, user_id=user_id, goal_id=None, kind="outreach_draft"
+        )
         is None
     )
 

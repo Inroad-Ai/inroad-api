@@ -5,6 +5,7 @@ the test's own db_session instead of a real connection."""
 
 from __future__ import annotations
 
+import uuid
 from contextlib import asynccontextmanager
 
 import pytest
@@ -13,6 +14,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs import match_companies as match_companies_module
 from app.jobs import pipeline_job
+from tests.goal_helpers import goal_for
 from tests.helpers import make_user
 
 
@@ -37,7 +39,12 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
     this is a retried invocation, not a new request."""
     _patch_session_factory(monkeypatch, db_session)
     owner = await make_user(db_session, "job-noop@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
     await pipeline_run_db.claim_run(db_session, run_id=run.id)  # already running
 
     called = False
@@ -49,28 +56,35 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 
     monkeypatch.setattr(match_companies_module, "build_company_match_graph", unreachable_graph)
 
-    await match_companies_module.match_companies({}, str(run.id), str(owner))
+    await match_companies_module.match_companies({}, str(run.id), str(owner), str(run.goal_id))
 
     assert called is False
 
 
-async def test_job_fails_the_run_when_no_profile_exists(db_session, monkeypatch):
+async def test_job_fails_the_run_when_the_goal_is_gone(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
-    owner = await make_user(db_session, "job-noprofile@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    owner = await make_user(db_session, "job-nogoal@pipeline.test")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=owner, goal_id=None, kind="company_match"
+    )
 
-    with pytest.raises(Exception, match="No profile yet"):
-        await match_companies_module.match_companies({}, str(run.id), str(owner))
+    with pytest.raises(Exception, match="Goal not found"):
+        await match_companies_module.match_companies({}, str(run.id), str(owner), str(uuid.uuid4()))
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=run.id)
     assert fetched.status == "failed"
-    assert "No profile yet" in fetched.error
+    assert "Goal not found" in fetched.error
 
 
 async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
     owner = await make_user(db_session, "job-success@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
 
     from app.models.profile import Profile
 
@@ -93,7 +107,7 @@ async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
     monkeypatch.setattr(match_companies_module, "build_company_match_graph", lambda: FakeGraph())
     monkeypatch.setattr(match_companies_module, "get_llm_provider", lambda: FakeProvider())
 
-    await match_companies_module.match_companies({}, str(run.id), str(owner))
+    await match_companies_module.match_companies({}, str(run.id), str(owner), str(run.goal_id))
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=run.id)
     assert fetched.status == "completed"

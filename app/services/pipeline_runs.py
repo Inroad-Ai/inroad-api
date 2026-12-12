@@ -25,17 +25,23 @@ async def start_run(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID | None = None,
     kind: str,
     job_name: str,
     job_args: tuple[Any, ...] = (),
     params: dict[str, Any] | None = None,
 ) -> PipelineRun:
-    """The job is called with the run id first, then `job_args`."""
-    active = await pipeline_run_db.find_active_run(db, user_id=user_id, kind=kind, params=params)
+    """The job is called with the run id first, then `job_args`. `goal_id` is
+    None for a run that belongs to the user, not to a goal."""
+    active = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+    )
     if active is not None:
         return active
 
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, kind=kind, params=params)
+    run = await pipeline_run_db.create_pipeline_run(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+    )
     try:
         await get_arq_pool().enqueue_job(job_name, str(run.id), *job_args)
     except (RedisError, OSError) as exc:

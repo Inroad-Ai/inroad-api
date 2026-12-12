@@ -32,14 +32,14 @@ def build_body(domains: list[str], link: str) -> str:
 
 
 async def send_if_first(
-    db: AsyncSession, *, user_id: UUID, run_id: UUID, ready: list[UUID]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID, ready: list[UUID]
 ) -> bool:
     """`ready` is the companies this scan researched. True when an email went."""
     if not settings.match_ready_email_enabled or not ready:
         return False
     try:
         earlier = await pipeline_run_db.latest_run_id_with_matches(
-            db, user_id=user_id, kind=_KIND, excluding=run_id
+            db, user_id=user_id, goal_id=goal_id, kind=_KIND, excluding=run_id
         )
         if earlier is not None:
             return False  # not their first scan

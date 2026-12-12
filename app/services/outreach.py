@@ -483,7 +483,7 @@ async def list_active_draft_runs(
     reloaded) mid-draft can pick up where the last one left off."""
     await people_records.get_person(db, user_id=user_id, person_id=person_id)
     runs = await pipeline_run_db.list_active_runs(
-        db, user_id=user_id, kind=_DRAFT_KIND, params={"person_id": str(person_id)}
+        db, user_id=user_id, goal_id=None, kind=_DRAFT_KIND, params={"person_id": str(person_id)}
     )
     return [await _run_result(db, user_id=user_id, person_id=person_id, run=run) for run in runs]
 

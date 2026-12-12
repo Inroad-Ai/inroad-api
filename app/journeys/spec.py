@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
-from fastapi import APIRouter
 from pydantic import BaseModel
 
 
@@ -14,7 +12,9 @@ class JourneySpec:
     writing its package and one line in registry.JOURNEYS, nothing else.
 
     `pipelines` maps each run kind to the arq job that runs it; every such job
-    is called as job(ctx, run_id, user_id, goal_id)."""
+    is called as job(ctx, run_id, user_id, goal_id). `jobs`, `router` and
+    `snapshot_builder` are dotted "module:name" paths, imported only by the
+    worker and the app, so a spec never imports the code it describes."""
 
     key: str
     label: str
@@ -23,6 +23,10 @@ class JourneySpec:
     profile_fields: tuple[str, ...]
     run_kinds: tuple[str, ...]
     pipelines: Mapping[str, str]
-    router: APIRouter | None = None
-    snapshot_builder: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None
-    schedules: tuple[Any, ...] = field(default_factory=tuple)
+    jobs: tuple[str, ...] = ()
+    router: str | None = None
+    snapshot_builder: str | None = None
+    schedules: tuple[str, ...] = field(default_factory=tuple)
+
+    def job_names(self) -> frozenset[str]:
+        return frozenset(path.partition(":")[2] for path in self.jobs)

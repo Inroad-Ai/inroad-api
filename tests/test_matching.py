@@ -14,6 +14,7 @@ from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.services import matching as matching_service
 from app.services import pipeline_runs as pipeline_runs_service
+from tests.goal_helpers import goal_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -37,18 +38,24 @@ async def test_start_match_run_creates_and_enqueues(db_session, monkeypatch):
     pool = _patch_pool(monkeypatch)
     owner = await make_user(db_session, "start@matching.test")
 
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    goal = await goal_for(db_session, owner)
+    run = await matching_service.start_match_run(db_session, user_id=owner, goal_id=goal.id)
 
     assert run.status == "pending"
-    assert pool.enqueued == [("match_companies", (str(run.id), str(owner)))]
+    assert run.goal_id == goal.id
+    assert pool.enqueued == [("match_companies", (str(run.id), str(owner), str(goal.id)))]
 
 
 async def test_second_click_reuses_the_active_run_not_a_new_one(db_session, monkeypatch):
     pool = _patch_pool(monkeypatch)
     owner = await make_user(db_session, "reuse@matching.test")
 
-    first = await matching_service.start_match_run(db_session, user_id=owner)
-    second = await matching_service.start_match_run(db_session, user_id=owner)
+    first = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
+    second = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert first.id == second.id
     assert len(pool.enqueued) == 1
@@ -58,10 +65,14 @@ async def test_a_new_run_can_start_once_the_old_one_finished(db_session, monkeyp
     pool = _patch_pool(monkeypatch)
     owner = await make_user(db_session, "refire@matching.test")
 
-    first = await matching_service.start_match_run(db_session, user_id=owner)
+    first = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     await pipeline_run_db.mark_finished(db_session, run_id=first.id, status="completed")
 
-    second = await matching_service.start_match_run(db_session, user_id=owner)
+    second = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert second.id != first.id
     assert len(pool.enqueued) == 2
@@ -71,7 +82,9 @@ async def test_get_match_run_404s_for_another_users_run(db_session, monkeypatch)
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "owner@matching.test")
     other = await make_user(db_session, "other@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     with pytest.raises(AppError):
         await matching_service.get_match_run(db_session, user_id=other, run_id=run.id)
@@ -85,7 +98,9 @@ async def test_get_match_run_has_no_matched_companies_before_they_are_saved(
 ):
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "pending-read@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
 
@@ -98,7 +113,9 @@ async def test_get_match_run_reads_matched_companies_from_the_save_step(db_sessi
 
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "completed-read@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     company_id = str(uuid.uuid4())
     step = await pipeline_step_db.start_step(
@@ -120,7 +137,9 @@ async def test_matches_show_while_their_research_is_still_running(db_session, mo
 
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "running-read@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     await pipeline_run_db.claim_run(db_session, run_id=run.id)
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
 
@@ -145,24 +164,36 @@ async def test_the_latest_match_run_is_the_callers_newest(db_session, monkeypatc
     owner = await make_user(db_session, "latest@matching.test")
     other = await make_user(db_session, "latest-other@matching.test")
     with pytest.raises(AppError):
-        await matching_service.get_latest_match_run(db_session, user_id=owner)
+        await matching_service.get_latest_match_run(
+            db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+        )
 
-    first = await matching_service.start_match_run(db_session, user_id=owner)
+    first = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     await pipeline_run_db.mark_finished(db_session, run_id=first.id, status="completed")
     # One test transaction gives every row the same now(): age the first.
     first.created_at = first.created_at - timedelta(minutes=5)
     await db_session.commit()
-    newest = await matching_service.start_match_run(db_session, user_id=owner)
-    await matching_service.start_match_run(db_session, user_id=other)
+    newest = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
+    await matching_service.start_match_run(
+        db_session, user_id=other, goal_id=(await goal_for(db_session, other)).id
+    )
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     assert latest.id == newest.id
 
 
 async def test_a_scan_says_what_it_checked_and_why_it_left_openings_out(db_session, monkeypatch):
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "left-out@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     step = await matching_service.start_pipeline_step(
         db_session, pipeline_run_id=run.id, step_name="discover_candidates"
     )
@@ -206,7 +237,9 @@ async def test_failed_searches_are_explained_so_an_empty_result_does_not_read_as
 ):
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "notes@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     step = await matching_service.start_pipeline_step(
         db_session, pipeline_run_id=run.id, step_name="discover_candidates"
     )
@@ -232,7 +265,9 @@ async def test_failed_searches_are_explained_so_an_empty_result_does_not_read_as
 async def test_the_scan_reports_which_stage_it_is_in(db_session, monkeypatch):
     _patch_pool(monkeypatch)
     owner = await make_user(db_session, "stage@matching.test")
-    run = await matching_service.start_match_run(db_session, user_id=owner)
+    run = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     searching = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
     assert searching.stage == "searching"
@@ -268,7 +303,12 @@ async def _finished_run(db_session, owner, *, minutes_ago: int, status: str, sav
     gives every row the same now(), so ordering needs explicit ages)."""
     from app.db import pipeline_step as pipeline_step_db
 
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
     run.created_at = run.created_at - timedelta(minutes=minutes_ago)
     if saved:
         step = await pipeline_step_db.start_step(
@@ -292,7 +332,9 @@ async def test_the_history_lists_the_callers_runs_newest_first_with_their_result
     new = await _finished_run(db_session, owner, minutes_ago=5, status="failed", saved=[])
     await _finished_run(db_session, other, minutes_ago=1, status="completed", saved=[])
 
-    history = await matching_service.list_match_runs(db_session, user_id=owner, limit=20)
+    history = await matching_service.list_match_runs(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id, limit=20
+    )
 
     assert [item.id for item in history.items] == [new.id, old.id]
     assert history.items[1].matched_company_ids == [uuid.UUID(company_id)]
@@ -302,11 +344,17 @@ async def test_the_history_lists_the_callers_runs_newest_first_with_their_result
 
 async def test_the_history_respects_the_limit_and_is_empty_without_runs(db_session):
     owner = await make_user(db_session, "limit@matching.test")
-    assert (await matching_service.list_match_runs(db_session, user_id=owner, limit=20)).items == []
+    assert (
+        await matching_service.list_match_runs(
+            db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id, limit=20
+        )
+    ).items == []
     for age in (3, 2, 1):
         await _finished_run(db_session, owner, minutes_ago=age, status="completed", saved=[])
 
-    history = await matching_service.list_match_runs(db_session, user_id=owner, limit=2)
+    history = await matching_service.list_match_runs(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id, limit=2
+    )
 
     assert len(history.items) == 2
 
@@ -319,7 +367,9 @@ async def test_a_failed_newest_run_points_at_the_last_run_that_saved_matches(db_
     await _finished_run(db_session, owner, minutes_ago=30, status="completed", saved=[])
     failed = await _finished_run(db_session, owner, minutes_ago=5, status="failed", saved=[])
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert latest.id == failed.id
     assert latest.status.value == "failed"
@@ -332,7 +382,9 @@ async def test_an_empty_newest_run_with_no_earlier_matches_has_no_pointer(db_ses
     await _finished_run(db_session, owner, minutes_ago=30, status="completed", saved=[])
     newest = await _finished_run(db_session, owner, minutes_ago=5, status="completed", saved=[])
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert (latest.id, latest.last_with_matches) == (newest.id, None)
 
@@ -346,7 +398,9 @@ async def test_a_newest_run_that_saved_matches_has_no_pointer(db_session):
         db_session, owner, minutes_ago=5, status="failed", saved=[str(uuid.uuid4())]
     )
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert latest.id == newest.id
     assert latest.last_with_matches is None
@@ -358,9 +412,13 @@ async def test_a_running_newest_run_has_no_pointer(db_session, monkeypatch):
     await _finished_run(
         db_session, owner, minutes_ago=30, status="completed", saved=[str(uuid.uuid4())]
     )
-    running = await matching_service.start_match_run(db_session, user_id=owner)
+    running = await matching_service.start_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert (latest.id, latest.last_with_matches) == (running.id, None)
 
@@ -373,6 +431,8 @@ async def test_another_users_matches_never_become_the_pointer(db_session):
     )
     await _finished_run(db_session, owner, minutes_ago=5, status="failed", saved=[])
 
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
 
     assert latest.last_with_matches is None

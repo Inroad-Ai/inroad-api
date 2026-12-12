@@ -16,10 +16,12 @@ from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.db.pipeline_run import ANY_GOAL, GoalScope
+from app.goals import runs as goal_runs
+from app.journeys.job_seeker import service as job_seeker_service
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
-from app.services import pipeline_runs as pipeline_runs_service
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +29,10 @@ _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
 
 
-async def start_match_run(db: AsyncSession, *, user_id: UUID) -> PipelineRun:
+async def start_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
     same run rather than queueing a duplicate."""
-    return await pipeline_runs_service.start_run(
-        db, user_id=user_id, kind=_KIND, job_name="match_companies", job_args=(str(user_id),)
-    )
+    return await goal_runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
 
 
 async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
@@ -42,35 +42,44 @@ async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
     if not settings.match_start_on_profile_save:
         return
     try:
-        await start_match_run(db, user_id=user_id)
+        goal = await job_seeker_service.default_goal(db, user_id=user_id)
+        await start_match_run(db, user_id=user_id, goal_id=goal.id)
     except Exception:  # noqa: BLE001 - the profile is saved; the scan is a bonus
         logger.warning("first match scan was not started for user %s", user_id, exc_info=True)
 
 
-async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MatchRunResult:
-    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+async def get_match_run(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: GoalScope = ANY_GOAL
+) -> MatchRunResult:
+    run = await pipeline_run_db.get_pipeline_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
+    )
     if run is None:
         raise _RUN_NOT_FOUND
     return await _result(db, run)
 
 
-async def get_latest_match_run(db: AsyncSession, *, user_id: UUID) -> MatchRunResult:
-    """The caller's most recent match run, so a page can follow one it did
+async def get_latest_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> MatchRunResult:
+    """The goal's most recent match run, so a page can follow one it did
     not start (the dashboard after onboarding)."""
-    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, kind=_KIND)
+    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
     if run is None:
         raise _RUN_NOT_FOUND
     result = await _result(db, run)
     if result.stage == "done" and not result.matched_company_ids:
         # A failed or empty newest run must not hide an earlier run's matches.
         result.last_with_matches = await pipeline_run_db.latest_run_id_with_matches(
-            db, user_id=user_id, kind=_KIND, excluding=run.id
+            db, user_id=user_id, goal_id=goal_id, kind=_KIND, excluding=run.id
         )
     return result
 
 
-async def list_match_runs(db: AsyncSession, *, user_id: UUID, limit: int) -> MatchRunListResponse:
-    runs = await pipeline_run_db.list_runs(db, user_id=user_id, kind=_KIND, limit=limit)
+async def list_match_runs(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> MatchRunListResponse:
+    runs = await pipeline_run_db.list_runs(
+        db, user_id=user_id, goal_id=goal_id, kind=_KIND, limit=limit
+    )
     return MatchRunListResponse(items=[await _result(db, run) for run in runs])
 
 

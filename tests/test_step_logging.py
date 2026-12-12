@@ -33,7 +33,9 @@ async def _step_row(db_session, run_id: UUID) -> PipelineStep:
 
 async def test_logged_step_records_success_and_output(db_session):
     owner = await make_user(db_session, "logstep-ok@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=owner, goal_id=None, kind="company_match"
+    )
 
     @logged_step("a_step")
     async def do_thing(state: FakeState) -> dict:
@@ -51,7 +53,9 @@ async def test_logged_step_records_success_and_output(db_session):
 
 async def test_logged_step_records_failure_and_reraises(db_session):
     owner = await make_user(db_session, "logstep-fail@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=owner, goal_id=None, kind="company_match"
+    )
 
     @logged_step("a_failing_step")
     async def do_thing(state: FakeState) -> dict:

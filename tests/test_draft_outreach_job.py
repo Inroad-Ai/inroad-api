@@ -36,6 +36,7 @@ async def _new_run(db_session, user_id, person_id, sequence_index=0):
     return await pipeline_run_db.create_pipeline_run(
         db_session,
         user_id=user_id,
+        goal_id=None,
         kind="outreach_draft",
         params={"person_id": str(person_id), "sequence_index": sequence_index},
     )

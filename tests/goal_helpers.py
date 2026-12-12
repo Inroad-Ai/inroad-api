@@ -19,3 +19,15 @@ def fake_journey(key: str = "fake", kinds: tuple[str, ...] = ("fake_run",)) -> J
         run_kinds=kinds,
         pipelines={kind: f"{kind}_job" for kind in kinds},
     )
+
+
+async def goal_for(db, user_id, journey: str = "job_seeker"):
+    """The user's one goal of this journey, created empty on first use."""
+    from app.goals import db as goals_db
+
+    for goal in await goals_db.list_goals(db, user_id=user_id):
+        if goal.journey == journey:
+            return goal
+    return await goals_db.create_goal(
+        db, user_id=user_id, journey=journey, title=f"{journey} goal", intent={}
+    )

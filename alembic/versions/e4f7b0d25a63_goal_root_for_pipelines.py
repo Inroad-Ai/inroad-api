@@ -18,7 +18,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 OLD_KINDS = "('company_match', 'outreach_draft', 'career_arc_parse', 'onboarding_lookup')"
 OLD_JOURNEYS = "('job_seeker', 'founder', 'explore', 'meet_people')"
-GOAL_KINDS = "('company_match', 'outreach_draft')"
+GOAL_KINDS = "('company_match')"
 
 _BACKFILL_GOALS = """
 INSERT INTO goals (user_id, journey, title, intent, intent_version, status)

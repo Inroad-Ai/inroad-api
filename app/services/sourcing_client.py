@@ -35,6 +35,7 @@ from app.schemas.discover import DiscoverQueryOut
 from app.schemas.sourcing import (
     SourcingCollectionRun,
     SourcingCompanyBackersList,
+    SourcingCompanyProfile,
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
     SourcingFundingRounds,
@@ -327,6 +328,20 @@ class SourcingClient:
             expected=(200,),
         )
         return self._parse(response, SourcingSignalList, "signal list")
+
+    async def company_profile(self, domain: str) -> SourcingCompanyProfile:
+        """Name and description read from the company's own homepage. Only a
+        domain crosses; SourcingRunNotFound means the site could not be read."""
+        normalized = normalize_domain(domain)
+        if not is_valid_domain(normalized):
+            raise SourcingRequestRejected("invalid_domain")
+        response = await self._send(
+            "GET",
+            f"/v1/company-profile?{urlencode({'domain': normalized})}",
+            scope=SCOPE_RESEARCH_READ,
+            expected=(200,),
+        )
+        return self._parse(response, SourcingCompanyProfile, "company profile")
 
     async def list_funding_rounds(self, *, since: date, limit: int = 100) -> SourcingFundingRounds:
         query = urlencode({"since": since.isoformat(), "limit": limit})

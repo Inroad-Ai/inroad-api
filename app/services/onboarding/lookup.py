@@ -11,12 +11,20 @@ from uuid import UUID
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.llm.base import BaseLLMProvider
+from app.core.llm.provider import get_llm_provider
 from app.core.settings import settings
 from app.db import onboarding_drafts as drafts_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import users as users_db
 from app.schemas.onboarding import ROW_KEYS, FoundRow, LookupStatus
-from app.services.onboarding.sources import domain_site, github, gravatar, personal_site
+from app.services.onboarding.sources import (
+    domain_site,
+    github,
+    gravatar,
+    personal_site,
+    site_profile,
+)
 from app.services.sourcing_client import SourcingClient, SourcingError
 from app.utils.http_client import get_client, get_public_web_client
 
@@ -100,13 +108,14 @@ async def run_lookup(
 
         site = next((row.value for row in rows if row.key == "website"), None)
         if site and site.startswith(("http://", "https://")):
-            rows += await _timed_step(
+            page = await _timed_step(
                 db,
                 run_id,
                 "personal_site",
-                lambda: personal_site.read(build_public_web(), site),
+                lambda: _read_site(site),
                 settings.onboarding_lookup_timeout_seconds,
             )
+            rows += page
 
     found = normalise(rows)
     await drafts_db.set_found(
@@ -120,6 +129,21 @@ async def run_lookup(
         len(found),
         sorted({row.source_name for row in found}),
     )
+
+
+async def _read_site(site: str) -> list[FoundRow]:
+    """The site's description, and with the model switched on, role and employer."""
+    page = await personal_site.fetch(build_public_web(), site)
+    if page is None:
+        return []
+    rows = [row for row in [personal_site.about_row(*page)] if row]
+    if settings.onboarding_site_read_enabled:
+        rows += await site_profile.read(build_provider(), page)
+    return rows
+
+
+def build_provider() -> BaseLLMProvider:
+    return get_llm_provider()
 
 
 def build_http() -> httpx.AsyncClient:

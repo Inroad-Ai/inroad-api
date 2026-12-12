@@ -28,26 +28,35 @@ def description_of(html: str) -> str | None:
     return found.get("description") or found.get("og:description") or None
 
 
-async def read(http: httpx.AsyncClient, url: str) -> list[FoundRow]:
-    """What a person's own site says about itself. The client must be the public-web
-    one, since the address came from a profile and could point anywhere."""
+async def fetch(http: httpx.AsyncClient, url: str) -> tuple[str, str] | None:
+    """The page's HTML and its final address. The client must be the public-web one,
+    since the address came from a profile and could point anywhere."""
     try:
         response = await http.get(url, headers={"Accept": "text/html"})
     except httpx.HTTPError as exc:
         logger.info("onboarding lookup: website gave nothing (%s)", type(exc).__name__)
-        return []
+        return None
     if response.status_code != 200 or "html" not in response.headers.get("content-type", ""):
-        return []
-    text = description_of(response.text)
+        return None
+    return response.text[:_MAX_BYTES], str(response.url)
+
+
+def about_row(html: str, url: str) -> FoundRow | None:
+    text = description_of(html)
     if not text:
-        return []
-    return [
-        FoundRow(
-            key="about",
-            value=text,
-            source="public",
-            source_name=SOURCE_NAME,
-            source_url=str(response.url),
-            read_at=datetime.now(UTC),
-        )
-    ]
+        return None
+    return FoundRow(
+        key="about",
+        value=text,
+        source="public",
+        source_name=SOURCE_NAME,
+        source_url=url,
+        read_at=datetime.now(UTC),
+    )
+
+
+async def read(http: httpx.AsyncClient, url: str) -> list[FoundRow]:
+    """What a person's own site says about itself in its description tag."""
+    page = await fetch(http, url)
+    row = about_row(*page) if page else None
+    return [row] if row else []

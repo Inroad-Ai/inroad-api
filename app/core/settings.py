@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     onboarding_person_lookup_enabled: bool = Field(
         default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
     )
+    # Reads role and employer from the person's own website with one model call.
+    onboarding_site_read_enabled: bool = Field(
+        default=False, validation_alias="INROAD_ONBOARDING_SITE_READ_ENABLED"
+    )
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )

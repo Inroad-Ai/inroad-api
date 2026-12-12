@@ -15,6 +15,10 @@ from app.journeys.registry import get_journey
 from app.models.pipeline_run import PipelineRun
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
+# Kinds a person can start with only a goal. Others need params (a draft needs a
+# person) and have their own routes.
+STARTABLE_BY_GOAL = frozenset({"company_match"})
+
 _RUN_NOT_FOUND = AppError("run_not_found", "Run not found", status_code=404)
 
 
@@ -34,7 +38,7 @@ async def start_goal_run(
     if goal.status != "active":
         raise AppError("goal_not_active", "Resume this goal before running it.", status_code=409)
     spec = get_journey(goal.journey)
-    if kind not in spec.run_kinds:
+    if kind not in spec.run_kinds or (params is None and kind not in STARTABLE_BY_GOAL):
         raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
     active = await pipeline_run_db.find_active_run(
         db, user_id=user_id, goal_id=goal_id, kind=kind, params=params

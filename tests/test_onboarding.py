@@ -343,6 +343,15 @@ async def test_retry_while_running_is_refused_and_after_a_finish_starts_again(
     assert len(queue) == 2 and queue[1][1] != queue[0][1]
 
 
+async def test_retry_is_allowed_when_the_lookup_job_died(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await pipeline_run_db.mark_finished(
+        db_session, run_id=UUID(queue[0][1]), status="failed", error="x", error_code="internal"
+    )
+    out = await drafts.retry_lookup(db_session, user_id=user_id)
+    assert out.lookup_status == "pending" and len(queue) == 2
+
+
 async def test_retry_with_no_draft_is_404(db_session, queue):
     user_id = await make_user(db_session, "none@acme.test")
     with pytest.raises(AppError) as missing:
@@ -848,7 +857,17 @@ async def test_pasted_personal_site_gives_its_description_only():
 
 
 @pytest.mark.parametrize(
-    "url", ["https://linkedin.com/in/ada", "x.com/ada", "https://youtu.be/abc", "hello"]
+    "url",
+    [
+        "https://linkedin.com/in/ada",
+        "x.com/ada",
+        "https://youtu.be/abc",
+        "hello",
+        "https://uk.linkedin.com/in/ada",
+        "https://lnkd.in/abc",
+        "https://m.youtube.com/@ada",
+        "https://mobile.twitter.com/ada",
+    ],
 )
 async def test_social_and_non_links_are_never_opened(url):
     def unreachable(request):
@@ -858,6 +877,23 @@ async def test_social_and_non_links_are_never_opened(url):
         url, github_http=public_web(unreachable), web_http=public_web(unreachable)
     )
     assert out.rows == [] and out.about is None and out.name is None
+
+
+async def test_a_social_address_found_on_a_profile_is_not_fetched_either():
+    def unreachable(request):
+        raise AssertionError("must not be fetched")
+
+    assert await personal_site.fetch(public_web(unreachable), "https://linkedin.com/in/ada") is None
+
+
+async def test_a_redirect_to_a_social_site_is_dropped():
+    def hop(request):
+        if request.url.host == "ada.test":
+            return httpx.Response(302, headers={"location": "https://www.linkedin.com/in/ada"})
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="<html>x</html>")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(hop), follow_redirects=True)
+    assert await personal_site.fetch(client, "https://ada.test/") is None
 
 
 async def test_a_github_path_that_is_not_a_username_is_not_fetched():

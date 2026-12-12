@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from html import unescape
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -28,13 +29,37 @@ def description_of(html: str) -> str | None:
     return found.get("description") or found.get("og:description") or None
 
 
+_SOCIAL_DOMAINS = (
+    "linkedin.com",
+    "lnkd.in",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "youtu.be",
+    "threads.net",
+    "threads.com",
+    "facebook.com",
+    "instagram.com",
+)
+
+
+def is_social(url: str) -> bool:
+    """A social profile, subdomains included. Those are kept as links, never opened."""
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == d or host.endswith(f".{d}") for d in _SOCIAL_DOMAINS)
+
+
 async def fetch(http: httpx.AsyncClient, url: str) -> tuple[str, str] | None:
     """The page's HTML and its final address. The client must be the public-web one,
     since the address came from a profile and could point anywhere."""
+    if is_social(url):
+        return None
     try:
         response = await http.get(url, headers={"Accept": "text/html"})
     except httpx.HTTPError as exc:
         logger.info("onboarding lookup: website gave nothing (%s)", type(exc).__name__)
+        return None
+    if is_social(str(response.url)):
         return None
     if response.status_code != 200 or "html" not in response.headers.get("content-type", ""):
         return None

@@ -146,3 +146,20 @@ async def test_routes_are_mounted_and_need_a_session():
         assert (await client.post("/api/goals", json={})).status_code == 401
         paths = (await client.get("/openapi.json")).json()["paths"]
     assert {"/api/goals", "/api/goals/{goal_id}", "/api/goals/{goal_id}/pause"} <= paths.keys()
+
+
+async def test_a_parallel_first_request_gets_the_goal_the_other_one_made(db_session, monkeypatch):
+    from app.journeys.job_seeker import service as job_seeker_service
+
+    user_id = await make_user(db_session, "race@example.com")
+    original = service.create_goal
+
+    async def lose_the_race(db, *, user_id, body):
+        await original(db, user_id=user_id, body=body)
+        raise AppError("goal_duplicate", "You already have a goal like this.", status_code=409)
+
+    monkeypatch.setattr(job_seeker_service.goals_service, "create_goal", lose_the_race)
+
+    goal = await job_seeker_service.default_goal(db_session, user_id=user_id)
+
+    assert goal.journey == "job_seeker"

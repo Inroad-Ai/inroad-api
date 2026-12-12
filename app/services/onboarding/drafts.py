@@ -69,7 +69,7 @@ async def retry_lookup(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut
     draft = await _live_draft(db, user_id=user_id)
     if draft is None:
         raise _NO_DRAFT
-    if draft.lookup_status == "pending":
+    if draft.lookup_status == "pending" and not await _run_failed(db, draft, user_id=user_id):
         raise _IN_PROGRESS
     kept = [item for item in draft.found if item.get("key") == "name"]
     await drafts_db.start_draft(db, user_id=user_id, found=kept, ttl=_ttl())
@@ -92,11 +92,15 @@ async def get_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut | 
     draft = await _live_draft(db, user_id=user_id)
     if draft is None:
         return None
-    run_failed = False
-    if draft.lookup_status == "pending" and draft.run_id is not None:
-        run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
-        run_failed = run is not None and run.status == "failed"
-    return _present(draft, lookup_failed=run_failed)
+    return _present(draft, lookup_failed=await _run_failed(db, draft, user_id=user_id))
+
+
+async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID) -> bool:
+    """A job that died leaves the draft pending; its run says it failed."""
+    if draft.lookup_status != "pending" or draft.run_id is None:
+        return False
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
+    return run is not None and run.status == "failed"
 
 
 def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftOut:

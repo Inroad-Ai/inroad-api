@@ -15,11 +15,13 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.db import companies as companies_db
 from app.db import notifications as notifications_db
 from app.db import opportunity_sync as sync_db
 from app.db import profiles as profiles_db
 from app.journeys.job_seeker import service as job_seeker_service
+from app.models.goal import Goal
 from app.models.notification import Notification
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.intelligence import IntelligenceMatch, IntelligenceProfile
@@ -96,6 +98,15 @@ def snapshot_hash(profile: IntelligenceProfile) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+async def _goal_for(db: AsyncSession, user_id: UUID) -> Goal | None:
+    """The person's job search, or None when it cannot be made (the goal cap is
+    full): one user's goals never stop the sync for the others."""
+    try:
+        return await job_seeker_service.default_goal(db, user_id=user_id)
+    except AppError:
+        return None
+
+
 async def push_profiles(sessions: Sessions, client: IntelligenceClient) -> dict[str, int]:
     """Sends the snapshots that changed, and deletes intelligence's copy for
     anyone no longer opted in (including deleted accounts: the ledger has no
@@ -105,7 +116,9 @@ async def push_profiles(sessions: Sessions, client: IntelligenceClient) -> dict[
         opted_in = await sync_db.all_opted_in_user_ids(db)
         sent = await sync_db.all_snapshot_hashes(db)
         for user_id in sorted(opted_in):
-            goal = await job_seeker_service.default_goal(db, user_id=user_id)
+            goal = await _goal_for(db, user_id)
+            if goal is None:
+                continue
             profile = await build_profile(db, user_id=user_id, goal_id=goal.id)
             digest = snapshot_hash(profile)
             if sent.get(user_id) == digest:
@@ -157,18 +170,19 @@ async def pull_matches(sessions: Sessions, client: IntelligenceClient) -> int:
     async with sessions() as db:
         cursor = await sync_db.get_cursor(db, name=MATCH_FEED)
         opted_in = await sync_db.all_opted_in_user_ids(db)
-        goal_ids: dict[UUID, UUID] = {}
+        goal_ids: dict[UUID, UUID | None] = {}
         for _ in range(MAX_PAGES):
             page = await client.list_matches(cursor=cursor, limit=PAGE_SIZE)
             for match in page.items:
                 if match.user_id not in opted_in:
                     continue
                 if match.user_id not in goal_ids:
-                    goal = await job_seeker_service.default_goal(db, user_id=match.user_id)
-                    goal_ids[match.user_id] = goal.id
-                added += await notifications_db.add(
-                    db, values=_notification_values(match, goal_ids[match.user_id])
-                )
+                    goal = await _goal_for(db, match.user_id)
+                    goal_ids[match.user_id] = goal.id if goal else None
+                goal_id = goal_ids[match.user_id]
+                if goal_id is None:
+                    continue
+                added += await notifications_db.add(db, values=_notification_values(match, goal_id))
             if page.next_cursor and page.next_cursor != cursor:
                 cursor = page.next_cursor
                 await sync_db.set_cursor(db, name=MATCH_FEED, cursor=cursor)

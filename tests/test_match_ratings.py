@@ -154,6 +154,25 @@ async def test_ratings_are_per_user(db_session):
     assert found.ratings == 0
 
 
+async def test_learning_reads_the_goal_it_is_asked_for(db_session):
+    from app.goals import service as goals_service
+    from app.goals.schemas import GoalCreate
+
+    owner = await _owner(db_session, "goals@ratings.test", skills=("Python",))
+    company = await _company(db_session, owner)
+    await _rate(db_session, owner, company)
+    other = await goals_service.create_goal(
+        db_session, user_id=owner, body=GoalCreate(journey="job_seeker", title="Second search")
+    )
+
+    first = await match_ratings.learning(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
+    second = await match_ratings.learning(db_session, user_id=owner, goal_id=other.id)
+
+    assert (first.ratings, second.ratings) == (1, 0)
+
+
 async def test_a_role_that_is_not_in_the_research_is_refused(db_session):
     owner = await _owner(db_session, "gone@ratings.test")
     company = await _company(db_session, owner)

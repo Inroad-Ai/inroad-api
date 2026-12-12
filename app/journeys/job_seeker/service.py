@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.goals import db as goals_db
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
@@ -32,9 +33,17 @@ async def default_goal(db: AsyncSession, *, user_id: UUID) -> Goal:
     and keeps an existing one in step with the profile they just edited."""
     goal = await find_default_goal(db, user_id=user_id)
     if goal is None:
-        return await goals_service.create_goal(
-            db, user_id=user_id, body=GoalCreate(journey=JOURNEY, title=DEFAULT_TITLE)
-        )
+        try:
+            return await goals_service.create_goal(
+                db, user_id=user_id, body=GoalCreate(journey=JOURNEY, title=DEFAULT_TITLE)
+            )
+        except AppError as exc:
+            # A parallel request made it first; that one is the default.
+            if exc.code != "goal_duplicate":
+                raise
+            goal = await find_default_goal(db, user_id=user_id)
+            if goal is None:
+                raise
     facts = await profile_service.find_snapshot(db, user_id=user_id)
     if facts is None:
         return goal

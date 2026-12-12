@@ -9,15 +9,6 @@ from app.schemas.onboarding import DraftRow, LinkReadOut
 from app.services.onboarding.sources import github, personal_site
 
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
-_SOCIAL_HOSTS = {
-    "linkedin.com",
-    "x.com",
-    "twitter.com",
-    "youtube.com",
-    "youtu.be",
-    "threads.net",
-    "threads.com",
-}
 
 
 def _host(url: str) -> str:
@@ -35,7 +26,7 @@ async def read_link(
         cleaned = f"https://{cleaned}"
     parts = urlsplit(cleaned)
     host = _host(cleaned)
-    if parts.scheme not in {"http", "https"} or "." not in host or host in _SOCIAL_HOSTS:
+    if parts.scheme not in {"http", "https"} or "." not in host or personal_site.is_social(cleaned):
         return LinkReadOut(rows=[], name=None, about=None)
 
     if host == "github.com":

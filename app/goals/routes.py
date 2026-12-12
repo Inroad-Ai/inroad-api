@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.goals import runs, service
 from app.goals.schemas import GoalCreate, GoalListOut, GoalOut, GoalUpdate, RunCreate
@@ -75,7 +77,12 @@ async def delete_goal(
     await service.delete_goal(db, user_id=user_id, goal_id=goal_id)
 
 
-@router.post("/{goal_id}/runs", response_model=PipelineRunOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{goal_id}/runs",
+    response_model=PipelineRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
+)
 async def start_run(
     goal_id: UUID,
     body: RunCreate,

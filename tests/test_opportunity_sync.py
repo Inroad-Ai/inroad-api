@@ -126,6 +126,25 @@ async def test_opted_in_users_are_pushed_once_until_their_profile_changes(db_ses
     assert fake.profiles[str(user_id)]["followed_domains"] == ["new.com"]
 
 
+async def test_a_user_whose_goal_cannot_be_made_does_not_stop_the_others(db_session, monkeypatch):
+    fake = FakeIntelligence()
+    stuck = await opted_in_user(db_session, "stuck@opps.test")
+    fine = await opted_in_user(db_session, "fine@opps.test")
+    original = opportunity_sync.job_seeker_service.default_goal
+
+    async def default_goal(db, *, user_id):
+        if user_id == stuck:
+            raise AppError("goal_limit_reached", "full", status_code=409)
+        return await original(db, user_id=user_id)
+
+    monkeypatch.setattr(opportunity_sync.job_seeker_service, "default_goal", default_goal)
+
+    out = await sync(db_session, fake)
+
+    assert out["pushed"] == 1
+    assert list(fake.profiles) == [str(fine)]
+
+
 async def test_opting_out_deletes_the_copy_in_intelligence(db_session):
     fake = FakeIntelligence()
     user_id = await opted_in_user(db_session, "out@opps.test")

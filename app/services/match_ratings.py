@@ -173,8 +173,7 @@ def _keys(rows: list[MatchRating], verdict: RatingVerdict) -> set[tuple[UUID, st
 
 
 async def learning(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> LearningOut:
-    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
-    rated = await ratings_db.for_user(db, user_id=user_id, goal_id=goal.id) if goal else []
+    rated = await ratings_db.for_user(db, user_id=user_id, goal_id=goal_id)
     sync = await ratings_db.get_sync(db, user_id=user_id)
     learned = IntelligencePreferences.model_validate(sync.preferences if sync else {})
     passed = sorted(

@@ -185,3 +185,17 @@ async def test_the_match_job_searches_from_the_goals_intent_not_the_profile(
 
     assert seen[0].goal_id == goal.id
     assert seen[0].profile.target_roles == ["Platform Engineer"]
+
+
+async def test_a_run_that_needs_params_cannot_be_started_from_a_goal_alone(db_session, pool):
+    user = await make_user(db_session, "needs@example.com")
+    goal = await _goal(db_session, user, "Backend")
+
+    with pytest.raises(AppError) as refused:
+        await runs.start_goal_run(db_session, user_id=user, goal_id=goal.id, kind="outreach_draft")
+    assert refused.value.code == "unknown_run_kind"
+
+    started = await runs.start_goal_run(
+        db_session, user_id=user, goal_id=goal.id, kind="company_match"
+    )
+    assert started.kind == "company_match"

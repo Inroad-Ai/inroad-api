@@ -42,3 +42,11 @@ PERSON_OUTCOME_PER_USER = RateLimit("person-outcome:user", limit=120, window_sec
 # Saving a key calls the provider to check it: unlimited, the save route is a
 # free oracle for testing stolen keys.
 KEY_SAVE_PER_USER = RateLimit("key-save:user", limit=10, window_seconds=_HOUR)
+
+# The signup lookup rerun and the free-text read each cost a fetch or a model call.
+ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
+    "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR
+)
+ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
+    "onboarding-understand:user", limit=20, window_seconds=_HOUR
+)

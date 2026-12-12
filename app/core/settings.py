@@ -75,6 +75,18 @@ class Settings(BaseSettings):
     contact_window_days: int = Field(
         default=30, ge=0, le=365, validation_alias="INROAD_CONTACT_WINDOW_DAYS"
     )
+    # The signup lookup: reads public facts about a verified address. Off
+    # leaves the draft empty and the person fills it in themselves.
+    onboarding_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_LOOKUP_ENABLED"
+    )
+    onboarding_lookup_timeout_seconds: float = Field(
+        default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
+    )
+    # Unconfirmed lookup data is deleted after this long.
+    onboarding_draft_ttl_hours: int = Field(
+        default=24, ge=1, le=168, validation_alias="INROAD_ONBOARDING_DRAFT_TTL_HOURS"
+    )
     # Emails one person may send in any rolling 24 hours, across all goals.
     send_daily_cap: int = Field(default=30, ge=1, le=500, validation_alias="INROAD_SEND_DAILY_CAP")
     # Goal runs working at once for one person, across all their goals. Extra

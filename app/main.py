@@ -29,6 +29,7 @@ from app.routers import (
     do_not_contact,
     health,
     notifications,
+    onboarding,
     outreach,
     people,
     profile,
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
     _include_goal_scoped(people.router)
     _include_goal_scoped(outreach.router)
     app.include_router(auth.router)
+    app.include_router(onboarding.router)
     app.include_router(profile.router)
     app.include_router(resume.router)
     app.include_router(career_arc.router)

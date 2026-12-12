@@ -10,12 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
 
-PIPELINE_RUN_KINDS = (
-    "company_match",
-    "outreach_draft",
-    "career_arc_parse",
-    "onboarding_lookup",
-)
 PIPELINE_RUN_STATUSES = ("pending", "running", "completed", "failed")
 
 
@@ -28,6 +22,11 @@ class PipelineRun(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    # Null for a user-level run (career arc parse, onboarding lookup).
+    goal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=True
+    )
+    # Validated in code against the journey registry, not by a CHECK.
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
     # What this run is for, e.g. an outreach run's person and sequence
@@ -44,11 +43,20 @@ class PipelineRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint(in_list("kind", PIPELINE_RUN_KINDS), name="pipeline_runs_kind_check"),
         CheckConstraint(
             in_list("status", PIPELINE_RUN_STATUSES), name="pipeline_runs_status_check"
         ),
         # The idempotency check (arq job's "is one already pending/running
         # for this user+kind") is exactly this index's shape.
         Index("pipeline_runs_user_kind_status_idx", "user_id", "kind", "status"),
+        Index("pipeline_runs_user_goal_kind_status_idx", "user_id", "goal_id", "kind", "status"),
+        # One active run per goal and kind, enforced by the database.
+        Index(
+            "pipeline_runs_one_active_per_goal_kind",
+            "user_id",
+            "goal_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("goal_id IS NOT NULL AND status IN ('pending', 'running')"),
+        ),
     )

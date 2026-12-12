@@ -10,7 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
 
-JOURNEY_VALUES = ("job_seeker", "founder", "explore", "meet_people")
 LOOKUP_STATUS_VALUES = ("pending", "found", "thin", "nothing", "failed")
 
 
@@ -48,9 +47,5 @@ class OnboardingDraft(Base):
         CheckConstraint(
             in_list("lookup_status", LOOKUP_STATUS_VALUES),
             name="onboarding_drafts_lookup_status_check",
-        ),
-        CheckConstraint(
-            "journey IS NULL OR " + in_list("journey", JOURNEY_VALUES),
-            name="onboarding_drafts_journey_check",
         ),
     )

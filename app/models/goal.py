@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Text, false, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
-from app.models.onboarding_draft import JOURNEY_VALUES
+
+GOAL_STATUSES = ("active", "paused", "done")
 
 
 class Goal(Base):
+    """The root of everything a user sees from one pipeline. `journey` is
+    validated against the journey registry in code, so a new journey needs
+    no migration."""
+
     __tablename__ = "goals"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -20,10 +26,13 @@ class Goal(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    text: Mapped[str] = mapped_column(Text, nullable=False)
     journey: Mapped[str] = mapped_column(Text, nullable=False)
-    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
-    done: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    intent_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -32,6 +41,6 @@ class Goal(Base):
     )
 
     __table_args__ = (
-        CheckConstraint(in_list("journey", JOURNEY_VALUES), name="goals_journey_check"),
-        Index("goals_user_id_idx", "user_id"),
+        CheckConstraint(in_list("status", GOAL_STATUSES), name="goals_status_check"),
+        Index("goals_user_status_idx", "user_id", "status"),
     )

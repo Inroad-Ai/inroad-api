@@ -40,15 +40,14 @@ def _row(key: str, value: str | None, url: str, now: datetime) -> FoundRow | Non
     )
 
 
+# Job title, company and location are free text people set once and forget, so only
+# the name and the accounts they linked are read.
 def rows_from(profile: dict[str, Any], now: datetime) -> list[FoundRow]:
     url = str(profile.get("profile_url") or "")
     if not url:
         return []
     rows = [
         _row("name", profile.get("display_name"), url, now),
-        _row("role", profile.get("job_title"), url, now),
-        _row("company", profile.get("company"), url, now),
-        _row("location", profile.get("location"), url, now),
     ]
     for account in profile.get("verified_accounts") or []:
         key = _ACCOUNT_KEYS.get(str(account.get("service_type", "")).lower())

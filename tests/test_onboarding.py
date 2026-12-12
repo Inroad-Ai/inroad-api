@@ -650,7 +650,8 @@ async def test_gravatar_is_looked_up_by_hash_not_by_address():
     assert "ada@example.com" not in str(seen[0].url)
     assert str(seen[0].url).endswith(gravatar.profile_hash("ada@example.com"))
     got = {r.key: r.value for r in rows}
-    assert got["name"] == "Ada Lovelace" and got["role"] == "Staff Engineer"
+    assert got["name"] == "Ada Lovelace"
+    assert not {"role", "company", "location"} & got.keys()
     assert got["github"] == "https://github.com/ada" and got["website"] == "https://ada.example"
     assert "linkedin" not in got
     assert all(r.source_url == "https://gravatar.com/ada" for r in rows)
@@ -716,8 +717,8 @@ async def test_free_mail_address_is_read_from_gravatar_and_github_with_sources(
     assert out is not None and out.lookup_status == "found"
     assert out.name == "Ada Lovelace"
     rows = {r.key: r for r in out.rows}
-    assert rows["company"].source_name == "Your Gravatar profile"
-    assert rows["company"].source_url == "https://gravatar.com/ada"
+    assert rows["github"].source_name == "Your Gravatar profile"
+    assert rows["github"].source_url == "https://gravatar.com/ada"
 
 
 async def test_person_lookup_switched_off_sends_nothing(

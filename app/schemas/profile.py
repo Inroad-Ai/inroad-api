@@ -56,7 +56,7 @@ class ProfileUpsert(BaseModel):
     first_name: str = Field(min_length=1, max_length=200)
     last_name: str = Field(min_length=1, max_length=200)
     email: EmailStr
-    phone: str = Field(min_length=1, max_length=50)
+    phone: str | None = Field(default=None, min_length=1, max_length=50)
     location: str | None = Field(default=None, max_length=200)
     linkedin_url: str | None = Field(default=None, max_length=500)
     github_url: str | None = Field(default=None, max_length=500)
@@ -132,7 +132,7 @@ class ProfileOut(BaseModel):
     first_name: str
     last_name: str
     email: str
-    phone: str
+    phone: str | None
     location: str | None
     linkedin_url: str | None
     github_url: str | None

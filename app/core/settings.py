@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     onboarding_lookup_enabled: bool = Field(
         default=True, validation_alias="INROAD_ONBOARDING_LOOKUP_ENABLED"
     )
+    # Looks the verified address up on Gravatar (by hash) and GitHub (public email).
+    onboarding_person_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
+    )
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )

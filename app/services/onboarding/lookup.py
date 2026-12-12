@@ -8,6 +8,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import settings
@@ -15,8 +16,9 @@ from app.db import onboarding_drafts as drafts_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import users as users_db
 from app.schemas.onboarding import ROW_KEYS, FoundRow, LookupStatus
-from app.services.onboarding.sources import domain_site
+from app.services.onboarding.sources import domain_site, github, gravatar
 from app.services.sourcing_client import SourcingClient, SourcingError
+from app.utils.http_client import get_client
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +87,17 @@ async def run_lookup(
             settings.onboarding_lookup_timeout_seconds,
         )
 
+    if settings.onboarding_person_lookup_enabled:
+        http = build_http()
+        for step, source in (("gravatar", gravatar.read), ("github", github.read)):
+            rows += await _timed_step(
+                db,
+                run_id,
+                step,
+                lambda source=source: source(http, user.email),
+                settings.onboarding_lookup_timeout_seconds,
+            )
+
     found = normalise(rows)
     await drafts_db.set_found(
         db,
@@ -97,6 +110,10 @@ async def run_lookup(
         len(found),
         sorted({row.source_name for row in found}),
     )
+
+
+def build_http() -> httpx.AsyncClient:
+    return get_client()
 
 
 def build_client() -> SourcingClient | None:

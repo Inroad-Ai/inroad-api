@@ -35,7 +35,7 @@ from app.schemas.onboarding import (
 from app.services import pipeline_runs
 from app.services import sourcing_client as sc
 from app.services.onboarding import drafts, lookup, understand
-from app.services.onboarding.sources import domain_site, google
+from app.services.onboarding.sources import domain_site, github, google, gravatar
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -61,6 +61,19 @@ def sourcing(handler) -> sc.SourcingClient:
         http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         max_attempts=1,
     )
+
+
+def public_web(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def nothing_public(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(404, json={})
+
+
+@pytest.fixture(autouse=True)
+def _no_public_profiles(monkeypatch):
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(nothing_public))
 
 
 def profile_ok(request: httpx.Request) -> httpx.Response:
@@ -235,7 +248,11 @@ async def test_job_writes_a_company_row_and_a_name_for_a_work_email(
     run = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run_id)
     assert run is not None and run.status == "completed"
     steps = await pipeline_step_db.list_steps(db_session, pipeline_run_id=run_id)
-    assert [(s.step_name, s.status) for s in steps] == [("company_site", "succeeded")]
+    assert [(s.step_name, s.status) for s in steps] == [
+        ("company_site", "succeeded"),
+        ("gravatar", "succeeded"),
+        ("github", "succeeded"),
+    ]
 
 
 async def test_free_mail_address_never_reaches_sourcing(
@@ -279,7 +296,7 @@ async def test_a_source_that_times_out_is_recorded_and_the_lookup_still_finishes
     await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
 
     steps = await pipeline_step_db.list_steps(db_session, pipeline_run_id=UUID(queue[0][1]))
-    assert [(s.status, s.error) for s in steps] == [("failed", "timed_out")]
+    assert [(s.status, s.error) for s in steps][0] == ("failed", "timed_out")
     out = await drafts.get_draft(db_session, user_id=user_id)
     assert out is not None and out.lookup_status == "nothing"
 
@@ -606,3 +623,113 @@ async def test_saving_the_profile_deletes_the_draft(db_session, queue):
     user_id = await _user_with_draft(db_session)
     await drafts.discard(db_session, user_id=user_id)
     assert await drafts_db.get_draft(db_session, user_id=user_id) is None
+
+
+GRAVATAR = {
+    "profile_url": "https://gravatar.com/ada",
+    "display_name": "Ada Lovelace",
+    "job_title": "Staff Engineer",
+    "company": "Analytical Engines",
+    "location": "London",
+    "verified_accounts": [
+        {"service_type": "github", "url": "https://github.com/ada"},
+        {"service_type": "linkedin", "url": "https://linkedin.com/in/ada"},
+    ],
+    "link_urls": [{"url": "https://ada.example"}],
+}
+
+
+async def test_gravatar_is_looked_up_by_hash_not_by_address():
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=GRAVATAR)
+
+    rows = await gravatar.read(public_web(handler), " Ada@Example.com ")
+    assert "ada@example.com" not in str(seen[0].url)
+    assert str(seen[0].url).endswith(gravatar.profile_hash("ada@example.com"))
+    got = {r.key: r.value for r in rows}
+    assert got["name"] == "Ada Lovelace" and got["role"] == "Staff Engineer"
+    assert got["github"] == "https://github.com/ada" and got["website"] == "https://ada.example"
+    assert "linkedin" not in got
+    assert all(r.source_url == "https://gravatar.com/ada" for r in rows)
+
+
+async def test_no_gravatar_profile_gives_nothing():
+    assert await gravatar.read(public_web(nothing_public), "ada@example.com") == []
+
+
+def github_handler(total=1, email="ada@example.com"):
+    def handler(request):
+        if request.url.path == "/search/users":
+            assert request.url.params["q"] == "ada@example.com in:email"
+            return httpx.Response(
+                200, json={"total_count": total, "items": [{"login": "ada"}][:total]}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "login": "ada",
+                "html_url": "https://github.com/ada",
+                "name": "Ada Lovelace",
+                "company": "@engines",
+                "location": "London",
+                "blog": "ada.example",
+                "email": email,
+                "twitter_username": "ada",
+            },
+        )
+
+    return handler
+
+
+async def test_github_uses_the_one_profile_with_this_public_email():
+    rows = await github.read(public_web(github_handler()), "ada@example.com")
+    got = {r.key: r.value for r in rows}
+    assert got["name"] == "Ada Lovelace" and got["company"] == "engines"
+    assert got["github"] == "https://github.com/ada" and got["website"] == "https://ada.example"
+    assert got["x"] == "https://x.com/ada"
+
+
+async def test_github_ignores_an_ambiguous_or_mismatched_match():
+    assert await github.read(public_web(github_handler(total=2)), "ada@example.com") == []
+    assert await github.read(public_web(github_handler(total=0)), "ada@example.com") == []
+    other = github_handler(email="someone@else.com")
+    assert await github.read(public_web(other), "ada@example.com") == []
+
+
+async def test_free_mail_address_is_read_from_gravatar_and_github_with_sources(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
+
+    def handler(request):
+        if request.url.host == "api.gravatar.com":
+            return httpx.Response(200, json=GRAVATAR)
+        return nothing_public(request)
+
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and out.lookup_status == "found"
+    assert out.name == "Ada Lovelace"
+    rows = {r.key: r for r in out.rows}
+    assert rows["company"].source_name == "Your Gravatar profile"
+    assert rows["company"].source_url == "https://gravatar.com/ada"
+
+
+async def test_person_lookup_switched_off_sends_nothing(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    monkeypatch.setattr(settings, "onboarding_person_lookup_enabled", False)
+
+    def unreachable(request):
+        raise AssertionError("no public profile lookup when switched off")
+
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(unreachable))
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and out.lookup_status == "nothing"

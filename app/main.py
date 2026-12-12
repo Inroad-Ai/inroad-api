@@ -17,6 +17,7 @@ from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.goals import routes as goals_routes
 from app.routers import (
     auth,
     career_arc,
@@ -86,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(notifications.router)
     app.include_router(discover_queries.router)
     app.include_router(today.router)
+    app.include_router(goals_routes.router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

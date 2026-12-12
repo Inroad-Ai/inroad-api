@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     match_widen_below: int = Field(
         default=1, ge=0, le=5, validation_alias="INROAD_MATCH_WIDEN_BELOW"
     )
+    # Goals a person can have running at once; a paused or finished goal frees a slot.
+    goals_max_active: int = Field(
+        default=3, ge=1, le=20, validation_alias="INROAD_GOALS_MAX_ACTIVE"
+    )
     # The first scan starts on the server when a profile is saved for the first
     # time, so it runs even if the browser closes. The browser then finds that
     # run instead of starting another.

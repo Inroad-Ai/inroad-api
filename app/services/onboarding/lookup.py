@@ -89,7 +89,7 @@ async def run_lookup(
 
     if settings.onboarding_person_lookup_enabled:
         http = build_http()
-        for step, source in (("gravatar", gravatar.read), ("github", github.read)):
+        for step, source in (("github", github.read), ("gravatar", gravatar.read)):
             rows += await _timed_step(
                 db,
                 run_id,

@@ -35,22 +35,45 @@ def _website(blog: str | None) -> str | None:
     return blog if urlsplit(blog).scheme else f"https://{blog}"
 
 
+async def _login_by_public_email(http: httpx.AsyncClient, email: str) -> str | None:
+    found = await http.get(
+        f"{_API}/search/users",
+        params={"q": f"{email} in:email", "per_page": 2},
+        headers=_HEADERS,
+    )
+    if found.status_code != 200:
+        return None
+    body = found.json()
+    items = body.get("items") or []
+    if body.get("total_count") != 1 or len(items) != 1:
+        return None
+    return items[0].get("login")
+
+
+async def _login_by_commits(http: httpx.AsyncClient, email: str) -> str | None:
+    """Commits carry the author's address even when the profile hides it. One account
+    across the recent commits is a match; more than one is not someone we can name."""
+    found = await http.get(
+        f"{_API}/search/commits",
+        params={"q": f"author-email:{email}", "per_page": 10},
+        headers=_HEADERS,
+    )
+    if found.status_code != 200:
+        return None
+    logins = {
+        (item.get("author") or {}).get("login") for item in found.json().get("items") or []
+    } - {None}
+    return logins.pop() if len(logins) == 1 else None
+
+
 async def read(http: httpx.AsyncClient, email: str) -> list[FoundRow]:
-    """The profile whose public email is this address. Only one exact match counts:
-    two accounts claiming the same address is not someone we can name."""
+    """The profile that owns this address, by its public email or by commits made with it."""
+    email = email.strip().lower()
     try:
-        found = await http.get(
-            f"{_API}/search/users",
-            params={"q": f"{email.strip().lower()} in:email", "per_page": 2},
-            headers=_HEADERS,
-        )
-        if found.status_code != 200:
+        login = await _login_by_public_email(http, email) or await _login_by_commits(http, email)
+        if not login:
             return []
-        body = found.json()
-        items = body.get("items") or []
-        if body.get("total_count") != 1 or len(items) != 1 or not items[0].get("login"):
-            return []
-        detail = await http.get(f"{_API}/users/{items[0]['login']}", headers=_HEADERS)
+        detail = await http.get(f"{_API}/users/{login}", headers=_HEADERS)
         if detail.status_code != 200:
             return []
         user = detail.json()
@@ -59,7 +82,7 @@ async def read(http: httpx.AsyncClient, email: str) -> list[FoundRow]:
         return []
     url = str(user.get("html_url") or "")
     public_email = (user.get("email") or "").strip().lower()
-    if not url or (public_email and public_email != email.strip().lower()):
+    if not url or (public_email and public_email != email):
         return []
     now = datetime.now(UTC)
     company = (user.get("company") or "").lstrip("@").strip()

@@ -250,8 +250,8 @@ async def test_job_writes_a_company_row_and_a_name_for_a_work_email(
     steps = await pipeline_step_db.list_steps(db_session, pipeline_run_id=run_id)
     assert [(s.step_name, s.status) for s in steps] == [
         ("company_site", "succeeded"),
-        ("gravatar", "succeeded"),
         ("github", "succeeded"),
+        ("gravatar", "succeeded"),
     ]
 
 
@@ -733,3 +733,31 @@ async def test_person_lookup_switched_off_sends_nothing(
     await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
     out = await drafts.get_draft(db_session, user_id=user_id)
     assert out is not None and out.lookup_status == "nothing"
+
+
+async def test_github_finds_the_account_from_commits_when_the_email_is_hidden():
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 0, "items": []})
+        if request.url.path == "/search/commits":
+            assert request.url.params["q"] == "author-email:ada@example.com"
+            return httpx.Response(
+                200, json={"items": [{"author": {"login": "ada"}}, {"author": {"login": "ada"}}]}
+            )
+        return httpx.Response(
+            200, json={"html_url": "https://github.com/ada", "name": "Ada Lovelace", "email": None}
+        )
+
+    rows = await github.read(public_web(handler), "Ada@Example.com")
+    assert {r.key: r.value for r in rows}["github"] == "https://github.com/ada"
+
+
+async def test_github_commits_by_two_accounts_are_not_a_match():
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 0, "items": []})
+        return httpx.Response(
+            200, json={"items": [{"author": {"login": "a"}}, {"author": {"login": "b"}}]}
+        )
+
+    assert await github.read(public_web(handler), "ada@example.com") == []

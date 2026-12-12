@@ -132,13 +132,15 @@ async def run_lookup(
 
 
 async def _read_site(site: str) -> list[FoundRow]:
-    """The site's description, and with the model switched on, role and employer."""
+    """The site's description, then role and employer as the site states them."""
     page = await personal_site.fetch(build_public_web(), site)
     if page is None:
         return []
     rows = [row for row in [personal_site.about_row(*page)] if row]
-    if settings.onboarding_site_read_enabled:
+    try:
         rows += await site_profile.read(build_provider(), page)
+    except Exception as exc:  # noqa: BLE001 - a model failure must not lose the description
+        logger.info("onboarding lookup: site read failed (%s)", type(exc).__name__)
     return rows
 
 

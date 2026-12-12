@@ -81,6 +81,7 @@ def nothing_public(request: httpx.Request) -> httpx.Response:
 @pytest.fixture(autouse=True)
 def _no_public_profiles(monkeypatch):
     monkeypatch.setattr(lookup, "build_http", lambda: public_web(nothing_public))
+    monkeypatch.setattr(lookup, "build_provider", lambda: FakeProvider(site_profile._SiteRead()))
 
 
 def profile_ok(request: httpx.Request) -> httpx.Response:
@@ -957,10 +958,9 @@ async def test_a_nearly_empty_page_makes_no_model_call():
     assert provider.prompts == []
 
 
-async def test_lookup_reads_the_site_for_role_and_employer_only_when_switched_on(
+async def test_lookup_reads_the_site_for_role_and_employer(
     db_session, queue, session_for_jobs, monkeypatch
 ):
-    monkeypatch.setattr(settings, "onboarding_site_read_enabled", True)
     provider = FakeProvider(
         site_read(
             role="Staff engineer",
@@ -1001,15 +1001,29 @@ async def test_lookup_reads_the_site_for_role_and_employer_only_when_switched_on
     assert rows["role"].source_name == "Your website"
 
 
-async def test_site_read_is_off_by_default_and_makes_no_model_call(
+async def test_a_failing_model_keeps_the_site_description(
     db_session, queue, session_for_jobs, monkeypatch
 ):
-    assert settings.onboarding_site_read_enabled is False
+    class Down:
+        async def generate_structured(self, prompt, schema):
+            raise RuntimeError("model down")
 
-    def boom():
-        raise AssertionError("no model call when switched off")
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 1, "items": [{"login": "ada"}]})
+        return httpx.Response(
+            200,
+            json={
+                "html_url": "https://github.com/ada",
+                "blog": "https://ada.example",
+                "email": "ada@gmail.com",
+            },
+        )
 
-    monkeypatch.setattr(lookup, "build_provider", boom)
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
     monkeypatch.setattr(lookup, "build_public_web", lambda: public_web(html_ok))
-    user_id = await _user_with_draft(db_session, email="ada@acme.test")
+    monkeypatch.setattr(lookup, "build_provider", lambda: Down())
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
     await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and out.about.startswith("Backend engineer")

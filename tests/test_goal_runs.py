@@ -5,7 +5,7 @@ import pytest
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
-from app.goals import runs, service
+from app.goals import dispatch, runs, service
 from app.goals.schemas import GoalCreate
 from app.jobs import match_companies as match_job
 from app.jobs import pipeline_job
@@ -26,6 +26,7 @@ class FakePool:
 def pool(monkeypatch):
     fake = FakePool()
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: fake)
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: fake)
     return fake
 
 

@@ -12,6 +12,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
+from app.goals import dispatch
 from app.services import matching as matching_service
 from app.services import pipeline_runs as pipeline_runs_service
 from tests.goal_helpers import goal_for
@@ -31,6 +32,7 @@ class FakePool:
 def _patch_pool(monkeypatch) -> FakePool:
     pool = FakePool()
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     return pool
 
 

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
@@ -186,3 +186,53 @@ async def fail_stale_runs(
     )
     await db.commit()
     return result.rowcount
+
+
+async def lock_user_runs(db: AsyncSession, *, user_id: UUID) -> None:
+    """Serialises slot decisions for one user until the transaction ends, so
+    two dispatchers cannot both take the last slot."""
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"runs:{user_id}", 0)))
+    )
+
+
+async def count_in_flight(db: AsyncSession, *, user_id: UUID) -> int:
+    """Goal runs that hold a slot: running, or pending with a job queued."""
+    result = await db.execute(
+        select(func.count())
+        .select_from(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.goal_id.is_not(None),
+            or_(
+                PipelineRun.status == "running",
+                and_(PipelineRun.status == "pending", PipelineRun.enqueued_at.is_not(None)),
+            ),
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def mark_enqueued(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> None:
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.user_id == user_id)
+        .values(enqueued_at=func.now())
+    )
+    await db.commit()
+
+
+async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun]:
+    """Oldest first, across all users: the dispatcher is a maintenance sweep
+    that only ever starts runs the user already asked for."""
+    result = await db.execute(
+        select(PipelineRun)
+        .where(
+            PipelineRun.status == "pending",
+            PipelineRun.enqueued_at.is_(None),
+            PipelineRun.goal_id.is_not(None),
+        )
+        .order_by(PipelineRun.created_at.asc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())

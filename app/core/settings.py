@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     goals_max_active: int = Field(
         default=3, ge=1, le=20, validation_alias="INROAD_GOALS_MAX_ACTIVE"
     )
+    # Goal runs working at once for one person, across all their goals. Extra
+    # runs stay pending until the dispatcher cron finds a free slot.
+    max_concurrent_runs_per_user: int = Field(
+        default=2, ge=1, le=10, validation_alias="INROAD_MAX_CONCURRENT_RUNS_PER_USER"
+    )
     # The first scan starts on the server when a profile is saved for the first
     # time, so it runs even if the browser closes. The browser then finds that
     # run instead of starting another.

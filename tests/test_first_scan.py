@@ -9,6 +9,7 @@ from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.goals import dispatch
 from app.routers import profile as profile_router
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.services import email as email_service
@@ -42,6 +43,7 @@ def _body() -> ProfileUpsert:
 async def test_first_save_starts_a_scan_and_a_second_save_does_not(db_session, monkeypatch):
     pool = FakePool()
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     user = await make_user(db_session, "first@example.com")
 
     await profile_router.put_profile(_body(), user_id=user, db=db_session)
@@ -58,6 +60,7 @@ async def test_a_queue_outage_never_fails_the_save(db_session, monkeypatch):
             raise OSError("redis down")
 
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: Down())
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: Down())
     user = await make_user(db_session, "down@example.com")
 
     out = await profile_router.put_profile(_body(), user_id=user, db=db_session)
@@ -68,6 +71,7 @@ async def test_a_queue_outage_never_fails_the_save(db_session, monkeypatch):
 async def test_the_switch_turns_the_server_start_off(db_session, monkeypatch):
     pool = FakePool()
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     monkeypatch.setattr(settings, "match_start_on_profile_save", False)
     user = await make_user(db_session, "off@example.com")
 

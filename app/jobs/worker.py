@@ -7,6 +7,7 @@ from arq import func
 from arq.connections import RedisSettings
 
 from app.core.settings import settings
+from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
 from app.jobs.parse_career_arc import parse_career_arc_job
@@ -32,7 +33,7 @@ class WorkerSettings:
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
         *worker_functions(),
     ]
-    cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron()]
+    cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron(), dispatch_pending_runs_cron()]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     job_timeout = JOB_TIMEOUT_SECONDS

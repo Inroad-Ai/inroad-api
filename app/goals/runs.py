@@ -3,14 +3,17 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from redis.exceptions import RedisError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
+from app.goals import dispatch
 from app.goals import service as goals_service
 from app.journeys.registry import get_journey
 from app.models.pipeline_run import PipelineRun
-from app.services import pipeline_runs as pipeline_runs_service
+from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 _RUN_NOT_FOUND = AppError("run_not_found", "Run not found", status_code=404)
 
@@ -31,15 +34,37 @@ async def start_goal_run(
     spec = get_journey(goal.journey)
     if kind not in spec.run_kinds:
         raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
-    return await pipeline_runs_service.start_run(
-        db,
-        user_id=user_id,
-        goal_id=goal.id,
-        kind=kind,
-        job_name=spec.pipelines[kind],
-        job_args=(str(user_id), str(goal.id)),
-        params=params,
+    active = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
     )
+    if active is not None:
+        return active
+    try:
+        run = await pipeline_run_db.create_pipeline_run(
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+        )
+    except IntegrityError:
+        # A concurrent start won the unique index: hand back its run.
+        await db.rollback()
+        active = await pipeline_run_db.find_active_run(
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+        )
+        if active is None:
+            raise
+        return active
+    try:
+        await dispatch.try_dispatch(db, run)
+    except (RedisError, OSError) as exc:
+        await pipeline_run_db.mark_finished(
+            db,
+            run_id=run.id,
+            status="failed",
+            error=QUEUE_UNAVAILABLE.message,
+            error_code=QUEUE_UNAVAILABLE.code,
+        )
+        raise QUEUE_UNAVAILABLE from exc
+    await db.refresh(run)
+    return run
 
 
 async def get_goal_run(

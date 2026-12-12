@@ -39,6 +39,8 @@ class PipelineRun(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Null while a pending run waits for a free slot under the per-user cap.
+    enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -50,6 +52,13 @@ class PipelineRun(Base):
         # for this user+kind") is exactly this index's shape.
         Index("pipeline_runs_user_kind_status_idx", "user_id", "kind", "status"),
         Index("pipeline_runs_user_goal_kind_status_idx", "user_id", "goal_id", "kind", "status"),
+        Index(
+            "pipeline_runs_waiting_idx",
+            "created_at",
+            postgresql_where=text(
+                "status = 'pending' AND enqueued_at IS NULL AND goal_id IS NOT NULL"
+            ),
+        ),
         # One active run per goal and kind, enforced by the database.
         Index(
             "pipeline_runs_one_active_per_goal_kind",

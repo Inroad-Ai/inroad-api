@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.schemas.outreach import OutreachChannel
-from app.services import people_records
+from app.services import people_records, send_guard
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
 from app.services.connectors.gmail_api import GmailSend
@@ -151,6 +151,10 @@ async def send_outreach_email(
     if outgoing.sent_at is not None:
         raise _ALREADY_SENT
 
+    ledger_id = await send_guard.check_and_record(
+        db, user_id=user_id, goal_id=goal_id, email=outgoing.to
+    )
+
     # Marked before the call, not after. If the response is lost in transit
     # the message may still have gone out, and a retry would put a second
     # copy in someone's inbox - which nothing can undo. A refusal Gmail
@@ -173,6 +177,7 @@ async def send_outreach_email(
         return sent
     except AppError as exc:
         if exc.code != "gmail_unreachable":
+            await send_guard.release(db, user_id=user_id, ledger_id=ledger_id)
             await outreach_db.clear_sent(
                 db,
                 user_id=user_id,

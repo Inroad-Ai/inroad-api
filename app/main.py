@@ -26,6 +26,7 @@ from app.routers import (
     companies_match,
     connections,
     discover_queries,
+    do_not_contact,
     health,
     notifications,
     outreach,
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     _include_goal_scoped(notifications.router)
     app.include_router(discover_queries.router)
     _include_goal_scoped(today.router)
+    app.include_router(do_not_contact.router)
     app.include_router(goals_routes.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)

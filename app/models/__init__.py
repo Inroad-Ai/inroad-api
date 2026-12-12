@@ -2,6 +2,8 @@ from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
+from app.models.contact_ledger import ContactLedger
+from app.models.do_not_contact import DoNotContact
 from app.models.enrichment_usage import EnrichmentUsage
 from app.models.goal import Goal
 from app.models.llm_assignment import LLMAssignment
@@ -26,6 +28,8 @@ __all__ = [
     "Base",
     "Company",
     "Connection",
+    "ContactLedger",
+    "DoNotContact",
     "EnrichmentUsage",
     "Goal",
     "LLMAssignment",

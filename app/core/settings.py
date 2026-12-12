@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     goals_max_active: int = Field(
         default=3, ge=1, le=20, validation_alias="INROAD_GOALS_MAX_ACTIVE"
     )
+    # The same address is not emailed from a second goal inside this window.
+    contact_window_days: int = Field(
+        default=30, ge=0, le=365, validation_alias="INROAD_CONTACT_WINDOW_DAYS"
+    )
+    # Emails one person may send in any rolling 24 hours, across all goals.
+    send_daily_cap: int = Field(default=30, ge=1, le=500, validation_alias="INROAD_SEND_DAILY_CAP")
     # Goal runs working at once for one person, across all their goals. Extra
     # runs stay pending until the dispatcher cron finds a free slot.
     max_concurrent_runs_per_user: int = Field(

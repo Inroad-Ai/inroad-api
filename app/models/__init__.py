@@ -3,9 +3,11 @@ from app.models.base import Base
 from app.models.company import Company
 from app.models.connection import Connection
 from app.models.enrichment_usage import EnrichmentUsage
+from app.models.goal import Goal
 from app.models.llm_assignment import LLMAssignment
 from app.models.match_rating import MatchRating, RatingSync
 from app.models.notification import Notification
+from app.models.onboarding_draft import OnboardingDraft
 from app.models.opportunity_sync import OpportunitySnapshot, SyncCursor
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -25,9 +27,11 @@ __all__ = [
     "Company",
     "Connection",
     "EnrichmentUsage",
+    "Goal",
     "LLMAssignment",
     "MatchRating",
     "Notification",
+    "OnboardingDraft",
     "OpportunitySnapshot",
     "OutreachDraft",
     "Person",

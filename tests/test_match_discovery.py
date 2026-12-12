@@ -503,6 +503,7 @@ async def test_the_widened_search_never_lowers_the_fit_rules(
     )
     assert latest.matched_company_ids == []
     assert any("Open to relocation" in line for line in latest.suggestions)
+    assert latest.nudges and latest.nudges[0].action == "open_relocation"
 
 
 def test_every_chosen_region_is_searched_not_just_four():

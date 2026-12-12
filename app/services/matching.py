@@ -21,7 +21,7 @@ from app.goals import runs as goal_runs
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
+from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult, Nudge
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     checked, left_out = 0, []
     notes: list[str] = []
     suggestions: list[str] = []
+    nudges: list[Nudge] = []
     discovered = False
     for step in steps:
         if step.status != "succeeded" or not step.output:
@@ -102,6 +103,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             checked, left_out = _left_out(step.output)
             notes = _search_notes(step.output.get("search_warnings") or [])
             suggestions = list(step.output.get("suggestions") or [])
+            nudges = [Nudge.model_validate(n) for n in step.output.get("nudges") or []]
             discovered = True
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
@@ -119,6 +121,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "left_out": left_out,
             "notes": notes,
             "suggestions": suggestions,
+            "nudges": nudges,
             "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
         }
     )

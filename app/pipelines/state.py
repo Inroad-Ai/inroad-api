@@ -76,6 +76,8 @@ class CompanyMatchState(BaseModel):
     rejected: dict[str, int] = Field(default_factory=dict)
     # What the person can change when nothing fit. Kept in the discover step's output.
     suggestions: list[str] = Field(default_factory=list)
+    # The same, each with the profile action that does it. Kept in the discover step's output.
+    nudges: list[dict[str, str]] = Field(default_factory=list)
     # What sourcing said went wrong with the search ("2 of 4 searches failed").
     # Kept in the discover step's output.
     search_warnings: list[str] = Field(default_factory=list)

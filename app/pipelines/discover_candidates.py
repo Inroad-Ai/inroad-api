@@ -18,6 +18,7 @@ from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
 from app.services import match_discovery, match_ratings, match_suggestions, role_widening
 from app.services import matching as matching_service
+from app.services.coach import registry as coach
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -229,6 +230,10 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     }
     if not ranked.candidates:
         result["suggestions"] = match_suggestions.suggest(state.profile, rejected)
+    result["nudges"] = [
+        {"text": c.text, "action": c.action}
+        for c in coach.nudges_for("matching", state.profile, rejected)
+    ]
     return result
 
 

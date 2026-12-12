@@ -2,6 +2,7 @@ import pytest
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingDiscoveredPosting
+from app.services.coach.registry import nudges_for
 from app.services.match_fit import role_fit
 from app.services.match_suggestions import MAX_SUGGESTIONS, suggest
 from app.services.role_widening import adjacent_roles
@@ -99,3 +100,39 @@ def test_suggestions_are_capped_and_the_biggest_comes_first():
     )
     assert len(lines) == MAX_SUGGESTIONS
     assert lines[0].startswith("9 openings were a different kind of role")
+
+
+def _actions(profile, rejected):
+    return [n.action for n in nudges_for("matching", profile, rejected)]
+
+
+def test_nudges_carry_the_profile_action_that_fixes_them():
+    rejected = {"fit.location": 7, "fit.different role": 2}
+    found = nudges_for("matching", PERSON, rejected)
+    assert [n.action for n in found[:2]] == ["open_relocation", "add_role"]
+    assert [n.text for n in found[:2]] == suggest(PERSON, rejected)
+
+
+def test_relocation_without_regions_nudges_to_pick_regions():
+    moving = PERSON.model_copy(update={"work_preference": ["remote", "relocation"]})
+    assert _actions(moving, {"fit.location": 1})[0] == "pick_regions"
+
+
+def test_missing_profile_facts_are_named_after_what_the_run_saw():
+    actions = _actions(PERSON, {"fit.location": 3})
+    assert actions == ["open_relocation", "add_skills", "add_history", "add_projects"]
+
+
+def test_a_full_profile_with_nothing_rejected_gets_no_nudges():
+    full = PERSON.model_copy(
+        update={"skills": ["Go"], "work_history": [{"title": "x"}], "projects": [{"name": "y"}]}
+    )
+    assert _actions(full, {}) == []
+
+
+def test_one_nudge_per_action():
+    actions = _actions(
+        PERSON.model_copy(update={"target_roles": []}),
+        {"fit.different role": 2, "sourcing.no_matching_posting": 3},
+    )
+    assert actions.count("add_role") == 1

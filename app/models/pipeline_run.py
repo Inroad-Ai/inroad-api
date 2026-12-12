@@ -10,7 +10,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, in_list
 
-PIPELINE_RUN_KINDS = ("company_match", "outreach_draft", "career_arc_parse")
+PIPELINE_RUN_KINDS = (
+    "company_match",
+    "outreach_draft",
+    "career_arc_parse",
+    "onboarding_lookup",
+)
 PIPELINE_RUN_STATUSES = ("pending", "running", "completed", "failed")
 
 

@@ -78,12 +78,18 @@ async def test_job_fails_the_run_when_the_goal_is_gone(db_session, monkeypatch):
 
 async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
     _patch_session_factory(monkeypatch, db_session)
+    from app.goals import db as goals_db
+
     owner = await make_user(db_session, "job-success@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(
+    goal = await goals_db.create_goal(
         db_session,
         user_id=owner,
-        goal_id=(await goal_for(db_session, owner)).id,
-        kind="company_match",
+        journey="job_seeker",
+        title="Find a role",
+        intent={"target_roles": ["Backend Engineer"]},
+    )
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=owner, goal_id=goal.id, kind="company_match"
     )
 
     from app.models.profile import Profile
@@ -112,3 +118,20 @@ async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=run.id)
     assert fetched.status == "completed"
     assert fetched.error is None
+
+
+async def test_job_fails_with_a_clear_message_when_no_target_role_is_set(db_session, monkeypatch):
+    _patch_session_factory(monkeypatch, db_session)
+    owner = await make_user(db_session, "job-noroles@pipeline.test")
+    goal = await goal_for(db_session, owner)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=owner, goal_id=goal.id, kind="company_match"
+    )
+
+    with pytest.raises(Exception, match="job titles"):
+        await match_companies_module.match_companies({}, str(run.id), str(owner), str(goal.id))
+
+    fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=owner, run_id=run.id)
+    assert fetched.status == "failed"
+    assert fetched.error_code == "no_target_roles"
+    assert "job titles" in fetched.error

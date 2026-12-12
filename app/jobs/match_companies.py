@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.core.llm.provider import get_llm_provider
 from app.core.settings import settings
 from app.goals import service as goals_service
@@ -30,13 +31,20 @@ def _provider_if_needed():
 async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_id: str) -> None:
     async def work(db: AsyncSession) -> None:
         goal = await goals_service.get_goal(db, user_id=UUID(user_id), goal_id=UUID(goal_id))
+        profile = JobSeekerIntent.model_validate(goal.intent)
+        if not profile.target_roles:
+            raise AppError(
+                "no_target_roles",
+                "Add the job titles you want in your profile, then look again.",
+                status_code=422,
+            )
         state = CompanyMatchState(
             db=db,
             provider=_provider_if_needed(),
             pipeline_run_id=UUID(run_id),
             user_id=UUID(user_id),
             goal_id=goal.id,
-            profile=JobSeekerIntent.model_validate(goal.intent),
+            profile=profile,
         )
         await build_company_match_graph().ainvoke(state)
         result = await matching_service.get_match_run(

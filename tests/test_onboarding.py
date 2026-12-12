@@ -503,7 +503,7 @@ def extraction(**overrides):
         looking_for="Platform engineering roles",
         not_looking_for="Agencies",
         timeline="Next 90 days",
-        seniority="Mid-level to senior",
+        seniority="mid",
         target_roles=["Platform Engineer", " "],
         work_preference=["remote", "relocation"],
         regions=["uae", "narnia"],
@@ -1027,3 +1027,8 @@ async def test_a_failing_model_keeps_the_site_description(
     await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
     out = await drafts.get_draft(db_session, user_id=user_id)
     assert out is not None and out.about.startswith("Backend engineer")
+
+
+def test_seniority_only_takes_a_real_level():
+    with pytest.raises(ValueError):
+        extraction(seniority="job_seeker")

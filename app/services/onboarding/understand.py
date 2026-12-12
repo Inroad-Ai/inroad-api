@@ -35,6 +35,7 @@ _PROMPT = (
     "Rules:\n"
     "- Use only what the text says. Leave a field empty rather than guess, with "
     "two exceptions: seniority and suggested_journey may be your best reading.\n"
+    "- seniority is one of: junior, mid, senior, lead, principal. Never anything else.\n"
     "- readable is false when the text says nothing about the person or their "
     "goal (gibberish, a single word with no meaning).\n"
     "- target_roles are job titles they want, not titles they hold.\n"
@@ -61,7 +62,7 @@ class _Extraction(BaseModel):
     looking_for: str | None = None
     not_looking_for: str | None = None
     timeline: str | None = None
-    seniority: str | None = None
+    seniority: Literal["junior", "mid", "senior", "lead", "principal"] | None = None
     target_roles: list[str] = Field(default_factory=list, max_length=6)
     work_preference: list[Literal["remote", "hybrid", "onsite", "relocation"]] = Field(
         default_factory=list

@@ -22,6 +22,7 @@ from app.models.research_run import ResearchRun
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
+from app.pipelines.founder_customers.models.founder_result import FounderResult
 
 __all__ = [
     "AuthToken",
@@ -31,6 +32,7 @@ __all__ = [
     "ContactLedger",
     "DoNotContact",
     "EnrichmentUsage",
+    "FounderResult",
     "Goal",
     "LLMAssignment",
     "MatchRating",

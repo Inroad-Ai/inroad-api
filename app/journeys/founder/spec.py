@@ -1,0 +1,16 @@
+from __future__ import annotations
+
+from app.journeys.founder.schemas import FounderIntent
+from app.journeys.spec import JourneySpec
+
+SPEC = JourneySpec(
+    key="founder",
+    label="Founder",
+    intent_model=FounderIntent,
+    # A product is not on the person's profile: the founder types it in.
+    profile_fields=(),
+    run_kinds=("founder_customers",),
+    pipelines={"founder_customers": "find_customers_job"},
+    jobs=("app.pipelines.founder_customers.jobs.find_customers:find_customers_job",),
+    router="app.journeys.founder.routes:router",
+)

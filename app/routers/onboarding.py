@@ -10,6 +10,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import (
+    ONBOARDING_COMPLETE_PER_USER,
     ONBOARDING_LINK_PER_USER,
     ONBOARDING_LOOKUP_RETRY_PER_USER,
     ONBOARDING_UNDERSTAND_PER_USER,
@@ -18,12 +19,14 @@ from app.db.session import get_db
 from app.schemas.onboarding import (
     LinkReadIn,
     LinkReadOut,
+    OnboardingCompleteIn,
+    OnboardingCompleteOut,
     OnboardingDraftIn,
     OnboardingDraftOut,
     UnderstandIn,
     UnderstandOut,
 )
-from app.services.onboarding import drafts, link, understand
+from app.services.onboarding import complete, drafts, link, understand
 from app.utils.http_client import get_client, get_public_web_client
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
@@ -55,6 +58,19 @@ async def delete_draft(
 ) -> Response:
     await drafts.discard(db, user_id=user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/complete",
+    response_model=OnboardingCompleteOut,
+    dependencies=[Depends(limit_by_user(ONBOARDING_COMPLETE_PER_USER))],
+)
+async def complete_onboarding(
+    body: OnboardingCompleteIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OnboardingCompleteOut:
+    return await complete.complete(db, user_id=user_id, body=body)
 
 
 @router.post(

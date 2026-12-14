@@ -25,7 +25,7 @@ async def current_goal_id(
     a 404: onboarding creates the goal, a request never does."""
     raw = request.path_params.get("goal_id")
     if raw is None:
-        goal = await job_seeker_service.default_goal(db, user_id=user_id)
+        goal = await job_seeker_service.current_default_goal(db, user_id=user_id)
         if goal is None:
             raise _NOT_FOUND
         return goal.id

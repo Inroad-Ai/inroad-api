@@ -4,14 +4,16 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.goals import db as goals_db
 from app.goals import service as goals_service
-from app.goals.schemas import GoalUpdate
+from app.goals.schemas import GoalCreate, GoalUpdate
 from app.journeys.job_seeker.schemas import JobSeekerIntent
 from app.models.goal import Goal
 from app.services import profile as profile_service
 
 JOURNEY = "job_seeker"
+DEFAULT_TITLE = "Job search"
 
 
 async def find_default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
@@ -26,12 +28,22 @@ async def find_default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
     return goals[0] if goals else None
 
 
-async def default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
-    """The person's job search, kept in step with the profile they just
-    edited. Never creates one: finishing onboarding as a job seeker does."""
+async def default_goal(db: AsyncSession, *, user_id: UUID) -> Goal:
+    """Creates the person's job search from their profile when they have none,
+    and keeps an existing one in step with the profile they just edited."""
     goal = await find_default_goal(db, user_id=user_id)
     if goal is None:
-        return None
+        try:
+            return await goals_service.create_goal(
+                db, user_id=user_id, body=GoalCreate(journey=JOURNEY, title=DEFAULT_TITLE)
+            )
+        except AppError as exc:
+            # A parallel request made it first; that one is the default.
+            if exc.code != "goal_duplicate":
+                raise
+            goal = await find_default_goal(db, user_id=user_id)
+            if goal is None:
+                raise
     facts = await profile_service.find_snapshot(db, user_id=user_id)
     if facts is None:
         return goal
@@ -42,3 +54,10 @@ async def default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
     return await goals_service.update_goal(
         db, user_id=user_id, goal_id=goal.id, body=GoalUpdate(intent=fresh.model_dump(mode="json"))
     )
+
+
+async def current_default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
+    """Like default_goal, but a read: never creates a goal."""
+    if await find_default_goal(db, user_id=user_id) is None:
+        return None
+    return await default_goal(db, user_id=user_id)

@@ -197,13 +197,21 @@ async def test_reading_a_job_search_never_creates_one(db_session, pool):
     user_id = await make_user(db_session, "read@done.test")
     await complete.complete(db_session, user_id=user_id, body=_body("founder"))
 
-    assert await job_seeker_service.default_goal(db_session, user_id=user_id) is None
+    assert await job_seeker_service.current_default_goal(db_session, user_id=user_id) is None
     assert await job_seeker_service.find_default_goal(db_session, user_id=user_id) is None
-    await matching_service.start_first_match(db_session, user_id=user_id)
     assert [g.journey for g in await goals_db.list_goals(db_session, user_id=user_id)] == [
         "founder"
     ]
     assert pool.enqueued == []
+
+
+async def test_the_first_profile_save_still_makes_the_job_goal(db_session, pool):
+    user_id = await make_user(db_session, "legacy@done.test")
+
+    await matching_service.start_first_match(db_session, user_id=user_id)
+
+    goal = await job_seeker_service.find_default_goal(db_session, user_id=user_id)
+    assert goal is not None and len(pool.enqueued) == 1
 
 
 def _headers(user_id) -> dict[str, str]:

@@ -45,7 +45,6 @@ async def test_first_save_starts_a_scan_and_a_second_save_does_not(db_session, m
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
     monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     user = await make_user(db_session, "first@example.com")
-    await goal_id_for(db_session, user)
 
     await profile_router.put_profile(_body(), user_id=user, db=db_session)
     assert [name for name, _ in pool.enqueued] == ["match_companies"]
@@ -75,7 +74,6 @@ async def test_the_switch_turns_the_server_start_off(db_session, monkeypatch):
     monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     monkeypatch.setattr(settings, "match_start_on_profile_save", False)
     user = await make_user(db_session, "off@example.com")
-    await goal_id_for(db_session, user)
 
     await profile_router.put_profile(_body(), user_id=user, db=db_session)
 

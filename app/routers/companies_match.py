@@ -38,8 +38,6 @@ async def start_match(
     fail once picked up."""
     await profile_service.get_profile(db, user_id=user_id)
     goal = await job_seeker_service.default_goal(db, user_id=user_id)
-    if goal is None:
-        raise AppError("goal_not_found", "Finish onboarding first.", status_code=404)
     run = await matching_service.start_match_run(db, user_id=user_id, goal_id=goal.id)
     return PipelineRunOut.model_validate(run)
 

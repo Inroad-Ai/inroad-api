@@ -43,8 +43,6 @@ async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
         return
     try:
         goal = await job_seeker_service.default_goal(db, user_id=user_id)
-        if goal is None:
-            return
         await start_match_run(db, user_id=user_id, goal_id=goal.id)
     except Exception:  # noqa: BLE001 - the profile is saved; the scan is a bonus
         logger.warning("first match scan was not started for user %s", user_id, exc_info=True)

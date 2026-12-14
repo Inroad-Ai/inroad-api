@@ -131,14 +131,14 @@ async def test_a_user_whose_goal_cannot_be_made_does_not_stop_the_others(db_sess
     fake = FakeIntelligence()
     stuck = await opted_in_user(db_session, "stuck@opps.test")
     fine = await opted_in_user(db_session, "fine@opps.test")
-    original = opportunity_sync.job_seeker_service.default_goal
+    original = opportunity_sync.job_seeker_service.current_default_goal
 
     async def default_goal(db, *, user_id):
         if user_id == stuck:
             raise AppError("goal_limit_reached", "full", status_code=409)
         return await original(db, user_id=user_id)
 
-    monkeypatch.setattr(opportunity_sync.job_seeker_service, "default_goal", default_goal)
+    monkeypatch.setattr(opportunity_sync.job_seeker_service, "current_default_goal", default_goal)
 
     out = await sync(db_session, fake)
 

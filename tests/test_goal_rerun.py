@@ -7,7 +7,7 @@ import pytest
 
 from app.goals import runs
 from app.goals.schemas import GoalUpdate
-from app.services import agent_handoff
+from app.services import agents_client
 from tests.goal_helpers import goal_for
 from tests.helpers import make_user
 
@@ -20,7 +20,7 @@ def started(monkeypatch):
         calls.append((goal_id, kind))
 
     monkeypatch.setattr(runs, "start_goal_run", start)
-    monkeypatch.setattr(agent_handoff, "enabled", lambda: True)
+    monkeypatch.setattr(agents_client, "available", lambda: True)
     return calls
 
 
@@ -46,7 +46,7 @@ async def test_a_new_title_alone_does_not(db_session, started):
 
 
 async def test_nothing_starts_with_agents_off(db_session, started, monkeypatch):
-    monkeypatch.setattr(agent_handoff, "enabled", lambda: False)
+    monkeypatch.setattr(agents_client, "available", lambda: False)
     user = await make_user(db_session, "off@example.com")
     goal = await goal_for(db_session, user)
     await runs.edit_goal(

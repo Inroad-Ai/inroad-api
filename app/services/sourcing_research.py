@@ -327,7 +327,7 @@ async def _people(
     client: SourcingClient, domain: str, request_id: str, poll: float, timeout: float
 ) -> _Outcome:
     try:
-        run = await _submit_people_when_free(client, domain, request_id, patience=timeout)
+        run = await submit_people_when_free(client, domain, request_id, patience=timeout)
     except SourcingConflict as exc:
         if "domain_suppressed" in str(exc):
             return ("not_collected", PEOPLE_SUPPRESSED_REASON)
@@ -342,7 +342,7 @@ PEOPLE_CAPACITY_CODE = "people_capacity_exhausted"
 PEOPLE_CAPACITY_WAIT_SECONDS = 5.0
 
 
-async def _submit_people_when_free(
+async def submit_people_when_free(
     client: SourcingClient, domain: str, request_id: str, *, patience: float
 ) -> SourcingCollectionRun:
     """Sourcing runs only a few people runs at once and answers 429 when they

@@ -211,6 +211,7 @@ class SourcingPeopleCoverage(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     provider: str
+    last_attempt_at: datetime | None = None
     last_attempt_outcome: str | None = None
     last_failure_code: str | None = None
 
@@ -221,6 +222,8 @@ class SourcingPeopleList(BaseModel):
     domain: str
     coverage: list[SourcingPeopleCoverage] = Field(default_factory=list)
     people: list[SourcingPerson] = Field(default_factory=list)
+    # Inboxes of the company itself (info@, press@).
+    company_channels: list[SourcingChannel] = Field(default_factory=list)
     next_cursor: str | None = None
 
 

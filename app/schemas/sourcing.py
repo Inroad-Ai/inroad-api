@@ -546,3 +546,13 @@ class SourcingDiscoveryRun(BaseModel):
     @property
     def is_terminal(self) -> bool:
         return self.status in TERMINAL_STATUSES
+
+
+class SourcingCompanyProfile(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    name: str | None = None
+    description: str | None = None
+    site_url: str
+    read_at: datetime

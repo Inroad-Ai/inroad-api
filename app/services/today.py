@@ -41,9 +41,9 @@ class _Candidate:
     last_contact: datetime | None = None
 
 
-async def queue(db: AsyncSession, *, user_id: UUID) -> TodayQueue:
+async def queue(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> TodayQueue:
     now = datetime.now(UTC)
-    taught = await match_ratings_service.taught(db, user_id=user_id)
+    taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
     by_stage: dict[CompanyStage, list[Company]] = {}
     for stage, size in (
         (CompanyStage.responded, _PER_STAGE),
@@ -61,16 +61,17 @@ async def queue(db: AsyncSession, *, user_id: UUID) -> TodayQueue:
             else CompanySort.updated_asc,
             page=1,
             page_size=size,
+            goal_id=goal_id,
         )
         by_stage[stage] = [row for row in rows if not taught.passed_on(row.id)]
 
     contacted = by_stage[CompanyStage.contacted]
     sent = await outreach_db.last_sent_by_company(
-        db, user_id=user_id, company_ids=[company.id for company in contacted]
+        db, user_id=user_id, company_ids=[company.id for company in contacted], goal_id=goal_id
     )
     candidates = _candidates(by_stage, sent, now)
 
-    states = await states_db.list_for_user(db, user_id=user_id)
+    states = await states_db.list_for_user(db, user_id=user_id, goal_id=goal_id)
     visible: list[_Candidate] = []
     snoozed = 0
     for candidate in candidates:
@@ -81,7 +82,9 @@ async def queue(db: AsyncSession, *, user_id: UUID) -> TodayQueue:
             visible.append(candidate)
 
     companies = [candidate.company for candidate in visible]
-    steps = await overview_insights.steps_by_company(db, user_id=user_id, companies=companies)
+    steps = await overview_insights.steps_by_company(
+        db, user_id=user_id, companies=companies, goal_id=goal_id
+    )
     visible = [
         candidate
         for candidate in visible
@@ -96,7 +99,9 @@ async def queue(db: AsyncSession, *, user_id: UUID) -> TodayQueue:
         for candidate in visible
         if (step := steps[candidate.company.id]).contact is not None
     ]
-    drafts = await outreach_db.next_unsent_by_person(db, user_id=user_id, person_ids=person_ids)
+    drafts = await outreach_db.next_unsent_by_person(
+        db, user_id=user_id, person_ids=person_ids, goal_id=goal_id
+    )
     items = [_item(candidate, steps[candidate.company.id], drafts, now) for candidate in visible]
     return TodayQueue(items=items, snoozed=snoozed)
 
@@ -196,22 +201,37 @@ def _item(
 
 
 async def snooze(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, kind: TodayKind, days: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, kind: TodayKind, days: int
 ) -> None:
-    await _require_company(db, user_id=user_id, company_id=company_id)
+    await _require_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
     until = datetime.now(UTC) + timedelta(days=days)
-    await states_db.snooze(db, user_id=user_id, company_id=company_id, kind=kind.value, until=until)
+    await states_db.snooze(
+        db, user_id=user_id, company_id=company_id, kind=kind.value, until=until, goal_id=goal_id
+    )
 
 
-async def done(db: AsyncSession, *, user_id: UUID, company_id: UUID, kind: TodayKind) -> None:
-    await _require_company(db, user_id=user_id, company_id=company_id)
-    await states_db.mark_done(db, user_id=user_id, company_id=company_id, kind=kind.value)
+async def done(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, kind: TodayKind
+) -> None:
+    await _require_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
+    await states_db.mark_done(
+        db, user_id=user_id, company_id=company_id, kind=kind.value, goal_id=goal_id
+    )
 
 
-async def undo(db: AsyncSession, *, user_id: UUID, company_id: UUID, kind: TodayKind) -> None:
-    await states_db.clear(db, user_id=user_id, company_id=company_id, kind=kind.value)
+async def undo(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, kind: TodayKind
+) -> None:
+    await states_db.clear(
+        db, user_id=user_id, company_id=company_id, kind=kind.value, goal_id=goal_id
+    )
 
 
-async def _require_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> None:
-    if await companies_db.get_company(db, user_id=user_id, company_id=company_id) is None:
+async def _require_company(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> None:
+    if (
+        await companies_db.get_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
+        is None
+    ):
         raise _NOT_FOUND

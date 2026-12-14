@@ -20,6 +20,7 @@ from app.models.company import Company
 from app.schemas.company import CompanySort, CompanyStage
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
 from app.services import companies as companies_service
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 
@@ -44,6 +45,7 @@ async def test_list_returns_only_the_callers_companies(db_session):
         sort=CompanySort.updated_desc,
         page=1,
         page_size=25,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert listed.total == 1
@@ -64,6 +66,7 @@ async def test_list_filters_by_stage_and_domain_search(db_session):
         sort=CompanySort.domain_asc,
         page=1,
         page_size=25,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert [item.domain for item in by_stage.items] == ["acme.com", "stripe.com"]
 
@@ -75,6 +78,7 @@ async def test_list_filters_by_stage_and_domain_search(db_session):
         sort=CompanySort.domain_asc,
         page=1,
         page_size=25,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert [item.domain for item in by_search.items] == ["stripe.com", "stripey.io"]
 
@@ -92,6 +96,7 @@ async def test_search_treats_like_wildcards_literally(db_session):
         sort=CompanySort.domain_asc,
         page=1,
         page_size=25,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     # Unescaped, "_" is LIKE's any-character wildcard and axb.com matches too.
@@ -111,6 +116,7 @@ async def test_list_paginates_with_a_total_for_the_whole_set(db_session):
         sort=CompanySort.domain_asc,
         page=2,
         page_size=2,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert page_two.total == 3
@@ -121,7 +127,12 @@ async def test_get_by_id_returns_the_callers_company(db_session):
     owner = await make_user(db_session, "getter@companies.test")
     company = await _make_company(db_session, owner, "readable.com")
 
-    found = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    found = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
 
     assert found.id == company.id
     assert found.domain == "readable.com"
@@ -133,7 +144,12 @@ async def test_get_by_id_404s_for_another_users_company(db_session):
     company = await _make_company(db_session, owner, "private.com")
 
     with pytest.raises(AppError) as exc_info:
-        await companies_service.get_company(db_session, user_id=other, company_id=company.id)
+        await companies_service.get_company(
+            db_session,
+            user_id=other,
+            company_id=company.id,
+            goal_id=await goal_id_for(db_session, other),
+        )
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.code == "company_not_found"
@@ -143,7 +159,12 @@ async def test_get_by_id_404s_for_an_unknown_id(db_session):
     owner = await make_user(db_session, "missing@companies.test")
 
     with pytest.raises(AppError) as exc_info:
-        await companies_service.get_company(db_session, user_id=owner, company_id=uuid.uuid4())
+        await companies_service.get_company(
+            db_session,
+            user_id=owner,
+            company_id=uuid.uuid4(),
+            goal_id=await goal_id_for(db_session, owner),
+        )
 
     # Same code and status as someone else's company, so the two are
     # indistinguishable from outside.
@@ -156,10 +177,19 @@ async def test_update_notes_persists(db_session):
     company = await _make_company(db_session, owner, "noted.com")
 
     await companies_service.update_notes(
-        db_session, user_id=owner, company_id=company.id, notes="Spoke to their head of eng."
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        notes="Spoke to their head of eng.",
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.notes == "Spoke to their head of eng."
 
 
@@ -170,11 +200,20 @@ async def test_update_notes_404s_for_another_users_company(db_session):
 
     with pytest.raises(AppError) as exc_info:
         await companies_service.update_notes(
-            db_session, user_id=other, company_id=company.id, notes="overwritten"
+            db_session,
+            user_id=other,
+            company_id=company.id,
+            notes="overwritten",
+            goal_id=await goal_id_for(db_session, other),
         )
     assert exc_info.value.status_code == 404
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.notes == "original"
 
 
@@ -183,11 +222,20 @@ async def test_update_stage_persists(db_session):
     company = await _make_company(db_session, owner, "moving.com")
 
     updated = await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.interviewing
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        new_stage=CompanyStage.interviewing,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert updated.stage == "interviewing"
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.stage == "interviewing"
 
 
@@ -198,11 +246,20 @@ async def test_update_stage_404s_for_another_users_company(db_session):
 
     with pytest.raises(AppError) as exc_info:
         await companies_service.update_stage(
-            db_session, user_id=other, company_id=company.id, new_stage=CompanyStage.closed
+            db_session,
+            user_id=other,
+            company_id=company.id,
+            new_stage=CompanyStage.closed,
+            goal_id=await goal_id_for(db_session, other),
         )
     assert exc_info.value.status_code == 404
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.stage == "researched"
 
 
@@ -212,7 +269,11 @@ async def test_first_move_to_contacted_stamps_contacted_at(db_session):
     assert company.contacted_at is None
 
     updated = await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        new_stage=CompanyStage.contacted,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert updated.contacted_at is not None
@@ -226,10 +287,19 @@ async def test_contacted_at_is_never_overwritten_on_re_entry(db_session):
     )
 
     await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        new_stage=CompanyStage.contacted,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.contacted_at == original
 
 
@@ -238,10 +308,19 @@ async def test_other_stages_never_stamp_contacted_at(db_session):
     company = await _make_company(db_session, owner, "skipped.com")
 
     await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.rejected
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        new_stage=CompanyStage.rejected,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.contacted_at is None
 
 
@@ -264,7 +343,10 @@ async def test_overview_stats_count_only_the_callers_companies(db_session):
     )
 
     stats = await companies_service.get_overview_stats(
-        db_session, user_id=owner, contacted_window_days=14
+        db_session,
+        user_id=owner,
+        contacted_window_days=14,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert stats.total_companies == 3
@@ -283,7 +365,7 @@ async def test_a_company_with_no_site_title_is_named_after_its_job_board(db_sess
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=dossier
+        db_session, user_id=owner, dossier=dossier, goal_id=await goal_id_for(db_session, owner)
     )
 
     assert company.homepage_title == "SumUp"
@@ -303,7 +385,7 @@ async def test_the_site_title_wins_over_the_job_boards_name(db_session):
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=dossier
+        db_session, user_id=owner, dossier=dossier, goal_id=await goal_id_for(db_session, owner)
     )
 
     assert company.homepage_title == "Acme | Payments"

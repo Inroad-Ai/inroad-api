@@ -26,6 +26,7 @@ from app.models.auth_token import AuthToken
 from app.models.user import User
 from app.schemas.auth import TokenPair
 from app.services import auth_email
+from app.services.onboarding import drafts as onboarding_drafts
 
 _EMAIL_VERIFICATION = "email_verification"
 _PASSWORD_RESET = "password_reset"
@@ -147,7 +148,9 @@ async def verify_email(db: AsyncSession, *, token: str) -> TokenPair:
         ),
     )
     await users_db.mark_email_verified(db, user_id=row.user_id)
-    return await _issue_tokens(db, user_id=row.user_id)
+    tokens = await _issue_tokens(db, user_id=row.user_id)
+    await onboarding_drafts.start_lookup(db, user_id=row.user_id)
+    return tokens
 
 
 async def login(db: AsyncSession, *, email: str, password: str) -> TokenPair:
@@ -218,7 +221,9 @@ async def change_password(
     return await _issue_tokens(db, user_id=user_id)
 
 
-async def sign_in_with_google(db: AsyncSession, *, google_sub: str, email: str) -> TokenPair:
+async def sign_in_with_google(
+    db: AsyncSession, *, google_sub: str, email: str, name: str | None = None
+) -> TokenPair:
     """Links to an existing account by email rather than creating a second
     one: someone who signed up with a password and later clicks "continue
     with Google" means the same person, and Google has already verified the
@@ -238,7 +243,9 @@ async def sign_in_with_google(db: AsyncSession, *, google_sub: str, email: str) 
     if user.email_verified_at is None:
         await users_db.mark_email_verified(db, user_id=user.id)
 
-    return await _issue_tokens(db, user_id=user.id)
+    tokens = await _issue_tokens(db, user_id=user.id)
+    await onboarding_drafts.start_lookup(db, user_id=user.id, google_name=name)
+    return tokens
 
 
 async def get_user(db: AsyncSession, *, user_id: UUID) -> User:

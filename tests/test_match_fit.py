@@ -10,7 +10,7 @@ import pytest
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
-from app.services.match_fit import experience_years, fit, role_fit, skills_fit
+from app.services.match_fit import experience_years, fit, role_fit, seniority_fit, skills_fit
 
 PK_REMOTE = ProfileSnapshot(
     target_roles=["Frontend Engineer"],
@@ -137,6 +137,24 @@ def test_experience_from_free_text_dates():
     )
     assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.3
     assert experience_years(ProfileSnapshot()) is None
+
+
+def test_recent_graduate_with_no_job_is_early_career():
+    now = datetime(2026, 10, 31, tzinfo=UTC)
+    fresh = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "Jun 2026"}])
+    assert experience_years(fresh, now=now) == 0.3
+    studying = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "Present"}])
+    assert experience_years(studying, now=now) == 0.0
+    old = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "2012"}])
+    assert experience_years(old, now=now) is None
+    undated = ProfileSnapshot(education=[{"degree": "BSc"}])
+    assert experience_years(undated, now=now) is None
+
+
+def test_graduate_is_not_offered_senior_roles():
+    graduate = ProfileSnapshot(education=[{"end_date": "Jun 2026"}])
+    assert seniority_fit(graduate, _posting("Senior Backend Engineer")).ok is False
+    assert seniority_fit(graduate, _posting("Backend Engineer")).ok is True
 
 
 def test_experience_counts_months_worked_not_the_span():

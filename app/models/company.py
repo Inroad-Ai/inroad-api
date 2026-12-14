@@ -41,6 +41,9 @@ class Company(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     domain: Mapped[str] = mapped_column(Text, nullable=False)
     homepage_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     homepage_title: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -89,7 +92,8 @@ class Company(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("user_id", "domain", name="companies_user_domain_key"),
+        Index("companies_user_goal_idx", "user_id", "goal_id"),
+        UniqueConstraint("user_id", "goal_id", "domain", name="companies_user_goal_domain_key"),
         CheckConstraint(in_list("stage", STAGE_VALUES), name="companies_stage_check"),
         CheckConstraint(
             "fit_score IS NULL OR (fit_score >= 0 AND fit_score <= 100)",

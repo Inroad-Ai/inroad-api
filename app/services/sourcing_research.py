@@ -66,6 +66,7 @@ from app.services.sourcing_client import (
     SourcingError,
     SourcingNotConfigured,
     SourcingRunNotFound,
+    SourcingUnavailable,
 )
 from app.utils.timing import elapsed_ms
 
@@ -326,7 +327,7 @@ async def _people(
     client: SourcingClient, domain: str, request_id: str, poll: float, timeout: float
 ) -> _Outcome:
     try:
-        run = await client.submit_people(domain, request_id)
+        run = await _submit_people_when_free(client, domain, request_id, patience=timeout)
     except SourcingConflict as exc:
         if "domain_suppressed" in str(exc):
             return ("not_collected", PEOPLE_SUPPRESSED_REASON)
@@ -335,6 +336,27 @@ async def _people(
     if run.status is SourcingRunStatus.failed:
         return _failed_run("people", run)
     return ("ok", await client.list_people(domain))
+
+
+PEOPLE_CAPACITY_CODE = "people_capacity_exhausted"
+PEOPLE_CAPACITY_WAIT_SECONDS = 5.0
+
+
+async def _submit_people_when_free(
+    client: SourcingClient, domain: str, request_id: str, *, patience: float
+) -> SourcingCollectionRun:
+    """Sourcing runs only a few people runs at once and answers 429 when they
+    are all busy. A run takes tens of seconds, far longer than the client's
+    own retries, so this waits for a free place instead of giving up."""
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            return await client.submit_people(domain, request_id)
+        except SourcingUnavailable as exc:
+            out_of_patience = time.monotonic() + PEOPLE_CAPACITY_WAIT_SECONDS > deadline
+            if str(exc) != PEOPLE_CAPACITY_CODE or out_of_patience:
+                raise
+            await asyncio.sleep(PEOPLE_CAPACITY_WAIT_SECONDS)
 
 
 async def _finish(
@@ -457,14 +479,57 @@ def apply_people(dossier: CompanyDossier, outcome: _Outcome) -> None:
             sourced.append(evidence)
         dossier.people = PeopleResult(people=people)
         dossier.sourced_people = sourced
-        if not people:
-            dossier.not_collected["people"] = "no team page naming people was found"
+    leaders = _leaders_as_people(dossier, people)
+    if leaders:
+        people = people + leaders
+        dossier.people = PeopleResult(people=people)
+        dossier.not_collected.pop("people", None)
+    elif listing is not None and not people:
+        dossier.not_collected["people"] = "no team page naming people was found"
     dossier.people_status = people_status(
         people=len(people),
         error=data if kind == "error" else None,
         not_collected=data if kind == "not_collected" else None,
         attempts=[c.last_attempt_outcome for c in listing.coverage] if listing else (),
     )
+
+
+_MAX_LEADERS_AS_PEOPLE = 6
+_LEADER_ROLE_WORDS = (
+    ("recruit", PersonRole.recruiter),
+    ("talent", PersonRole.recruiter),
+    ("people", PersonRole.hr),
+    ("human resources", PersonRole.hr),
+    ("founder", PersonRole.founder),
+)
+
+
+def _leaders_as_people(dossier: CompanyDossier, existing: list[Person]) -> list[Person]:
+    """Named leaders the research read off the company's own pages, for when
+    the people collector found nobody. Name and title only: the research
+    never carries contact details."""
+    known = {person.name.strip().lower() for person in existing}
+    found: list[Person] = []
+    for leader in dossier.leadership:
+        name = leader.name.strip()
+        if len(name.split()) < 2 or not leader.title or name.lower() in known:
+            continue
+        known.add(name.lower())
+        title = leader.title.lower()
+        category = next(
+            (role for word, role in _LEADER_ROLE_WORDS if word in title), PersonRole.executive
+        )
+        found.append(
+            Person(
+                name=name,
+                role_category=category,
+                title=leader.title,
+                source="company-site",
+                source_url=leader.source_url,
+            )
+        )
+    found.sort(key=lambda p: p.role_category not in (PersonRole.recruiter, PersonRole.hr))
+    return found[:_MAX_LEADERS_AS_PEOPLE]
 
 
 def _person(person: SourcingPerson) -> tuple[Person, SourcedPerson]:

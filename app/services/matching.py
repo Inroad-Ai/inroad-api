@@ -4,6 +4,7 @@ one back with its result."""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 from uuid import UUID
@@ -11,50 +12,74 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.db.pipeline_run import ANY_GOAL, GoalScope
+from app.goals import runs as goal_runs
+from app.journeys.job_seeker import service as job_seeker_service
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult
-from app.services import pipeline_runs as pipeline_runs_service
+from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult, Nudge
+
+logger = logging.getLogger(__name__)
 
 _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
 
 
-async def start_match_run(db: AsyncSession, *, user_id: UUID) -> PipelineRun:
+async def start_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
     same run rather than queueing a duplicate."""
-    return await pipeline_runs_service.start_run(
-        db, user_id=user_id, kind=_KIND, job_name="match_companies", job_args=(str(user_id),)
+    return await goal_runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
+
+
+async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
+    """The first scan, started when the profile is first saved. It must never
+    fail the save: if the queue is down the browser's own start (or a retry)
+    still works, so this only logs."""
+    if not settings.match_start_on_profile_save:
+        return
+    try:
+        goal = await job_seeker_service.default_goal(db, user_id=user_id)
+        await start_match_run(db, user_id=user_id, goal_id=goal.id)
+    except Exception:  # noqa: BLE001 - the profile is saved; the scan is a bonus
+        logger.warning("first match scan was not started for user %s", user_id, exc_info=True)
+
+
+async def get_match_run(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: GoalScope = ANY_GOAL
+) -> MatchRunResult:
+    run = await pipeline_run_db.get_pipeline_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
     )
-
-
-async def get_match_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MatchRunResult:
-    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
     if run is None:
         raise _RUN_NOT_FOUND
     return await _result(db, run)
 
 
-async def get_latest_match_run(db: AsyncSession, *, user_id: UUID) -> MatchRunResult:
-    """The caller's most recent match run, so a page can follow one it did
+async def get_latest_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> MatchRunResult:
+    """The goal's most recent match run, so a page can follow one it did
     not start (the dashboard after onboarding)."""
-    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, kind=_KIND)
+    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
     if run is None:
         raise _RUN_NOT_FOUND
     result = await _result(db, run)
     if result.stage == "done" and not result.matched_company_ids:
         # A failed or empty newest run must not hide an earlier run's matches.
         result.last_with_matches = await pipeline_run_db.latest_run_id_with_matches(
-            db, user_id=user_id, kind=_KIND, excluding=run.id
+            db, user_id=user_id, goal_id=goal_id, kind=_KIND, excluding=run.id
         )
     return result
 
 
-async def list_match_runs(db: AsyncSession, *, user_id: UUID, limit: int) -> MatchRunListResponse:
-    runs = await pipeline_run_db.list_runs(db, user_id=user_id, kind=_KIND, limit=limit)
+async def list_match_runs(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> MatchRunListResponse:
+    runs = await pipeline_run_db.list_runs(
+        db, user_id=user_id, goal_id=goal_id, kind=_KIND, limit=limit
+    )
     return MatchRunListResponse(items=[await _result(db, run) for run in runs])
 
 
@@ -63,9 +88,13 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     each research step that saved its company adds to the researched list."""
     steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
     matched: list[UUID] = []
+    swapped_in: list[UUID] = []
+    swapped_out: set[UUID] = set()
     researched: list[UUID] = []
     checked, left_out = 0, []
     notes: list[str] = []
+    suggestions: list[str] = []
+    nudges: list[Nudge] = []
     discovered = False
     for step in steps:
         if step.status != "succeeded" or not step.output:
@@ -73,11 +102,17 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
         if step.step_name == "discover_candidates":
             checked, left_out = _left_out(step.output)
             notes = _search_notes(step.output.get("search_warnings") or [])
+            suggestions = list(step.output.get("suggestions") or [])
+            nudges = [Nudge.model_validate(n) for n in step.output.get("nudges") or []]
             discovered = True
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
         elif step.step_name == "research_candidate":
             researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
+            if step.output.get("replaces") and step.output.get("company_id"):
+                swapped_out.add(UUID(step.output["replaces"]))
+                swapped_in.append(UUID(step.output["company_id"]))
+    matched = [i for i in [*matched, *swapped_in] if i not in swapped_out]
     return MatchRunResult.model_validate(run).model_copy(
         update={
             "matched_company_ids": matched,
@@ -85,6 +120,8 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "checked": checked,
             "left_out": left_out,
             "notes": notes,
+            "suggestions": suggestions,
+            "nudges": nudges,
             "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
         }
     )
@@ -137,6 +174,10 @@ _LEFT_OUT_REASONS = {
         "listing asks for skills you do not list",
         "listings ask for skills you do not list",
     ),
+    "fit.weak fit": (
+        "listing was only a weak match for your role and skills",
+        "listings were only weak matches for your role and skills",
+    ),
     "fit.ruled out by your ratings": (
         "listing was ruled out by your ratings",
         "listings were ruled out by your ratings",
@@ -179,7 +220,7 @@ def _left_out(output: dict[str, Any]) -> tuple[int, list[LeftOut]]:
             reason = _OTHER_ROLE
         counts[reason] = counts.get(reason, 0) + count
     items = [(forms[0] if n == 1 else forms[1], n) for forms, n in counts.items()]
-    kept = len(output.get("candidates") or [])
+    kept = len(output.get("candidates") or []) + len(output.get("spare_candidates") or [])
     ordered = sorted(items, key=lambda item: (-item[1], item[0]))
     return kept + sum(counts.values()), [LeftOut(reason=r, count=c) for r, c in ordered]
 
@@ -207,5 +248,7 @@ async def finish_pipeline_step(
     )
 
 
-async def list_existing_company_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
-    return await companies_db.list_domains(db, user_id=user_id)
+async def list_existing_company_domains(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> set[str]:
+    return await companies_db.list_domains(db, user_id=user_id, goal_id=goal_id)

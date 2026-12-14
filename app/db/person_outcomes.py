@@ -16,6 +16,7 @@ async def insert_outcome(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person: PersonModel,
     outcome: str,
     email_status: str | None,
@@ -28,6 +29,7 @@ async def insert_outcome(
     row = PersonOutcome(
         person_id=person.id,
         user_id=user_id,
+        goal_id=goal_id,
         outcome=outcome,
         source=person.source,
         email_status=email_status,
@@ -42,12 +44,13 @@ async def insert_outcome(
 
 
 async def latest_outcome(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, outcome: str
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, outcome: str
 ) -> PersonOutcome | None:
     result = await db.execute(
         select(PersonOutcome)
         .where(
             PersonOutcome.user_id == user_id,
+            PersonOutcome.goal_id == goal_id,
             PersonOutcome.person_id == person_id,
             PersonOutcome.outcome == outcome,
         )

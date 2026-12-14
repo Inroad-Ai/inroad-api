@@ -36,33 +36,36 @@ _FAILED = {"type": "error", "message": "Research could not complete."}
 @dataclass(frozen=True)
 class ResearchTicket:
     user_id: UUID
+    goal_id: UUID
     domain: str
     request_id: str
     created: bool
 
     @property
     def events_key(self) -> str:
-        return events_key(self.user_id, self.domain, self.request_id)
+        return events_key(self.user_id, self.goal_id, self.domain, self.request_id)
 
 
-def events_key(user_id: UUID, domain: str, request_id: str) -> str:
-    return f"inroad:research:events:{user_id}:{domain}:{request_id}"
+def events_key(user_id: UUID, goal_id: UUID, domain: str, request_id: str) -> str:
+    return f"inroad:research:events:{user_id}:{goal_id}:{domain}:{request_id}"
 
 
-def state_key(user_id: UUID, domain: str) -> str:
-    return f"inroad:research:state:{user_id}:{domain}"
+def state_key(user_id: UUID, goal_id: UUID, domain: str) -> str:
+    return f"inroad:research:state:{user_id}:{goal_id}:{domain}"
 
 
-def job_id(user_id: UUID, domain: str, request_id: str) -> str:
-    return f"research:{user_id}:{domain}:{request_id}"
+def job_id(user_id: UUID, goal_id: UUID, domain: str, request_id: str) -> str:
+    return f"research:{user_id}:{goal_id}:{domain}:{request_id}"
 
 
-async def start(redis: Any, *, user_id: UUID, domain: str, refresh: bool = False) -> ResearchTicket:
+async def start(
+    redis: Any, *, user_id: UUID, goal_id: UUID, domain: str, refresh: bool = False
+) -> ResearchTicket:
     """Enqueues the job, or attaches to the one already running or finished
     for this user, domain and sourcing request id."""
     # The request id comes from a clock bucket; a reconnect that crosses a
     # bucket boundary must reattach to the active job, not start another.
-    current = await status(redis, user_id=user_id, domain=domain) or {}
+    current = await status(redis, user_id=user_id, goal_id=goal_id, domain=domain) or {}
     active = current.get("request_id", "")
     if (
         current.get("status") in ("queued", "running")
@@ -75,18 +78,23 @@ async def start(redis: Any, *, user_id: UUID, domain: str, refresh: bool = False
     job = await redis.enqueue_job(
         JOB_NAME,
         str(user_id),
+        str(goal_id),
         domain,
         request_id,
         refresh,
-        _job_id=job_id(user_id, domain, request_id),
+        _job_id=job_id(user_id, goal_id, domain, request_id),
     )
     if job is not None:
         # A fresh hash: the previous run's company_id and sourcing_run_id are not this one's.
         with contextlib.suppress(Exception):
-            await redis.delete(state_key(user_id, domain))
-        await _set_state(redis, user_id, domain, request_id=request_id, status="queued")
+            await redis.delete(state_key(user_id, goal_id, domain))
+        await _set_state(redis, user_id, goal_id, domain, request_id=request_id, status="queued")
     return ResearchTicket(
-        user_id=user_id, domain=domain, request_id=request_id, created=job is not None
+        user_id=user_id,
+        goal_id=goal_id,
+        domain=domain,
+        request_id=request_id,
+        created=job is not None,
     )
 
 
@@ -110,7 +118,9 @@ async def follow(
         if raw:
             last = now
         elif index == 0 and not ticket.created and now - started > _ORPHAN_SECONDS:
-            job = Job(job_id(ticket.user_id, ticket.domain, ticket.request_id), redis)
+            job = Job(
+                job_id(ticket.user_id, ticket.goal_id, ticket.domain, ticket.request_id), redis
+            )
             if await job.status() is JobStatus.not_found:
                 yield _FAILED
                 return
@@ -124,9 +134,9 @@ async def follow(
         await asyncio.sleep(poll)
 
 
-async def status(redis: Any, *, user_id: UUID, domain: str) -> dict[str, str] | None:
+async def status(redis: Any, *, user_id: UUID, goal_id: UUID, domain: str) -> dict[str, str] | None:
     """This user's latest research of the domain, from any API process."""
-    raw = await redis.hgetall(state_key(user_id, domain))
+    raw = await redis.hgetall(state_key(user_id, goal_id, domain))
     if not raw:
         return None
     return {_text(k): _text(v) for k, v in raw.items()}
@@ -157,18 +167,24 @@ class _EventLog:
 
 
 async def complete_company_research(
-    ctx: dict[str, Any], user_id: str, domain: str, request_id: str, refresh: bool = False
+    ctx: dict[str, Any],
+    user_id: str,
+    goal_id: str,
+    domain: str,
+    request_id: str,
+    refresh: bool = False,
 ) -> str | None:
     """arq job. Research through sourcing (idempotent per request id, so a
     redelivered job reattaches to the same sourcing run), the caller's own
     enrichment overlay, the save. Returns the company id."""
     redis = ctx["redis"]
     owner = UUID(user_id)
-    log = _EventLog(redis, events_key(owner, domain, request_id))
+    goal = UUID(goal_id)
+    log = _EventLog(redis, events_key(owner, goal, domain, request_id))
     log.emit({"type": "phase", "phase": "gathering"})
 
     async def record_run(run_id: str) -> None:
-        await _set_state(redis, owner, domain, sourcing_run_id=run_id, status="running")
+        await _set_state(redis, owner, goal, domain, sourcing_run_id=run_id, status="running")
 
     try:
         dossier = await research_via_sourcing(
@@ -181,28 +197,28 @@ async def complete_company_research(
         async with async_session_factory() as db:
             log.emit({"type": "phase", "phase": "saving"})
             company = await companies_service.save_research_result(
-                db, user_id=owner, dossier=dossier
+                db, user_id=owner, dossier=dossier, goal_id=goal
             )
-        await _set_state(redis, owner, domain, status="complete", company_id=str(company.id))
+        await _set_state(redis, owner, goal, domain, status="complete", company_id=str(company.id))
         log.emit({"type": "complete", "company_id": str(company.id)})
         return str(company.id)
     except Exception:  # noqa: BLE001 - recorded as a terminal event, not retried blindly
         logger.exception("research job failed for %s", domain)
-        await _set_state(redis, owner, domain, status="failed")
+        await _set_state(redis, owner, goal, domain, status="failed")
         log.emit(_FAILED)
         return None
     except asyncio.CancelledError:
         # arq's job timeout or a worker shutdown: the stream still gets an end.
         logger.warning("research job cancelled for %s", domain)
-        await _set_state(redis, owner, domain, status="failed")
+        await _set_state(redis, owner, goal, domain, status="failed")
         log.emit(_FAILED)
         raise
     finally:
         await log.close()
 
 
-async def _set_state(redis: Any, user_id: UUID, domain: str, **fields: str) -> None:
-    key = state_key(user_id, domain)
+async def _set_state(redis: Any, user_id: UUID, goal_id: UUID, domain: str, **fields: str) -> None:
+    key = state_key(user_id, goal_id, domain)
     with contextlib.suppress(Exception):
         await redis.hset(key, mapping=fields)
         await redis.expire(key, EVENTS_TTL_SECONDS)

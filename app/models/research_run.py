@@ -25,6 +25,9 @@ class ResearchRun(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     # The dossier exactly as it came back, errors map included, for audit.
     raw_response: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     partial: Mapped[bool] = mapped_column(Boolean, nullable=False)
@@ -35,6 +38,7 @@ class ResearchRun(Base):
     )
 
     __table_args__ = (
+        Index("research_runs_user_goal_idx", "user_id", "goal_id"),
         Index(
             "research_runs_company_created_at_idx",
             "company_id",

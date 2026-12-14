@@ -449,3 +449,10 @@ async def test_saving_a_career_arc_does_not_disturb_the_resume_data(db_session):
 
 def test_a_profile_with_no_career_arc_reads_back_as_none():
     assert ProfileUpsert.model_validate(_submission().model_dump()).career_arc is None
+
+
+def test_anywhere_replaces_the_other_regions_on_save():
+    body = _submission(regions=["uk", "worldwide", "us"])
+
+    assert [r.value for r in body.regions] == ["worldwide"]
+    assert [r.value for r in _submission(regions=["uk", "us", "uk"]).regions] == ["uk", "us"]

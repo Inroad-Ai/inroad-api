@@ -29,7 +29,9 @@ def _trust_rank_sql(column: Any) -> Any:
     return case(ranks, value=column, else_=trust_rank(None))
 
 
-def _row_for(company_id: UUID, user_id: UUID, person: Person, now: datetime) -> dict[str, Any]:
+def _row_for(
+    company_id: UUID, user_id: UUID, goal_id: UUID, person: Person, now: datetime
+) -> dict[str, Any]:
     status = (
         (person.email_status or default_status(person.email, person.source))
         if person.email
@@ -37,6 +39,7 @@ def _row_for(company_id: UUID, user_id: UUID, person: Person, now: datetime) -> 
     )
     return {
         "user_id": user_id,
+        "goal_id": goal_id,
         "company_id": company_id,
         "name": person.name,
         "role_category": person.role_category.value,
@@ -56,7 +59,7 @@ def _row_for(company_id: UUID, user_id: UUID, person: Person, now: datetime) -> 
 
 
 async def upsert_people(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, people: list[Person]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, people: list[Person]
 ) -> list[PersonModel]:
     """Upserts on (company_id, dedup_key). stage, contacted_at and the
     outcome fields are deliberately excluded from the update set -
@@ -78,7 +81,7 @@ async def upsert_people(
         return []
 
     now = datetime.now(UTC)
-    rows = [_row_for(company_id, user_id, person, now) for person in people]
+    rows = [_row_for(company_id, user_id, goal_id, person, now) for person in people]
 
     insert_stmt = insert(PersonModel).values(rows)
     new = insert_stmt.excluded
@@ -130,24 +133,28 @@ async def upsert_people(
 
 
 async def list_people_for_company(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
 ) -> list[PersonModel]:
     result = await db.execute(
         select(PersonModel)
-        .where(PersonModel.user_id == user_id, PersonModel.company_id == company_id)
+        .where(
+            PersonModel.user_id == user_id,
+            PersonModel.goal_id == goal_id,
+            PersonModel.company_id == company_id,
+        )
         .order_by(PersonModel.created_at.asc())
     )
     return list(result.scalars().all())
 
 
 async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: str | None, page: int, page_size: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, stage: str | None, page: int, page_size: int
 ) -> tuple[list[tuple[PersonModel, str]], int]:
     """(person, company_domain) pairs, newest-updated first, across every
     company the caller owns - what the contacts board's columns page
     through. The join is inner, not outer: a person row never outlives its
     company (ondelete='CASCADE'), so every row has one."""
-    filters = [PersonModel.user_id == user_id]
+    filters = [PersonModel.user_id == user_id, PersonModel.goal_id == goal_id]
     if stage:
         filters.append(PersonModel.stage == stage)
 
@@ -165,12 +172,12 @@ async def list_people(
 
 
 async def get_person(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, for_update: bool = False
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, for_update: bool = False
 ) -> PersonModel | None:
     """None whether the row is missing or just someone else's: a guessed id
     must not confirm another user's data exists."""
     statement = select(PersonModel).where(
-        PersonModel.id == person_id, PersonModel.user_id == user_id
+        PersonModel.id == person_id, PersonModel.user_id == user_id, PersonModel.goal_id == goal_id
     )
     if for_update:
         statement = statement.with_for_update()
@@ -182,6 +189,7 @@ async def update_person(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     values: dict[str, Any],
     commit: bool = True,
@@ -191,7 +199,11 @@ async def update_person(
     checked beforehand, so the write itself can't cross accounts."""
     statement = (
         update(PersonModel)
-        .where(PersonModel.id == person_id, PersonModel.user_id == user_id)
+        .where(
+            PersonModel.id == person_id,
+            PersonModel.user_id == user_id,
+            PersonModel.goal_id == goal_id,
+        )
         .values(**values, updated_at=func.now())
         .returning(PersonModel)
     )
@@ -206,6 +218,7 @@ async def set_contact_picks(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     company_id: UUID,
     picks: list[tuple[UUID, str]],
     fallback: bool = False,
@@ -214,7 +227,11 @@ async def set_contact_picks(
     else cleared. Does not commit, like upsert_people."""
     await db.execute(
         update(PersonModel)
-        .where(PersonModel.user_id == user_id, PersonModel.company_id == company_id)
+        .where(
+            PersonModel.user_id == user_id,
+            PersonModel.goal_id == goal_id,
+            PersonModel.company_id == company_id,
+        )
         .values(contact_rank=None, contact_reason=None, contact_fallback=False)
     )
     for rank, (person_id, reason) in enumerate(picks, start=1):
@@ -223,6 +240,7 @@ async def set_contact_picks(
             .where(
                 PersonModel.id == person_id,
                 PersonModel.user_id == user_id,
+                PersonModel.goal_id == goal_id,
                 PersonModel.company_id == company_id,
             )
             .values(contact_rank=rank, contact_reason=reason, contact_fallback=fallback)
@@ -230,12 +248,13 @@ async def set_contact_picks(
 
 
 async def wrong_person_names(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
 ) -> frozenset[str]:
     """Names the user marked as the wrong person here: never picked again."""
     result = await db.execute(
         select(PersonModel.name).where(
             PersonModel.user_id == user_id,
+            PersonModel.goal_id == goal_id,
             PersonModel.company_id == company_id,
             PersonModel.outcome == "wrong_person",
         )
@@ -244,7 +263,7 @@ async def wrong_person_names(
 
 
 async def first_picks(
-    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_ids: list[UUID]
 ) -> dict[UUID, PersonModel]:
     """Each company's first person to contact (contact_rank 1), if any."""
     if not company_ids:
@@ -252,6 +271,7 @@ async def first_picks(
     result = await db.execute(
         select(PersonModel).where(
             PersonModel.user_id == user_id,
+            PersonModel.goal_id == goal_id,
             PersonModel.company_id.in_(company_ids),
             PersonModel.contact_rank == 1,
         )

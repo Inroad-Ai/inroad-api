@@ -97,7 +97,9 @@ async def test_a_document_over_the_character_limit_is_refused_before_anything_is
     assert exc_info.value.details["limit"] == MAX_DOCUMENT_CHARS
     assert redis.values == {} and redis.enqueued == []
     assert (
-        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="career_arc_parse")
+        await pipeline_run_db.find_active_run(
+            db_session, user_id=user_id, goal_id=None, kind="career_arc_parse"
+        )
         is None
     )
 
@@ -131,7 +133,9 @@ async def test_when_the_queue_is_down_the_text_is_removed_and_the_run_is_failed(
     assert exc_info.value.code == "queue_unavailable"
     assert fake.values == {}
     assert (
-        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="career_arc_parse")
+        await pipeline_run_db.find_active_run(
+            db_session, user_id=user_id, goal_id=None, kind="career_arc_parse"
+        )
         is None
     )
 
@@ -254,7 +258,7 @@ async def test_nobody_can_poll_someone_elses_run(db_session, redis):
 async def test_a_run_of_another_kind_is_not_a_career_arc_run(db_session, redis):
     user_id = await make_user(db_session, "poll-kind@example.com")
     other_run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=user_id, kind="company_match"
+        db_session, user_id=user_id, goal_id=None, kind="company_match"
     )
 
     with pytest.raises(CareerArcRunNotFound):

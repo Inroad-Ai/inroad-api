@@ -43,6 +43,7 @@ _INVALID_STATE = AppError(
 class GoogleIdentity:
     sub: str
     email: str
+    name: str | None = None
 
 
 def _client() -> httpx.AsyncClient:
@@ -152,4 +153,5 @@ def _identity_from_id_token(id_token: str) -> GoogleIdentity:
             status_code=400,
         )
 
-    return GoogleIdentity(sub=sub, email=email)
+    name = claims.get("name")
+    return GoogleIdentity(sub=sub, email=email, name=name if isinstance(name, str) else None)

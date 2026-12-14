@@ -33,6 +33,7 @@ from app.schemas.dossier import (
 from app.schemas.people import PersonStage
 from app.services import companies as companies_service
 from app.services import people_records as people_records_service
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 
@@ -78,7 +79,7 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
     owner = await make_user(db_session, "save@runs.test")
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
 
     assert company.domain == "acme.com"
@@ -91,7 +92,10 @@ async def test_save_creates_a_company_and_a_research_run(db_session):
     assert company.stage == CompanyStage.researched.value
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert detail.research_run_count == 1
     assert len(detail.recent_research_runs) == 1
@@ -120,13 +124,19 @@ async def test_detail_carries_the_synthesized_profile_through_to_the_company_out
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(profile=profile)
+        db_session,
+        user_id=owner,
+        dossier=_dossier(profile=profile),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert company.profile_json is not None
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert detail.profile is not None
     assert detail.profile.what_it_does == "Builds rockets."
@@ -140,11 +150,17 @@ async def test_save_persists_the_people_a_run_found(db_session):
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[person]))
+        db_session,
+        user_id=owner,
+        dossier=_dossier(people=PeopleResult(people=[person])),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert [p.name for p in detail.people] == ["Jane Doe"]
     assert detail.people[0].role_category == PersonRole.founder
@@ -158,25 +174,38 @@ async def test_re_researching_upserts_people_without_duplicating_or_resetting_st
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[person]))
+        db_session,
+        user_id=owner,
+        dossier=_dossier(people=PeopleResult(people=[person])),
+        goal_id=await goal_id_for(db_session, owner),
     )
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     await people_records_service.update_person_stage(
         db_session,
         user_id=owner,
         person_id=detail.people[0].id,
         new_stage=PersonStage.contacted,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     updated_person = person.model_copy(update={"title": "Co-CEO"})
     await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(people=PeopleResult(people=[updated_person]))
+        db_session,
+        user_id=owner,
+        dossier=_dossier(people=PeopleResult(people=[updated_person])),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     redetail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert len(redetail.people) == 1
     assert redetail.people[0].title == "Co-CEO"
@@ -195,11 +224,12 @@ async def test_a_matched_company_is_saved_before_research_and_research_fills_it(
         matched_role_title="Remote Backend Engineer",
         matched_role_url="https://acme.com/jobs/backend",
         matched_posted_text="2026-10-30",
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert CompanyOut.model_validate(saved).homepage_title is None
 
     researched = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
     assert researched.id == saved.id
     out = CompanyOut.model_validate(researched)
@@ -212,7 +242,7 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
     owner = await make_user(db_session, "resave@runs.test")
 
     first = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
     await _backdate_runs(db_session, first.id)
     second = await companies_service.save_research_result(
@@ -222,6 +252,7 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
             hiring=HiringResult(is_hiring=True, open_roles=7, source="lever"),
             elapsed_ms=350,
         ),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert second.id == first.id
@@ -236,11 +267,12 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
         sort=companies_service.CompanySort.domain_asc,
         page=1,
         page_size=25,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert listed.total == 1
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=first.id
+        db_session, user_id=owner, company_id=first.id, goal_id=await goal_id_for(db_session, owner)
     )
     assert detail.research_run_count == 2
     # Newest first, so the second run's timing is what the page shows on top.
@@ -253,20 +285,39 @@ async def test_saving_the_same_domain_twice_updates_one_company_and_adds_a_run(d
 async def test_re_researching_does_not_reset_pipeline_state(db_session):
     owner = await make_user(db_session, "pipeline@runs.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier("stripe.com")
+        db_session,
+        user_id=owner,
+        dossier=_dossier("stripe.com"),
+        goal_id=await goal_id_for(db_session, owner),
     )
     await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company.id, new_stage=CompanyStage.contacted
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        new_stage=CompanyStage.contacted,
+        goal_id=await goal_id_for(db_session, owner),
     )
     await companies_service.update_notes(
-        db_session, user_id=owner, company_id=company.id, notes="Emailed their head of eng."
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        notes="Emailed their head of eng.",
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier("stripe.com")
+        db_session,
+        user_id=owner,
+        dossier=_dossier("stripe.com"),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    reread = await companies_service.get_company(db_session, user_id=owner, company_id=company.id)
+    reread = await companies_service.get_company(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
     assert reread.stage == CompanyStage.contacted.value
     assert reread.contacted_at is not None
     assert reread.notes == "Emailed their head of eng."
@@ -279,10 +330,16 @@ async def test_two_users_can_each_save_the_same_domain(db_session):
     other = await make_user(db_session, "shared-b@runs.test")
 
     mine = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier("shared.com")
+        db_session,
+        user_id=owner,
+        dossier=_dossier("shared.com"),
+        goal_id=await goal_id_for(db_session, owner),
     )
     theirs = await companies_service.save_research_result(
-        db_session, user_id=other, dossier=_dossier("shared.com")
+        db_session,
+        user_id=other,
+        dossier=_dossier("shared.com"),
+        goal_id=await goal_id_for(db_session, other),
     )
 
     assert mine.id != theirs.id
@@ -292,11 +349,19 @@ async def test_research_history_is_scoped_to_the_owner(db_session):
     owner = await make_user(db_session, "owner@runs.test")
     other = await make_user(db_session, "other@runs.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier("private.com")
+        db_session,
+        user_id=owner,
+        dossier=_dossier("private.com"),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     with pytest.raises(AppError) as exc_info:
-        await companies_service.get_company_detail(db_session, user_id=other, company_id=company.id)
+        await companies_service.get_company_detail(
+            db_session,
+            user_id=other,
+            company_id=company.id,
+            goal_id=await goal_id_for(db_session, other),
+        )
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.code == "company_not_found"
@@ -321,10 +386,14 @@ async def test_another_users_run_is_not_reachable_through_your_own_company(db_se
         partial=False,
         from_cache=False,
         elapsed_ms=99,
+        goal_id=await goal_id_for(db_session, other),
     )
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert detail.research_run_count == 0
@@ -339,7 +408,10 @@ async def test_detail_for_a_company_with_no_runs_reports_an_empty_history(db_ses
     await db_session.flush()
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert detail.research_run_count == 0
@@ -351,11 +423,17 @@ async def test_recent_runs_are_capped_but_the_count_is_not(db_session):
     company = None
     for _ in range(companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2):
         company = await companies_service.save_research_result(
-            db_session, user_id=owner, dossier=_dossier("busy.com")
+            db_session,
+            user_id=owner,
+            dossier=_dossier("busy.com"),
+            goal_id=await goal_id_for(db_session, owner),
         )
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     assert detail.research_run_count == companies_service.RECENT_RESEARCH_RUNS_LIMIT + 2
@@ -376,6 +454,7 @@ async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
             errors={"hiring": "timed out after 8s"},
             partial=True,
         ),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     # None means "could not determine" and must not become 0 on the way in.
@@ -384,7 +463,10 @@ async def test_a_partial_dossier_is_saved_with_its_errors(db_session):
     assert company.sample_roles == []
 
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     assert detail.recent_research_runs[0].partial is True
     assert detail.latest_research is not None

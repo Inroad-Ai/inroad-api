@@ -140,7 +140,7 @@ async def google_callback(
         google_oauth.verify_state(state)
         identity = await google_oauth.exchange_code(code)
         tokens = await auth_service.sign_in_with_google(
-            db, google_sub=identity.sub, email=identity.email
+            db, google_sub=identity.sub, email=identity.email, name=identity.name
         )
     except AppError as exc:
         return RedirectResponse(f"{frontend_callback}#{urlencode({'error': exc.code})}")

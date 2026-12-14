@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
+from app.journeys.job_seeker import service as job_seeker_service
 from app.schemas.discover import (
     ChipsOut,
     DiscoverQueryOut,
@@ -89,8 +90,10 @@ async def profile_chip_filters(
 
 
 async def profile_for(db: AsyncSession, user_id: UUID) -> IntelligenceProfile | None:
-    """The snapshot to rank with. Alerts consent gates the sync, not ranking."""
-    return await build_profile(db, user_id=user_id)
+    """The snapshot to rank with, from the person's default job search. Alerts
+    consent gates the sync, not ranking."""
+    goal = await job_seeker_service.default_goal(db, user_id=user_id)
+    return await build_profile(db, user_id=user_id, goal_id=goal.id)
 
 
 async def run_query(

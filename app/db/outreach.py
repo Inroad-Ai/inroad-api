@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,22 +15,31 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 
 
-async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:
+async def list_drafts(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
+) -> list[OutreachDraft]:
     result = await db.execute(
         select(OutreachDraft)
-        .where(OutreachDraft.user_id == user_id, OutreachDraft.person_id == person_id)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.person_id == person_id,
+        )
         .order_by(OutreachDraft.channel.asc(), OutreachDraft.sequence_index.asc())
     )
     return list(result.scalars().all())
 
 
 async def upsert_drafts(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, drafts: list[dict[str, Any]]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, drafts: list[dict[str, Any]]
 ) -> list[OutreachDraft]:
     """Upserts on (person_id, channel, sequence_index): re-drafting a
     position replaces what's there, including an edit the user had saved,
     since asking for a new draft is asking for the old one to go."""
-    rows = [{"user_id": user_id, "person_id": person_id, **draft} for draft in drafts]
+    rows = [
+        {"user_id": user_id, "goal_id": goal_id, "person_id": person_id, **draft}
+        for draft in drafts
+    ]
 
     insert_stmt = insert(OutreachDraft).values(rows)
     statement = insert_stmt.on_conflict_do_update(
@@ -50,7 +59,7 @@ async def upsert_drafts(
         # The conflict arm is a write like any other, so it carries the
         # user_id filter too - the unique index is on (person_id, channel,
         # sequence_index), which says nothing about who owns the row.
-        where=OutreachDraft.user_id == user_id,
+        where=and_(OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id),
     ).returning(OutreachDraft)
     # Without populate_existing, RETURNING hands back the identity map's
     # pre-update instance and the change appears to no-op.
@@ -64,6 +73,7 @@ async def update_draft(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     channel: str,
     sequence_index: int,
@@ -76,6 +86,7 @@ async def update_draft(
         update(OutreachDraft)
         .where(
             OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
             OutreachDraft.sequence_index == sequence_index,
@@ -93,6 +104,7 @@ async def mark_sent(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     channel: str,
     sequence_index: int,
@@ -104,6 +116,7 @@ async def mark_sent(
         update(OutreachDraft)
         .where(
             OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
             OutreachDraft.sequence_index == sequence_index,
@@ -124,6 +137,7 @@ async def clear_sent(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     channel: str,
     sequence_index: int,
@@ -134,6 +148,7 @@ async def clear_sent(
         update(OutreachDraft)
         .where(
             OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
             OutreachDraft.person_id == person_id,
             OutreachDraft.channel == channel,
             OutreachDraft.sequence_index == sequence_index,
@@ -151,7 +166,7 @@ async def clear_sent(
 
 
 async def last_sent_by_company(
-    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_ids: list[UUID]
 ) -> dict[UUID, datetime]:
     """When the user last sent anything to someone at each company."""
     if not company_ids:
@@ -161,7 +176,9 @@ async def last_sent_by_company(
         .join(Person, Person.id == OutreachDraft.person_id)
         .where(
             OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
             Person.user_id == user_id,
+            Person.goal_id == goal_id,
             Person.company_id.in_(company_ids),
             OutreachDraft.sent_at.is_not(None),
         )
@@ -171,7 +188,7 @@ async def last_sent_by_company(
 
 
 async def next_unsent_by_person(
-    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_ids: list[UUID]
 ) -> dict[UUID, OutreachDraft]:
     """Each person's earliest draft still to send, email before LinkedIn."""
     if not person_ids:
@@ -180,6 +197,7 @@ async def next_unsent_by_person(
         select(OutreachDraft)
         .where(
             OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
             OutreachDraft.person_id.in_(person_ids),
             OutreachDraft.sent_at.is_(None),
         )

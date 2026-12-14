@@ -40,7 +40,7 @@ _SKILLS_SHOWN = 12
 _DONE_STAGES = frozenset({CompanyStage.closed.value, CompanyStage.rejected.value})
 
 
-async def overview(db: AsyncSession, *, user_id: UUID) -> OverviewInsights:
+async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> OverviewInsights:
     rows, _total = await companies_db.list_companies(
         db,
         user_id=user_id,
@@ -49,14 +49,17 @@ async def overview(db: AsyncSession, *, user_id: UUID) -> OverviewInsights:
         sort=CompanySort.updated_desc,
         page=1,
         page_size=_CONSIDERED,
+        goal_id=goal_id,
     )
-    taught = await match_ratings_service.taught(db, user_id=user_id)
+    taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
     companies = [c for c in rows if c.stage not in _DONE_STAGES and not taught.passed_on(c.id)]
     ids = [c.id for c in companies]
-    raw = await research_run_db.latest_raw_by_company(db, user_id=user_id, company_ids=ids)
-    picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids)
+    raw = await research_run_db.latest_raw_by_company(
+        db, user_id=user_id, company_ids=ids, goal_id=goal_id
+    )
+    picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids, goal_id=goal_id)
     profile = await find_snapshot(db, user_id=user_id)
-    rated = await match_ratings_service.by_role(db, user_id=user_id)
+    rated = await match_ratings_service.by_role(db, user_id=user_id, goal_id=goal_id)
 
     found: list[tuple[Company, CompanyInsights]] = []
     for company in companies:
@@ -173,15 +176,17 @@ def _rank(step: NextStep) -> tuple[int, int, bool]:
 
 
 async def steps_by_company(
-    db: AsyncSession, *, user_id: UUID, companies: list[Company]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, companies: list[Company]
 ) -> dict[UUID, NextStep]:
     """The same next step the Overview shows, for exactly these companies."""
     ids = [company.id for company in companies]
-    taught = await match_ratings_service.taught(db, user_id=user_id)
-    raw = await research_run_db.latest_raw_by_company(db, user_id=user_id, company_ids=ids)
-    picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids)
+    taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
+    raw = await research_run_db.latest_raw_by_company(
+        db, user_id=user_id, company_ids=ids, goal_id=goal_id
+    )
+    picks = await people_db.first_picks(db, user_id=user_id, company_ids=ids, goal_id=goal_id)
     profile = await find_snapshot(db, user_id=user_id)
-    rated = await match_ratings_service.by_role(db, user_id=user_id)
+    rated = await match_ratings_service.by_role(db, user_id=user_id, goal_id=goal_id)
     steps: dict[UUID, NextStep] = {}
     for company in companies:
         latest = CompanyDossier.model_validate(raw[company.id]) if company.id in raw else None

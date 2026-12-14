@@ -10,16 +10,21 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.jobs.pipeline_job import run_pipeline_job
 from app.services import llm_resolver
 from app.services import outreach as outreach_service
 
 
-async def draft_outreach_job(
-    ctx: dict[str, Any], run_id: str, user_id: str, person_id: str, sequence_index: int
-) -> None:
+async def draft_outreach_job(ctx: dict[str, Any], run_id: str, user_id: str, goal_id: str) -> None:
     async def work(db: AsyncSession) -> None:
+        run = await pipeline_run_db.get_pipeline_run(
+            db, user_id=UUID(user_id), run_id=UUID(run_id), goal_id=UUID(goal_id)
+        )
+        params = (run.params if run else None) or {}
+        person_id = UUID(params["person_id"])
+        sequence_index = int(params.get("sequence_index", 0))
         resolved = await llm_resolver.resolve_provider(
             db, user_id=UUID(user_id), purpose="outreach_draft"
         )
@@ -30,7 +35,8 @@ async def draft_outreach_job(
             drafts = await outreach_service.draft_outreach(
                 db,
                 user_id=UUID(user_id),
-                person_id=UUID(person_id),
+                goal_id=UUID(goal_id),
+                person_id=person_id,
                 provider=resolved.provider,
                 sequence_index=sequence_index,
             )

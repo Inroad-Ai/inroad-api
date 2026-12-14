@@ -83,6 +83,21 @@ class SavedIds(BaseModel):
     company_ids: list[UUID]
 
 
+class DraftsIn(BaseModel):
+    # Each draft is a model call on the user's or the platform's key: a few a day.
+    limit: int = Field(default=3, ge=1, le=5)
+
+
+class DraftStarted(BaseModel):
+    domain: str
+    kind: Literal["reach_out", "follow_up"]
+    sequence_index: int
+
+
+class DraftsStarted(BaseModel):
+    started: list[DraftStarted]
+
+
 class RunFinishIn(BaseModel):
     user_id: UUID
     status: Literal["completed", "failed"]

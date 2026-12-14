@@ -365,3 +365,21 @@ async def test_hand_off_sends_agents_the_run_and_a_capability(db_session, monkey
     assert outcome is HANDED_OFF
     assert sent["run_id"] == str(run.id)
     assert await agent_capability.allows(sent["capability"], user)
+
+
+async def test_daily_drafts_only_on_the_users_own_goal(client, db_session):
+    owner = await make_user(db_session, "drafts-owner@example.com")
+    other = await make_user(db_session, "drafts-other@example.com")
+    goal_id = await goal_id_for(db_session, owner)
+    response = await client.post(
+        f"/internal/v1/users/{other}/goals/{goal_id}/drafts",
+        json={"limit": 2},
+        headers=await cap_for(other),
+    )
+    assert response.status_code == 404
+    response = await client.post(
+        f"/internal/v1/users/{owner}/goals/{goal_id}/drafts",
+        json={"limit": 9},
+        headers=await cap_for(owner),
+    )
+    assert response.status_code == 422

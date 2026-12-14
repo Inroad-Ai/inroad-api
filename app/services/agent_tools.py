@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import llm_assignments as llm_assignments_db
+from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.goals import db as goals_db
@@ -20,6 +21,7 @@ from app.goals.schemas import GoalCreate
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
 from app.schemas.agents import (
+    DraftStarted,
     GoalBrief,
     LLMChoiceOut,
     MatchesIn,
@@ -27,10 +29,13 @@ from app.schemas.agents import (
     SavedCompany,
     UserContext,
 )
+from app.schemas.today import TodayItem, TodayKind
 from app.services import companies as companies_service
 from app.services import match_ready_email, research_jobs
 from app.services import matching as matching_service
+from app.services import outreach as outreach_service
 from app.services import profile as profile_service
+from app.services import today as today_service
 from app.services.connectors import connections as connections_service
 
 logger = logging.getLogger(__name__)
@@ -197,3 +202,54 @@ async def finish_run(
             run_id=run_id,
             ready=result.researched_company_ids,
         )
+
+
+async def draft_today(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> list[DraftStarted]:
+    """Starts drafts for the top Today items that need one: a first message to
+    a new company's contact, or the next follow-up where a sent message went
+    quiet. Items with a draft already waiting are skipped. Drafts are never
+    sent; they wait in Review."""
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    queue = await today_service.queue(db, user_id=user_id, goal_id=goal_id)
+    started: list[DraftStarted] = []
+    for item in queue.items:
+        if len(started) >= limit:
+            break
+        if item.kind not in _DRAFTED or item.contact is None or item.draft is not None:
+            continue
+        sequence = await _next_sequence(db, user_id=user_id, goal_id=goal_id, item=item)
+        if sequence is None:
+            continue
+        try:
+            await outreach_service.start_outreach_draft_run(
+                db,
+                user_id=user_id,
+                goal_id=goal_id,
+                person_id=item.contact.person_id,
+                sequence_index=sequence,
+            )
+        except AppError as exc:  # closed to outreach, follow-up limit: the next item gets the slot
+            logger.info("daily draft skipped for %s: %s", item.domain, exc.code)
+            continue
+        started.append(
+            DraftStarted(domain=item.domain, kind=item.kind.value, sequence_index=sequence)
+        )
+    return started
+
+
+_DRAFTED = (TodayKind.reach_out, TodayKind.follow_up)
+
+
+async def _next_sequence(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, item: TodayItem
+) -> int | None:
+    if item.kind is TodayKind.reach_out:
+        return 0
+    assert item.contact is not None
+    drafts = await outreach_db.list_drafts(
+        db, user_id=user_id, person_id=item.contact.person_id, goal_id=goal_id
+    )
+    sent = [d.sequence_index for d in drafts if d.sent_at is not None]
+    return max(sent) + 1 if sent else None

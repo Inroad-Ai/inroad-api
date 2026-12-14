@@ -16,6 +16,8 @@ from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.schemas.agents import (
+    DraftsIn,
+    DraftsStarted,
     GoalBrief,
     GoalCreateIn,
     GoalOrderIn,
@@ -114,6 +116,16 @@ async def save_matches(
 ) -> SavedIds:
     ids = await agent_tools.save_matches(db, user_id=user_id, goal_id=goal_id, body=body)
     return SavedIds(company_ids=ids)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/drafts", response_model=DraftsStarted, dependencies=_write
+)
+async def draft_today(
+    user_id: UUID, goal_id: UUID, body: DraftsIn, db: AsyncSession = Depends(get_db)
+) -> DraftsStarted:
+    started = await agent_tools.draft_today(db, user_id=user_id, goal_id=goal_id, limit=body.limit)
+    return DraftsStarted(started=started)
 
 
 @router.post(

@@ -281,3 +281,14 @@ async def test_new_and_unlisted_goals_sort_after_ordered_ones(client, db_session
     titles = [g.title for g in await goals_db.list_goals(db_session, user_id=user)]
     assert titles == ["Two", "One", "Three"]
     assert third.priority == 3
+
+
+async def test_capability_works_without_the_arq_pool(monkeypatch):
+    """The API worker (where hand-offs mint) never starts the arq pool."""
+    monkeypatch.setattr(agent_capability, "_override", None)
+    monkeypatch.setattr(agent_capability, "_client", None)
+    monkeypatch.setattr(settings, "redis_url", "redis://localhost:6379/7")
+    user = uuid.uuid4()
+    token = await agent_capability.mint(user, ttl_seconds=30)
+    assert await agent_capability.allows(token, user)
+    assert not await agent_capability.allows(token, uuid.uuid4())

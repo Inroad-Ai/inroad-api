@@ -8,7 +8,9 @@ import secrets
 from typing import Any, Protocol
 from uuid import UUID
 
-from app.core.arq_pool import get_arq_pool
+from redis.asyncio import Redis
+
+from app.core.settings import settings
 
 _PREFIX = "agents:cap:"
 TURN_TTL_SECONDS = 30 * 60
@@ -20,10 +22,18 @@ class _Store(Protocol):
 
 
 _override: _Store | None = None  # tests only
+# Its own client: the API process has an arq pool but the API worker does not,
+# and hand-offs mint from the worker.
+_client: Redis | None = None
 
 
 def _store() -> _Store:
-    return _override if _override is not None else get_arq_pool()
+    global _client
+    if _override is not None:
+        return _override
+    if _client is None:
+        _client = Redis.from_url(settings.redis_url)
+    return _client
 
 
 async def mint(user_id: UUID, *, ttl_seconds: int = TURN_TTL_SECONDS) -> str:

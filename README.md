@@ -177,8 +177,8 @@ does not)
 | Apollo enrichment | `APOLLO_CLIENT_ID`, `APOLLO_CLIENT_SECRET`, `APOLLO_REDIRECT_URI` |
 
 All of these are paid or account-bound providers. Other useful settings:
-`APP_URL` (frontend, default `http://localhost:3000`), `ALLOWED_ORIGIN` (CORS,
-default `http://localhost:3000`), `INROAD_TRUSTED_PROXY_HOPS` (set to the
+`APP_URL` (frontend, default `http://localhost:3000`), `ALLOWED_ORIGIN` (CORS, one
+origin or several separated by commas, default `http://localhost:3000`), `INROAD_TRUSTED_PROXY_HOPS` (set to the
 number of reverse proxies when deployed), `LOG_LEVEL`.
 
 ### Run

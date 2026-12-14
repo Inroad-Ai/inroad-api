@@ -67,7 +67,7 @@ def create_app() -> FastAPI:
     # For the separately-hosted frontend; the bundled UI is same-origin.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.allowed_origin],
+        allow_origins=list(settings.allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],

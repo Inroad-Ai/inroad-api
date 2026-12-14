@@ -129,6 +129,14 @@ class Settings(BaseSettings):
     # journeys' fixed pipelines and Ask Inroad answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
     agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    # The daily review: each user with an active goal is handed to agents once a
+    # day (new matches when stale, the day's drafts). Off like the other crons.
+    agents_daily_review_enabled: bool = Field(
+        default=False, validation_alias="INROAD_AGENTS_DAILY_REVIEW_ENABLED"
+    )
+    agents_daily_review_hour_utc: int = Field(
+        default=6, ge=0, le=23, validation_alias="INROAD_AGENTS_DAILY_REVIEW_HOUR_UTC"
+    )
     agents_timeout_seconds: float = Field(
         default=15.0, gt=0, validation_alias="INROAD_AGENTS_TIMEOUT_SECONDS"
     )

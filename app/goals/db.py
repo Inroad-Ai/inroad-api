@@ -27,6 +27,14 @@ async def list_goals(db: AsyncSession, *, user_id: UUID) -> list[Goal]:
     return list(result.scalars().all())
 
 
+async def users_with_active_goals(db: AsyncSession) -> list[UUID]:
+    """Every user with an active goal: for system jobs only, never a request."""
+    result = await db.execute(
+        select(Goal.user_id).where(Goal.status == "active").distinct().order_by(Goal.user_id)
+    )
+    return list(result.scalars().all())
+
+
 async def get_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal | None:
     result = await db.execute(select(Goal).where(Goal.user_id == user_id, Goal.id == goal_id))
     return result.scalar_one_or_none()

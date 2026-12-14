@@ -120,6 +120,17 @@ async def start_plan(
         raise AGENTS_UNAVAILABLE
 
 
+async def start_review(*, user_id: UUID, capability: str) -> None:
+    response = await call(
+        "POST",
+        "/v1/reviews",
+        scope="plans:write",
+        json={"user_id": str(user_id), "capability": capability},
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+
+
 async def delete_user(user_id: UUID) -> None:
     if available():
         await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")

@@ -16,10 +16,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.config import settings
 from app.core.errors import AppError, error_body
+from app.core.inbound_auth.service_auth import install_service_auth
+from app.core.inbound_auth.service_auth_keys import build_binding
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.settings import settings as api_settings
 from app.goals import routes as goals_routes
 from app.journeys import loader as journey_loader
 from app.routers import (
+    ask,
     auth,
     career_arc,
     companies,
@@ -28,6 +32,7 @@ from app.routers import (
     discover_queries,
     do_not_contact,
     health,
+    internal_agents,
     notifications,
     onboarding,
     outreach,
@@ -51,7 +56,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     await startup_http_client()
     await startup_arq_pool()
+    install_service_auth(build_binding(api_settings.agents_trusted_issuers))
     yield
+    install_service_auth(None)
     await shutdown_arq_pool()
     await shutdown_http_client()
 
@@ -99,6 +106,8 @@ def create_app() -> FastAPI:
     _include_goal_scoped(today.router)
     app.include_router(do_not_contact.router)
     app.include_router(goals_routes.router)
+    app.include_router(ask.router)
+    app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)
 

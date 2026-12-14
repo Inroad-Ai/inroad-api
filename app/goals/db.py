@@ -20,7 +20,9 @@ async def lock_user_goals(db: AsyncSession, *, user_id: UUID) -> None:
 
 async def list_goals(db: AsyncSession, *, user_id: UUID) -> list[Goal]:
     result = await db.execute(
-        select(Goal).where(Goal.user_id == user_id).order_by(Goal.created_at.asc())
+        select(Goal)
+        .where(Goal.user_id == user_id)
+        .order_by(Goal.priority.asc(), Goal.created_at.asc())
     )
     return list(result.scalars().all())
 
@@ -84,3 +86,17 @@ async def delete_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> bool
     result = await db.execute(delete(Goal).where(Goal.user_id == user_id, Goal.id == goal_id))
     await db.commit()
     return result.rowcount > 0
+
+
+async def set_priorities(db: AsyncSession, *, user_id: UUID, ordered_ids: list[UUID]) -> int:
+    """Priority = position in the list. Goals not listed keep theirs."""
+    changed = 0
+    for position, goal_id in enumerate(ordered_ids, start=1):
+        result = await db.execute(
+            update(Goal)
+            .where(Goal.user_id == user_id, Goal.id == goal_id)
+            .values(priority=position)
+        )
+        changed += result.rowcount or 0  # type: ignore[attr-defined]
+    await db.commit()
+    return changed

@@ -1,0 +1,144 @@
+"""The user-scoped tools inroad-agents calls. Each answers at once; anything
+slow stays a background job. Every query is filtered by the user id."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import llm_assignments as llm_assignments_db
+from app.db import pipeline_run as pipeline_run_db
+from app.goals import db as goals_db
+from app.goals import service as goals_service
+from app.goals.schemas import GoalCreate
+from app.models.company import Company
+from app.models.pipeline_run import PipelineRun
+from app.schemas.agents import (
+    GoalBrief,
+    LLMChoiceOut,
+    MatchesIn,
+    ProfileBrief,
+    SavedCompany,
+    UserContext,
+)
+from app.services import companies as companies_service
+from app.services import profile as profile_service
+from app.services.connectors import connections as connections_service
+
+AGENTS = "inroad-agents"
+_SAVED_LIMIT = 50
+
+RUN_NOT_HANDED_OFF = AppError(
+    "run_not_handed_off", "This run is not one agents was asked to work on.", status_code=404
+)
+
+
+async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
+    snapshot = await profile_service.find_snapshot(db, user_id=user_id)
+    goals = await goals_db.list_goals(db, user_id=user_id)
+    rows = await db.execute(
+        select(Company.domain, Company.homepage_title, Company.stage, Company.goal_id)
+        .where(Company.user_id == user_id)
+        .order_by(Company.created_at.desc())
+        .limit(_SAVED_LIMIT)
+    )
+    return UserContext(
+        profile=ProfileBrief.model_validate(snapshot.model_dump()) if snapshot else None,
+        goals=[GoalBrief.model_validate(g, from_attributes=True) for g in goals],
+        saved_companies=[
+            SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
+        ],
+    )
+
+
+async def llm_choice(db: AsyncSession, *, user_id: UUID, purpose: str) -> LLMChoiceOut:
+    """The same rules as llm_resolver: no assignment or a deleted key means the
+    platform default; a key marked invalid keeps failing until the user fixes it."""
+    assignment = await llm_assignments_db.get_assignment(db, user_id=user_id, purpose=purpose)
+    if assignment is None:
+        return LLMChoiceOut(source="platform")
+    status = await connections_service.get_connection_status(
+        db, user_id=user_id, provider=assignment.provider
+    )
+    if status is None:
+        return LLMChoiceOut(source="platform")
+    key = await connections_service.get_decrypted_key(
+        db, user_id=user_id, provider=assignment.provider
+    )
+    if not key:
+        raise AppError(
+            "llm_user_key_rejected",
+            f"Your {assignment.provider} API key was rejected. Update it in Integrations.",
+            status_code=409,
+        )
+    return LLMChoiceOut(
+        source="user", provider=assignment.provider, model=assignment.model, api_key=key
+    )
+
+
+async def key_rejected(db: AsyncSession, *, user_id: UUID, purpose: str) -> None:
+    assignment = await llm_assignments_db.get_assignment(db, user_id=user_id, purpose=purpose)
+    if assignment is not None:
+        await connections_service.mark_connection_invalid(
+            db, user_id=user_id, provider=assignment.provider
+        )
+
+
+async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> GoalBrief:
+    goal = await goals_service.create_goal(db, user_id=user_id, body=body)
+    await db.commit()
+    return GoalBrief.model_validate(goal, from_attributes=True)
+
+
+async def reorder_goals(db: AsyncSession, *, user_id: UUID, goal_ids: list[UUID]) -> None:
+    await goals_db.set_priorities(db, user_id=user_id, ordered_ids=goal_ids)
+
+
+async def save_matches(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: MatchesIn
+) -> list[UUID]:
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if body.run_id is not None:
+        await handed_off_run(db, user_id=user_id, run_id=body.run_id)
+    ids = []
+    for match in body.matches:
+        company = await companies_service.save_matched_company(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            domain=match.domain.lower(),
+            matched_role_title=match.matched_role_title,
+            matched_role_url=match.matched_role_url,
+            matched_posted_text=None,
+            fit_score=match.fit_score,
+            fit_reasons=match.fit_reasons or None,
+            verified_via="agents",
+            match_source=match.match_source,
+        )
+        ids.append(company.id)
+    await db.commit()
+    return ids
+
+
+async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> PipelineRun:
+    """The capability check: agents may act only on a running run handed to it."""
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    if run is None or run.handed_off_to != AGENTS or run.status != "running":
+        raise RUN_NOT_HANDED_OFF
+    return run
+
+
+async def finish_run(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, status: str, error_code: str | None
+) -> None:
+    await handed_off_run(db, user_id=user_id, run_id=run_id)
+    await pipeline_run_db.mark_finished(
+        db,
+        run_id=run_id,
+        status=status,
+        error="The agent could not finish this run." if status == "failed" else None,
+        error_code=error_code,
+    )

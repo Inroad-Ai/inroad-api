@@ -125,6 +125,21 @@ class Settings(BaseSettings):
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
+    # inroad-agents: the super agent and Ask Inroad. Off means goal runs use the
+    # journeys' fixed pipelines and Ask Inroad answers 503.
+    agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
+    agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    agents_timeout_seconds: float = Field(
+        default=15.0, gt=0, validation_alias="INROAD_AGENTS_TIMEOUT_SECONDS"
+    )
+    # A-03 for calls INTO this API from inroad-agents: its public key only, and the
+    # callers allowed on /internal/v1. Empty means every internal route answers 503.
+    agents_trusted_issuers: str = Field(
+        default="", validation_alias="INROAD_AGENTS_TRUSTED_ISSUERS"
+    )
+    agents_callers: list[str] = Field(
+        default_factory=list, validation_alias="INROAD_AGENTS_CALLERS"
+    )
     intelligence_timeout_seconds: float = Field(
         default=10.0, gt=0, validation_alias="INROAD_INTELLIGENCE_TIMEOUT_SECONDS"
     )

@@ -30,6 +30,7 @@ class GoalOut(BaseModel):
     intent: dict[str, Any]
     intent_version: int
     status: GoalStatus
+    priority: int = 0
     created_at: datetime
     updated_at: datetime
 

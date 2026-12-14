@@ -1,0 +1,109 @@
+"""The only way this API calls inroad-agents. Signed with the same A-03 key
+as sourcing and intelligence calls, audience `inroad-agents`. Unconfigured or
+disabled means agents is unavailable, never a fallback to something else."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import httpx
+
+from app.core.errors import AppError
+from app.core.service_tokens import ServiceTokenSigner, ServiceTokensNotConfigured
+from app.core.settings import settings
+
+AUDIENCE = "inroad-agents"
+
+AGENTS_UNAVAILABLE = AppError(
+    "agents_unavailable", "Ask Inroad is not available right now.", status_code=503
+)
+
+
+def available() -> bool:
+    return settings.agents_enabled and bool(settings.agents_base_url)
+
+
+async def _headers(scope: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    try:
+        token = await ServiceTokenSigner.from_settings()(audience=AUDIENCE, scope=scope)
+    except ServiceTokensNotConfigured as exc:
+        raise AGENTS_UNAVAILABLE from exc
+    return {"Authorization": f"Bearer {token}", **(extra or {})}
+
+
+def _client(timeout: float | None = None) -> httpx.AsyncClient:
+    if not available():
+        raise AGENTS_UNAVAILABLE
+    return httpx.AsyncClient(
+        base_url=settings.agents_base_url,
+        timeout=timeout or settings.agents_timeout_seconds,
+        follow_redirects=False,
+    )
+
+
+async def call(
+    method: str, path: str, *, scope: str, json: Any = None, params: dict[str, Any] | None = None
+) -> httpx.Response:
+    async with _client() as client:
+        try:
+            return await client.request(
+                method, path, json=json, params=params, headers=await _headers(scope)
+            )
+        except httpx.HTTPError as exc:
+            raise AGENTS_UNAVAILABLE from exc
+
+
+async def stream(
+    method: str,
+    path: str,
+    *,
+    scope: str,
+    json: Any = None,
+    params: dict[str, Any] | None = None,
+    last_event_id: str | None = None,
+) -> AsyncIterator[bytes]:
+    """Relays an SSE stream from agents chunk by chunk. A dropped upstream ends
+    the stream; the browser reconnects with Last-Event-ID and agents replays."""
+    extra = {"Last-Event-ID": last_event_id} if last_event_id else None
+    headers = await _headers(scope, extra)
+    # No read timeout: keep-alives arrive every 15 s while a turn runs.
+    async with _client(timeout=None) as client:
+        client.timeout = httpx.Timeout(settings.agents_timeout_seconds, read=None)
+        try:
+            async with client.stream(
+                method, path, json=json, params=params, headers=headers
+            ) as response:
+                if response.status_code >= 400:
+                    yield b'data: {"type": "error", "code": "agents_unavailable"}\n\n'
+                    return
+                async for chunk in response.aiter_bytes():
+                    yield chunk
+        except httpx.HTTPError:
+            yield b'data: {"type": "error", "code": "agents_unavailable"}\n\n'
+
+
+async def start_plan(
+    *, user_id: UUID, goal_id: UUID, run_id: UUID, journey: str, kind: str
+) -> None:
+    response = await call(
+        "POST",
+        "/v1/plans",
+        scope="plans:write",
+        json={
+            "user_id": str(user_id),
+            "goal_id": str(goal_id),
+            "run_id": str(run_id),
+            "journey": journey,
+            "kind": kind,
+            "trigger": "run_started",
+        },
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+
+
+async def delete_user(user_id: UUID) -> None:
+    if available():
+        await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")

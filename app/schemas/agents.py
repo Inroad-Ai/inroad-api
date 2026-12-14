@@ -1,0 +1,95 @@
+"""Request and response shapes for /internal/v1 (inroad-agents' tools) and
+/api/ask (Ask Inroad)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class GoalBrief(BaseModel):
+    id: UUID
+    journey: str
+    title: str
+    intent: dict[str, Any]
+    intent_version: int
+    status: str
+    priority: int
+
+
+class ProfileBrief(BaseModel):
+    """The minimum an agent needs: never resume text, history, name or contact details."""
+
+    target_roles: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    location: str | None = None
+    work_preference: list[str] = Field(default_factory=list)
+    regions: list[str] = Field(default_factory=list)
+    excluded_places: list[str] = Field(default_factory=list)
+
+
+class SavedCompany(BaseModel):
+    domain: str
+    name: str | None
+    stage: str | None
+    goal_id: UUID | None
+
+
+class UserContext(BaseModel):
+    profile: ProfileBrief | None
+    goals: list[GoalBrief]
+    saved_companies: list[SavedCompany]
+
+
+class LLMChoiceOut(BaseModel):
+    source: Literal["platform", "user"]
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class GoalCreateIn(BaseModel):
+    journey: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=120)
+    intent: dict[str, Any] = Field(default_factory=dict)
+
+
+class MatchIn(BaseModel):
+    domain: str = Field(min_length=3, max_length=253)
+    matched_role_title: str | None = Field(default=None, max_length=300)
+    matched_role_url: str | None = Field(default=None, max_length=2000)
+    fit_score: int | None = Field(default=None, ge=0, le=100)
+    fit_reasons: list[str] = Field(default_factory=list, max_length=10)
+    match_source: str = Field(default="agents", max_length=40)
+
+
+class MatchesIn(BaseModel):
+    run_id: UUID | None = None
+    matches: list[MatchIn] = Field(max_length=50)
+
+
+class SavedIds(BaseModel):
+    company_ids: list[UUID]
+
+
+class RunFinishIn(BaseModel):
+    user_id: UUID
+    status: Literal["completed", "failed"]
+    error_code: str | None = Field(default=None, max_length=60)
+
+
+class GoalOrderIn(BaseModel):
+    goal_ids: list[UUID] = Field(min_length=1, max_length=20)
+
+
+class AskMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    goal_id: UUID | None = None
+
+
+class AskResumeIn(BaseModel):
+    approval_id: str = Field(min_length=1, max_length=100)
+    decision: Literal["approve", "reject"]
+    edits: dict[str, Any] | None = None

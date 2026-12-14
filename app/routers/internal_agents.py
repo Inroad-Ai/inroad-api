@@ -1,0 +1,100 @@
+"""/internal/v1: the user-scoped tools inroad-agents calls, with its A-03
+service token (audience inroad-api). Never reachable with a user's JWT.
+HTTP only; see services/agent_tools.py."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Path, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.inbound_auth.dependencies import agents_caller
+from app.core.inbound_auth.service_auth import ServiceScope
+from app.db.session import get_db
+from app.goals.schemas import GoalCreate
+from app.schemas.agents import (
+    GoalBrief,
+    GoalCreateIn,
+    GoalOrderIn,
+    LLMChoiceOut,
+    MatchesIn,
+    RunFinishIn,
+    SavedIds,
+    UserContext,
+)
+from app.services import agent_tools
+
+router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
+
+_read = [Depends(agents_caller(ServiceScope.TOOLS_READ))]
+_write = [Depends(agents_caller(ServiceScope.TOOLS_WRITE))]
+_PURPOSE = r"^agent_(concierge|planner|writer|reader)$"
+
+
+@router.get("/users/{user_id}/context", response_model=UserContext, dependencies=_read)
+async def context(user_id: UUID, db: AsyncSession = Depends(get_db)) -> UserContext:
+    return await agent_tools.context(db, user_id=user_id)
+
+
+@router.get("/users/{user_id}/llm/{purpose}", response_model=LLMChoiceOut, dependencies=_read)
+async def llm_choice(
+    user_id: UUID, purpose: str = Path(..., pattern=_PURPOSE), db: AsyncSession = Depends(get_db)
+) -> LLMChoiceOut:
+    return await agent_tools.llm_choice(db, user_id=user_id, purpose=purpose)
+
+
+@router.post(
+    "/users/{user_id}/llm/{purpose}/rejected",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=_write,
+)
+async def llm_key_rejected(
+    user_id: UUID, purpose: str = Path(..., pattern=_PURPOSE), db: AsyncSession = Depends(get_db)
+) -> Response:
+    await agent_tools.key_rejected(db, user_id=user_id, purpose=purpose)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/users/{user_id}/goals",
+    response_model=GoalBrief,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_write,
+)
+async def create_goal(
+    user_id: UUID, body: GoalCreateIn, db: AsyncSession = Depends(get_db)
+) -> GoalBrief:
+    return await agent_tools.create_goal(
+        db, user_id=user_id, body=GoalCreate.model_validate(body.model_dump())
+    )
+
+
+@router.post(
+    "/users/{user_id}/goals/order", status_code=status.HTTP_204_NO_CONTENT, dependencies=_write
+)
+async def reorder_goals(
+    user_id: UUID, body: GoalOrderIn, db: AsyncSession = Depends(get_db)
+) -> Response:
+    await agent_tools.reorder_goals(db, user_id=user_id, goal_ids=body.goal_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/matches", response_model=SavedIds, dependencies=_write
+)
+async def save_matches(
+    user_id: UUID, goal_id: UUID, body: MatchesIn, db: AsyncSession = Depends(get_db)
+) -> SavedIds:
+    ids = await agent_tools.save_matches(db, user_id=user_id, goal_id=goal_id, body=body)
+    return SavedIds(company_ids=ids)
+
+
+@router.post("/runs/{run_id}/finish", status_code=status.HTTP_204_NO_CONTENT, dependencies=_write)
+async def finish_run(
+    run_id: UUID, body: RunFinishIn, db: AsyncSession = Depends(get_db)
+) -> Response:
+    await agent_tools.finish_run(
+        db, user_id=body.user_id, run_id=run_id, status=body.status, error_code=body.error_code
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

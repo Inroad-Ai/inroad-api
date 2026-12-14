@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.goals import db as goals_db
-from app.goals.schemas import GoalCreate, GoalListOut, GoalOut, GoalUpdate
+from app.goals.schemas import GoalCreate, GoalListOut, GoalOrder, GoalOut, GoalUpdate
 from app.journeys.registry import get_journey
 from app.models.goal import Goal
 from app.services import profile as profile_service
@@ -55,6 +55,11 @@ async def list_goals(db: AsyncSession, *, user_id: UUID) -> GoalListOut:
     return GoalListOut(
         items=[GoalOut.model_validate(goal) for goal in goals], max_active=settings.goals_max_active
     )
+
+
+async def reorder_goals(db: AsyncSession, *, user_id: UUID, body: GoalOrder) -> GoalListOut:
+    await goals_db.set_priorities(db, user_id=user_id, ordered_ids=body.goal_ids)
+    return await list_goals(db, user_id=user_id)
 
 
 async def get_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal:

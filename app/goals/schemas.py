@@ -40,5 +40,11 @@ class GoalListOut(BaseModel):
     max_active: int
 
 
+class GoalOrder(BaseModel):
+    """Goal ids, most important first; the user's other goals keep their order after them."""
+
+    goal_ids: list[uuid.UUID] = Field(max_length=20)
+
+
 class RunCreate(BaseModel):
     kind: str = Field(min_length=1, max_length=60)

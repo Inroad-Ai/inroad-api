@@ -10,7 +10,14 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.goals import runs, service
-from app.goals.schemas import GoalCreate, GoalListOut, GoalOut, GoalUpdate, RunCreate
+from app.goals.schemas import (
+    GoalCreate,
+    GoalListOut,
+    GoalOrder,
+    GoalOut,
+    GoalUpdate,
+    RunCreate,
+)
 from app.schemas.pipeline import PipelineRunOut
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
@@ -28,6 +35,13 @@ async def create_goal(
     body: GoalCreate, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
 ) -> GoalOut:
     return GoalOut.model_validate(await service.create_goal(db, user_id=user_id, body=body))
+
+
+@router.post("/order", response_model=GoalListOut)
+async def reorder_goals(
+    body: GoalOrder, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalListOut:
+    return await service.reorder_goals(db, user_id=user_id, body=body)
 
 
 @router.get("/{goal_id}", response_model=GoalOut)

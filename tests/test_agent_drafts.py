@@ -95,3 +95,41 @@ async def test_a_waiting_draft_a_closed_person_and_the_limit_are_respected(db_se
 
     assert len(calls) == 1 and len(started) == 1
     assert calls[0][0] not in (waiting, closed)
+
+
+async def test_no_drafts_for_a_founder_goal(db_session, monkeypatch):
+    calls = _record(monkeypatch)
+    owner = await _owner(db_session, "founder@drafts.test")
+    goal_id = await goal_id_for(db_session, owner, "founder")
+    assert await agent_tools.draft_today(db_session, user_id=owner, goal_id=goal_id, limit=3) == []
+    assert calls == []
+
+
+async def test_the_daily_drafts_retry_research_the_quota_dropped(db_session, monkeypatch):
+    from app.services import companies as companies_service
+
+    _record(monkeypatch)
+    jobs: list[tuple] = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args, **kwargs):
+            jobs.append((name, *args))
+
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: _Pool())
+    owner = await _owner(db_session, "retry@drafts.test")
+    goal_id = await goal_id_for(db_session, owner)
+    for domain, via in (("bare.example", "agents"), ("mine.example", None)):
+        await companies_service.save_matched_company(
+            db_session,
+            user_id=owner,
+            goal_id=goal_id,
+            domain=domain,
+            matched_role_title=None,
+            matched_role_url=None,
+            matched_posted_text=None,
+            verified_via=via,
+        )
+
+    await agent_tools.draft_today(db_session, user_id=owner, goal_id=goal_id, limit=3)
+
+    assert jobs == [("research_agent_matches", str(owner), str(goal_id), ["bare.example"])]

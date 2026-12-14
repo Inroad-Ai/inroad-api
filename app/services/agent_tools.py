@@ -41,9 +41,13 @@ from app.services.connectors import connections as connections_service
 logger = logging.getLogger(__name__)
 
 AGENTS = "inroad-agents"
+# How a company saved by agents is marked (companies.verified_via).
+VERIFIED_VIA = "agents"
 _SAVED_LIMIT = 50
-# sourcing allows 30 research runs an hour; a save researches its best few.
+# Each research also starts a sourcing people run (10 an hour): a save researches its best few.
 RESEARCHED_PER_SAVE = 6
+# Only job-seeker matches feed Today and drafts; founder customers have their own results screen.
+_RESEARCHED_JOURNEY = "job_seeker"
 
 RUN_NOT_HANDED_OFF = AppError(
     "run_not_handed_off", "This run is not one agents was asked to work on.", status_code=404
@@ -114,7 +118,7 @@ async def reorder_goals(db: AsyncSession, *, user_id: UUID, goal_ids: list[UUID]
 async def save_matches(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: MatchesIn
 ) -> list[UUID]:
-    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if body.run_id is not None:
         run = await handed_off_run(db, user_id=user_id, run_id=body.run_id)
         if run.goal_id != goal_id:
@@ -132,7 +136,7 @@ async def save_matches(
             matched_posted_text=None,
             fit_score=match.fit_score,
             fit_reasons=match.fit_reasons or None,
-            verified_via="agents",
+            verified_via=VERIFIED_VIA,
             match_source=match.match_source,
         )
         ids.append(company.id)
@@ -141,8 +145,9 @@ async def save_matches(
     await db.commit()
     if body.run_id is not None:
         await _record_saved(db, run_id=body.run_id, company_ids=ids)
-    best_first = [domain for _, domain in sorted(unresearched, key=lambda m: -m[0])]
-    await _start_research(user_id=user_id, goal_id=goal_id, domains=best_first)
+    if goal.journey == _RESEARCHED_JOURNEY:
+        best_first = [domain for _, domain in sorted(unresearched, key=lambda m: -m[0])]
+        await _start_research(user_id=user_id, goal_id=goal_id, domains=best_first)
     return ids
 
 
@@ -215,7 +220,22 @@ async def draft_today(
     a new company's contact, or the next follow-up where a sent message went
     quiet. Items with a draft already waiting are skipped. Drafts are never
     sent; they wait in Review."""
-    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.journey != _RESEARCHED_JOURNEY:
+        return []
+    # Research a quota dropped earlier is retried here, so those matches reach Today.
+    unresearched = await db.scalars(
+        select(Company.domain)
+        .where(
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            Company.verified_via == VERIFIED_VIA,
+            Company.profile_json.is_(None),
+        )
+        .order_by(Company.fit_score.desc().nulls_last(), Company.domain)
+        .limit(RESEARCHED_PER_SAVE)
+    )
+    await _start_research(user_id=user_id, goal_id=goal_id, domains=list(unresearched))
     queue = await today_service.queue(db, user_id=user_id, goal_id=goal_id)
     started: list[DraftStarted] = []
     for item in queue.items:

@@ -397,3 +397,25 @@ async def test_daily_drafts_only_on_the_users_own_goal(client, db_session):
         headers=await cap_for(owner),
     )
     assert response.status_code == 422
+
+
+async def test_founder_matches_are_not_researched(client, db_session, monkeypatch):
+    # Founder customers don't show on a founder screen, and research spends sourcing's people quota.
+    from app.services import agent_tools
+
+    class _Pool:
+        jobs: list[tuple] = []
+
+        async def enqueue_job(self, name, *args, **kwargs):
+            self.jobs.append((name, *args))
+
+    pool = _Pool()
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: pool)
+    user = await make_user(db_session, "founder-save@example.com")
+    goal_id = await goal_id_for(db_session, user, "founder")
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals/{goal_id}/matches",
+        json={"matches": [{"domain": "clinic.example", "fit_score": 70}]},
+        headers=await cap_for(user),
+    )
+    assert response.status_code == 200 and pool.jobs == []

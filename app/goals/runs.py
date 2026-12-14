@@ -9,6 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
@@ -110,6 +112,8 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
         return goal
     for kind in sorted(STARTABLE_BY_GOAL & set(get_journey(goal.journey).run_kinds)):
         try:
+            # The same quota as the find-matches button, so edits can't start searches past it.
+            await enforce(MATCH_PER_USER, str(user_id))
             await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
         except AppError as exc:  # the edit is saved; the person can start the search again
             logger.warning("search after a goal edit did not start: %s", exc.code)

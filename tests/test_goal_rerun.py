@@ -53,3 +53,22 @@ async def test_nothing_starts_with_agents_off(db_session, started, monkeypatch):
         db_session, user_id=user, goal_id=goal.id, body=GoalUpdate(intent={"target_roles": ["X"]})
     )
     assert started == []
+
+
+async def test_edits_share_the_find_matches_quota(db_session, started, monkeypatch):
+    # Editing the intent over and over must not start more searches than the button allows.
+    from app.core import rate_limit
+    from app.core.rate_limit_policies import MATCH_PER_USER
+    from app.core.settings import settings
+
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    user = await make_user(db_session, "quota@example.com")
+    goal = await goal_for(db_session, user)
+    for _ in range(MATCH_PER_USER.limit):
+        await rate_limit.enforce(MATCH_PER_USER, str(user))
+
+    updated = await runs.edit_goal(
+        db_session, user_id=user, goal_id=goal.id, body=GoalUpdate(intent={"target_roles": ["Y"]})
+    )
+
+    assert updated.intent["target_roles"] == ["Y"] and started == []

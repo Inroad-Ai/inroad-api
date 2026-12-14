@@ -292,3 +292,36 @@ async def test_capability_works_without_the_arq_pool(monkeypatch):
     token = await agent_capability.mint(user, ttl_seconds=30)
     assert await agent_capability.allows(token, user)
     assert not await agent_capability.allows(token, uuid.uuid4())
+
+
+async def test_hand_off_sends_agents_the_run_and_a_capability(db_session, monkeypatch, caps):
+    from app.jobs.pipeline_job import HANDED_OFF
+    from app.services import agent_handoff, agents_client
+
+    sent: dict = {}
+
+    async def fake_call(method, path, *, scope, json=None, params=None):
+        sent.update(json)
+
+        class _R:
+            status_code = 202
+
+        return _R()
+
+    monkeypatch.setattr(agents_client, "call", fake_call)
+    user = await make_user(db_session, "handoff@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=goal_id, kind="company_match"
+    )
+    outcome = await agent_handoff.hand_off(
+        db_session,
+        run_id=run.id,
+        user_id=user,
+        goal_id=goal_id,
+        journey="job_seeker",
+        kind="company_match",
+    )
+    assert outcome is HANDED_OFF
+    assert sent["run_id"] == str(run.id)
+    assert await agent_capability.allows(sent["capability"], user)

@@ -100,7 +100,7 @@ async def _relay(
 
 
 async def start_plan(
-    *, user_id: UUID, goal_id: UUID, run_id: UUID, journey: str, kind: str
+    *, user_id: UUID, goal_id: UUID, run_id: UUID, journey: str, kind: str, capability: str
 ) -> None:
     response = await call(
         "POST",
@@ -113,6 +113,7 @@ async def start_plan(
             "journey": journey,
             "kind": kind,
             "trigger": "run_started",
+            "capability": capability,
         },
     )
     if response.status_code >= 400:

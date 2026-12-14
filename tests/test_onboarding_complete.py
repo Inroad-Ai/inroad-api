@@ -4,16 +4,18 @@ session, whose commits are savepoints; the queue is a fake."""
 
 from __future__ import annotations
 
-import uuid
 from datetime import timedelta
 
 import pytest
-from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import AppError
 from app.core.security import create_access_token
 from app.db import onboarding_drafts as drafts_db
+from app.db import pipeline_run as pipeline_run_db
+from app.db.session import get_db
 from app.goals import db as goals_db
 from app.goals import dispatch
 from app.journeys.job_seeker import service as job_seeker_service
@@ -24,6 +26,7 @@ from app.schemas.onboarding import OnboardingCompleteIn
 from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
 from app.services import matching as matching_service
 from app.services import pipeline_runs
+from app.services import profile as profile_service
 from app.services.onboarding import complete
 from tests.helpers import make_user
 
@@ -49,7 +52,9 @@ def pool(monkeypatch):
     return fake
 
 
-def _body(journey: str, intent: dict | None = None, **profile) -> OnboardingCompleteIn:
+def _body(
+    journey: str, intent: dict | None = None, title: str = "", **profile
+) -> OnboardingCompleteIn:
     fields = {
         "first_name": "Ada",
         "last_name": "Lovelace",
@@ -59,7 +64,7 @@ def _body(journey: str, intent: dict | None = None, **profile) -> OnboardingComp
         **profile,
     }
     return OnboardingCompleteIn(
-        journey=journey, profile=ProfileUpsert(**fields), intent=intent or {}
+        journey=journey, profile=ProfileUpsert(**fields), intent=intent or {}, title=title
     )
 
 
@@ -139,7 +144,13 @@ async def test_sending_it_twice_creates_nothing_extra(db_session, pool):
 
 @pytest.mark.parametrize(
     ("journey", "intent"),
-    [("explore", {}), ("explore", {"industry": ""}), ("meet_people", {"why": "x"})],
+    [
+        ("explore", {}),
+        ("explore", {"industry": ""}),
+        ("explore", {"industry": "   "}),
+        ("meet_people", {"who": "  "}),
+        ("meet_people", {"why": "x"}),
+    ],
 )
 async def test_a_bad_answer_saves_nothing(db_session, pool, journey, intent):
     user_id = await make_user(db_session, "bad@done.test")
@@ -214,16 +225,85 @@ async def test_the_first_profile_save_still_makes_the_job_goal(db_session, pool)
     assert goal is not None and len(pool.enqueued) == 1
 
 
+async def test_the_goal_is_titled_with_the_persons_sentence(db_session, pool):
+    user_id = await make_user(db_session, "title@done.test")
+    title = "Find my first customers"
+
+    out = await complete.complete(
+        db_session, user_id=user_id, body=_body("explore", {"industry": "AI"}, title=f"  {title} ")
+    )
+    blank = await make_user(db_session, "blank@done.test")
+    other = await complete.complete(
+        db_session, user_id=blank, body=_body("explore", {"industry": "AI"}, title="  ")
+    )
+
+    assert (out.goal.title, other.goal.title) == (title, "Explore")
+
+
+async def test_a_profile_without_a_goal_is_replaced_by_the_submitted_one(db_session, pool):
+    user_id = await make_user(db_session, "stale@done.test")
+    await profile_service.save_profile(
+        db_session, user_id=user_id, data=_body("explore", first_name="Old").profile
+    )
+
+    out = await complete.complete(
+        db_session, user_id=user_id, body=_body("explore", {"industry": "AI"}, first_name="New")
+    )
+    again = await complete.complete(
+        db_session, user_id=user_id, body=_body("explore", {"industry": "AI"}, first_name="Newer")
+    )
+
+    assert out.profile.first_name == "New"
+    assert again.profile.first_name == "New"  # a goal exists now: the stored one stays
+
+
+async def test_the_losing_request_of_two_simultaneous_submits_still_answers(
+    db_session, pool, monkeypatch
+):
+    user_id = await make_user(db_session, "race@done.test")
+    winner = await complete.complete(db_session, user_id=user_id, body=_body("job_seeker"))
+    real_find = pipeline_run_db.find_active_run
+    calls = 0
+
+    async def blind_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return None if calls == 1 else await real_find(*args, **kwargs)
+
+    async def lose(*args, **kwargs):
+        raise IntegrityError("insert", {}, Exception("duplicate"))
+
+    monkeypatch.setattr(pipeline_run_db, "find_active_run", blind_once)
+    monkeypatch.setattr(pipeline_run_db, "create_pipeline_run", lose)
+
+    loser = await complete.complete(db_session, user_id=user_id, body=_body("job_seeker"))
+
+    assert loser.run is not None and winner.run is not None and loser.run.id == winner.run.id
+    assert loser.goal.id == winner.goal.id
+
+
 def _headers(user_id) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(user_id)}"}
 
 
-def test_the_route_needs_a_session_and_a_known_journey():
-    with TestClient(app) as client:
-        payload = {"journey": "explore", "profile": {}}
-        assert client.post("/api/onboarding/complete", json=payload).status_code == 401
-        unknown = {"journey": "astronaut", "profile": {}}
-        response = client.post(
-            "/api/onboarding/complete", json=unknown, headers=_headers(uuid.uuid4())
-        )
-        assert response.status_code == 422
+async def test_the_route_needs_a_session_and_a_known_journey(db_session, pool):
+    user_id = await make_user(db_session, "http@done.test")
+    app.dependency_overrides[get_db] = lambda: db_session
+    payload = _body("explore", {"industry": "AI"}).model_dump(mode="json")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+            anonymous = await http.post("/api/onboarding/complete", json=payload)
+            unknown = await http.post(
+                "/api/onboarding/complete",
+                json={**payload, "journey": "astronaut"},
+                headers=_headers(user_id),
+            )
+            ok = await http.post(
+                "/api/onboarding/complete", json=payload, headers=_headers(user_id)
+            )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert (anonymous.status_code, unknown.status_code, ok.status_code) == (401, 422, 200)
+    assert ok.json()["goal"]["journey"] == "explore"
+    assert ok.json()["run"] is None

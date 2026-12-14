@@ -138,6 +138,8 @@ class OnboardingCompleteIn(BaseModel):
 
     journey: JourneyKey
     profile: ProfileUpsert
+    # The person's goal sentence; it titles the goal.
+    title: str = Field(default="", max_length=120)
     # The journey's own details (industry, who to meet), checked against the
     # journey before anything is saved.
     intent: dict[str, Any] = Field(default_factory=dict)

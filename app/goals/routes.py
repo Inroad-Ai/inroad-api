@@ -59,7 +59,7 @@ async def update_goal(
     db: AsyncSession = Depends(get_db),
 ) -> GoalOut:
     return GoalOut.model_validate(
-        await service.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
+        await runs.edit_goal(db, user_id=user_id, goal_id=goal_id, body=body)
     )
 
 

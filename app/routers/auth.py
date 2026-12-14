@@ -6,7 +6,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,12 +113,17 @@ async def reset_password(
 
 
 @router.get("/google/start")
-async def google_start() -> RedirectResponse:
+async def google_start(
+    request: Request, return_to: str | None = Query(default=None, max_length=300)
+) -> RedirectResponse:
     if not google_oauth.is_configured():
         raise AppError(
             "google_oauth_unavailable", "Google sign-in isn't configured", status_code=503
         )
-    return RedirectResponse(google_oauth.authorize_url(google_oauth.create_state()))
+    # The page that sent the browser here decides where the session returns to,
+    # so several frontends can share this API. The Referer is the fallback.
+    frontend = google_oauth.frontend_for(return_to, request.headers.get("referer"))
+    return RedirectResponse(google_oauth.authorize_url(google_oauth.create_state(frontend)))
 
 
 @router.get("/google/callback")
@@ -131,7 +136,8 @@ async def google_callback(
     """Hands the session to the frontend in the URL fragment, not the query
     string: a fragment is never sent to a server, so the tokens stay out of
     access logs and Referer headers on the way through."""
-    frontend_callback = f"{settings.app_url.rstrip('/')}/auth/callback"
+    frontend = google_oauth.state_return_to(state) or settings.app_url
+    frontend_callback = f"{frontend.rstrip('/')}/auth/callback"
 
     if error or not code or not state:
         return RedirectResponse(f"{frontend_callback}#{urlencode({'error': error or 'cancelled'})}")

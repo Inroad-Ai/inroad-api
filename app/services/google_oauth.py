@@ -14,11 +14,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import jwt
 
+from app.core.config import settings as app_config
 from app.core.errors import AppError
 from app.core.settings import settings
 
@@ -59,25 +60,49 @@ def is_configured() -> bool:
     return bool(settings.google_client_id and settings.google_client_secret)
 
 
-def create_state() -> str:
+def create_state(return_to: str | None = None) -> str:
     """A short signed JWT rather than a server-side session: the state only
     has to prove this callback answers a request this backend started, and a
     signature does that without anything to store or expire."""
     now = datetime.now(UTC)
-    return jwt.encode(
-        {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL},
-        settings.jwt_secret,
-        algorithm="HS256",
-    )
+    claims: dict[str, Any] = {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL}
+    if return_to:
+        claims["return_to"] = return_to
+    return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
-def verify_state(state: str) -> None:
+def verify_state(state: str) -> str | None:
+    """The frontend origin the sign-in started from, if the state carries one."""
     try:
         claims = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
         raise _INVALID_STATE from exc
     if claims.get("type") != "oauth_state":
         raise _INVALID_STATE
+    return claims.get("return_to")
+
+
+def frontend_for(*candidates: str | None) -> str | None:
+    """The first candidate (a URL or an origin) whose origin is in ALLOWED_ORIGIN.
+    Anything else is ignored, so a caller can never aim the redirect elsewhere."""
+    allowed = {origin.lower() for origin in app_config.allowed_origins}
+    for candidate in candidates:
+        parts = urlsplit(candidate or "")
+        origin = f"{parts.scheme}://{parts.netloc}".lower()
+        if origin in allowed:
+            return origin
+    return None
+
+
+def state_return_to(state: str | None) -> str | None:
+    """The frontend to send the user back to, or None when the state is missing,
+    expired or forged. Never raises: the callback also uses it on error paths."""
+    if not state:
+        return None
+    try:
+        return frontend_for(verify_state(state))
+    except AppError:
+        return None
 
 
 def authorize_url(state: str) -> str:

@@ -3,11 +3,13 @@ slow stays a background job. Every query is filtered by the user id."""
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import llm_assignments as llm_assignments_db
 from app.db import pipeline_run as pipeline_run_db
@@ -26,10 +28,12 @@ from app.schemas.agents import (
     UserContext,
 )
 from app.services import companies as companies_service
-from app.services import match_ready_email
+from app.services import match_ready_email, research_jobs
 from app.services import matching as matching_service
 from app.services import profile as profile_service
 from app.services.connectors import connections as connections_service
+
+logger = logging.getLogger(__name__)
 
 AGENTS = "inroad-agents"
 _SAVED_LIMIT = 50
@@ -109,6 +113,7 @@ async def save_matches(
         if run.goal_id != goal_id:
             raise RUN_NOT_HANDED_OFF
     ids = []
+    unresearched: list[str] = []
     for match in body.matches:
         company = await companies_service.save_matched_company(
             db,
@@ -124,10 +129,25 @@ async def save_matches(
             match_source=match.match_source,
         )
         ids.append(company.id)
+        if company.profile_json is None:
+            unresearched.append(company.domain)
     await db.commit()
     if body.run_id is not None:
         await _record_saved(db, run_id=body.run_id, company_ids=ids)
+    await _start_research(user_id=user_id, goal_id=goal_id, domains=unresearched)
     return ids
+
+
+async def _start_research(*, user_id: UUID, goal_id: UUID, domains: list[str]) -> None:
+    """Research each new match on the worker, as the fixed match pipeline does:
+    Today and the company page read their scores and details from it."""
+    for domain in domains:
+        try:
+            await research_jobs.start(
+                get_arq_pool(), user_id=user_id, goal_id=goal_id, domain=domain
+            )
+        except Exception:  # noqa: BLE001 - the match is saved; research can start from its page
+            logger.warning("agent match research did not start for %s", domain, exc_info=True)
 
 
 async def _record_saved(db: AsyncSession, *, run_id: UUID, company_ids: list[UUID]) -> None:

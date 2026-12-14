@@ -120,6 +120,46 @@ async def test_save_matches_on_own_goal(client, db_session):
     assert len(response.json()["company_ids"]) == 1
 
 
+async def test_saved_matches_get_researched_like_the_fixed_pipeline(
+    client, db_session, monkeypatch
+):
+    # Today ranks reach-outs by a score read from research; an unresearched match never shows.
+    from app.services import agent_tools, research_jobs
+
+    started: list[str] = []
+
+    async def start(redis, *, user_id, goal_id, domain, refresh=False):
+        started.append(domain)
+
+    monkeypatch.setattr(research_jobs, "start", start)
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: object())
+    user = await make_user(db_session, "research@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    url = f"/internal/v1/users/{user}/goals/{goal_id}/matches"
+    matches = {"matches": [{"domain": "one.example"}, {"domain": "two.example"}]}
+
+    assert (await client.post(url, json=matches, headers=await cap_for(user))).status_code == 200
+    assert sorted(started) == ["one.example", "two.example"]
+
+
+async def test_a_failed_research_start_still_saves_the_matches(client, db_session, monkeypatch):
+    from app.services import agent_tools, research_jobs
+
+    async def down(*args, **kwargs):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(research_jobs, "start", down)
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: object())
+    user = await make_user(db_session, "research-down@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals/{goal_id}/matches",
+        json={"matches": [{"domain": "three.example"}]},
+        headers=await cap_for(user),
+    )
+    assert response.status_code == 200 and len(response.json()["company_ids"]) == 1
+
+
 async def test_save_matches_on_someone_elses_goal_is_404(client, db_session):
     owner = await make_user(db_session, "owner@example.com")
     other = await make_user(db_session, "other@example.com")

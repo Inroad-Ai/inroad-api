@@ -31,7 +31,7 @@ from app.schemas.agents import (
 )
 from app.schemas.today import TodayItem, TodayKind
 from app.services import companies as companies_service
-from app.services import match_ready_email, research_jobs
+from app.services import match_ready_email
 from app.services import matching as matching_service
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 AGENTS = "inroad-agents"
 _SAVED_LIMIT = 50
+# sourcing allows 30 research runs an hour; a save researches its best few.
+RESEARCHED_PER_SAVE = 6
 
 RUN_NOT_HANDED_OFF = AppError(
     "run_not_handed_off", "This run is not one agents was asked to work on.", status_code=404
@@ -118,7 +120,7 @@ async def save_matches(
         if run.goal_id != goal_id:
             raise RUN_NOT_HANDED_OFF
     ids = []
-    unresearched: list[str] = []
+    unresearched: list[tuple[int, str]] = []
     for match in body.matches:
         company = await companies_service.save_matched_company(
             db,
@@ -135,24 +137,26 @@ async def save_matches(
         )
         ids.append(company.id)
         if company.profile_json is None:
-            unresearched.append(company.domain)
+            unresearched.append((match.fit_score or 0, company.domain))
     await db.commit()
     if body.run_id is not None:
         await _record_saved(db, run_id=body.run_id, company_ids=ids)
-    await _start_research(user_id=user_id, goal_id=goal_id, domains=unresearched)
+    best_first = [domain for _, domain in sorted(unresearched, key=lambda m: -m[0])]
+    await _start_research(user_id=user_id, goal_id=goal_id, domains=best_first)
     return ids
 
 
 async def _start_research(*, user_id: UUID, goal_id: UUID, domains: list[str]) -> None:
-    """Research each new match on the worker, as the fixed match pipeline does:
+    """Research the new matches on the worker, as the fixed match pipeline does:
     Today and the company page read their scores and details from it."""
-    for domain in domains:
-        try:
-            await research_jobs.start(
-                get_arq_pool(), user_id=user_id, goal_id=goal_id, domain=domain
-            )
-        except Exception:  # noqa: BLE001 - the match is saved; research can start from its page
-            logger.warning("agent match research did not start for %s", domain, exc_info=True)
+    if not domains:
+        return
+    try:
+        await get_arq_pool().enqueue_job(
+            "research_agent_matches", str(user_id), str(goal_id), domains[:RESEARCHED_PER_SAVE]
+        )
+    except Exception:  # noqa: BLE001 - the matches are saved; research can start from their pages
+        logger.warning("agent match research did not start", exc_info=True)
 
 
 async def _record_saved(db: AsyncSession, *, run_id: UUID, company_ids: list[UUID]) -> None:

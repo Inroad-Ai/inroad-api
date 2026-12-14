@@ -124,32 +124,46 @@ async def test_saved_matches_get_researched_like_the_fixed_pipeline(
     client, db_session, monkeypatch
 ):
     # Today ranks reach-outs by a score read from research; an unresearched match never shows.
-    from app.services import agent_tools, research_jobs
+    from app.services import agent_tools
 
-    started: list[str] = []
+    class _Pool:
+        jobs: list[tuple] = []
 
-    async def start(redis, *, user_id, goal_id, domain, refresh=False):
-        started.append(domain)
+        async def enqueue_job(self, name, *args, **kwargs):
+            self.jobs.append((name, *args))
 
-    monkeypatch.setattr(research_jobs, "start", start)
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: object())
+    pool = _Pool()
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: pool)
     user = await make_user(db_session, "research@example.com")
     goal_id = await goal_id_for(db_session, user)
     url = f"/internal/v1/users/{user}/goals/{goal_id}/matches"
-    matches = {"matches": [{"domain": "one.example"}, {"domain": "two.example"}]}
+    matches = {
+        "matches": [
+            {"domain": f"m{i}.example", "fit_score": score}
+            for i, score in enumerate([40, 90, 70, 60, 80, 50, 30, 20])
+        ]
+    }
 
     assert (await client.post(url, json=matches, headers=await cap_for(user))).status_code == 200
-    assert sorted(started) == ["one.example", "two.example"]
+    # One job, best fits first, no more than sourcing's research quota allows per save.
+    assert pool.jobs == [
+        (
+            "research_agent_matches",
+            str(user),
+            str(goal_id),
+            ["m1.example", "m4.example", "m2.example", "m3.example", "m5.example", "m0.example"],
+        )
+    ]
 
 
 async def test_a_failed_research_start_still_saves_the_matches(client, db_session, monkeypatch):
-    from app.services import agent_tools, research_jobs
+    from app.services import agent_tools
 
-    async def down(*args, **kwargs):
-        raise ConnectionError("redis down")
+    class _Down:
+        async def enqueue_job(self, *args, **kwargs):
+            raise ConnectionError("redis down")
 
-    monkeypatch.setattr(research_jobs, "start", down)
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: object())
+    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: _Down())
     user = await make_user(db_session, "research-down@example.com")
     goal_id = await goal_id_for(db_session, user)
     response = await client.post(

@@ -19,7 +19,7 @@ dependencies = [
     "pydantic-settings>=2.5.0",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.29.0",
-    "alembic>=1.13.0",
+    "alembic>=1.20.1",
     # Auth: password hashing and email validation
     "bcrypt>=4.1.0",
     "pydantic[email]>=2.9.0",

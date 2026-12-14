@@ -11,7 +11,7 @@ class MeetPeopleIntent(BaseModel):
     who: str = Field(min_length=1, max_length=200)
     why: str = Field(default="", max_length=500)
 
-    @field_validator("who", "why")
+    @field_validator("who", "why", mode="before")
     @classmethod
-    def _clean(cls, value: str) -> str:
-        return " ".join(value.split())
+    def _clean(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value

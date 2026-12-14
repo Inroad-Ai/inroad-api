@@ -10,7 +10,7 @@ class ExploreIntent(BaseModel):
 
     industry: str = Field(min_length=1, max_length=120)
 
-    @field_validator("industry")
+    @field_validator("industry", mode="before")
     @classmethod
-    def _clean(cls, value: str) -> str:
-        return " ".join(value.split())
+    def _clean(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value

@@ -16,7 +16,7 @@ dependencies = [
     # imports it directly.
     "cryptography>=50.0.1",
     # Database
-    "pydantic-settings>=2.5.0",
+    "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.29.0",
     "alembic>=1.13.0",

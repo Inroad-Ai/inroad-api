@@ -75,8 +75,9 @@ async def complete(
     goals_service.validate_intent(body.journey, body.intent)
 
     goal = await _existing_goal(db, user_id=user_id, journey=body.journey)
-    if goal is not None and await profile_service.has_profile(db, user_id=user_id):
-        # A repeat call: keep what the first one stored.
+    onboarded = bool(await goals_db.list_goals(db, user_id=user_id))
+    if onboarded and await profile_service.has_profile(db, user_id=user_id):
+        # Already onboarded, on any journey: keep the stored profile.
         profile = await profile_service.get_profile(db, user_id=user_id)
     else:
         profile = await profile_service.save_profile(db, user_id=user_id, data=body.profile)

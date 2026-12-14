@@ -257,6 +257,21 @@ async def test_a_profile_without_a_goal_is_replaced_by_the_submitted_one(db_sess
     assert again.profile.first_name == "New"  # a goal exists now: the stored one stays
 
 
+async def test_a_second_journey_keeps_the_stored_profile(db_session, pool):
+    user_id = await make_user(db_session, "second@done.test")
+    first = await complete.complete(db_session, user_id=user_id, body=_body("job_seeker"))
+
+    out = await complete.complete(
+        db_session,
+        user_id=user_id,
+        body=_body("explore", {"industry": "AI"}, first_name="Other", target_roles=[]),
+    )
+
+    assert out.profile == first.profile
+    assert out.profile.target_roles == ["Backend Engineer"]
+    assert len(await goals_db.list_goals(db_session, user_id=user_id)) == 2
+
+
 async def test_the_losing_request_of_two_simultaneous_submits_still_answers(
     db_session, pool, monkeypatch
 ):

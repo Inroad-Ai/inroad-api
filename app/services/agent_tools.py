@@ -37,6 +37,7 @@ from app.services import outreach as outreach_service
 from app.services import profile as profile_service
 from app.services import today as today_service
 from app.services.connectors import connections as connections_service
+from app.services.match_fit import experience_years
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,13 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
         .limit(_SAVED_LIMIT)
     )
     return UserContext(
-        profile=ProfileBrief.model_validate(snapshot.model_dump()) if snapshot else None,
+        profile=(
+            ProfileBrief.model_validate(
+                {**snapshot.model_dump(), "experience_years": experience_years(snapshot)}
+            )
+            if snapshot
+            else None
+        ),
         goals=[GoalBrief.model_validate(g, from_attributes=True) for g in goals],
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()

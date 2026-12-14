@@ -419,3 +419,19 @@ async def test_founder_matches_are_not_researched(client, db_session, monkeypatc
         headers=await cap_for(user),
     )
     assert response.status_code == 200 and pool.jobs == []
+
+
+async def test_context_carries_years_of_experience_for_the_seniority_rule(db_session, monkeypatch):
+    # Agents mirrors match_fit.seniority_fit; without years it can't tell a staff role from a fit.
+    from app.pipelines.state import ProfileSnapshot
+    from app.services import agent_tools
+
+    async def snapshot(db, *, user_id):
+        return ProfileSnapshot(target_roles=["Backend Engineer"], summary="8 years of experience")
+
+    monkeypatch.setattr(agent_tools.profile_service, "find_snapshot", snapshot)
+    user = await make_user(db_session, "years@example.com")
+
+    context = await agent_tools.context(db_session, user_id=user)
+
+    assert context.profile is not None and context.profile.experience_years == 8.0

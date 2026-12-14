@@ -29,6 +29,8 @@ class ProfileBrief(BaseModel):
     work_preference: list[str] = Field(default_factory=list)
     regions: list[str] = Field(default_factory=list)
     excluded_places: list[str] = Field(default_factory=list)
+    # match_fit.experience_years: a number, never the work history it comes from.
+    experience_years: float | None = None
 
 
 class SavedCompany(BaseModel):

@@ -2,6 +2,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.core.settings import settings
+from app.goals import db as goals_db
 from app.goals import service
 from app.goals.schemas import GoalCreate, GoalUpdate
 from app.journeys import registry
@@ -148,18 +149,10 @@ async def test_routes_are_mounted_and_need_a_session():
     assert {"/api/goals", "/api/goals/{goal_id}", "/api/goals/{goal_id}/pause"} <= paths.keys()
 
 
-async def test_a_parallel_first_request_gets_the_goal_the_other_one_made(db_session, monkeypatch):
+async def test_default_goal_never_creates_one(db_session):
     from app.journeys.job_seeker import service as job_seeker_service
 
-    user_id = await make_user(db_session, "race@example.com")
-    original = service.create_goal
+    user_id = await make_user(db_session, "nogoal@example.com")
 
-    async def lose_the_race(db, *, user_id, body):
-        await original(db, user_id=user_id, body=body)
-        raise AppError("goal_duplicate", "You already have a goal like this.", status_code=409)
-
-    monkeypatch.setattr(job_seeker_service.goals_service, "create_goal", lose_the_race)
-
-    goal = await job_seeker_service.default_goal(db_session, user_id=user_id)
-
-    assert goal.journey == "job_seeker"
+    assert await job_seeker_service.default_goal(db_session, user_id=user_id) is None
+    assert await goals_db.list_goals(db_session, user_id=user_id) == []

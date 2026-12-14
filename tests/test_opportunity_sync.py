@@ -48,6 +48,7 @@ async def opted_in_user(db, email: str, **profile: Any) -> uuid.UUID:  # type: i
         )
     )
     await db.flush()
+    await goal_id_for(db, user_id)
     await settings_service.update_settings(db, user_id=user_id, opportunity_alerts_enabled=True)
     return user_id
 

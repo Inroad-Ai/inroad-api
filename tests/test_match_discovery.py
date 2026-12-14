@@ -27,6 +27,7 @@ from app.services import match_discovery as md
 from app.services import matching as matching_service
 from app.services import sourcing_client as sc
 from app.services.preference_fit import Learned
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -259,9 +260,19 @@ def _use(monkeypatch, discovery: Discovery) -> None:
 
 
 async def _run_graph(db_session, owner: UUID):
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
     state = CompanyMatchState(
-        db=db_session, provider=None, pipeline_run_id=run.id, user_id=owner, profile=PROFILE
+        db=db_session,
+        provider=None,
+        pipeline_run_id=run.id,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        profile=PROFILE,
     )
     return await build_company_match_graph().ainvoke(state)
 
@@ -296,7 +307,9 @@ async def test_matching_end_to_end_without_an_llm(db_session, monkeypatch, sourc
     # saved onto it, the company as researched.
     [company_id] = result["saved_company_ids"]
     assert result["researched_company_ids"] == [company_id]
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     assert (latest.matched_company_ids, latest.researched_company_ids) == (
         [company_id],
         [company_id],
@@ -313,7 +326,10 @@ async def test_a_users_saved_companies_are_excluded_for_that_user_only(
     alice = await make_user(db_session, "alice-match@pipeline.test")
     bob = await make_user(db_session, "bob-match@pipeline.test")
     await companies_service.save_research_result(
-        db_session, user_id=alice, dossier=CompanyDossier(domain="acme.com")
+        db_session,
+        user_id=alice,
+        dossier=CompanyDossier(domain="acme.com"),
+        goal_id=await goal_id_for(db_session, alice),
     )
     alice_discovery = Discovery([_candidate("acme.com", ["Backend Engineer"])])
     _use(monkeypatch, alice_discovery)
@@ -482,9 +498,12 @@ async def test_the_widened_search_never_lowers_the_fit_rules(
     result = await _run_graph(db_session, owner)
 
     assert result["candidates"] == []
-    latest = await matching_service.get_latest_match_run(db_session, user_id=owner)
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
     assert latest.matched_company_ids == []
     assert any("Open to relocation" in line for line in latest.suggestions)
+    assert latest.nudges and latest.nudges[0].action == "open_relocation"
 
 
 def test_every_chosen_region_is_searched_not_just_four():

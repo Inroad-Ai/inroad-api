@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError, SchemaT
 from app.db import outreach as outreach_db
 from app.db import people as people_db
+from app.goals import dispatch
 from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
@@ -30,6 +31,7 @@ from app.services import pipeline_runs as pipeline_runs_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from tests.career_arc_builders import document, role, story, strength
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 DRAFTED = DraftedOutreach(
@@ -80,7 +82,11 @@ async def _make_person(db_session, user_id, company_id, **overrides):
     }
     fields.update(overrides)
     rows = await people_db.upsert_people(
-        db_session, user_id=user_id, company_id=company_id, people=[Person(**fields)]
+        db_session,
+        user_id=user_id,
+        company_id=company_id,
+        people=[Person(**fields)],
+        goal_id=await goal_id_for(db_session, user_id),
     )
     return rows[0]
 
@@ -130,7 +136,11 @@ async def test_drafting_persists_one_row_per_channel(db_session):
     provider = FakeProvider(DRAFTED)
 
     drafts = await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=provider
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     by_channel = {draft.channel: draft for draft in drafts}
@@ -148,7 +158,11 @@ async def test_prompt_carries_company_person_and_sender_context(db_session):
     provider = FakeProvider(DRAFTED)
 
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=provider
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     prompt = provider.prompts[0]
@@ -163,14 +177,27 @@ async def test_redrafting_replaces_the_existing_drafts(db_session):
     user_id, person = await _setup(db_session, email="redraft@outreach.test")
 
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     second = DRAFTED.model_copy(update={"email_subject": "A different angle"})
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(second)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(second),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert len(drafts) == 2
     assert next(d for d in drafts if d.channel == "email").subject == "A different angle"
 
@@ -192,7 +219,11 @@ async def test_company_with_nothing_researched_is_refused(db_session):
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
-            db_session, user_id=user_id, person_id=person.id, provider=provider
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=provider,
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "company_context_missing"
@@ -205,10 +236,22 @@ async def test_blank_field_from_the_model_is_rejected(db_session):
 
     with pytest.raises(LLMInvalidResponseError):
         await outreach_service.draft_outreach(
-            db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(blank)
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=FakeProvider(blank),
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
-    assert await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id) == []
+    assert (
+        await outreach_db.list_drafts(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
+        == []
+    )
 
 
 async def test_drafting_without_a_profile_is_refused(db_session):
@@ -218,7 +261,11 @@ async def test_drafting_without_a_profile_is_refused(db_session):
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
-            db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=FakeProvider(DRAFTED),
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "profile_not_found"
@@ -230,7 +277,11 @@ async def test_another_users_person_is_not_draftable(db_session):
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
-            db_session, user_id=stranger, person_id=person.id, provider=FakeProvider(DRAFTED)
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            provider=FakeProvider(DRAFTED),
+            goal_id=await goal_id_for(db_session, stranger),
         )
 
     assert exc_info.value.code == "person_not_found"
@@ -239,13 +290,21 @@ async def test_another_users_person_is_not_draftable(db_session):
 async def test_closed_contact_cannot_draft_outreach(db_session):
     user_id, person = await _setup(db_session, email="closed-draft@outreach.test")
     await people_records_service.update_person_stage(
-        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        new_stage=PersonStage.closed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     provider = FakeProvider(DRAFTED)
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
-            db_session, user_id=user_id, person_id=person.id, provider=provider
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=provider,
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "outreach_closed"
@@ -261,20 +320,38 @@ async def test_closed_contact_cannot_draft_outreach(db_session):
 async def test_drafts_are_scoped_to_their_owner(db_session):
     user_id, person = await _setup(db_session, email="scoped@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     stranger = await make_user(db_session, "scoped-stranger@outreach.test")
 
-    mine = await outreach_service.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    mine = await outreach_service.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert len(mine) == 2
     with pytest.raises(AppError):
-        await outreach_service.list_drafts(db_session, user_id=stranger, person_id=person.id)
+        await outreach_service.list_drafts(
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, stranger),
+        )
 
 
 async def test_saving_an_edit_keeps_it(db_session):
     user_id, person = await _setup(db_session, email="edit@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     saved = await outreach_service.save_draft_edit(
@@ -283,6 +360,7 @@ async def test_saving_an_edit_keeps_it(db_session):
         person_id=person.id,
         channel=OutreachChannel.email,
         edit=OutreachDraftEdit(subject="My own subject", body="My own body."),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert saved.subject == "My own subject"
@@ -299,6 +377,7 @@ async def test_editing_a_draft_that_was_never_generated_404s(db_session):
             person_id=person.id,
             channel=OutreachChannel.linkedin,
             edit=OutreachDraftEdit(subject=None, body="Written before anything was drafted."),
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "outreach_draft_not_found"
@@ -307,7 +386,11 @@ async def test_editing_a_draft_that_was_never_generated_404s(db_session):
 async def test_editing_someone_elses_draft_404s(db_session):
     user_id, person = await _setup(db_session, email="editowner@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     stranger = await make_user(db_session, "editstranger@outreach.test")
 
@@ -318,19 +401,33 @@ async def test_editing_someone_elses_draft_404s(db_session):
             person_id=person.id,
             channel=OutreachChannel.email,
             edit=OutreachDraftEdit(subject="Taken over", body="Not mine."),
+            goal_id=await goal_id_for(db_session, stranger),
         )
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject
 
 
 async def test_closed_contact_cannot_edit_outreach(db_session):
     user_id, person = await _setup(db_session, email="closed-edit@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     await people_records_service.update_person_stage(
-        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        new_stage=PersonStage.closed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     with pytest.raises(AppError) as exc_info:
@@ -340,6 +437,7 @@ async def test_closed_contact_cannot_edit_outreach(db_session):
             person_id=person.id,
             channel=OutreachChannel.email,
             edit=OutreachDraftEdit(subject="A different subject", body="A different body."),
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "outreach_closed"
@@ -358,7 +456,11 @@ async def test_a_multi_line_subject_is_collapsed_before_it_is_stored(db_session)
     multiline = DRAFTED.model_copy(update={"email_subject": "Your Series A\nand the role"})
 
     drafts = await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(multiline)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(multiline),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     subject = next(d for d in drafts if d.channel == "email").subject
@@ -385,7 +487,11 @@ async def test_a_project_with_no_name_does_not_reach_the_prompt_as_none(db_sessi
     provider = FakeProvider(DRAFTED)
 
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=provider
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert "None" not in provider.prompts[0]
@@ -397,7 +503,11 @@ async def test_an_upsert_cannot_overwrite_another_users_draft(db_session):
     who owns the row, so the conflict arm carries the user_id filter too."""
     owner, person = await _setup(db_session, email="upsertowner@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=owner, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=owner,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, owner),
     )
     stranger = await make_user(db_session, "upsertstranger@outreach.test")
 
@@ -406,10 +516,13 @@ async def test_an_upsert_cannot_overwrite_another_users_draft(db_session):
         user_id=stranger,
         person_id=person.id,
         drafts=[{"channel": "email", "subject": "Taken over", "body": "Not yours."}],
+        goal_id=await goal_id_for(db_session, stranger),
     )
 
     assert clobbered == []
-    drafts = await outreach_db.list_drafts(db_session, user_id=owner, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session, user_id=owner, person_id=person.id, goal_id=await goal_id_for(db_session, owner)
+    )
     assert next(d for d in drafts if d.channel == "email").subject == DRAFTED.email_subject
 
 
@@ -418,7 +531,11 @@ async def test_a_body_only_edit_leaves_the_subject_alone(db_session):
     different requests. Only the second clears the stored subject."""
     user_id, person = await _setup(db_session, email="bodyonly@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     saved = await outreach_service.save_draft_edit(
@@ -427,6 +544,7 @@ async def test_a_body_only_edit_leaves_the_subject_alone(db_session):
         person_id=person.id,
         channel=OutreachChannel.email,
         edit=OutreachDraftEdit.model_validate({"body": "Only the body changed."}),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert saved.body == "Only the body changed."
@@ -436,7 +554,11 @@ async def test_a_body_only_edit_leaves_the_subject_alone(db_session):
 async def test_an_explicit_null_subject_does_clear_it(db_session):
     user_id, person = await _setup(db_session, email="nullsubject@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     saved = await outreach_service.save_draft_edit(
@@ -445,6 +567,7 @@ async def test_an_explicit_null_subject_does_clear_it(db_session):
         person_id=person.id,
         channel=OutreachChannel.email,
         edit=OutreachDraftEdit.model_validate({"subject": None, "body": "No subject wanted."}),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert saved.subject is None
@@ -465,7 +588,11 @@ def test_a_whitespace_only_body_is_rejected():
 async def test_a_follow_up_persists_at_its_own_sequence_index(db_session):
     user_id, person = await _setup(db_session, email="followup@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     follow_up = DRAFTED.model_copy(update={"email_subject": "One more thing"})
 
@@ -475,10 +602,16 @@ async def test_a_follow_up_persists_at_its_own_sequence_index(db_session):
         person_id=person.id,
         provider=FakeProvider(follow_up),
         sequence_index=1,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert all(draft.sequence_index == 1 for draft in drafts)
-    all_drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    all_drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert len(all_drafts) == 4
     initial_email = next(d for d in all_drafts if d.channel == "email" and d.sequence_index == 0)
     assert initial_email.subject == DRAFTED.email_subject
@@ -487,7 +620,11 @@ async def test_a_follow_up_persists_at_its_own_sequence_index(db_session):
 async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
     user_id, person = await _setup(db_session, email="followupcontext@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     provider = FakeProvider(DRAFTED)
 
@@ -497,6 +634,7 @@ async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
         person_id=person.id,
         provider=provider,
         sequence_index=1,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     prompt = provider.prompts[0]
@@ -512,7 +650,11 @@ async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
         db_session, user_id=user_id, follow_up_cadence=FollowUpCadence.light
     )
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     with pytest.raises(AppError) as exc_info:
@@ -521,7 +663,8 @@ async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
             user_id=user_id,
             person_id=person.id,
             provider=FakeProvider(DRAFTED),
-            sequence_index=4,  # light caps at 3 follow-ups
+            sequence_index=4,
+            goal_id=await goal_id_for(db_session, user_id),  # light caps at 3 follow-ups
         )
 
     assert exc_info.value.code == "follow_up_limit_reached"
@@ -530,7 +673,11 @@ async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
 async def test_a_follow_up_cannot_skip_ahead_of_the_previous_one(db_session):
     user_id, person = await _setup(db_session, email="order@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     with pytest.raises(AppError) as exc_info:
@@ -539,7 +686,8 @@ async def test_a_follow_up_cannot_skip_ahead_of_the_previous_one(db_session):
             user_id=user_id,
             person_id=person.id,
             provider=FakeProvider(DRAFTED),
-            sequence_index=2,  # follow-up 1 was never drafted
+            sequence_index=2,
+            goal_id=await goal_id_for(db_session, user_id),  # follow-up 1 was never drafted
         )
 
     assert exc_info.value.code == "previous_follow_up_missing"
@@ -548,7 +696,11 @@ async def test_a_follow_up_cannot_skip_ahead_of_the_previous_one(db_session):
 async def test_redrafting_a_follow_up_leaves_other_positions_alone(db_session):
     user_id, person = await _setup(db_session, email="followupredraft@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     await outreach_service.draft_outreach(
         db_session,
@@ -556,6 +708,7 @@ async def test_redrafting_a_follow_up_leaves_other_positions_alone(db_session):
         person_id=person.id,
         provider=FakeProvider(DRAFTED),
         sequence_index=1,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     second_follow_up = DRAFTED.model_copy(update={"email_subject": "A sharper angle"})
 
@@ -565,9 +718,15 @@ async def test_redrafting_a_follow_up_leaves_other_positions_alone(db_session):
         person_id=person.id,
         provider=FakeProvider(second_follow_up),
         sequence_index=1,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
-    all_drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    all_drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert len(all_drafts) == 4
     follow_up_email = next(d for d in all_drafts if d.channel == "email" and d.sequence_index == 1)
     assert follow_up_email.subject == "A sharper angle"
@@ -578,7 +737,11 @@ async def test_redrafting_a_follow_up_leaves_other_positions_alone(db_session):
 async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):
     user_id, person = await _setup(db_session, email="dmsubject@outreach.test")
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     saved = await outreach_service.save_draft_edit(
@@ -587,6 +750,7 @@ async def test_a_subject_sent_for_the_linkedin_channel_is_ignored(db_session):
         person_id=person.id,
         channel=OutreachChannel.linkedin,
         edit=OutreachDraftEdit(subject="DMs have no subject", body="Shorter version."),
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert saved.subject is None
@@ -608,6 +772,7 @@ class FakePool:
 def _patch_pool(monkeypatch) -> FakePool:
     pool = FakePool()
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: pool)
     return pool
 
 
@@ -616,24 +781,35 @@ async def test_start_run_creates_pending_run_and_enqueues(db_session, monkeypatc
     user_id, person = await _setup(db_session, email="startrun@outreach.test")
 
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert run.status == "pending"
     assert run.kind == "outreach_draft"
-    assert pool.enqueued == [("draft_outreach_job", (str(run.id), str(user_id), str(person.id), 0))]
+    assert pool.enqueued == [("draft_outreach_job", (str(run.id), str(user_id), str(run.goal_id)))]
+    assert run.params == {"person_id": str(person.id), "sequence_index": 0}
 
 
 async def test_start_run_rejects_a_closed_contact_before_enqueuing(db_session, monkeypatch):
     pool = _patch_pool(monkeypatch)
     user_id, person = await _setup(db_session, email="startclosed@outreach.test")
     await people_records_service.update_person_stage(
-        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        new_stage=PersonStage.closed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.start_outreach_draft_run(
-            db_session, user_id=user_id, person_id=person.id
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "outreach_closed"
@@ -646,7 +822,11 @@ async def test_start_run_rejects_a_skipped_follow_up_before_enqueuing(db_session
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.start_outreach_draft_run(
-            db_session, user_id=user_id, person_id=person.id, sequence_index=2
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            sequence_index=2,
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert exc_info.value.code == "previous_follow_up_missing"
@@ -658,16 +838,27 @@ async def test_get_run_404s_for_another_users_run(db_session, monkeypatch):
     user_id, person = await _setup(db_session, email="runowner@outreach.test")
     stranger = await make_user(db_session, "runstranger@outreach.test")
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     with pytest.raises(AppError):
         await outreach_service.get_outreach_draft_run(
-            db_session, user_id=stranger, person_id=person.id, run_id=run.id
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            run_id=run.id,
+            goal_id=await goal_id_for(db_session, stranger),
         )
     with pytest.raises(AppError):
         await outreach_service.get_outreach_draft_run(
-            db_session, user_id=user_id, person_id=person.id, run_id=uuid.uuid4()
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            run_id=uuid.uuid4(),
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
 
@@ -675,11 +866,18 @@ async def test_get_run_has_no_drafts_until_completed(db_session, monkeypatch):
     _patch_pool(monkeypatch)
     user_id, person = await _setup(db_session, email="runpending@outreach.test")
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     result = await outreach_service.get_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        run_id=run.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert result.status.value == "pending"
@@ -693,11 +891,18 @@ async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch
     _patch_pool(monkeypatch)
     user_id, person = await _setup(db_session, email="runcomplete@outreach.test")
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     # Stand in for the worker: draft, record the step, mark the run done.
     drafts = await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=FakeProvider(DRAFTED)
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=await goal_id_for(db_session, user_id),
     )
     step = await pipeline_step_db.start_step(
         db_session, pipeline_run_id=run.id, step_name="draft_outreach"
@@ -711,7 +916,11 @@ async def test_get_run_returns_the_drafts_once_completed(db_session, monkeypatch
     await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
 
     result = await outreach_service.get_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        run_id=run.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert result.status.value == "completed"
@@ -726,10 +935,16 @@ async def test_a_second_click_reuses_the_run_in_flight(db_session, monkeypatch):
     user_id, person = await _setup(db_session, email="reuse@outreach.test")
 
     first = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     second = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert second.id == first.id
@@ -742,10 +957,16 @@ async def test_drafts_for_different_people_run_side_by_side(db_session, monkeypa
     other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
 
     first = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     second = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=other.id
+        db_session,
+        user_id=user_id,
+        person_id=other.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert first.id != second.id
@@ -759,16 +980,23 @@ async def test_polling_a_run_under_another_person_404s(db_session, monkeypatch):
     user_id, person = await _setup(db_session, email="wrongperson@outreach.test")
     other = await _make_person(db_session, user_id, person.company_id, name="Sam Other")
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     match_run = await pipeline_run_db.create_pipeline_run(
-        db_session, user_id=user_id, kind="company_match"
+        db_session, user_id=user_id, goal_id=None, kind="company_match"
     )
 
     for run_id, person_id in ((run.id, other.id), (match_run.id, person.id)):
         with pytest.raises(AppError) as exc_info:
             await outreach_service.get_outreach_draft_run(
-                db_session, user_id=user_id, person_id=person_id, run_id=run_id
+                db_session,
+                user_id=user_id,
+                person_id=person_id,
+                run_id=run_id,
+                goal_id=await goal_id_for(db_session, user_id),
             )
         assert exc_info.value.code == "outreach_draft_run_not_found"
 
@@ -779,18 +1007,27 @@ async def test_active_runs_list_only_what_is_still_in_flight(db_session, monkeyp
     _patch_pool(monkeypatch)
     user_id, person = await _setup(db_session, email="active@outreach.test")
     run = await outreach_service.start_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     [active] = await outreach_service.list_active_draft_runs(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert (active.id, active.sequence_index) == (run.id, 0)
 
     await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
     assert (
         await outreach_service.list_active_draft_runs(
-            db_session, user_id=user_id, person_id=person.id
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
         )
         == []
     )
@@ -806,16 +1043,22 @@ async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_ses
             raise RedisConnectionError("redis is down")
 
     monkeypatch.setattr(pipeline_runs_service, "get_arq_pool", lambda: DownPool())
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: DownPool())
     user_id, person = await _setup(db_session, email="queuedown@outreach.test")
 
     with pytest.raises(AppError) as exc_info:
         await outreach_service.start_outreach_draft_run(
-            db_session, user_id=user_id, person_id=person.id
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
         )
 
     assert (exc_info.value.code, exc_info.value.status_code) == ("queue_unavailable", 503)
     assert (
-        await pipeline_run_db.find_active_run(db_session, user_id=user_id, kind="outreach_draft")
+        await pipeline_run_db.find_active_run(
+            db_session, user_id=user_id, goal_id=None, kind="outreach_draft"
+        )
         is None
     )
 
@@ -830,7 +1073,11 @@ async def _prompt_with_arc(db_session, arc, *, email, **company_overrides):
     await career_arc_service.save_career_arc(db_session, user_id=user_id, document=arc)
     provider = FakeProvider(DRAFTED)
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=provider
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     return provider.prompts[0]
 
@@ -840,7 +1087,11 @@ async def test_prompt_without_a_career_arc_has_no_stories_section(db_session):
     provider = FakeProvider(DRAFTED)
 
     await outreach_service.draft_outreach(
-        db_session, user_id=user_id, person_id=person.id, provider=provider
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert "## Sender's career stories" not in provider.prompts[0]

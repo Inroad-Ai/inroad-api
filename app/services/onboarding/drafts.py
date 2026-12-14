@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.core.settings import settings
+from app.db import onboarding_drafts as drafts_db
+from app.db import pipeline_run as pipeline_run_db
+from app.db import profiles as profiles_db
+from app.models.onboarding_draft import OnboardingDraft
+from app.schemas.onboarding import (
+    ROW_KEYS,
+    DraftRow,
+    FoundRow,
+    OnboardingDraftIn,
+    OnboardingDraftOut,
+)
+from app.services.onboarding import lookup
+from app.services.onboarding.sources import google
+from app.services.pipeline_runs import start_run
+
+logger = logging.getLogger(__name__)
+
+LOOKUP_KIND = "onboarding_lookup"
+LOOKUP_JOB = "onboarding_lookup_job"
+
+_IN_PROGRESS = AppError("lookup_in_progress", "The lookup is still running.", status_code=409)
+_NO_DRAFT = AppError("onboarding_draft_not_found", "Nothing to look up again.", status_code=404)
+
+
+def _ttl() -> timedelta:
+    return timedelta(hours=settings.onboarding_draft_ttl_hours)
+
+
+async def start_lookup(db: AsyncSession, *, user_id: UUID, google_name: str | None = None) -> None:
+    """Called once an address is proven. Never raises: a lookup that cannot
+    start leaves a draft the person fills in by hand."""
+    try:
+        if await profiles_db.get_profile_by_user_id(db, user_id=user_id) is not None:
+            return
+        name = google.name_row(google_name)
+        await drafts_db.start_draft(
+            db,
+            user_id=user_id,
+            found=lookup.rows_as_json([name] if name else []),
+            ttl=_ttl(),
+        )
+        if not settings.onboarding_lookup_enabled:
+            await drafts_db.set_status(
+                db, user_id=user_id, status="nothing" if not name else "thin"
+            )
+            return
+        run = await start_run(
+            db, user_id=user_id, kind=LOOKUP_KIND, job_name=LOOKUP_JOB, job_args=(str(user_id),)
+        )
+        await drafts_db.set_run(db, user_id=user_id, run_id=run.id)
+    except Exception:  # noqa: BLE001 - sign-in must not depend on the lookup
+        await db.rollback()
+        logger.exception("onboarding lookup could not start")
+        await drafts_db.set_status(db, user_id=user_id, status="failed")
+
+
+async def retry_lookup(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut:
+    draft = await _live_draft(db, user_id=user_id)
+    if draft is None:
+        raise _NO_DRAFT
+    if draft.lookup_status == "pending" and not await _run_failed(db, draft, user_id=user_id):
+        raise _IN_PROGRESS
+    kept = [item for item in draft.found if item.get("key") == "name"]
+    await drafts_db.start_draft(db, user_id=user_id, found=kept, ttl=_ttl())
+    run = await start_run(
+        db, user_id=user_id, kind=LOOKUP_KIND, job_name=LOOKUP_JOB, job_args=(str(user_id),)
+    )
+    await drafts_db.set_run(db, user_id=user_id, run_id=run.id)
+    return await get_draft(db, user_id=user_id)  # type: ignore[return-value]
+
+
+async def _live_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraft | None:
+    draft = await drafts_db.get_draft(db, user_id=user_id)
+    if draft is not None and draft.expires_at <= datetime.now(UTC):
+        await drafts_db.delete_draft(db, user_id=user_id)
+        return None
+    return draft
+
+
+async def get_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut | None:
+    draft = await _live_draft(db, user_id=user_id)
+    if draft is None:
+        return None
+    return _present(draft, lookup_failed=await _run_failed(db, draft, user_id=user_id))
+
+
+async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID) -> bool:
+    """A job that died leaves the draft pending; its run says it failed."""
+    if draft.lookup_status != "pending" or draft.run_id is None:
+        return False
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
+    return run is not None and run.status == "failed"
+
+
+def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftOut:
+    found = {item["key"]: FoundRow.model_validate(item) for item in draft.found}
+    edits: dict[str, Any] = draft.draft or {}
+    typed: dict[str, str | None] = edits.get("rows", {})
+
+    rows: list[DraftRow] = []
+    for key in ROW_KEYS:
+        row = found.get(key)
+        if key in typed and (row is None or typed[key] != row.value):
+            rows.append(DraftRow(key=key, value=typed[key], source="told"))
+        elif row is not None:
+            rows.append(DraftRow(**row.model_dump()))
+
+    about_row = found.get("about")
+    name_row = found.get("name")
+    name = edits.get("name", name_row.value if name_row else None)
+    return OnboardingDraftOut(
+        lookup_status="failed" if lookup_failed else draft.lookup_status,
+        name=name,
+        rows=rows,
+        step=draft.step,
+        about=draft.about or (about_row.value if about_row and draft.step <= 2 else ""),
+        goal=draft.goal,
+        journey=draft.journey,
+    )
+
+
+async def save_draft(
+    db: AsyncSession, *, user_id: UUID, body: OnboardingDraftIn
+) -> OnboardingDraftOut:
+    draft = await _live_draft(db, user_id=user_id)
+    if draft is None:
+        # A person who skipped the lookup still gets a draft to resume.
+        draft = await drafts_db.start_draft(db, user_id=user_id, found=[], ttl=_ttl())
+        await drafts_db.set_status(db, user_id=user_id, status="nothing")
+    await drafts_db.save_edits(
+        db,
+        user_id=user_id,
+        values={
+            "draft": {
+                "name": (body.name or "").strip() or None,
+                "rows": {row.key: row.value for row in body.rows},
+            },
+            "step": body.step,
+            "about": body.about,
+            "goal": body.goal,
+            "journey": body.journey,
+        },
+    )
+    saved = await get_draft(db, user_id=user_id)
+    assert saved is not None
+    return saved
+
+
+async def discard(db: AsyncSession, *, user_id: UUID) -> None:
+    """The profile is saved, so the lookup's leftovers are no longer needed."""
+    await drafts_db.delete_draft(db, user_id=user_id)
+
+
+async def purge_expired(db: AsyncSession) -> int:
+    return await drafts_db.purge_expired(db, now=datetime.now(UTC))

@@ -16,15 +16,23 @@ from app.models.match_rating import MatchRating, RatingSync
 
 
 async def upsert(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, role_key: str, values: dict[str, Any]
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    company_id: UUID,
+    role_key: str,
+    values: dict[str, Any],
 ) -> MatchRating:
     """Does not commit. A second rating of the same role replaces the first."""
     # updated_at by hand: onupdate never fires on the DO UPDATE arm.
     statement = (
         insert(MatchRating)
-        .values(user_id=user_id, company_id=company_id, role_key=role_key, **values)
+        .values(
+            user_id=user_id, goal_id=goal_id, company_id=company_id, role_key=role_key, **values
+        )
         .on_conflict_do_update(
-            constraint="match_ratings_user_role_key",
+            constraint="match_ratings_user_goal_role_key",
             set_={**values, "updated_at": func.now()},
         )
         .returning(MatchRating)
@@ -33,35 +41,53 @@ async def upsert(
     return result.scalar_one()
 
 
-async def remove(db: AsyncSession, *, user_id: UUID, company_id: UUID, role_key: str) -> None:
+async def remove(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, role_key: str
+) -> None:
     await db.execute(
         delete(MatchRating).where(
             MatchRating.user_id == user_id,
+            MatchRating.goal_id == goal_id,
             MatchRating.company_id == company_id,
             MatchRating.role_key == role_key,
         )
     )
 
 
-async def remove_all(db: AsyncSession, *, user_id: UUID) -> None:
-    await db.execute(delete(MatchRating).where(MatchRating.user_id == user_id))
+async def remove_all(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> None:
+    await db.execute(
+        delete(MatchRating).where(MatchRating.user_id == user_id, MatchRating.goal_id == goal_id)
+    )
 
 
-async def for_user(db: AsyncSession, *, user_id: UUID) -> list[tuple[MatchRating, str]]:
+async def for_user(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> list[tuple[MatchRating, str]]:
     """Each rating with its company's domain."""
     result = await db.execute(
         select(MatchRating, Company.domain)
         .join(Company, Company.id == MatchRating.company_id)
-        .where(MatchRating.user_id == user_id, Company.user_id == user_id)
+        .where(
+            MatchRating.user_id == user_id,
+            MatchRating.goal_id == goal_id,
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+        )
         .order_by(MatchRating.updated_at, MatchRating.id)
     )
     return [(rating, domain) for rating, domain in result.all()]
 
 
-async def for_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> list[MatchRating]:
+async def for_company(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> list[MatchRating]:
     result = await db.execute(
         select(MatchRating)
-        .where(MatchRating.user_id == user_id, MatchRating.company_id == company_id)
+        .where(
+            MatchRating.user_id == user_id,
+            MatchRating.goal_id == goal_id,
+            MatchRating.company_id == company_id,
+        )
         .order_by(MatchRating.updated_at.desc(), MatchRating.id)
     )
     return list(result.scalars().all())

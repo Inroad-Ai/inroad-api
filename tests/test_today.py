@@ -21,6 +21,7 @@ from app.schemas.dossier import (
 from app.schemas.today import TodayKind
 from app.services import companies as companies_service
 from app.services import today
+from tests.goal_helpers import goal_id_for
 from tests.test_contacts import _owner
 
 REMOTE = {"location": "Remote - Worldwide", "workplace_type": "remote"}
@@ -40,11 +41,17 @@ async def _company(db, owner, domain: str, stage: CompanyStage | None = None):
         ),
         people=PeopleResult(people=[founder]),
     )
-    company = await companies_service.save_research_result(db, user_id=owner, dossier=dossier)
+    company = await companies_service.save_research_result(
+        db, user_id=owner, dossier=dossier, goal_id=await goal_id_for(db, owner)
+    )
     company_id = company.id
     if stage is not None:
         await companies_service.update_stage(
-            db, user_id=owner, company_id=company_id, new_stage=stage
+            db,
+            user_id=owner,
+            company_id=company_id,
+            new_stage=stage,
+            goal_id=await goal_id_for(db, owner),
         )
     return company_id
 
@@ -55,6 +62,7 @@ async def _age_contact(db, owner, company_id, days: int) -> None:
         user_id=owner,
         company_id=company_id,
         values={"contacted_at": datetime.now(UTC) - timedelta(days=days)},
+        goal_id=await goal_id_for(db, owner),
     )
 
 
@@ -68,7 +76,9 @@ async def test_the_queue_orders_replies_then_interviews_then_follow_ups_then_rea
     await _company(db_session, owner, "talk.com", CompanyStage.interviewing)
     await _company(db_session, owner, "replied.com", CompanyStage.responded)
 
-    queue = await today.queue(db_session, user_id=owner)
+    queue = await today.queue(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert [(item.kind, item.domain) for item in queue.items] == [
         (TodayKind.reply, "replied.com"),
@@ -90,7 +100,9 @@ async def test_a_follow_up_waits_a_week_and_closed_companies_never_show(db_sessi
     await _age_contact(db_session, owner, recent, 3)
     await _company(db_session, owner, "gone.com", CompanyStage.rejected)
 
-    queue = await today.queue(db_session, user_id=owner)
+    queue = await today.queue(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert queue.items == []
 
@@ -98,16 +110,21 @@ async def test_a_follow_up_waits_a_week_and_closed_companies_never_show(db_sessi
 async def test_the_next_unsent_draft_rides_along_with_the_item(db_session):
     owner = await _owner(db_session, "draft@today.test")
     company_id = await _company(db_session, owner, "drafts.com", CompanyStage.responded)
-    first = (await today.queue(db_session, user_id=owner)).items[0]
+    first = (
+        await today.queue(db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner))
+    ).items[0]
     assert first.draft is None
     await outreach_db.upsert_drafts(
         db_session,
         user_id=owner,
         person_id=first.contact.person_id,
         drafts=[{"channel": "email", "sequence_index": 0, "subject": "Hi", "body": "Hello there"}],
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    item = (await today.queue(db_session, user_id=owner)).items[0]
+    item = (
+        await today.queue(db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner))
+    ).items[0]
 
     assert item.company_id == company_id
     assert item.draft is not None and item.draft.body == "Hello there"
@@ -118,11 +135,26 @@ async def test_snoozing_hides_an_item_and_undo_brings_it_back(db_session):
     company_id = await _company(db_session, owner, "later.com", CompanyStage.responded)
 
     await today.snooze(
-        db_session, user_id=owner, company_id=company_id, kind=TodayKind.reply, days=2
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        kind=TodayKind.reply,
+        days=2,
+        goal_id=await goal_id_for(db_session, owner),
     )
-    hidden = await today.queue(db_session, user_id=owner)
-    await today.undo(db_session, user_id=owner, company_id=company_id, kind=TodayKind.reply)
-    back = await today.queue(db_session, user_id=owner)
+    hidden = await today.queue(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
+    await today.undo(
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        kind=TodayKind.reply,
+        goal_id=await goal_id_for(db_session, owner),
+    )
+    back = await today.queue(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
 
     assert (hidden.items, hidden.snoozed) == ([], 1)
     assert [item.domain for item in back.items] == ["later.com"] and back.snoozed == 0
@@ -132,13 +164,27 @@ async def test_done_stays_done_until_the_stage_changes(db_session):
     owner = await _owner(db_session, "done@today.test")
     company_id = await _company(db_session, owner, "handled.com", CompanyStage.responded)
 
-    await today.done(db_session, user_id=owner, company_id=company_id, kind=TodayKind.reply)
-    assert (await today.queue(db_session, user_id=owner)).items == []
+    await today.done(
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        kind=TodayKind.reply,
+        goal_id=await goal_id_for(db_session, owner),
+    )
+    assert (
+        await today.queue(db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner))
+    ).items == []
 
     await companies_service.update_stage(
-        db_session, user_id=owner, company_id=company_id, new_stage=CompanyStage.interviewing
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        new_stage=CompanyStage.interviewing,
+        goal_id=await goal_id_for(db_session, owner),
     )
-    after = await today.queue(db_session, user_id=owner)
+    after = await today.queue(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
     assert [item.kind for item in after.items] == [TodayKind.interview]
 
 
@@ -146,19 +192,34 @@ async def test_a_done_follow_up_returns_when_a_newer_message_goes_quiet(db_sessi
     owner = await _owner(db_session, "again@today.test")
     company_id = await _company(db_session, owner, "again.com", CompanyStage.contacted)
     await _age_contact(db_session, owner, company_id, 10)
-    await today.done(db_session, user_id=owner, company_id=company_id, kind=TodayKind.follow_up)
-    assert (await today.queue(db_session, user_id=owner)).items == []
+    await today.done(
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        kind=TodayKind.follow_up,
+        goal_id=await goal_id_for(db_session, owner),
+    )
+    assert (
+        await today.queue(db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner))
+    ).items == []
 
     # Marked done 20 days ago, before the message that is now 10 days old.
-    state = (await states_db.list_for_user(db_session, user_id=owner))[
-        (company_id, TodayKind.follow_up.value)
-    ]
+    state = (
+        await states_db.list_for_user(
+            db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+        )
+    )[(company_id, TodayKind.follow_up.value)]
     state.done_at = datetime.now(UTC) - timedelta(days=20)
     await db_session.commit()
 
-    assert [item.domain for item in (await today.queue(db_session, user_id=owner)).items] == [
-        "again.com"
-    ]
+    assert [
+        item.domain
+        for item in (
+            await today.queue(
+                db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+            )
+        ).items
+    ] == ["again.com"]
 
 
 async def test_nobody_acts_on_another_users_company(db_session):
@@ -168,10 +229,25 @@ async def test_nobody_acts_on_another_users_company(db_session):
 
     with pytest.raises(AppError) as caught:
         await today.snooze(
-            db_session, user_id=stranger, company_id=company_id, kind=TodayKind.reply, days=1
+            db_session,
+            user_id=stranger,
+            company_id=company_id,
+            kind=TodayKind.reply,
+            days=1,
+            goal_id=await goal_id_for(db_session, stranger),
         )
     with pytest.raises(AppError):
-        await today.done(db_session, user_id=stranger, company_id=uuid4(), kind=TodayKind.reply)
+        await today.done(
+            db_session,
+            user_id=stranger,
+            company_id=uuid4(),
+            kind=TodayKind.reply,
+            goal_id=await goal_id_for(db_session, stranger),
+        )
 
     assert caught.value.status_code == 404
-    assert (await today.queue(db_session, user_id=stranger)).items == []
+    assert (
+        await today.queue(
+            db_session, user_id=stranger, goal_id=await goal_id_for(db_session, stranger)
+        )
+    ).items == []

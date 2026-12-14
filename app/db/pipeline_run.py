@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
@@ -16,10 +16,32 @@ from app.models.pipeline_step import PipelineStep
 _ACTIVE_STATUSES = ("pending", "running")
 
 
+class _AnyGoal:
+    """Marks a lookup by run id that does not care which goal owns the run."""
+
+
+ANY_GOAL = _AnyGoal()
+GoalScope = UUID | None | _AnyGoal
+
+
+def _in_scope(statement, goal_id: GoalScope):
+    """A goal id selects that goal's runs; None selects user-level runs."""
+    if isinstance(goal_id, _AnyGoal):
+        return statement
+    if goal_id is None:
+        return statement.where(PipelineRun.goal_id.is_(None))
+    return statement.where(PipelineRun.goal_id == goal_id)
+
+
 async def list_active_runs(
-    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID | None,
+    kind: str,
+    params: dict[str, Any] | None = None,
 ) -> list[PipelineRun]:
-    """Pending or running runs for this user+kind, newest first. `params`
+    """Pending or running runs for this user, goal and kind, newest first. `params`
     narrows by containment, so {"person_id": ...} matches every sequence
     position for that person."""
     statement = select(PipelineRun).where(
@@ -27,6 +49,7 @@ async def list_active_runs(
         PipelineRun.kind == kind,
         PipelineRun.status.in_(_ACTIVE_STATUSES),
     )
+    statement = _in_scope(statement, goal_id)
     if params is not None:
         statement = statement.where(PipelineRun.params.contains(params))
     result = await db.execute(statement.order_by(PipelineRun.created_at.desc()))
@@ -34,60 +57,72 @@ async def list_active_runs(
 
 
 async def find_active_run(
-    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID | None,
+    kind: str,
+    params: dict[str, Any] | None = None,
 ) -> PipelineRun | None:
     """Checked before enqueueing, so a second click gets the run already in
     flight instead of a second one."""
-    runs = await list_active_runs(db, user_id=user_id, kind=kind, params=params)
+    runs = await list_active_runs(db, user_id=user_id, goal_id=goal_id, kind=kind, params=params)
     return runs[0] if runs else None
 
 
 async def create_pipeline_run(
-    db: AsyncSession, *, user_id: UUID, kind: str, params: dict[str, Any] | None = None
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID | None,
+    kind: str,
+    params: dict[str, Any] | None = None,
+    subject: str = "",
 ) -> PipelineRun:
-    run = PipelineRun(user_id=user_id, kind=kind, params=params)
+    run = PipelineRun(user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject)
     db.add(run)
     await db.commit()
     await db.refresh(run)
     return run
 
 
-async def get_pipeline_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> PipelineRun | None:
+async def get_pipeline_run(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: GoalScope = ANY_GOAL
+) -> PipelineRun | None:
     """None whether the row is missing or someone else's: a guessed id must
     not confirm another user's run exists."""
+    statement = select(PipelineRun).where(PipelineRun.id == run_id, PipelineRun.user_id == user_id)
+    result = await db.execute(_in_scope(statement, goal_id))
+    return result.scalar_one_or_none()
+
+
+async def get_latest_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str
+) -> PipelineRun | None:
+    statement = select(PipelineRun).where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
     result = await db.execute(
-        select(PipelineRun).where(PipelineRun.id == run_id, PipelineRun.user_id == user_id)
+        _in_scope(statement, goal_id).order_by(PipelineRun.created_at.desc()).limit(1)
     )
     return result.scalar_one_or_none()
 
 
-async def get_latest_run(db: AsyncSession, *, user_id: UUID, kind: str) -> PipelineRun | None:
+async def list_runs(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str, limit: int
+) -> list[PipelineRun]:
+    """The goal's runs of this kind, newest first."""
+    statement = select(PipelineRun).where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
     result = await db.execute(
-        select(PipelineRun)
-        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
-        .order_by(PipelineRun.created_at.desc())
-        .limit(1)
-    )
-    return result.scalar_one_or_none()
-
-
-async def list_runs(db: AsyncSession, *, user_id: UUID, kind: str, limit: int) -> list[PipelineRun]:
-    """The caller's runs of this kind, newest first."""
-    result = await db.execute(
-        select(PipelineRun)
-        .where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
-        .order_by(PipelineRun.created_at.desc())
-        .limit(limit)
+        _in_scope(statement, goal_id).order_by(PipelineRun.created_at.desc()).limit(limit)
     )
     return list(result.scalars().all())
 
 
 async def latest_run_id_with_matches(
-    db: AsyncSession, *, user_id: UUID, kind: str, excluding: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str, excluding: UUID
 ) -> UUID | None:
     """The newest run of this kind, other than `excluding`, whose save_matches
     step saved at least one company."""
-    result = await db.execute(
+    statement = (
         select(PipelineRun.id)
         .join(PipelineStep, PipelineStep.pipeline_run_id == PipelineRun.id)
         .where(
@@ -98,8 +133,9 @@ async def latest_run_id_with_matches(
             PipelineStep.status == "succeeded",
             func.jsonb_array_length(PipelineStep.output["saved_company_ids"]) > 0,
         )
-        .order_by(PipelineRun.created_at.desc())
-        .limit(1)
+    )
+    result = await db.execute(
+        _in_scope(statement, goal_id).order_by(PipelineRun.created_at.desc()).limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -151,3 +187,53 @@ async def fail_stale_runs(
     )
     await db.commit()
     return result.rowcount
+
+
+async def lock_user_runs(db: AsyncSession, *, user_id: UUID) -> None:
+    """Serialises slot decisions for one user until the transaction ends, so
+    two dispatchers cannot both take the last slot."""
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"runs:{user_id}", 0)))
+    )
+
+
+async def count_in_flight(db: AsyncSession, *, user_id: UUID) -> int:
+    """Goal runs that hold a slot: running, or pending with a job queued."""
+    result = await db.execute(
+        select(func.count())
+        .select_from(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.goal_id.is_not(None),
+            or_(
+                PipelineRun.status == "running",
+                and_(PipelineRun.status == "pending", PipelineRun.enqueued_at.is_not(None)),
+            ),
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def mark_enqueued(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> None:
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.user_id == user_id)
+        .values(enqueued_at=func.now())
+    )
+    await db.commit()
+
+
+async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun]:
+    """Oldest first, across all users: the dispatcher is a maintenance sweep
+    that only ever starts runs the user already asked for."""
+    result = await db.execute(
+        select(PipelineRun)
+        .where(
+            PipelineRun.status == "pending",
+            PipelineRun.enqueued_at.is_(None),
+            PipelineRun.goal_id.is_not(None),
+        )
+        .order_by(PipelineRun.created_at.asc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())

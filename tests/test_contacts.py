@@ -23,6 +23,7 @@ from app.services import contacts as contacts_service
 from app.services import people_records as people_records_service
 from app.services.connectors import hunter
 from app.services.connectors.contact_match import ContactMatch, FoundContact
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 TEAM = [
@@ -78,7 +79,10 @@ async def _owner(db_session, email: str, *, skills: tuple[str, ...] = ()):
 
 async def _detail(db_session, owner, company_id):
     return await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company_id
+        db_session,
+        user_id=owner,
+        company_id=company_id,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
 
@@ -86,7 +90,7 @@ async def test_saving_research_ranks_who_to_contact_and_sets_the_primary_contact
     owner = await _owner(db_session, "picks@contacts.test")
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -114,7 +118,10 @@ async def test_someone_the_posting_names_becomes_a_saved_contact(db_session):
     )
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(postings=[posting])
+        db_session,
+        user_id=owner,
+        dossier=_dossier(postings=[posting]),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -125,16 +132,23 @@ async def test_someone_the_posting_names_becomes_a_saved_contact(db_session):
 async def test_re_research_keeps_a_primary_contact_the_user_chose(db_session):
     owner = await _owner(db_session, "keep@contacts.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
     detail = await _detail(db_session, owner, company.id)
     cara = next(p for p in detail.people if p.name == "Cara Lead")
     await people_records_service.set_primary_contact(
-        db_session, user_id=owner, company_id=company.id, person_id=cara.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        person_id=cara.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(size="5,000 employees")
+        db_session,
+        user_id=owner,
+        dossier=_dossier(size="5,000 employees"),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -144,7 +158,7 @@ async def test_re_research_keeps_a_primary_contact_the_user_chose(db_session):
 async def test_re_research_without_a_provider_keeps_the_enriched_email(db_session):
     owner = await _owner(db_session, "wipe@contacts.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
     detail = await _detail(db_session, owner, company.id)
     ada = next(p for p in detail.people if p.name == "Ada Founder")
@@ -153,9 +167,12 @@ async def test_re_research_without_a_provider_keeps_the_enriched_email(db_sessio
         user_id=owner,
         person_id=ada.id,
         values={"email": "ada@acme.com", "source": "company-site+hunter"},
+        goal_id=await goal_id_for(db_session, owner),
     )
 
-    await companies_service.save_research_result(db_session, user_id=owner, dossier=_dossier())
+    await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
+    )
 
     detail = await _detail(db_session, owner, company.id)
     ada = next(p for p in detail.people if p.name == "Ada Founder")
@@ -180,7 +197,7 @@ async def test_only_the_first_pick_is_looked_up_with_the_users_key(db_session, m
     monkeypatch.setattr(people_records_service, "find_contact_info", find_contact_info)
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
 
     assert looked_up == ["Ada Founder"]
@@ -223,7 +240,10 @@ async def test_founders_at_a_large_company_are_saved_as_ways_in_not_as_the_conta
     monkeypatch.setattr(people_records_service, "find_contact_info", find_contact_info)
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_large_company_with_two_founders()
+        db_session,
+        user_id=owner,
+        dossier=_large_company_with_two_founders(),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -239,7 +259,10 @@ async def test_founders_at_a_large_company_are_saved_as_ways_in_not_as_the_conta
 async def test_a_real_pick_later_replaces_the_ways_in(db_session):
     owner = await _owner(db_session, "replace@contacts.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_large_company_with_two_founders()
+        db_session,
+        user_id=owner,
+        dossier=_large_company_with_two_founders(),
+        goal_id=await goal_id_for(db_session, owner),
     )
     recruiter = Person(
         name="Dan Talent",
@@ -255,6 +278,7 @@ async def test_a_real_pick_later_replaces_the_ways_in(db_session):
         dossier=_large_company_with_two_founders().model_copy(
             update={"people": PeopleResult(people=[*founders, recruiter])}
         ),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -271,7 +295,9 @@ async def test_no_lookup_without_a_connected_key(db_session, monkeypatch):
 
     monkeypatch.setattr(people_records_service, "find_contact_info", find_contact_info)
 
-    await companies_service.save_research_result(db_session, user_id=owner, dossier=_dossier())
+    await companies_service.save_research_result(
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
+    )
 
 
 async def test_detail_lists_the_open_jobs_that_fit_the_person(db_session):
@@ -306,7 +332,10 @@ async def test_detail_lists_the_open_jobs_that_fit_the_person(db_session):
     ]
 
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(postings=postings)
+        db_session,
+        user_id=owner,
+        dossier=_dossier(postings=postings),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     detail = await _detail(db_session, owner, company.id)
@@ -354,7 +383,10 @@ async def test_hunter_domain_search_keeps_named_personal_addresses():
 async def test_finding_more_people_adds_them_and_chooses_again(db_session, monkeypatch):
     owner = await _owner(db_session, "more@contacts.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier(size="5,000 employees")
+        db_session,
+        user_id=owner,
+        dossier=_dossier(size="5,000 employees"),
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     async def credentials(_db, *, user_id):
@@ -368,7 +400,12 @@ async def test_finding_more_people_adds_them_and_chooses_again(db_session, monke
     monkeypatch.setattr(contacts_service.enrichment, "resolve_credentials", credentials)
     monkeypatch.setattr(contacts_service.hunter, "domain_search", domain_search)
 
-    await contacts_service.find_more_contacts(db_session, user_id=owner, company_id=company.id)
+    await contacts_service.find_more_contacts(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
 
     detail = await _detail(db_session, owner, company.id)
     sam = next(p for p in detail.people if p.name == "Sam Hire")
@@ -378,11 +415,16 @@ async def test_finding_more_people_adds_them_and_chooses_again(db_session, monke
 async def test_finding_more_people_needs_hunter(db_session):
     owner = await _owner(db_session, "nohunter@contacts.test")
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
 
     with pytest.raises(AppError) as error:
-        await contacts_service.find_more_contacts(db_session, user_id=owner, company_id=company.id)
+        await contacts_service.find_more_contacts(
+            db_session,
+            user_id=owner,
+            company_id=company.id,
+            goal_id=await goal_id_for(db_session, owner),
+        )
 
     assert error.value.code == "hunter_not_connected"
 

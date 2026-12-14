@@ -1,0 +1,86 @@
+"""No RLS backstop on this database, so every query here filters by user_id
+(and goal id where it names one). That filter is the authorization boundary."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.goal import Goal
+
+
+async def lock_user_goals(db: AsyncSession, *, user_id: UUID) -> None:
+    """Serialises goal creation and resume for one user until the transaction
+    ends, so two requests cannot both pass the cap check."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(user_id), 0))))
+
+
+async def list_goals(db: AsyncSession, *, user_id: UUID) -> list[Goal]:
+    result = await db.execute(
+        select(Goal).where(Goal.user_id == user_id).order_by(Goal.created_at.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal | None:
+    result = await db.execute(select(Goal).where(Goal.user_id == user_id, Goal.id == goal_id))
+    return result.scalar_one_or_none()
+
+
+async def count_active(db: AsyncSession, *, user_id: UUID) -> int:
+    result = await db.execute(
+        select(func.count())
+        .select_from(Goal)
+        .where(Goal.user_id == user_id, Goal.status == "active")
+    )
+    return int(result.scalar_one())
+
+
+async def find_duplicate(
+    db: AsyncSession, *, user_id: UUID, journey: str, title: str, excluding: UUID | None = None
+) -> Goal | None:
+    statement = select(Goal).where(
+        Goal.user_id == user_id,
+        Goal.journey == journey,
+        func.lower(Goal.title) == title.lower(),
+        Goal.status != "done",
+    )
+    if excluding is not None:
+        statement = statement.where(Goal.id != excluding)
+    result = await db.execute(statement.limit(1))
+    return result.scalar_one_or_none()
+
+
+async def create_goal(
+    db: AsyncSession, *, user_id: UUID, journey: str, title: str, intent: dict[str, Any]
+) -> Goal:
+    goal = Goal(user_id=user_id, journey=journey, title=title, intent=intent)
+    db.add(goal)
+    await db.commit()
+    await db.refresh(goal)
+    return goal
+
+
+async def update_goal(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, values: dict[str, Any]
+) -> Goal | None:
+    result = await db.execute(
+        update(Goal)
+        .where(Goal.user_id == user_id, Goal.id == goal_id)
+        .values(**values, updated_at=func.now())
+        .returning(Goal)
+    )
+    goal = result.scalar_one_or_none()
+    await db.commit()
+    if goal is not None:
+        await db.refresh(goal)
+    return goal
+
+
+async def delete_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> bool:
+    result = await db.execute(delete(Goal).where(Goal.user_id == user_id, Goal.id == goal_id))
+    await db.commit()
+    return result.rowcount > 0

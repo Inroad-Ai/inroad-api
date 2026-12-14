@@ -67,6 +67,37 @@ class Settings(BaseSettings):
     match_widen_below: int = Field(
         default=1, ge=0, le=5, validation_alias="INROAD_MATCH_WIDEN_BELOW"
     )
+    # Goals a person can have running at once; a paused or finished goal frees a slot.
+    goals_max_active: int = Field(
+        default=3, ge=1, le=20, validation_alias="INROAD_GOALS_MAX_ACTIVE"
+    )
+    # The same address is not emailed from a second goal inside this window.
+    contact_window_days: int = Field(
+        default=30, ge=0, le=365, validation_alias="INROAD_CONTACT_WINDOW_DAYS"
+    )
+    # The signup lookup: reads public facts about a verified address. Off
+    # leaves the draft empty and the person fills it in themselves.
+    onboarding_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_LOOKUP_ENABLED"
+    )
+    # Looks the verified address up on Gravatar (by hash) and GitHub (public email).
+    onboarding_person_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
+    )
+    onboarding_lookup_timeout_seconds: float = Field(
+        default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
+    )
+    # Unconfirmed lookup data is deleted after this long.
+    onboarding_draft_ttl_hours: int = Field(
+        default=24, ge=1, le=168, validation_alias="INROAD_ONBOARDING_DRAFT_TTL_HOURS"
+    )
+    # Emails one person may send in any rolling 24 hours, across all goals.
+    send_daily_cap: int = Field(default=30, ge=1, le=500, validation_alias="INROAD_SEND_DAILY_CAP")
+    # Goal runs working at once for one person, across all their goals. Extra
+    # runs stay pending until the dispatcher cron finds a free slot.
+    max_concurrent_runs_per_user: int = Field(
+        default=2, ge=1, le=10, validation_alias="INROAD_MAX_CONCURRENT_RUNS_PER_USER"
+    )
     # The first scan starts on the server when a profile is saved for the first
     # time, so it runs even if the browser closes. The browser then finds that
     # run instead of starting another.

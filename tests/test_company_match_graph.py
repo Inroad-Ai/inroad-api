@@ -24,6 +24,7 @@ from app.schemas.dossier import CompanyDossier
 from app.schemas.match import ExtractedPosting, ExtractedPostings, SearchQueries
 from app.services import companies as companies_service
 from app.services.olostep_client import SearchHit
+from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
 
 
@@ -68,7 +69,12 @@ def _patch_research_candidate_session(monkeypatch, db_session) -> None:
 
 async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypatch):
     owner = await make_user(db_session, "match@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
 
     provider = FakeProvider(
         {
@@ -113,6 +119,7 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
         provider=provider,
         pipeline_run_id=run.id,
         user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
         profile=ProfileSnapshot(
             target_roles=["Backend Engineer"], work_preference=["remote"], location="Pakistan"
         ),
@@ -137,7 +144,12 @@ async def test_graph_discovers_researches_and_saves_a_match(db_session, monkeypa
 
 async def test_graph_handles_no_candidates_without_researching_anything(db_session, monkeypatch):
     owner = await make_user(db_session, "no-match@pipeline.test")
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
 
     provider = FakeProvider(
         {
@@ -162,6 +174,7 @@ async def test_graph_handles_no_candidates_without_researching_anything(db_sessi
         provider=provider,
         pipeline_run_id=run.id,
         user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
         profile=ProfileSnapshot(target_roles=["Backend Engineer"]),
     )
 
@@ -183,8 +196,14 @@ async def test_graph_skips_a_candidate_already_saved_for_the_user(db_session, mo
         db_session,
         user_id=owner,
         dossier=CompanyDossier(domain="acme.com", partial=False, elapsed_ms=1),
+        goal_id=await goal_id_for(db_session, owner),
     )
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=owner, kind="company_match")
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
+        kind="company_match",
+    )
 
     provider = FakeProvider(
         {
@@ -213,6 +232,7 @@ async def test_graph_skips_a_candidate_already_saved_for_the_user(db_session, mo
         provider=provider,
         pipeline_run_id=run.id,
         user_id=owner,
+        goal_id=(await goal_for(db_session, owner)).id,
         profile=ProfileSnapshot(target_roles=["Backend Engineer"]),
     )
 

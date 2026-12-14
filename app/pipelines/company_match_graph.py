@@ -33,6 +33,7 @@ def _fan_out_to_research(state: CompanyMatchState) -> list[Send] | str:
                 "provider": state.provider,
                 "pipeline_run_id": state.pipeline_run_id,
                 "user_id": state.user_id,
+                "goal_id": state.goal_id,
                 "company_id": company_id,
                 "candidate": candidate,
                 "pool": pool,

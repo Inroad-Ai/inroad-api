@@ -58,6 +58,7 @@ async def list_companies(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     search: str | None,
     stage: str | None,
     sort: CompanySort,
@@ -72,6 +73,7 @@ async def list_companies(
         sort=sort,
         page=page,
         page_size=page_size,
+        goal_id=goal_id,
     )
     items = [CompanyOut.model_validate(row) for row in rows]
     return CompanyListResponse(
@@ -82,23 +84,33 @@ async def list_companies(
     )
 
 
-async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company:
+async def get_company(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> Company:
     """404s for a company that doesn't exist and for one belonging to someone
     else, identically: a guessed id must not confirm another user's data."""
-    company = await companies_db.get_company(db, user_id=user_id, company_id=company_id)
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     if company is None:
         raise _COMPANY_NOT_FOUND
     return company
 
 
-async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> CompanyDetail:
+async def get_company_detail(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> CompanyDetail:
     """The saved row plus its research trail, for the profile page."""
-    company = await get_company(db, user_id=user_id, company_id=company_id)
+    company = await get_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
     runs, run_count = await research_run_db.list_research_runs(
-        db, user_id=user_id, company_id=company_id, limit=RECENT_RESEARCH_RUNS_LIMIT
+        db,
+        user_id=user_id,
+        company_id=company_id,
+        limit=RECENT_RESEARCH_RUNS_LIMIT,
+        goal_id=goal_id,
     )
     people_rows = await people_db.list_people_for_company(
-        db, user_id=user_id, company_id=company_id
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
     )
     people = [PersonOut.model_validate(row) for row in people_rows]
     primary_contact = next(
@@ -106,7 +118,7 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
     )
 
     latest = CompanyDossier.model_validate(runs[0].raw_response) if runs else None
-    taught = await match_ratings_service.taught(db, user_id=user_id)
+    taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
     found = company_insights.insights(
         company, latest, await find_snapshot(db, user_id=user_id), taught.at(company.id)
     )
@@ -140,7 +152,7 @@ async def get_company_detail(db: AsyncSession, *, user_id: UUID, company_id: UUI
             else None,
             "role_team": RoleTeamOut(**asdict(found.role_team)) if found.role_team else None,
             "ratings": await match_ratings_service.for_company(
-                db, user_id=user_id, company_id=company.id
+                db, user_id=user_id, company_id=company.id, goal_id=goal_id
             ),
             "backed_by": await company_backers.for_domain(company.domain),
         }
@@ -188,7 +200,7 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
 
 
 async def save_research_result(
-    db: AsyncSession, *, user_id: UUID, dossier: CompanyDossier
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, dossier: CompanyDossier
 ) -> Company:
     """Upserts the company on (user_id, domain), its found people and who to
     contact, and appends its research_runs row, all in one transaction. One
@@ -200,12 +212,19 @@ async def save_research_result(
         user_id=user_id,
         domain=dossier.domain,
         values=_company_fields_from_dossier(dossier),
+        goal_id=goal_id,
     )
     if dossier.people is not None:
         await people_db.upsert_people(
-            db, user_id=user_id, company_id=company.id, people=dossier.people.people
+            db,
+            user_id=user_id,
+            company_id=company.id,
+            people=dossier.people.people,
+            goal_id=goal_id,
         )
-    await contacts_service.choose_contacts(db, user_id=user_id, company=company, dossier=dossier)
+    await contacts_service.choose_contacts(
+        db, user_id=user_id, company=company, dossier=dossier, goal_id=goal_id
+    )
     await research_run_db.insert_research_run(
         db,
         user_id=user_id,
@@ -214,9 +233,12 @@ async def save_research_result(
         partial=dossier.partial,
         from_cache=dossier.from_cache,
         elapsed_ms=dossier.elapsed_ms,
+        goal_id=goal_id,
     )
     await db.commit()
-    await contacts_service.enrich_first_pick(db, user_id=user_id, company_id=company.id)
+    await contacts_service.enrich_first_pick(
+        db, user_id=user_id, company_id=company.id, goal_id=goal_id
+    )
     return company
 
 
@@ -228,9 +250,9 @@ def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: s
 
 
 async def update_stage(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, new_stage: CompanyStage
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, new_stage: CompanyStage
 ) -> Company:
-    current = await get_company(db, user_id=user_id, company_id=company_id)
+    current = await get_company(db, user_id=user_id, company_id=company_id, goal_id=goal_id)
     previous_stage = current.stage
 
     values: dict[str, Any] = {"stage": new_stage.value}
@@ -238,21 +260,23 @@ async def update_stage(
         values["contacted_at"] = datetime.now(UTC)
 
     updated = await companies_db.update_company(
-        db, user_id=user_id, company_id=company_id, values=values
+        db, user_id=user_id, company_id=company_id, values=values, goal_id=goal_id
     )
     if updated is None:
         raise _COMPANY_NOT_FOUND
     if previous_stage != new_stage.value:
-        await today_item_states_db.clear_for_company(db, user_id=user_id, company_id=company_id)
+        await today_item_states_db.clear_for_company(
+            db, user_id=user_id, company_id=company_id, goal_id=goal_id
+        )
         await db.commit()
     return updated
 
 
 async def update_notes(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, notes: str | None
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, notes: str | None
 ) -> Company:
     updated = await companies_db.update_company(
-        db, user_id=user_id, company_id=company_id, values={"notes": notes}
+        db, user_id=user_id, company_id=company_id, values={"notes": notes}, goal_id=goal_id
     )
     if updated is None:
         raise _COMPANY_NOT_FOUND
@@ -263,6 +287,7 @@ async def save_matched_company(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     domain: str,
     matched_role_title: str | None,
     matched_role_url: str | None,
@@ -288,23 +313,28 @@ async def save_matched_company(
             "verified_via": verified_via,
             "match_source": match_source,
         },
+        goal_id=goal_id,
     )
     await db.commit()
     return company
 
 
-async def discard_unresearched_match(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> bool:
+async def discard_unresearched_match(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> bool:
     """A match whose research failed and was replaced by a spare. Only a
     company with no research at all goes, never one the person worked on."""
-    removed = await companies_db.delete_if_unresearched(db, user_id=user_id, company_id=company_id)
+    removed = await companies_db.delete_if_unresearched(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
     await db.commit()
     return removed
 
 
 async def get_overview_stats(
-    db: AsyncSession, *, user_id: UUID, contacted_window_days: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, contacted_window_days: int
 ) -> OverviewStats:
-    rows = await companies_db.list_stage_rows_for_overview(db, user_id=user_id)
+    rows = await companies_db.list_stage_rows_for_overview(db, user_id=user_id, goal_id=goal_id)
 
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0

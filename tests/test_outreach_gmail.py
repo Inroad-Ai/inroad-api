@@ -26,6 +26,7 @@ from app.services import people_records as people_records_service
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
 from app.services.connectors.oauth import OAuthTokens
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 _DRAFT_RESPONSE = {"id": "r-999", "message": {"id": "18f2abc", "threadId": "18f2abc"}}
@@ -78,6 +79,7 @@ async def _setup(db_session, email="gmail@outreach.test", *, person_email="jane@
                 source="team-page",
             )
         ],
+        goal_id=await goal_id_for(db_session, user_id),
     )
     return user_id, rows[0]
 
@@ -95,6 +97,7 @@ async def _save_email_draft(db_session, user_id, person_id):
             },
             {"channel": "linkedin", "subject": None, "body": "Saw the raise."},
         ],
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
 
@@ -106,7 +109,10 @@ async def test_creates_a_draft_from_the_saved_email_draft(db_session, monkeypatc
     _patch_gmail(monkeypatch, _ok_handler(captured))
 
     draft = await outreach_gmail.create_gmail_draft(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert draft.draft_id == "r-999"
@@ -126,7 +132,12 @@ async def test_the_message_carries_the_recipient_and_subject(db_session, monkeyp
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _ok_handler(captured))
 
-    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.create_gmail_draft(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     encoded = json.loads(captured[0].read())["message"]["raw"]
     # base64url, not standard base64: Gmail rejects + and / in this field.
@@ -148,7 +159,12 @@ async def test_the_message_carries_an_html_part_with_the_greeting_bold(db_sessio
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _ok_handler(captured))
 
-    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.create_gmail_draft(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     encoded = json.loads(captured[0].read())["message"]["raw"]
     decoded = base64.urlsafe_b64decode(encoded).decode()
@@ -167,7 +183,12 @@ async def test_the_linkedin_draft_is_never_the_one_sent(db_session, monkeypatch)
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _ok_handler(captured))
 
-    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.create_gmail_draft(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     decoded = base64.urlsafe_b64decode(json.loads(captured[0].read())["message"]["raw"]).decode()
     assert "Hi Jane," in decoded
@@ -181,9 +202,19 @@ async def test_drafting_leaves_the_person_stage_alone(db_session, monkeypatch):
     await _connect_gmail(db_session, user_id)
     _patch_gmail(monkeypatch, _ok_handler([]))
 
-    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.create_gmail_draft(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
-    after = await people_db.get_person(db_session, user_id=user_id, person_id=person.id)
+    after = await people_db.get_person(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert after.stage == "found"
     assert after.contacted_at is None
 
@@ -200,7 +231,12 @@ async def test_without_a_gmail_connection_it_refuses(db_session, monkeypatch):
     _patch_gmail(monkeypatch, _ok_handler(called))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_not_connected"
     assert called == []
@@ -213,7 +249,12 @@ async def test_without_an_email_address_it_refuses(db_session, monkeypatch):
     _patch_gmail(monkeypatch, _ok_handler([]))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "person_has_no_email"
 
@@ -224,7 +265,12 @@ async def test_without_a_drafted_email_it_refuses(db_session, monkeypatch):
     _patch_gmail(monkeypatch, _ok_handler([]))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "outreach_draft_not_found"
 
@@ -238,7 +284,12 @@ async def test_another_users_person_is_not_draftable(db_session, monkeypatch):
     _patch_gmail(monkeypatch, _ok_handler([]))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=stranger, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, stranger),
+        )
 
     assert exc_info.value.code == "person_not_found"
 
@@ -254,7 +305,12 @@ async def test_a_revoked_token_is_reported_as_a_reconnect(db_session, monkeypatc
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_token_rejected"
 
@@ -270,7 +326,12 @@ async def test_an_unreachable_gmail_surfaces(db_session, monkeypatch):
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_unreachable"
 
@@ -292,7 +353,12 @@ async def test_a_near_expiry_token_is_refreshed_before_use(db_session, monkeypat
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _ok_handler(captured))
 
-    await outreach_gmail.create_gmail_draft(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.create_gmail_draft(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     assert captured[0].headers["Authorization"] == "Bearer refreshed-access"
 
@@ -318,7 +384,10 @@ async def test_send_posts_the_saved_draft_to_the_send_endpoint(db_session, monke
     _patch_gmail(monkeypatch, _send_handler(captured))
 
     sent = await outreach_gmail.send_outreach_email(
-        db_session, user_id=user_id, person_id=person.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert sent.message_id == "m-777"
@@ -337,9 +406,19 @@ async def test_send_leaves_the_person_stage_alone(db_session, monkeypatch):
     await _connect_gmail(db_session, user_id)
     _patch_gmail(monkeypatch, _send_handler([]))
 
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
-    after = await people_db.get_person(db_session, user_id=user_id, person_id=person.id)
+    after = await people_db.get_person(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert after.stage == "found"
     assert after.contacted_at is None
 
@@ -349,13 +428,22 @@ async def test_closed_contact_cannot_send_outreach(db_session, monkeypatch):
     await _save_email_draft(db_session, user_id, person.id)
     await _connect_gmail(db_session, user_id)
     await people_records_service.update_person_stage(
-        db_session, user_id=user_id, person_id=person.id, new_stage=PersonStage.closed
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        new_stage=PersonStage.closed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     called: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _send_handler(called))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "outreach_closed"
     assert exc_info.value.status_code == 409
@@ -386,7 +474,12 @@ async def test_send_refuses_on_the_same_conditions_a_draft_does(
     _patch_gmail(monkeypatch, _send_handler(called))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == expected_code
     assert called == []
@@ -402,7 +495,12 @@ async def test_another_users_person_cannot_be_sent_to(db_session, monkeypatch):
     _patch_gmail(monkeypatch, _send_handler(called))
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=stranger, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=stranger,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, stranger),
+        )
 
     assert exc_info.value.code == "person_not_found"
     assert called == []
@@ -419,7 +517,12 @@ async def test_a_rejected_send_surfaces_as_a_send_failure(db_session, monkeypatc
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_send_failed"
 
@@ -435,9 +538,19 @@ async def test_a_successful_send_stamps_sent_at(db_session, monkeypatch):
     await _connect_gmail(db_session, user_id)
     _patch_gmail(monkeypatch, _send_handler([]))
 
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     email_draft = next(d for d in drafts if d.channel == "email")
     assert email_draft.sent_at is not None
     # Only the channel that was sent.
@@ -453,9 +566,19 @@ async def test_sending_the_same_draft_twice_is_refused(db_session, monkeypatch):
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _send_handler(captured))
 
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "outreach_already_sent"
     assert len(captured) == 1
@@ -467,7 +590,12 @@ async def test_an_edit_re_arms_the_send(db_session, monkeypatch):
     await _connect_gmail(db_session, user_id)
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _send_handler(captured))
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     await outreach_service.save_draft_edit(
         db_session,
@@ -475,8 +603,14 @@ async def test_an_edit_re_arms_the_send(db_session, monkeypatch):
         person_id=person.id,
         channel=OutreachChannel.email,
         edit=OutreachDraftEdit(subject="A second attempt", body="Rewritten, and worth sending."),
+        goal_id=await goal_id_for(db_session, user_id),
     )
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     assert len(captured) == 2
 
@@ -486,11 +620,21 @@ async def test_a_redraft_re_arms_the_send(db_session, monkeypatch):
     await _save_email_draft(db_session, user_id, person.id)
     await _connect_gmail(db_session, user_id)
     _patch_gmail(monkeypatch, _send_handler([]))
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     await _save_email_draft(db_session, user_id, person.id)
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert next(d for d in drafts if d.channel == "email").sent_at is None
 
 
@@ -516,7 +660,12 @@ async def test_a_quota_403_does_not_tell_the_user_to_reconnect(db_session, monke
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_send_failed"
     assert "rate limit" in exc_info.value.message.lower()
@@ -546,7 +695,12 @@ async def test_an_insufficient_permission_403_does_tell_the_user_to_reconnect(
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_token_rejected"
 
@@ -563,12 +717,18 @@ async def test_a_multi_line_subject_still_sends(db_session, monkeypatch):
             {"channel": "email", "subject": "Line one\nLine two", "body": "Hi Jane,"},
             {"channel": "linkedin", "subject": None, "body": "Hi"},
         ],
+        goal_id=await goal_id_for(db_session, user_id),
     )
     await _connect_gmail(db_session, user_id)
     captured: list[httpx.Request] = []
     _patch_gmail(monkeypatch, _send_handler(captured))
 
-    await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+    await outreach_gmail.send_outreach_email(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
 
     decoded = base64.urlsafe_b64decode(json.loads(captured[0].read())["raw"]).decode()
     assert "Subject: Line one Line two" in decoded
@@ -606,10 +766,20 @@ async def test_a_lost_response_does_not_re_arm_the_send(db_session, monkeypatch)
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError) as exc_info:
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
     assert exc_info.value.code == "gmail_unreachable"
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert next(d for d in drafts if d.channel == "email").sent_at is not None
 
 
@@ -625,7 +795,17 @@ async def test_a_refusal_gmail_answered_with_re_arms_the_send(db_session, monkey
     _patch_gmail(monkeypatch, handler)
 
     with pytest.raises(AppError):
-        await outreach_gmail.send_outreach_email(db_session, user_id=user_id, person_id=person.id)
+        await outreach_gmail.send_outreach_email(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert next(d for d in drafts if d.channel == "email").sent_at is None

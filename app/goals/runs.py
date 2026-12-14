@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from redis.exceptions import RedisError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import pipeline_run as pipeline_run_db
+from app.goals import dispatch
+from app.goals import service as goals_service
+from app.journeys.registry import get_journey
+from app.models.pipeline_run import PipelineRun
+from app.services.pipeline_runs import QUEUE_UNAVAILABLE
+
+# Kinds a person can start with only a goal. Others need params (a draft needs a
+# person) and have their own routes.
+STARTABLE_BY_GOAL = frozenset({"company_match"})
+
+_RUN_NOT_FOUND = AppError("run_not_found", "Run not found", status_code=404)
+
+
+async def start_goal_run(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    kind: str,
+    params: dict[str, Any] | None = None,
+    subject: str = "",
+) -> PipelineRun:
+    """One active run per user, goal, kind and subject: a second start returns
+    the run already in flight. The subject tells apart runs of one kind that
+    are about different things, like drafts for different people."""
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.status != "active":
+        raise AppError("goal_not_active", "Resume this goal before running it.", status_code=409)
+    spec = get_journey(goal.journey)
+    if kind not in spec.run_kinds or (params is None and kind not in STARTABLE_BY_GOAL):
+        raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
+    active = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+    )
+    if active is not None:
+        return active
+    try:
+        run = await pipeline_run_db.create_pipeline_run(
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
+        )
+    except IntegrityError:
+        # A concurrent start won the unique index: hand back its run.
+        await db.rollback()
+        active = await pipeline_run_db.find_active_run(
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+        )
+        if active is None:
+            raise
+        return active
+    try:
+        await dispatch.try_dispatch(db, run)
+    except (RedisError, OSError) as exc:
+        await pipeline_run_db.mark_finished(
+            db,
+            run_id=run.id,
+            status="failed",
+            error=QUEUE_UNAVAILABLE.message,
+            error_code=QUEUE_UNAVAILABLE.code,
+        )
+        raise QUEUE_UNAVAILABLE from exc
+    await db.refresh(run)
+    return run
+
+
+async def get_goal_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID
+) -> PipelineRun:
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    run = await pipeline_run_db.get_pipeline_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
+    )
+    if run is None:
+        raise _RUN_NOT_FOUND
+    return run
+
+
+async def get_latest_goal_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kind: str
+) -> PipelineRun:
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+    if run is None:
+        raise _RUN_NOT_FOUND
+    return run

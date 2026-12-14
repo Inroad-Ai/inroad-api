@@ -18,6 +18,7 @@ async def save_matches(state: CompanyMatchState) -> dict[str, Any]:
         company = await companies_service.save_matched_company(
             state.db,
             user_id=state.user_id,
+            goal_id=state.goal_id,
             domain=candidate.domain,
             matched_role_title=candidate.matched_role_title,
             matched_role_url=candidate.matched_role_url,

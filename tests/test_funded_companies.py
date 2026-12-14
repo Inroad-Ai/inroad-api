@@ -14,6 +14,7 @@ from app.models.company import Company
 from app.models.profile import Profile
 from app.services import funded_companies
 from app.services import sourcing_client as sc
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 TODAY = datetime.now(UTC).date()
@@ -127,7 +128,10 @@ async def test_funded_companies_with_a_fitting_role_newest_money_first(db_sessio
         ]
     )
     found = await funded_companies.recently_funded(
-        db_session, user_id=user_id, client_factory=factory
+        db_session,
+        user_id=user_id,
+        client_factory=factory,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert found.available
@@ -148,7 +152,10 @@ async def test_a_company_the_person_closed_is_left_out(db_session):
     remote = [role("Backend Engineer", ["Remote - Worldwide"], workplace_type="remote")]
     factory, _ = client_for([funding("closed.com", 3, remote), funding("saved.com", 4, remote)])
     found = await funded_companies.recently_funded(
-        db_session, user_id=user_id, client_factory=factory
+        db_session,
+        user_id=user_id,
+        client_factory=factory,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert [item.domain for item in found.items] == ["saved.com"]
     assert found.items[0].company_id is not None
@@ -158,6 +165,9 @@ async def test_sourcing_down_is_reported_not_an_empty_answer(db_session):
     user_id = await person(db_session)
     factory, _ = client_for(None, status=503)
     found = await funded_companies.recently_funded(
-        db_session, user_id=user_id, client_factory=factory
+        db_session,
+        user_id=user_id,
+        client_factory=factory,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert (found.available, found.items) == (False, [])

@@ -20,7 +20,9 @@ pytestmark = pytest.mark.asyncio
 
 
 async def _run_created_ago(db_session, user_id, kind: str, age: timedelta, status="pending"):
-    run = await pipeline_run_db.create_pipeline_run(db_session, user_id=user_id, kind=kind)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user_id, goal_id=None, kind=kind
+    )
     await db_session.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run.id)

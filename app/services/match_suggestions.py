@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from app.pipelines.state import ProfileSnapshot
 from app.services import role_widening
+from app.services.coach.core import Candidate
 
 MAX_SUGGESTIONS = 3
 _WRONG_ROLE = (
@@ -38,58 +39,75 @@ def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
 
-def _location_line(profile: ProfileSnapshot, count: int) -> str | None:
+def _location_line(profile: ProfileSnapshot, count: int) -> tuple[str, str] | None:
     preferences = {value.lower() for value in profile.work_preference}
     openings = _plural(count, "opening was", "openings were")
     if "relocation" not in preferences:
         return (
             f"{openings} not open where you can work. Turn on Open to relocation and pick "
-            "the regions you would move to."
+            "the regions you would move to.",
+            "open_relocation",
         )
     if not profile.regions:
         return (
             f"{openings} not open where you can work. Pick the regions you would move to, "
-            "so those roles are searched."
+            "so those roles are searched.",
+            "pick_regions",
         )
     if "remote" not in preferences:
-        return f"{openings} not open where you can work. Add Remote to how you want to work."
+        return (
+            f"{openings} not open where you can work. Add Remote to how you want to work.",
+            "add_remote",
+        )
     return None
 
 
 def suggest(profile: ProfileSnapshot, rejected: dict[str, int]) -> list[str]:
-    lines: list[tuple[int, str]] = []
+    found = sorted(signals(profile, rejected), key=lambda c: -c.weight)
+    return [c.text for c in found[:MAX_SUGGESTIONS]]
+
+
+def signals(profile: ProfileSnapshot, rejected: dict[str, int]) -> list[Candidate]:
+    """One candidate per reason openings were left out; the action names the
+    profile change that would open more up."""
+    lines: list[Candidate] = []
     where = rejected.get("fit.location", 0)
     if where and (line := _location_line(profile, where)):
-        lines.append((where, line))
+        lines.append(Candidate(line[0], line[1], where))
     if roles := _role_family_count(rejected):
         near = role_widening.adjacent_roles(profile.target_roles, limit=1)
         hint = f" such as {near[0]}" if near else ""
         lines.append(
-            (
-                roles,
+            Candidate(
                 f"{_plural(roles, 'opening was', 'openings were')} a different kind of role. "
                 f"Add another role you would take{hint}.",
+                "add_role",
+                roles,
             )
         )
     if level := _count(rejected, _WRONG_LEVEL):
         lines.append(
-            (
-                level,
+            Candidate(
                 f"{_plural(level, 'opening was', 'openings were')} the wrong level for your "
                 "experience. Check the dates on your work history.",
+                "check_history",
+                level,
             )
         )
     if skills := rejected.get(_NO_SKILLS, 0):
         lines.append(
-            (
-                skills,
+            Candidate(
                 f"{_plural(skills, 'opening asked', 'openings asked')} for skills you do not "
                 "list. Add the ones you have to your skills.",
+                "add_skills",
+                skills,
             )
         )
     if not lines and _count(rejected, _NOT_FOUND):
         lines.append(
-            (0, "Few open roles matched your titles. Try a more common title for the role.")
+            Candidate(
+                "Few open roles matched your titles. Try a more common title for the role.",
+                "add_role",
+            )
         )
-    lines.sort(key=lambda item: -item[0])
-    return [text for _, text in lines[:MAX_SUGGESTIONS]]
+    return lines

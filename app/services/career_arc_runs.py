@@ -57,7 +57,10 @@ async def start_parse(
     )
     if len(text) > MAX_DOCUMENT_CHARS:
         raise CareerArcTooLong(length=len(text), limit=MAX_DOCUMENT_CHARS)
-    if await pipeline_run_db.find_active_run(db, user_id=user_id, kind=KIND) is not None:
+    if (
+        await pipeline_run_db.find_active_run(db, user_id=user_id, goal_id=None, kind=KIND)
+        is not None
+    ):
         raise CareerArcParseBusy()
 
     await redis.set(_text_key(user_id), text, ex=_TTL_SECONDS)

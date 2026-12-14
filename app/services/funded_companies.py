@@ -33,6 +33,7 @@ async def recently_funded(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     client_factory: Callable[[], SourcingClient] = SourcingClient.from_settings,
 ) -> RecentlyFundedOut:
     profile = await find_snapshot(db, user_id=user_id)
@@ -52,8 +53,8 @@ async def recently_funded(
     finally:
         await client.aclose()
 
-    taught = await match_ratings.taught(db, user_id=user_id)
-    mine = await companies_db.ids_by_domain(db, user_id=user_id)
+    taught = await match_ratings.taught(db, user_id=user_id, goal_id=goal_id)
+    mine = await companies_db.ids_by_domain(db, user_id=user_id, goal_id=goal_id)
     who = match_score.person(profile)
     items: list[tuple[FundedCompanyOut, int]] = []
     for funding in rounds.items:

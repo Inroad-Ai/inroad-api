@@ -41,6 +41,9 @@ class Notification(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     match_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     signal_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     domain: Mapped[str] = mapped_column(Text, nullable=False)
@@ -74,7 +77,10 @@ class Notification(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("user_id", "match_id", name="notifications_user_match_key"),
+        Index("notifications_user_goal_idx", "user_id", "goal_id"),
+        UniqueConstraint(
+            "user_id", "goal_id", "match_id", name="notifications_user_goal_match_key"
+        ),
         CheckConstraint(in_list("kind", MATCH_KIND_VALUES), name="notifications_kind_check"),
         Index("notifications_user_created_idx", "user_id", "created_at", "id"),
         Index(

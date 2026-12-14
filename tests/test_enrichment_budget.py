@@ -25,6 +25,7 @@ from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services.connectors import enrichment, enrichment_budget, hunter, miss_cache
 from app.services.connectors.contact_match import ContactMatch, FoundContact
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -194,7 +195,7 @@ async def _researched_company(db_session, email: str):
         },
     )
     company = await companies_service.save_research_result(
-        db_session, user_id=owner, dossier=_dossier()
+        db_session, user_id=owner, dossier=_dossier(), goal_id=await goal_id_for(db_session, owner)
     )
     return owner, company
 
@@ -224,11 +225,19 @@ async def test_searching_for_more_people_counts_one_lookup_and_keeps_their_trust
     monkeypatch.setattr(enrichment, "resolve_credentials", credentials)
     monkeypatch.setattr(hunter, "domain_search", domain_search)
 
-    await contacts_service.find_more_contacts(db_session, user_id=owner, company_id=company.id)
+    await contacts_service.find_more_contacts(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
 
     assert await _used(db_session, owner) == 1
     detail = await companies_service.get_company_detail(
-        db_session, user_id=owner, company_id=company.id
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
     )
     sam = next(p for p in detail.people if p.name == "Sam Hire")
     assert (sam.email_status, sam.email_confidence, sam.email_provider) == (
@@ -255,7 +264,12 @@ async def test_searching_for_more_people_over_the_cap_never_calls_hunter(
     monkeypatch.setattr(hunter, "domain_search", domain_search)
 
     with pytest.raises(AppError) as exc_info:
-        await contacts_service.find_more_contacts(db_session, user_id=owner, company_id=company.id)
+        await contacts_service.find_more_contacts(
+            db_session,
+            user_id=owner,
+            company_id=company.id,
+            goal_id=await goal_id_for(db_session, owner),
+        )
 
     assert exc_info.value.code == "enrichment_cap_reached"
 
@@ -275,7 +289,12 @@ async def test_the_first_pick_lookup_over_the_cap_leaves_the_research_saved(
     monkeypatch.setattr(enrichment, "resolve_credentials", credentials)
     monkeypatch.setattr(enrichment, "_lookup", lookup)
 
-    await contacts_service.enrich_first_pick(db_session, user_id=owner, company_id=company.id)
+    await contacts_service.enrich_first_pick(
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        goal_id=await goal_id_for(db_session, owner),
+    )
 
     assert await _used(db_session, owner) == 0
 

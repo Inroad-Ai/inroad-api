@@ -59,7 +59,11 @@ async def find_duplicate(
 async def create_goal(
     db: AsyncSession, *, user_id: UUID, journey: str, title: str, intent: dict[str, Any]
 ) -> Goal:
-    goal = Goal(user_id=user_id, journey=journey, title=title, intent=intent)
+    # A new goal goes after the ones the person already ordered.
+    last = await db.scalar(select(func.max(Goal.priority)).where(Goal.user_id == user_id))
+    goal = Goal(
+        user_id=user_id, journey=journey, title=title, intent=intent, priority=(last or 0) + 1
+    )
     db.add(goal)
     await db.commit()
     await db.refresh(goal)
@@ -89,14 +93,14 @@ async def delete_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> bool
 
 
 async def set_priorities(db: AsyncSession, *, user_id: UUID, ordered_ids: list[UUID]) -> int:
-    """Priority = position in the list. Goals not listed keep theirs."""
-    changed = 0
-    for position, goal_id in enumerate(ordered_ids, start=1):
-        result = await db.execute(
-            update(Goal)
-            .where(Goal.user_id == user_id, Goal.id == goal_id)
-            .values(priority=position)
-        )
-        changed += result.rowcount or 0  # type: ignore[attr-defined]
+    """Renumbers all of the user's goals in one locked pass: the listed ones
+    first in the order given, the rest after them in their current order."""
+    await lock_user_goals(db, user_id=user_id)
+    current = await list_goals(db, user_id=user_id)
+    by_id = {g.id: g for g in current}
+    listed = [by_id[i] for i in dict.fromkeys(ordered_ids) if i in by_id]
+    rest = [g for g in current if g not in listed]
+    for position, goal in enumerate([*listed, *rest], start=1):
+        goal.priority = position
     await db.commit()
-    return changed
+    return len(listed)

@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs.pipeline_job import HANDED_OFF
-from app.services import agents_client
+from app.jobs.timeouts import JOB_TIMEOUT_SECONDS
+from app.services import agent_capability, agents_client
 from app.services.agent_tools import AGENTS
 
 
@@ -23,7 +24,13 @@ async def hand_off(
     db: AsyncSession, *, run_id: UUID, user_id: UUID, goal_id: UUID, journey: str, kind: str
 ) -> object:
     await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run_id, to=AGENTS)
+    capability = await agent_capability.mint(user_id, ttl_seconds=JOB_TIMEOUT_SECONDS)
     await agents_client.start_plan(
-        user_id=user_id, goal_id=goal_id, run_id=run_id, journey=journey, kind=kind
+        user_id=user_id,
+        goal_id=goal_id,
+        run_id=run_id,
+        journey=journey,
+        kind=kind,
+        capability=capability,
     )
     return HANDED_OFF

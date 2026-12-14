@@ -38,6 +38,7 @@ _BEARER = re.compile(r"^Bearer ([A-Za-z0-9._~+/=-]+)$", re.IGNORECASE)
 class ServiceScope(StrEnum):
     TOOLS_READ = "tools:read"
     TOOLS_WRITE = "tools:write"
+    LLM_KEYS = "llm:keys"
 
 
 class InvalidServiceTokenError(Exception):

@@ -64,10 +64,24 @@ async def stream(
     params: dict[str, Any] | None = None,
     last_event_id: str | None = None,
 ) -> AsyncIterator[bytes]:
-    """Relays an SSE stream from agents chunk by chunk. A dropped upstream ends
-    the stream; the browser reconnects with Last-Event-ID and agents replays."""
+    """Signs before the response starts, so a misconfiguration is a 503 rather
+    than a 200 that breaks mid-stream, then returns the relay. A dropped
+    upstream ends the stream; the browser reconnects with Last-Event-ID."""
+    if not available():
+        raise AGENTS_UNAVAILABLE
     extra = {"Last-Event-ID": last_event_id} if last_event_id else None
     headers = await _headers(scope, extra)
+    return _relay(method, path, headers=headers, json=json, params=params)
+
+
+async def _relay(
+    method: str,
+    path: str,
+    *,
+    headers: dict[str, str],
+    json: Any,
+    params: dict[str, Any] | None,
+) -> AsyncIterator[bytes]:
     # No read timeout: keep-alives arrive every 15 s while a turn runs.
     async with _client(timeout=None) as client:
         client.timeout = httpx.Timeout(settings.agents_timeout_seconds, read=None)
@@ -76,7 +90,8 @@ async def stream(
                 method, path, json=json, params=params, headers=headers
             ) as response:
                 if response.status_code >= 400:
-                    yield b'data: {"type": "error", "code": "agents_unavailable"}\n\n'
+                    code = b"not_found" if response.status_code == 404 else b"agents_unavailable"
+                    yield b'data: {"type": "error", "code": "' + code + b'"}\n\n'
                     return
                 async for chunk in response.aiter_bytes():
                     yield chunk

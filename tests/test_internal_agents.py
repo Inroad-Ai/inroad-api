@@ -15,6 +15,7 @@ from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import get_db
 from app.main import app
+from app.services import agent_capability
 from tests.agents_tokens import AGENTS, Issuer, bearer, trusted
 from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
@@ -22,8 +23,30 @@ from tests.helpers import make_user
 STRANGER = Issuer("inroad-web", "k-web")
 
 
+class _Caps:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    async def set(self, key: str, value: str, ex: int) -> None:
+        self.values[key] = value
+
+    async def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+
 @pytest.fixture
-async def client(db_session, monkeypatch):
+def caps(monkeypatch):
+    store = _Caps()
+    monkeypatch.setattr(agent_capability, "_override", store)
+    return store
+
+
+async def cap_for(user) -> dict[str, str]:
+    return {"X-Inroad-Capability": await agent_capability.mint(user, ttl_seconds=60)}
+
+
+@pytest.fixture
+async def client(db_session, monkeypatch, caps):
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_service_auth] = lambda: build_binding(trusted(AGENTS.entry()))
     monkeypatch.setattr(settings, "agents_callers", ["inroad-agents"])
@@ -54,7 +77,7 @@ async def test_write_needs_write_scope(client, db_session):
     response = await client.post(
         f"/internal/v1/users/{user}/goals/order",
         json={"goal_ids": [str(uuid.uuid4())]},
-        headers=bearer("tools:read"),
+        headers={**bearer("tools:read"), **(await cap_for(user))},
     )
     assert response.json()["error"]["code"] == "insufficient_scope"
 
@@ -62,19 +85,26 @@ async def test_write_needs_write_scope(client, db_session):
 async def test_context_has_goals_and_no_personal_details(client, db_session):
     user = await make_user(db_session, "ctx@example.com")
     goal_id = await goal_id_for(db_session, user)
-    body = (await client.get(f"/internal/v1/users/{user}/context")).json()
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
     assert [g["id"] for g in body["goals"]] == [str(goal_id)]
     assert "email" not in str(body)
 
 
 async def test_llm_choice_defaults_to_platform(client, db_session):
     user = await make_user(db_session, "llm@example.com")
-    body = (await client.get(f"/internal/v1/users/{user}/llm/agent_concierge")).json()
+    headers = {**bearer("tools:read llm:keys"), **(await cap_for(user))}
+    body = (
+        await client.get(f"/internal/v1/users/{user}/llm/agent_concierge", headers=headers)
+    ).json()
     assert body == {"source": "platform", "provider": None, "model": None, "api_key": None}
 
 
 async def test_unknown_purpose_is_rejected(client):
-    response = await client.get(f"/internal/v1/users/{uuid.uuid4()}/llm/outreach_draft")
+    user = uuid.uuid4()
+    headers = {**bearer("tools:read llm:keys"), **(await cap_for(user))}
+    response = await client.get(f"/internal/v1/users/{user}/llm/outreach_draft", headers=headers)
     assert response.status_code == 422
 
 
@@ -84,6 +114,7 @@ async def test_save_matches_on_own_goal(client, db_session):
     response = await client.post(
         f"/internal/v1/users/{user}/goals/{goal_id}/matches",
         json={"matches": [{"domain": "Example.COM", "fit_score": 80, "fit_reasons": ["role"]}]},
+        headers=await cap_for(user),
     )
     assert response.status_code == 200
     assert len(response.json()["company_ids"]) == 1
@@ -96,6 +127,7 @@ async def test_save_matches_on_someone_elses_goal_is_404(client, db_session):
     response = await client.post(
         f"/internal/v1/users/{other}/goals/{goal_id}/matches",
         json={"matches": [{"domain": "x.example"}]},
+        headers=await cap_for(other),
     )
     assert response.status_code == 404
 
@@ -107,17 +139,25 @@ async def test_finish_only_a_handed_off_running_run(client, db_session):
         db_session, user_id=user, goal_id=goal_id, kind="company_match"
     )
     body = {"user_id": str(user), "status": "completed"}
-    assert (await client.post(f"/internal/v1/runs/{run.id}/finish", json=body)).status_code == 404
+    cap = await cap_for(user)
+    assert (
+        await client.post(f"/internal/v1/runs/{run.id}/finish", json=body, headers=cap)
+    ).status_code == 404
 
     await pipeline_run_db.claim_run(db_session, run_id=run.id)
     await pipeline_run_db.mark_handed_off(
         db_session, user_id=user, run_id=run.id, to="inroad-agents"
     )
-    assert (await client.post(f"/internal/v1/runs/{run.id}/finish", json=body)).status_code == 204
-
-    stranger = {"user_id": str(uuid.uuid4()), "status": "completed"}
     assert (
-        await client.post(f"/internal/v1/runs/{run.id}/finish", json=stranger)
+        await client.post(f"/internal/v1/runs/{run.id}/finish", json=body, headers=cap)
+    ).status_code == 204
+
+    stranger_id = uuid.uuid4()
+    stranger = {"user_id": str(stranger_id), "status": "completed"}
+    assert (
+        await client.post(
+            f"/internal/v1/runs/{run.id}/finish", json=stranger, headers=await cap_for(stranger_id)
+        )
     ).status_code == 404
 
 
@@ -125,10 +165,14 @@ async def test_reorder_sets_priority(client, db_session):
     user = await make_user(db_session, "order@example.com")
     first = await goal_id_for(db_session, user)
     response = await client.post(
-        f"/internal/v1/users/{user}/goals/order", json={"goal_ids": [str(first)]}
+        f"/internal/v1/users/{user}/goals/order",
+        json={"goal_ids": [str(first)]},
+        headers=await cap_for(user),
     )
     assert response.status_code == 204
-    body = (await client.get(f"/internal/v1/users/{user}/context")).json()
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
     assert body["goals"][0]["priority"] == 1
 
 
@@ -151,6 +195,7 @@ async def test_match_url_must_be_http(client, db_session):
     response = await client.post(
         f"/internal/v1/users/{user}/goals/{goal_id}/matches",
         json={"matches": [{"domain": "x.example", "matched_role_url": "javascript:alert(1)"}]},
+        headers=await cap_for(user),
     )
     assert response.status_code == 422
 
@@ -166,3 +211,73 @@ def test_resume_is_rate_limited_like_messages():
     }
     assert limited["/api/ask/threads/{thread_id}/messages"]
     assert limited["/api/ask/threads/{thread_id}/resume"]
+
+
+async def test_context_needs_a_capability_for_that_user(client, db_session):
+    user = await make_user(db_session, "cap1@example.com")
+    other = await make_user(db_session, "cap2@example.com")
+    assert (await client.get(f"/internal/v1/users/{user}/context")).status_code == 403
+    response = await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(other))
+    assert response.status_code == 403
+    response = await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    assert response.status_code == 200
+
+
+async def test_keys_need_their_own_scope(client, db_session):
+    user = await make_user(db_session, "keys@example.com")
+    headers = {**bearer("tools:read tools:write"), **(await cap_for(user))}
+    response = await client.get(f"/internal/v1/users/{user}/llm/agent_concierge", headers=headers)
+    assert response.json()["error"]["code"] == "insufficient_scope"
+
+
+async def test_saved_matches_show_on_the_run(client, db_session):
+    from app.services import matching as matching_service
+
+    user = await make_user(db_session, "runmatch@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=goal_id, kind="company_match"
+    )
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=user, run_id=run.id, to="inroad-agents"
+    )
+    for domain in ("a-match.example", "b-match.example"):
+        response = await client.post(
+            f"/internal/v1/users/{user}/goals/{goal_id}/matches",
+            json={"run_id": str(run.id), "matches": [{"domain": domain}]},
+            headers=await cap_for(user),
+        )
+        assert response.status_code == 200
+    result = await matching_service.get_match_run(
+        db_session, user_id=user, goal_id=goal_id, run_id=run.id
+    )
+    assert len(result.matched_company_ids) == 2
+
+
+async def test_agent_purposes_can_be_saved(db_session):
+    from app.db import llm_assignments as llm_assignments_db
+
+    user = await make_user(db_session, "purpose@example.com")
+    await llm_assignments_db.upsert_assignment(
+        db_session, user_id=user, purpose="agent_concierge", provider="openai", model="gpt-4o-mini"
+    )
+
+
+async def test_new_and_unlisted_goals_sort_after_ordered_ones(client, db_session):
+    from app.goals import db as goals_db
+
+    user = await make_user(db_session, "prio@example.com")
+    await goals_db.create_goal(
+        db_session, user_id=user, journey="job_seeker", title="One", intent={}
+    )
+    second = await goals_db.create_goal(
+        db_session, user_id=user, journey="founder", title="Two", intent={}
+    )
+    await goals_db.set_priorities(db_session, user_id=user, ordered_ids=[second.id])
+    third = await goals_db.create_goal(
+        db_session, user_id=user, journey="job_seeker", title="Three", intent={}
+    )
+    titles = [g.title for g in await goals_db.list_goals(db_session, user_id=user)]
+    assert titles == ["Two", "One", "Three"]
+    assert third.priority == 3

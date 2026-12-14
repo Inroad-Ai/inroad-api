@@ -14,7 +14,7 @@ from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import ASK_PER_USER
 from app.schemas.agents import AskMessageIn, AskResumeIn
-from app.services import agents_client
+from app.services import agent_capability, agents_client
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
 
@@ -28,9 +28,13 @@ def _sse(stream: Any) -> StreamingResponse:
 
 @router.get("/threads")
 async def list_threads(user_id: UUID = Depends(require_user_id)) -> Any:
+    if not agents_client.available():
+        raise agents_client.AGENTS_UNAVAILABLE
     response = await agents_client.call(
         "GET", "/v1/conversations", scope="conversations:write", params={"user_id": str(user_id)}
     )
+    if response.status_code != 200:
+        raise agents_client.AGENTS_UNAVAILABLE
     return response.json()
 
 
@@ -45,8 +49,9 @@ async def send_message(
 ) -> StreamingResponse:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
+    capability = await agent_capability.mint(user_id)
     return _sse(
-        agents_client.stream(
+        await agents_client.stream(
             "POST",
             f"/v1/conversations/{thread_id}/messages",
             scope="conversations:write",
@@ -54,6 +59,7 @@ async def send_message(
                 "user_id": str(user_id),
                 "text": body.text,
                 "goal_id": str(body.goal_id) if body.goal_id else None,
+                "capability": capability,
             },
         )
     )
@@ -69,7 +75,7 @@ async def replay_turn(
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
     return _sse(
-        agents_client.stream(
+        await agents_client.stream(
             "GET",
             f"/v1/conversations/{thread_id}/turns/{turn_id}/events",
             scope="conversations:write",
@@ -90,12 +96,13 @@ async def resume(
 ) -> StreamingResponse:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
+    capability = await agent_capability.mint(user_id)
     return _sse(
-        agents_client.stream(
+        await agents_client.stream(
             "POST",
             f"/v1/conversations/{thread_id}/resume",
             scope="conversations:write",
-            json={"user_id": str(user_id), **body.model_dump()},
+            json={"user_id": str(user_id), **body.model_dump(), "capability": capability},
         )
     )
 
@@ -109,7 +116,7 @@ async def plan_events(
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
     return _sse(
-        agents_client.stream(
+        await agents_client.stream(
             "GET",
             f"/v1/plans/{plan_id}/events",
             scope="plans:read",

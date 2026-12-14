@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import llm_assignments as llm_assignments_db
 from app.db import pipeline_run as pipeline_run_db
+from app.db import pipeline_step as pipeline_step_db
 from app.goals import db as goals_db
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate
@@ -25,6 +26,8 @@ from app.schemas.agents import (
     UserContext,
 )
 from app.services import companies as companies_service
+from app.services import match_ready_email
+from app.services import matching as matching_service
 from app.services import profile as profile_service
 from app.services.connectors import connections as connections_service
 
@@ -102,7 +105,9 @@ async def save_matches(
 ) -> list[UUID]:
     await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if body.run_id is not None:
-        await handed_off_run(db, user_id=user_id, run_id=body.run_id)
+        run = await handed_off_run(db, user_id=user_id, run_id=body.run_id)
+        if run.goal_id != goal_id:
+            raise RUN_NOT_HANDED_OFF
     ids = []
     for match in body.matches:
         company = await companies_service.save_matched_company(
@@ -120,7 +125,26 @@ async def save_matches(
         )
         ids.append(company.id)
     await db.commit()
+    if body.run_id is not None:
+        await _record_saved(db, run_id=body.run_id, company_ids=ids)
     return ids
+
+
+async def _record_saved(db: AsyncSession, *, run_id: UUID, company_ids: list[UUID]) -> None:
+    """The run's matches are read from its save_matches step (services/matching.py),
+    as for the fixed pipeline; agents may save in several calls, so ids add up."""
+    step = await pipeline_step_db.get_latest_step(
+        db, pipeline_run_id=run_id, step_name="save_matches"
+    )
+    if step is None:
+        step = await pipeline_step_db.start_step(
+            db, pipeline_run_id=run_id, step_name="save_matches"
+        )
+    earlier = list((step.output or {}).get("saved_company_ids") or [])
+    merged = list(dict.fromkeys([*earlier, *(str(i) for i in company_ids)]))
+    await pipeline_step_db.finish_step(
+        db, step_id=step.id, status="succeeded", output={"saved_company_ids": merged}
+    )
 
 
 async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> PipelineRun:
@@ -134,7 +158,7 @@ async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Pi
 async def finish_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, status: str, error_code: str | None
 ) -> None:
-    await handed_off_run(db, user_id=user_id, run_id=run_id)
+    run = await handed_off_run(db, user_id=user_id, run_id=run_id)
     await pipeline_run_db.mark_finished(
         db,
         run_id=run_id,
@@ -142,3 +166,14 @@ async def finish_run(
         error="The agent could not finish this run." if status == "failed" else None,
         error_code=error_code,
     )
+    if status == "completed" and run.goal_id is not None:
+        result = await matching_service.get_match_run(
+            db, user_id=user_id, goal_id=run.goal_id, run_id=run_id
+        )
+        await match_ready_email.send_if_first(
+            db,
+            user_id=user_id,
+            goal_id=run.goal_id,
+            run_id=run_id,
+            ready=result.researched_company_ids,
+        )

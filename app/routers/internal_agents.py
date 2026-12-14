@@ -4,11 +4,13 @@ HTTP only; see services/agent_tools.py."""
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Depends, Header, Path, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
@@ -23,12 +25,29 @@ from app.schemas.agents import (
     SavedIds,
     UserContext,
 )
-from app.services import agent_tools
+from app.services import agent_capability, agent_tools
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
-_read = [Depends(agents_caller(ServiceScope.TOOLS_READ))]
-_write = [Depends(agents_caller(ServiceScope.TOOLS_WRITE))]
+logger = logging.getLogger(__name__)
+
+NO_CAPABILITY = AppError(
+    "capability_required", "No live turn or handed-off run for this user.", status_code=403
+)
+
+
+async def _capability(
+    user_id: UUID, x_inroad_capability: str | None = Header(default=None)
+) -> None:
+    """A service token says the caller is inroad-agents; the capability says a
+    person started this work, for this user."""
+    if not await agent_capability.allows(x_inroad_capability, user_id):
+        raise NO_CAPABILITY
+
+
+_read = [Depends(agents_caller(ServiceScope.TOOLS_READ)), Depends(_capability)]
+_write = [Depends(agents_caller(ServiceScope.TOOLS_WRITE)), Depends(_capability)]
+_keys = [Depends(agents_caller(ServiceScope.LLM_KEYS)), Depends(_capability)]
 _PURPOSE = r"^agent_(concierge|planner|writer|reader)$"
 
 
@@ -37,11 +56,18 @@ async def context(user_id: UUID, db: AsyncSession = Depends(get_db)) -> UserCont
     return await agent_tools.context(db, user_id=user_id)
 
 
-@router.get("/users/{user_id}/llm/{purpose}", response_model=LLMChoiceOut, dependencies=_read)
+@router.get("/users/{user_id}/llm/{purpose}", response_model=LLMChoiceOut, dependencies=_keys)
 async def llm_choice(
     user_id: UUID, purpose: str = Path(..., pattern=_PURPOSE), db: AsyncSession = Depends(get_db)
 ) -> LLMChoiceOut:
-    return await agent_tools.llm_choice(db, user_id=user_id, purpose=purpose)
+    choice = await agent_tools.llm_choice(db, user_id=user_id, purpose=purpose)
+    if choice.source == "user":
+        # Audit: which user's key left this service, for which purpose. Never the key.
+        logger.info(
+            "agents.user_key_read",
+            extra={"extra_fields": {"user_id": str(user_id), "purpose": purpose}},
+        )
+    return choice
 
 
 @router.post(
@@ -90,10 +116,19 @@ async def save_matches(
     return SavedIds(company_ids=ids)
 
 
-@router.post("/runs/{run_id}/finish", status_code=status.HTTP_204_NO_CONTENT, dependencies=_write)
+@router.post(
+    "/runs/{run_id}/finish",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(agents_caller(ServiceScope.TOOLS_WRITE))],
+)
 async def finish_run(
-    run_id: UUID, body: RunFinishIn, db: AsyncSession = Depends(get_db)
+    run_id: UUID,
+    body: RunFinishIn,
+    db: AsyncSession = Depends(get_db),
+    x_inroad_capability: str | None = Header(default=None),
 ) -> Response:
+    if not await agent_capability.allows(x_inroad_capability, body.user_id):
+        raise NO_CAPABILITY
     await agent_tools.finish_run(
         db, user_id=body.user_id, run_id=run_id, status=body.status, error_code=body.error_code
     )

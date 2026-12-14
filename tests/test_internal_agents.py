@@ -110,7 +110,9 @@ async def test_finish_only_a_handed_off_running_run(client, db_session):
     assert (await client.post(f"/internal/v1/runs/{run.id}/finish", json=body)).status_code == 404
 
     await pipeline_run_db.claim_run(db_session, run_id=run.id)
-    await pipeline_run_db.mark_handed_off(db_session, user_id=user, run_id=run.id, to="inroad-agents")
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=user, run_id=run.id, to="inroad-agents"
+    )
     assert (await client.post(f"/internal/v1/runs/{run.id}/finish", json=body)).status_code == 204
 
     stranger = {"user_id": str(uuid.uuid4()), "status": "completed"}
@@ -141,3 +143,26 @@ async def test_ask_is_503_when_agents_disabled(db_session, monkeypatch):
         assert response.status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+async def test_match_url_must_be_http(client, db_session):
+    user = await make_user(db_session, "url@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals/{goal_id}/matches",
+        json={"matches": [{"domain": "x.example", "matched_role_url": "javascript:alert(1)"}]},
+    )
+    assert response.status_code == 422
+
+
+def test_resume_is_rate_limited_like_messages():
+    from app.routers.ask import router
+
+    limited = {
+        route.path: any(
+            "limit" in getattr(d.dependency, "__qualname__", "") for d in route.dependencies
+        )
+        for route in router.routes
+    }
+    assert limited["/api/ask/threads/{thread_id}/messages"]
+    assert limited["/api/ask/threads/{thread_id}/resume"]

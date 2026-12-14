@@ -6,7 +6,8 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 
 class GoalBrief(BaseModel):
@@ -63,6 +64,14 @@ class MatchIn(BaseModel):
     fit_score: int | None = Field(default=None, ge=0, le=100)
     fit_reasons: list[str] = Field(default_factory=list, max_length=10)
     match_source: str = Field(default="agents", max_length=40)
+
+    @field_validator("matched_role_url")
+    @classmethod
+    def _http_only(cls, value: str | None) -> str | None:
+        # Shown as a link in the web app: anything but http(s) could run script.
+        if value is not None and not value.lower().startswith(("http://", "https://")):
+            raise PydanticCustomError("url_scheme", "matched_role_url must be an http(s) URL")
+        return value
 
 
 class MatchesIn(BaseModel):

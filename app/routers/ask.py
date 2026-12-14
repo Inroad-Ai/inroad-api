@@ -79,7 +79,10 @@ async def replay_turn(
     )
 
 
-@router.post("/threads/{thread_id}/resume")
+@router.post(
+    "/threads/{thread_id}/resume",
+    dependencies=[Depends(limit_by_user(ASK_PER_USER))],
+)
 async def resume(
     body: AskResumeIn,
     thread_id: str = Path(..., pattern=_THREAD),

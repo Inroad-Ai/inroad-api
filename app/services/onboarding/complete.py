@@ -69,7 +69,7 @@ async def _start_first_search(
 
 
 async def complete(
-    db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn
+    db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn, start_search: bool = True
 ) -> OnboardingCompleteOut:
     # Checked first so a bad answer saves nothing.
     goals_service.validate_intent(body.journey, body.intent)
@@ -86,7 +86,11 @@ async def complete(
     # Built before the run starts: a lost start race rolls back and expires these.
     profile_out = ProfileOut.from_profile(profile)
     goal_out = GoalOut.model_validate(goal)
-    run = await _start_first_search(db, user_id=user_id, goal_id=goal.id, journey=goal.journey)
+    run = (
+        await _start_first_search(db, user_id=user_id, goal_id=goal.id, journey=goal.journey)
+        if start_search
+        else None
+    )
     run_out = PipelineRunOut.model_validate(run) if run is not None else None
     await drafts.discard(db, user_id=user_id)
     return OnboardingCompleteOut(profile=profile_out, goal=goal_out, run=run_out)

@@ -57,6 +57,8 @@ class OutreachDraft(Base):
     # Set on a successful send, cleared by any edit or redraft: it guards
     # against sending the same email twice, which nothing can undo.
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    gmail_thread_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gmail_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

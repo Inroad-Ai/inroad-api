@@ -11,6 +11,7 @@ from arq.connections import RedisSettings
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
+from app.jobs.check_replies import cron_job as check_replies_cron
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
@@ -59,6 +60,7 @@ class WorkerSettings:
         expire_stale_runs_cron(),
         dispatch_pending_runs_cron(),
         agents_daily_review_cron(),
+        check_replies_cron(),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

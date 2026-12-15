@@ -228,3 +228,63 @@ async def list_waiting(
         .limit(limit)
     )
     return [(d, p, c) for d, p, c in result.all()]
+
+
+async def set_gmail_ids(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int,
+    thread_id: str,
+    message_id: str,
+) -> None:
+    """Where the sent email lives in the sender's Gmail. Does not commit."""
+    await db.execute(
+        update(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.sequence_index == sequence_index,
+        )
+        .values(gmail_thread_id=thread_id, gmail_message_id=message_id)
+    )
+
+
+async def list_open_threads(
+    db: AsyncSession, *, user_id: UUID, since: datetime
+) -> list[tuple[OutreachDraft, Person, Company]]:
+    """Sent emails with a Gmail thread, to people not yet marked as replied
+    or closed, newest first: the threads a reply could still arrive in."""
+    result = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.gmail_thread_id.is_not(None),
+            OutreachDraft.sent_at >= since,
+            Person.stage.not_in(("replied", "closed")),
+        )
+        .order_by(OutreachDraft.sent_at.desc())
+    )
+    return [(d, p, c) for d, p, c in result.all()]
+
+
+async def users_with_open_threads(db: AsyncSession, *, since: datetime) -> list[UUID]:
+    """Every user with a sent email thread recent enough to watch for a reply.
+    A system-wide read for the reply cron; it returns ids only."""
+    rows = await db.scalars(
+        select(OutreachDraft.user_id)
+        .where(
+            OutreachDraft.channel == "email",
+            OutreachDraft.gmail_thread_id.is_not(None),
+            OutreachDraft.sent_at >= since,
+        )
+        .distinct()
+    )
+    return list(rows)

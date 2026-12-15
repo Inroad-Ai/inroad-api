@@ -55,6 +55,8 @@ class _Outgoing:
     subject: str
     body: str
     sent_at: datetime | None
+    # The earlier sent step's thread, so a follow-up lands in it.
+    thread_id: str | None = None
 
 
 async def _resolve(
@@ -108,12 +110,20 @@ async def _resolve(
     if email_draft is None:
         raise _NO_EMAIL_DRAFT
 
+    earlier = [
+        d.gmail_thread_id
+        for d in drafts
+        if d.channel == OutreachChannel.email.value
+        and d.sequence_index < sequence_index
+        and d.gmail_thread_id
+    ]
     return _Outgoing(
         access_token=access_token,
         to=person.email,
         subject=email_draft.subject or "",
         body=email_draft.body,
         sent_at=email_draft.sent_at,
+        thread_id=earlier[-1] if earlier else None,
     )
 
 
@@ -171,7 +181,20 @@ async def send_outreach_email(
     )
     try:
         sent = await gmail_api.send_message(
-            outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+            outgoing.access_token,
+            to=outgoing.to,
+            subject=outgoing.subject,
+            body=outgoing.body,
+            thread_id=outgoing.thread_id,
+        )
+        await outreach_db.set_gmail_ids(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            person_id=person_id,
+            sequence_index=sequence_index,
+            thread_id=sent.thread_id,
+            message_id=sent.message_id,
         )
         await db.commit()
         return sent

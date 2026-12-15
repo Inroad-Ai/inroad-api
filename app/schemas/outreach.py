@@ -40,6 +40,8 @@ class OutreachDraftOut(BaseModel):
     body: str
     # Set on a successful send, cleared by any edit or redraft.
     sent_at: datetime | None = None
+    # When the user asked for it to go out; cleared by a send, edit or cancel.
+    scheduled_for: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -97,3 +99,7 @@ class WaitingDraft(BaseModel):
 
 class ReviewQueue(BaseModel):
     items: list[WaitingDraft]
+
+
+class ScheduleSendIn(BaseModel):
+    send_at: datetime

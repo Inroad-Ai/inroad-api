@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
@@ -21,10 +21,12 @@ from app.schemas.outreach import (
     OutreachDraftEdit,
     OutreachDraftOut,
     OutreachDraftRunResult,
+    ScheduleSendIn,
 )
 from app.schemas.pipeline import PipelineRunOut
 from app.services import outreach as outreach_service
 from app.services import outreach_gmail as outreach_gmail_service
+from app.services import outreach_scheduling
 
 router = APIRouter(prefix="/people/{person_id}/outreach", tags=["outreach"])
 
@@ -163,3 +165,43 @@ async def send_outreach_email(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
     return GmailSendOut(message_id=sent.message_id, thread_id=sent.thread_id)
+
+
+@router.post(
+    "/send/{sequence_index}/schedule",
+    response_model=OutreachDraftOut,
+    responses=_OUTREACH_CLOSED_RESPONSE,
+)
+async def schedule_outreach_email(
+    person_id: UUID,
+    sequence_index: int,
+    body: ScheduleSendIn,
+    goal_id: UUID = Depends(selected_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachDraftOut:
+    """Sends the saved email draft at `send_at`. Editing or redrafting it
+    takes the schedule back."""
+    draft = await outreach_scheduling.schedule(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        send_at=body.send_at,
+    )
+    return OutreachDraftOut.model_validate(draft)
+
+
+@router.delete("/send/{sequence_index}/schedule", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_scheduled_email(
+    person_id: UUID,
+    sequence_index: int,
+    goal_id: UUID = Depends(selected_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await outreach_scheduling.cancel(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id, sequence_index=sequence_index
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

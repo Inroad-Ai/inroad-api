@@ -55,6 +55,7 @@ async def upsert_drafts(
             # A redraft is a different email from the one that was sent, so
             # the send guard resets with it.
             "sent_at": None,
+            "scheduled_for": None,
             "updated_at": func.now(),
         },
         # The conflict arm is a write like any other, so it carries the

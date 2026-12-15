@@ -212,3 +212,15 @@ async def send_outreach_email(
             )
         await db.commit()
         raise
+
+
+async def check_sendable(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
+) -> None:
+    """Raises every refusal a send would give now, without sending. The person
+    row lock _resolve takes is released by the caller's next commit."""
+    outgoing = await _resolve(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
+    )
+    if outgoing.sent_at is not None:
+        raise _ALREADY_SENT

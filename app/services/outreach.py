@@ -588,6 +588,8 @@ async def save_draft_edit(
     # An edit makes this a different email from the one that was sent, so
     # the send guard resets with it.
     values["sent_at"] = None
+    # A scheduled send was for the text as it was; an edit takes it back.
+    values["scheduled_for"] = None
 
     draft = await outreach_db.update_draft(
         db,

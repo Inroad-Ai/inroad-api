@@ -21,6 +21,7 @@ from app.jobs.research_agent_matches import (
     TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
 )
 from app.jobs.research_agent_matches import research_agent_matches
+from app.jobs.send_scheduled import send_scheduled_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
 from app.jobs.sync_opportunities import sync_opportunities
 from app.jobs.sync_ratings import sync_ratings
@@ -53,6 +54,8 @@ class WorkerSettings:
         func(onboarding_lookup_job, timeout=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS),
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
         func(research_agent_matches, timeout=RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS),
+        # Never retried: an email that may have gone out must not go twice.
+        func(send_scheduled_job, max_tries=1),
         *worker_functions(),
     ]
     cron_jobs = [

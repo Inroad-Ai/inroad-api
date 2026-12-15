@@ -16,7 +16,9 @@ from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.schemas.agents import (
+    CompanyBrief,
     CompanyStatusList,
+    DraftIn,
     DraftsIn,
     DraftsStarted,
     GoalBrief,
@@ -26,12 +28,15 @@ from app.schemas.agents import (
     MatchesIn,
     PeopleIn,
     PeopleOutcomes,
+    ReachOutDomain,
+    ResearchProgress,
     ResearchQueued,
+    ResearchStarted,
     RunFinishIn,
     SavedIds,
     UserContext,
 )
-from app.services import agent_capability, agent_research, agent_tools
+from app.services import agent_capability, agent_reach_out, agent_research, agent_tools
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
@@ -156,6 +161,72 @@ async def find_people(
         db, user_id=user_id, goal_id=goal_id, domains=body.domains
     )
     return PeopleOutcomes(items=items)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/companies/research",
+    response_model=ResearchStarted,
+    dependencies=_write,
+)
+async def start_company_research(
+    user_id: UUID, goal_id: UUID, body: ReachOutDomain, db: AsyncSession = Depends(get_db)
+) -> ResearchStarted:
+    return await agent_reach_out.start_research(
+        db, user_id=user_id, goal_id=goal_id, domain=body.domain
+    )
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/companies/research",
+    response_model=ResearchProgress,
+    dependencies=_read,
+)
+async def company_research_progress(
+    user_id: UUID,
+    goal_id: UUID,
+    domain: str = Query(min_length=3, max_length=253),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchProgress:
+    return await agent_reach_out.research_status(
+        db, user_id=user_id, goal_id=goal_id, domain=domain
+    )
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/companies/brief",
+    response_model=CompanyBrief,
+    dependencies=_read,
+)
+async def company_brief(
+    user_id: UUID,
+    goal_id: UUID,
+    domain: str = Query(min_length=3, max_length=253),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyBrief:
+    return await agent_reach_out.brief(db, user_id=user_id, goal_id=goal_id, domain=domain)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/drafts",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=_write,
+)
+async def save_person_draft(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    body: DraftIn,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await agent_reach_out.save_draft(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        subject=body.subject,
+        body=body.body,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

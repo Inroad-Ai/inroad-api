@@ -165,3 +165,62 @@ class AskResumeIn(BaseModel):
 class ProjectIn(BaseModel):
     goal_id: UUID
     request: str = Field(min_length=2, max_length=500)
+
+
+class ReachOutDomain(BaseModel):
+    domain: str = Field(min_length=3, max_length=253)
+
+
+class ResearchStarted(BaseModel):
+    domain: str
+    created: bool
+
+
+class ResearchProgress(BaseModel):
+    domain: str
+    # none, queued, running, complete or failed (services/research_jobs.py).
+    status: str
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BriefFact(BaseModel):
+    kind: str
+    text: str
+    source: str | None = None
+
+
+class BriefNews(BaseModel):
+    title: str
+    link: str | None = None
+    published: str | None = None
+
+
+class BriefPerson(BaseModel):
+    id: UUID
+    name: str
+    title: str | None = None
+    role: str
+    # 1 is who to write to first; None when not picked.
+    pick_rank: int | None = None
+    why: str | None = None
+    has_email: bool = False
+    linkedin_url: str | None = None
+    source_url: str | None = None
+
+
+class CompanyBrief(BaseModel):
+    """What research found about one company, with sources, and who to contact."""
+
+    domain: str
+    researched: bool
+    name: str | None = None
+    profile: dict[str, Any] = Field(default_factory=dict)
+    facts: list[BriefFact] = Field(default_factory=list)
+    news: list[BriefNews] = Field(default_factory=list)
+    open_roles: int | None = None
+    people: list[BriefPerson] = Field(default_factory=list)
+
+
+class DraftIn(BaseModel):
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=6000)

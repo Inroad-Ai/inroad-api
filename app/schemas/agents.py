@@ -139,3 +139,8 @@ class AskResumeIn(BaseModel):
     approval_id: str = Field(min_length=1, max_length=100)
     decision: Literal["approve", "reject"]
     edits: dict[str, Any] | None = None
+
+
+class ProjectIn(BaseModel):
+    goal_id: UUID
+    request: str = Field(min_length=2, max_length=500)

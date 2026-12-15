@@ -38,6 +38,7 @@ from app.routers import (
     outreach,
     people,
     profile,
+    projects,
     research,
     resume,
     today,
@@ -107,6 +108,7 @@ def create_app() -> FastAPI:
     app.include_router(do_not_contact.router)
     app.include_router(goals_routes.router)
     app.include_router(ask.router)
+    app.include_router(projects.router)
     app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)

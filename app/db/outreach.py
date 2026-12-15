@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 
@@ -207,3 +208,23 @@ async def next_unsent_by_person(
     for draft in result.scalars().all():
         first.setdefault(draft.person_id, draft)
     return first
+
+
+async def list_waiting(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int = 50
+) -> list[tuple[OutreachDraft, Person, Company]]:
+    """The goal's unsent email drafts with their person and company, newest first."""
+    result = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.sent_at.is_(None),
+        )
+        .order_by(OutreachDraft.created_at.desc())
+        .limit(limit)
+    )
+    return [(d, p, c) for d, p, c in result.all()]

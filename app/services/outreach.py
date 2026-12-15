@@ -34,6 +34,7 @@ from app.schemas.outreach import (
     OutreachDraftEdit,
     OutreachDraftOut,
     OutreachDraftRunResult,
+    WaitingDraft,
 )
 from app.schemas.resume import ResumeParseResult
 from app.services import people_records
@@ -549,3 +550,24 @@ async def save_draft_edit(
     if draft is None:
         raise _DRAFT_NOT_FOUND
     return draft
+
+
+async def waiting_for_review(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> list[WaitingDraft]:
+    rows = await outreach_db.list_waiting(db, user_id=user_id, goal_id=goal_id)
+    return [
+        WaitingDraft(
+            person_id=person.id,
+            person_name=person.name,
+            person_title=person.title,
+            company_id=company.id,
+            company_domain=company.domain,
+            company_name=company.homepage_title,
+            sequence_index=draft.sequence_index,
+            subject=draft.subject,
+            body=draft.body,
+            created_at=draft.created_at,
+        )
+        for draft, person, company in rows
+    ]

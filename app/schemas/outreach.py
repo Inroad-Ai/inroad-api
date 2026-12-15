@@ -78,3 +78,22 @@ class GmailDraftOut(BaseModel):
 class GmailSendOut(BaseModel):
     message_id: str
     thread_id: str
+
+
+class WaitingDraft(BaseModel):
+    """A draft waiting for the person in Review: who, where, and what it says."""
+
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    company_id: UUID
+    company_domain: str
+    company_name: str | None = None
+    sequence_index: int
+    subject: str | None = None
+    body: str
+    created_at: datetime
+
+
+class ReviewQueue(BaseModel):
+    items: list[WaitingDraft]

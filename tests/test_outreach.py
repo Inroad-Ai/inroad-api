@@ -1283,3 +1283,52 @@ async def test_career_stories_come_before_the_resume_work_so_the_model_reads_the
 
     assert prompt.index("## Sender's career stories") < prompt.index("## Sender's recent work")
     assert "prefer them over the recent work" in prompt
+
+
+async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
+    from app.journeys.registry import job_for
+    from tests.goal_helpers import goal_for
+
+    user_id = await make_user(db_session, "founder-draft@outreach.test")
+    await _make_profile(db_session, user_id)
+    founder = await goal_for(db_session, user_id, "founder")
+    founder.intent = {
+        "product": {
+            "name": "WAIVS",
+            "one_liner": "Agentic surgical journey platform",
+            "description": "Automates pre-op and post-op patient communication.",
+        }
+    }
+    company = Company(
+        user_id=user_id,
+        goal_id=founder.id,
+        domain="clinic.com",
+        homepage_title="Clinic",
+        profile_json=PROFILE_JSON,
+    )
+    db_session.add(company)
+    await db_session.flush()
+    rows = await people_db.upsert_people(
+        db_session,
+        user_id=user_id,
+        company_id=company.id,
+        people=[
+            Person(
+                name="Ana Buyer",
+                role_category=PersonRole.executive,
+                title="COO",
+                source="team-page",
+            )
+        ],
+        goal_id=founder.id,
+    )
+    provider = FakeProvider(DRAFTED)
+
+    await outreach_service.draft_outreach(
+        db_session, user_id=user_id, person_id=rows[0].id, provider=provider, goal_id=founder.id
+    )
+
+    prompt = provider.prompts[0]
+    assert "WAIVS" in prompt and "Automates pre-op" in prompt and "Ana Buyer" in prompt
+    assert "Never ask for a job" not in prompt and "pgqueue" not in prompt
+    assert job_for("founder", "outreach_draft") == "draft_outreach_job"

@@ -16,3 +16,18 @@ def get_journey(key: str) -> JourneySpec:
     if spec is None:
         raise AppError("unknown_journey", f"No journey called {key!r}.", status_code=422)
     return spec
+
+
+# Run kinds any goal may start. Each is still owned, and its job registered, by
+# one journey: an outreach draft is the same work whatever the goal is for.
+SHARED_RUN_KINDS = frozenset({"outreach_draft"})
+
+
+def job_for(journey: str, kind: str) -> str | None:
+    """The job that runs `kind` for a goal of `journey`, or None if it can't start there."""
+    spec = get_journey(journey)
+    if kind in spec.pipelines:
+        return spec.pipelines[kind]
+    if kind in SHARED_RUN_KINDS:
+        return next(s.pipelines[kind] for s in JOURNEYS.values() if kind in s.pipelines)
+    return None

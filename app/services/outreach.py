@@ -20,6 +20,7 @@ from app.db import companies as companies_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.goals import db as goals_db
 from app.goals import runs as goal_runs
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
@@ -120,6 +121,32 @@ _PROMPT = (
     f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
     "subject line, no sign-off, since LinkedIn already shows who sent it. "
     "Same hook as the email, shorter, not a copy of it.\n\n"
+    "{sections}"
+)
+
+_FOUNDER_PROMPT = (
+    "Write two outreach messages from a founder to a possible customer: one "
+    "email, one LinkedIn DM. The founder sells the product below; the "
+    "person may buy it or point to who would. Never claim a customer, a "
+    "result or a feature the product section does not state.\n\n"
+    "Rules:\n"
+    "- Open on one specific, true detail about their company from the "
+    "input (what they do, a challenge, a recent change). Never open with a "
+    "generic compliment.\n"
+    "- In one or two sentences, connect what the product does to that "
+    "detail: the problem it would take off their plate.\n"
+    "- Ask for one small, concrete next step: a 15-minute call, a reply, "
+    "or a pointer to whoever owns this. Never a hard sell.\n"
+    "- Write like one person emailing another. Direct and plain. No 'I "
+    "hope this finds you well,' 'I am reaching out because,' 'leverage,' "
+    "'synergy,' 'game-changing,' 'revolutionize.' No exclamation points. "
+    "No em-dashes.\n"
+    "- email_subject: under 60 characters, specific to this company.\n"
+    "- email_body: 60 to 100 words. Open with 'Hi <first name>,' on its "
+    "own line, then a blank line. Close with 'Regards,' on its own line, "
+    "the sender's full name directly after it, nothing more.\n"
+    f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
+    "subject line, no sign-off. Same hook as the email, shorter.\n\n"
     "{sections}"
 )
 
@@ -290,6 +317,24 @@ def _build_sections(*, person: Person, company: Company, profile: Profile) -> st
     ).strip()
 
 
+def _build_founder_sections(
+    *, person: Person, company: Company, profile: Profile, intent: dict[str, Any] | None
+) -> str:
+    """A founder sells a product: the product goes in, the sender's CV does not."""
+    product = (intent or {}).get("product") or {}
+    features = [str(f) for f in product.get("features") or []][:5]
+    body = (
+        _line("Name", product.get("name"))
+        + _line("One line", product.get("one_liner"))
+        + _line("What it does", str(product.get("description") or "")[:_MAX_DESCRIPTION_CHARS])
+        + _line("Features", ", ".join(features) if features else None)
+        + _line("Sender's name", " ".join(filter(None, [profile.first_name, profile.last_name])))
+    )
+    return (
+        _company_section(company) + _person_section(person) + _section("Product", body.strip())
+    ).strip()
+
+
 def _prior_section(prior: list[OutreachDraft]) -> str:
     """Every earlier step in the sequence, oldest first, both channels
     together - what the follow-up prompt escalates from."""
@@ -392,9 +437,15 @@ async def draft_outreach(
         raise _PERSON_NOT_FOUND
     profile = await profile_service.get_profile(db, user_id=user_id)
 
-    sections = _build_sections(person=person, company=company, profile=profile)
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    founder = goal is not None and goal.journey == "founder"
+    sections = (
+        _build_founder_sections(person=person, company=company, profile=profile, intent=goal.intent)
+        if founder and goal is not None
+        else _build_sections(person=person, company=company, profile=profile)
+    )
     prompt = (
-        _PROMPT.format(sections=sections)
+        (_FOUNDER_PROMPT if founder else _PROMPT).format(sections=sections)
         if sequence_index == 0
         else _FOLLOW_UP_PROMPT.format(
             step=sequence_index, sections=sections + _prior_section(prior)

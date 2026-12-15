@@ -15,7 +15,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
 from app.goals.schemas import GoalUpdate
-from app.journeys.registry import get_journey
+from app.journeys.registry import get_journey, job_for
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.services import agents_client
@@ -45,8 +45,7 @@ async def start_goal_run(
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.status != "active":
         raise AppError("goal_not_active", "Resume this goal before running it.", status_code=409)
-    spec = get_journey(goal.journey)
-    if kind not in spec.run_kinds or (params is None and kind not in STARTABLE_BY_GOAL):
+    if job_for(goal.journey, kind) is None or (params is None and kind not in STARTABLE_BY_GOAL):
         raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
     active = await pipeline_run_db.find_active_run(
         db, user_id=user_id, goal_id=goal_id, kind=kind, params=params

@@ -47,6 +47,7 @@ from app.schemas.agents import (
 )
 from app.services import (
     agent_capability,
+    agent_founder_brief,
     agent_reach_out,
     agent_research,
     agent_sending,
@@ -391,3 +392,10 @@ async def tailor_input(
     return await agent_tailor.tailor_input(
         db, user_id=user_id, goal_id=goal_id, company_id=company_id, role=role
     )
+
+
+@router.get("/users/{user_id}/goals/{goal_id}/founder/brief-input", dependencies=_read)
+async def founder_brief_input(
+    user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    return await agent_founder_brief.brief_input(db, user_id=user_id, goal_id=goal_id)

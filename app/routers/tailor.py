@@ -26,13 +26,13 @@ class TailorIn(BaseModel):
     role: str | None = Field(default=None, max_length=300)
 
 
-async def _relay(method: str, path: str, **kwargs: Any) -> Any:
+async def _relay(method: str, path: str, *, not_found: AppError = _NOT_FOUND, **kwargs: Any) -> Any:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
     scope = "plans:read" if method == "GET" else "plans:write"
     response = await agents_client.call(method, path, scope=scope, **kwargs)
     if response.status_code == 404:
-        raise _NOT_FOUND
+        raise not_found
     if response.status_code >= 400:
         raise agents_client.AGENTS_UNAVAILABLE
     return response.json()

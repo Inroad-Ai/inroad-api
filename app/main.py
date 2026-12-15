@@ -31,6 +31,7 @@ from app.routers import (
     connections,
     discover_queries,
     do_not_contact,
+    founder_brief,
     health,
     internal_agents,
     notifications,
@@ -113,6 +114,7 @@ def create_app() -> FastAPI:
     app.include_router(ask.router)
     app.include_router(projects.router)
     app.include_router(tailor.router)
+    app.include_router(founder_brief.router)
     app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)

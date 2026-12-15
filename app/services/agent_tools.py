@@ -30,6 +30,7 @@ from app.schemas.agents import (
     SavedCompany,
     UserContext,
 )
+from app.schemas.company import CompanyStage
 from app.schemas.today import TodayItem, TodayKind
 from app.services import agent_research, match_ready_email
 from app.services import companies as companies_service
@@ -274,6 +275,23 @@ async def draft_today(
             continue
         started.append(
             DraftStarted(domain=item.domain, kind=item.kind.value, sequence_index=sequence)
+        )
+    if len(started) < limit:
+        # Today needs a matched role for a reach-out; researched fits without one still count.
+        fits = await db.scalars(
+            select(Company.domain)
+            .where(
+                Company.user_id == user_id,
+                Company.goal_id == goal_id,
+                Company.stage == CompanyStage.researched.value,
+                Company.primary_contact_id.is_not(None),
+                Company.domain.not_in([s.domain for s in started]),
+            )
+            .order_by(Company.fit_score.desc().nulls_last(), Company.domain)
+            .limit(limit * 5)
+        )
+        started += await _draft_for(
+            db, user_id=user_id, goal_id=goal_id, domains=list(fits), limit=limit - len(started)
         )
     return started
 

@@ -212,3 +212,27 @@ async def test_company_status_says_researched_and_whom_to_write_to(db_session, m
         ("done.com", True, True),
         ("bare.com", False, False),
     ]
+
+
+async def test_the_daily_drafts_fall_back_to_the_best_fits_today_leaves_out(
+    db_session, monkeypatch
+):
+    # Today lists a reach-out only with a matched role; without one the daily
+    # review still drafts for the best-fit researched companies with a contact.
+    calls = _record(monkeypatch)
+    owner = await _owner(db_session, "fallback@drafts.test")
+    goal_id = await goal_id_for(db_session, owner)
+    for domain in ("one.com", "two.com"):
+        await _company(db_session, owner, domain)
+
+    async def nothing_today(db, *, user_id, goal_id):
+        from app.schemas.today import TodayQueue
+
+        return TodayQueue(items=[])
+
+    monkeypatch.setattr(agent_tools.today_service, "queue", nothing_today)
+
+    started = await agent_tools.draft_today(db_session, user_id=owner, goal_id=goal_id, limit=1)
+
+    assert len(started) == 1 and started[0].kind == "reach_out"
+    assert [seq for _, seq in calls] == [0]

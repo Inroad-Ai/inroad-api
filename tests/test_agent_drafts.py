@@ -133,3 +133,43 @@ async def test_the_daily_drafts_retry_research_the_quota_dropped(db_session, mon
     await agent_tools.draft_today(db_session, user_id=owner, goal_id=goal_id, limit=3)
 
     assert jobs == [("research_agent_matches", str(owner), str(goal_id), ["bare.example"])]
+
+
+async def test_drafts_can_be_limited_to_a_projects_companies(db_session, monkeypatch):
+    calls = _record(monkeypatch)
+    owner = await _owner(db_session, "only@drafts.test")
+    goal_id = await goal_id_for(db_session, owner)
+    for domain in ("in.com", "out.com"):
+        await _company(db_session, owner, domain)
+
+    started = await agent_tools.draft_today(
+        db_session, user_id=owner, goal_id=goal_id, limit=5, domains=["in.com"]
+    )
+
+    assert [s.domain for s in started] == ["in.com"] and len(calls) == 1
+
+
+async def test_company_status_says_researched_and_whom_to_write_to(db_session):
+    from app.services import companies as companies_service
+
+    owner = await _owner(db_session, "status@drafts.test")
+    goal_id = await goal_id_for(db_session, owner)
+    await _company(db_session, owner, "done.com")
+    await companies_service.save_matched_company(
+        db_session,
+        user_id=owner,
+        goal_id=goal_id,
+        domain="bare.com",
+        matched_role_title=None,
+        matched_role_url=None,
+        matched_posted_text=None,
+    )
+
+    rows = await agent_tools.company_status(
+        db_session, user_id=owner, goal_id=goal_id, domains=["done.com", "bare.com", "none.com"]
+    )
+
+    assert [(r.domain, r.researched, r.has_contact) for r in rows] == [
+        ("done.com", True, True),
+        ("bare.com", False, False),
+    ]

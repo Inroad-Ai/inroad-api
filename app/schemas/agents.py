@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 
@@ -86,8 +86,28 @@ class SavedIds(BaseModel):
 
 
 class DraftsIn(BaseModel):
-    # Each draft is a model call on the user's or the platform's key: a few a day.
-    limit: int = Field(default=3, ge=1, le=5)
+    # Each draft is a model call on the user's or the platform's key: a few a day,
+    # or one per company of a project the person asked for.
+    limit: int = Field(default=3, ge=1, le=20)
+    domains: list[str] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def _few_without_a_project(self) -> DraftsIn:
+        if self.domains is None and self.limit > 5:
+            raise PydanticCustomError(
+                "drafts_limit", "limit is at most 5 without a list of companies"
+            )
+        return self
+
+
+class CompanyStatus(BaseModel):
+    domain: str
+    researched: bool
+    has_contact: bool
+
+
+class CompanyStatusList(BaseModel):
+    items: list[CompanyStatus]
 
 
 class DraftStarted(BaseModel):

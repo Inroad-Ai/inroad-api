@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Path, Response, status
+from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -16,6 +16,7 @@ from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.schemas.agents import (
+    CompanyStatusList,
     DraftsIn,
     DraftsStarted,
     GoalBrief,
@@ -124,8 +125,25 @@ async def save_matches(
 async def draft_today(
     user_id: UUID, goal_id: UUID, body: DraftsIn, db: AsyncSession = Depends(get_db)
 ) -> DraftsStarted:
-    started = await agent_tools.draft_today(db, user_id=user_id, goal_id=goal_id, limit=body.limit)
+    started = await agent_tools.draft_today(
+        db, user_id=user_id, goal_id=goal_id, limit=body.limit, domains=body.domains
+    )
     return DraftsStarted(started=started)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/companies/status",
+    response_model=CompanyStatusList,
+    dependencies=_read,
+)
+async def company_status(
+    user_id: UUID,
+    goal_id: UUID,
+    domain: list[str] = Query(default_factory=list, max_length=20),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyStatusList:
+    items = await agent_tools.company_status(db, user_id=user_id, goal_id=goal_id, domains=domain)
+    return CompanyStatusList(items=items)
 
 
 @router.post(

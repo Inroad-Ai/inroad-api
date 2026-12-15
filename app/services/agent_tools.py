@@ -21,6 +21,7 @@ from app.goals.schemas import GoalCreate
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
 from app.schemas.agents import (
+    CompanyStatus,
     DraftStarted,
     GoalBrief,
     LLMChoiceOut,
@@ -221,7 +222,12 @@ async def finish_run(
 
 
 async def draft_today(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    limit: int,
+    domains: list[str] | None = None,
 ) -> list[DraftStarted]:
     """Starts drafts for the top Today items that need one: a first message to
     a new company's contact, or the next follow-up where a sent message went
@@ -249,6 +255,8 @@ async def draft_today(
         if len(started) >= limit:
             break
         if item.kind not in _DRAFTED or item.contact is None or item.draft is not None:
+            continue
+        if domains is not None and item.domain not in domains:
             continue
         sequence = await _next_sequence(db, user_id=user_id, goal_id=goal_id, item=item)
         if sequence is None:
@@ -284,3 +292,24 @@ async def _next_sequence(
     )
     sent = [d.sequence_index for d in drafts if d.sent_at is not None]
     return max(sent) + 1 if sent else None
+
+
+async def company_status(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, domains: list[str]
+) -> list[CompanyStatus]:
+    """Whether each of the goal's companies is researched yet and has someone
+    to write to; domains the goal doesn't hold are left out."""
+    rows = await db.execute(
+        select(Company.domain, Company.profile_json.is_not(None), Company.primary_contact_id)
+        .where(
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            Company.domain.in_([d.lower() for d in domains]),
+        )
+        .order_by(Company.domain)
+    )
+    by_domain = {
+        d: CompanyStatus(domain=d, researched=bool(r), has_contact=c is not None)
+        for d, r, c in rows.all()
+    }
+    return [by_domain[d.lower()] for d in domains if d.lower() in by_domain]

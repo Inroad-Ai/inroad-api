@@ -56,8 +56,13 @@ async def test_review_route_needs_a_session():
         assert (await client.get("/api/review")).status_code == 401
 
 
-def test_review_is_mounted_for_the_default_and_each_goal():
+async def test_review_is_mounted_for_the_default_and_each_goal():
+    import httpx
+
     from app.main import app
 
-    paths = {getattr(r, "path", "") for r in app.routes}
-    assert {"/api/review", "/api/goals/{goal_id}/job-seeker/review"} <= paths
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        paths = (await client.get("/openapi.json")).json()["paths"]
+    assert {"/api/review", "/api/goals/{goal_id}/job-seeker/review"} <= paths.keys()

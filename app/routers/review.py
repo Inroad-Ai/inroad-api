@@ -14,7 +14,7 @@ from app.journeys.job_seeker.scope import current_goal_id
 from app.schemas.outreach import ReviewQueue
 from app.services import outreach as outreach_service
 
-router = APIRouter(prefix="/api/review", tags=["review"])
+router = APIRouter(prefix="/review", tags=["review"])
 
 
 @router.get("", response_model=ReviewQueue)

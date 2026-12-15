@@ -106,11 +106,11 @@ def create_app() -> FastAPI:
     _include_goal_scoped(notifications.router)
     app.include_router(discover_queries.router)
     _include_goal_scoped(today.router)
+    _include_goal_scoped(review.router)
     app.include_router(do_not_contact.router)
     app.include_router(goals_routes.router)
     app.include_router(ask.router)
     app.include_router(projects.router)
-    app.include_router(review.router)
     app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)

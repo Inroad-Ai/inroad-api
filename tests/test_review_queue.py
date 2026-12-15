@@ -54,3 +54,10 @@ async def test_review_route_needs_a_session():
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         assert (await client.get("/api/review")).status_code == 401
+
+
+def test_review_is_mounted_for_the_default_and_each_goal():
+    from app.main import app
+
+    paths = {getattr(r, "path", "") for r in app.routes}
+    assert {"/api/review", "/api/goals/{goal_id}/job-seeker/review"} <= paths

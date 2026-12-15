@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.refresh_token import RefreshToken
@@ -41,6 +41,22 @@ async def get_user_by_id(db: AsyncSession, *, user_id: UUID) -> User | None:
 async def get_user_by_email(db: AsyncSession, *, email: str) -> User | None:
     result = await db.execute(select(User).where(User.email == email))
     return result.scalar_one_or_none()
+
+
+async def list_users_by_email_affixes(db: AsyncSession, *, prefix: str, suffix: str) -> list[User]:
+    result = await db.execute(
+        select(User).where(
+            User.email.startswith(prefix, autoescape=True),
+            User.email.endswith(suffix, autoescape=True),
+        )
+    )
+    return list(result.scalars())
+
+
+async def delete_user(db: AsyncSession, *, user_id: UUID) -> None:
+    """Their rows go with them: every table that holds user data cascades."""
+    await db.execute(delete(User).where(User.id == user_id))
+    await db.commit()
 
 
 async def get_user_by_google_sub(db: AsyncSession, *, google_sub: str) -> User | None:

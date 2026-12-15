@@ -98,3 +98,29 @@ async def test_research_ends_done_or_failed_and_status_says_which(db_session, mo
         db_session, user_id=owner, goal_id=goal_id, domains=["ok.com", "bad.com"]
     )
     assert {r.domain: r.research for r in rows} == {"ok.com": "done", "bad.com": "failed"}
+
+
+async def test_research_is_only_for_job_seeker_goals_of_this_user(db_session, monkeypatch):
+    import pytest
+
+    from app.core.errors import AppError
+    from tests.helpers import make_user
+
+    redis = _Redis()
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: redis)
+    owner = await _owner(db_session, "founder-research@agents.test")
+    founder_goal = await goal_id_for(db_session, owner, "founder")
+    await _bare(db_session, owner, founder_goal, "clinic.com")
+
+    assert (
+        await agent_research.request(
+            db_session, user_id=owner, goal_id=founder_goal, domains=["clinic.com"]
+        )
+        == []
+    )
+    stranger = await make_user(db_session, "stranger-research@agents.test")
+    with pytest.raises(AppError):
+        await agent_research.request(
+            db_session, user_id=stranger, goal_id=founder_goal, domains=["clinic.com"]
+        )
+    assert redis.jobs == []

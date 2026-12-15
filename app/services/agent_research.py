@@ -11,10 +11,12 @@ from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
+from app.goals import service as goals_service
 from app.models.company import Company
 from app.models.research_run import ResearchRun
 
 JOB = "research_agent_matches"
+RESEARCHED_JOURNEY = "job_seeker"
 QUEUED, DONE, FAILED = "queued", "done", "failed"
 # Longer than any research takes; a state older than this is no longer news.
 _STATE_TTL_SECONDS = 24 * 60 * 60
@@ -69,7 +71,11 @@ async def request(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, domains: list[str]
 ) -> list[str]:
     """Research for those of the goal's companies not researched and not
-    already queued. Returns the domains queued."""
+    already queued. Returns the domains queued. Only a job seeker's goal:
+    founder customers have their own results screen (as for saves and drafts)."""
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.journey != RESEARCHED_JOURNEY:
+        return []
     wanted = [d.lower() for d in domains][:MAX_PER_REQUEST]
     rows = await db.scalars(
         select(Company.domain).where(

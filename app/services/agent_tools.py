@@ -51,7 +51,7 @@ _SAVED_LIMIT = 50
 # Each research also starts a sourcing people run (10 an hour): a save researches its best few.
 RESEARCHED_PER_SAVE = 6
 # Only job-seeker matches feed Today and drafts; founder customers have their own results screen.
-_RESEARCHED_JOURNEY = "job_seeker"
+_RESEARCHED_JOURNEY = agent_research.RESEARCHED_JOURNEY
 
 RUN_NOT_HANDED_OFF = AppError(
     "run_not_handed_off", "This run is not one agents was asked to work on.", status_code=404

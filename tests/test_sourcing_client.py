@@ -329,6 +329,9 @@ async def test_only_the_sourcing_research_service_imports_the_client():
     ]
     assert sorted(importers) == [
         "pipelines/discover_candidates.py",
+        "pipelines/founder_customers/services/buyers.py",
+        "pipelines/founder_customers/services/founder_search.py",
+        "pipelines/founder_customers/services/search_client.py",
         "services/company_backers.py",
         "services/company_funding.py",
         "services/discover_queries.py",

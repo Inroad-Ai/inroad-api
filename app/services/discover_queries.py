@@ -92,7 +92,9 @@ async def profile_chip_filters(
 async def profile_for(db: AsyncSession, user_id: UUID) -> IntelligenceProfile | None:
     """The snapshot to rank with, from the person's default job search. Alerts
     consent gates the sync, not ranking."""
-    goal = await job_seeker_service.default_goal(db, user_id=user_id)
+    goal = await job_seeker_service.current_default_goal(db, user_id=user_id)
+    if goal is None:
+        return None
     return await build_profile(db, user_id=user_id, goal_id=goal.id)
 
 

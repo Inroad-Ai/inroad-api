@@ -208,7 +208,7 @@ async def test_people_waits_for_a_free_place_when_sourcing_is_busy(monkeypatch):
     busy = sc.SourcingUnavailable(sr.PEOPLE_CAPACITY_CODE)
     client = _Client([busy, busy, "run"])
 
-    assert await sr._submit_people_when_free(client, "a.com", "r", patience=60) == "run"
+    assert await sr.submit_people_when_free(client, "a.com", "r", patience=60) == "run"
     assert client.calls == 3
 
 
@@ -217,7 +217,7 @@ async def test_people_does_not_wait_on_any_other_outage(monkeypatch):
     client = _Client([sc.SourcingUnavailable("http_503"), "run"])
 
     with pytest.raises(sc.SourcingUnavailable):
-        await sr._submit_people_when_free(client, "a.com", "r", patience=60)
+        await sr.submit_people_when_free(client, "a.com", "r", patience=60)
     assert client.calls == 1
 
 
@@ -226,5 +226,5 @@ async def test_people_gives_up_when_its_patience_runs_out(monkeypatch):
     client = _Client([sc.SourcingUnavailable(sr.PEOPLE_CAPACITY_CODE)])
 
     with pytest.raises(sc.SourcingUnavailable):
-        await sr._submit_people_when_free(client, "a.com", "r", patience=0.5)
+        await sr.submit_people_when_free(client, "a.com", "r", patience=0.5)
     assert client.calls == 1

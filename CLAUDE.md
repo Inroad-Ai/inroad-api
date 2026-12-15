@@ -82,7 +82,12 @@ silently is not.
 - `services/` — business logic. Should not know it's running behind FastAPI.
 - `pipelines/` — LangGraph graph definitions and nodes for the research and
   outreach agents. A node calls a service or the shared LLM provider
-  interface, never Postgres or Olostep directly.
+  interface, never Postgres or Olostep directly. A user journey has its own
+  folder, `pipelines/<journey>/`, with the same layers inside it. Code only
+  that journey uses stays there; code others use too stays in the layers here
+  and is imported. One journey never imports from another. The first is
+  `pipelines/founder_customers/` (see its README), plugged in by
+  `journeys/founder/`.
 - `schemas/` — every request/response gets a Pydantic model here. Nothing
   crosses a router boundary without one.
 - `db/` — the only layer allowed to touch Postgres directly. Services call

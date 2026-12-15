@@ -1,0 +1,82 @@
+"""What inroad-sourcing's customer search is sent and answers."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.pipelines.founder_customers.schemas.founder import (
+    Competitor,
+    ContactPerson,
+    CustomerKind,
+    CustomerType,
+    Exclude,
+    FounderProduct,
+    Proof,
+    Where,
+)
+from app.schemas.sourcing import TERMINAL_STATUSES, SourcingRunError, SourcingRunStatus
+
+
+class SourcingCustomerSearchRequest(BaseModel):
+    """The founder's product brief. The profile's own fields, never the user
+    id, the founder's name or contact details."""
+
+    request_id: str = Field(min_length=1, max_length=255)
+    product: FounderProduct
+    customer_types: list[CustomerType]
+    where: Where
+    exclude: Exclude
+
+
+class SourcingContactRoute(BaseModel):
+    """How to reach a customer, as sourcing found it. Emails are not
+    sourcing's: this service adds them with the founder's own keys."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    route: Literal["email", "contact_form", "join_link", "profile", "phone", "none"] = "none"
+    person: ContactPerson | None = None
+    link: str | None = None
+
+
+class SourcingFoundCustomer(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    kind: CustomerKind
+    name: str
+    url: str | None = None
+    customer_type: str
+    why: str
+    rank: int
+    proof: list[Proof]
+    found_by: list[str] = Field(default_factory=list)
+    address: str | None = None
+    phone: str | None = None
+    contact: SourcingContactRoute = Field(default_factory=SourcingContactRoute)
+
+
+class SourcingCustomerSearch(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: UUID
+    request_id: str
+    status: SourcingRunStatus
+    created_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error: SourcingRunError | None = None
+    competitors: list[Competitor] = Field(default_factory=list)
+    customers: list[SourcingFoundCustomer] = Field(default_factory=list)
+    candidates_seen: int = 0
+    removed: dict[str, int] = Field(default_factory=dict)
+    usage: dict[str, Any] | None = None
+    notes: list[str] = Field(default_factory=list)
+    timings: list[dict[str, Any]] = Field(default_factory=list)
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in TERMINAL_STATUSES

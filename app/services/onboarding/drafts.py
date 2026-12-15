@@ -15,6 +15,7 @@ from app.db import profiles as profiles_db
 from app.models.onboarding_draft import OnboardingDraft
 from app.schemas.onboarding import (
     ROW_KEYS,
+    ConfirmedAnswers,
     DraftRow,
     FoundRow,
     OnboardingDraftIn,
@@ -127,6 +128,9 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
         about=draft.about or (about_row.value if about_row and draft.step <= 2 else ""),
         goal=draft.goal,
         journey=draft.journey,
+        confirmed=ConfirmedAnswers.model_validate(edits["confirmed"])
+        if edits.get("confirmed")
+        else None,
     )
 
 
@@ -145,6 +149,7 @@ async def save_draft(
             "draft": {
                 "name": (body.name or "").strip() or None,
                 "rows": {row.key: row.value for row in body.rows},
+                "confirmed": body.confirmed.model_dump(mode="json") if body.confirmed else None,
             },
             "step": body.step,
             "about": body.about,

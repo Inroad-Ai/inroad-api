@@ -34,6 +34,7 @@ MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
+FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.
@@ -48,6 +49,7 @@ ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
     "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR
 )
 ONBOARDING_LINK_PER_USER = RateLimit("onboarding-link:user", limit=30, window_seconds=_HOUR)
+ONBOARDING_COMPLETE_PER_USER = RateLimit("onboarding-complete:user", limit=10, window_seconds=_HOUR)
 ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
     "onboarding-understand:user", limit=20, window_seconds=_HOUR
 )

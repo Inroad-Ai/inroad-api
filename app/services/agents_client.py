@@ -120,12 +120,12 @@ async def start_plan(
         raise AGENTS_UNAVAILABLE
 
 
-async def start_review(*, user_id: UUID, capability: str) -> None:
+async def start_review(*, user_id: UUID, capability: str, delay_seconds: int = 0) -> None:
     response = await call(
         "POST",
         "/v1/reviews",
         scope="plans:write",
-        json={"user_id": str(user_id), "capability": capability},
+        json={"user_id": str(user_id), "capability": capability, "delay_seconds": delay_seconds},
     )
     if response.status_code >= 400:
         raise AGENTS_UNAVAILABLE

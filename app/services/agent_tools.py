@@ -236,6 +236,8 @@ async def draft_today(
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.journey != _RESEARCHED_JOURNEY:
         return []
+    if domains is not None:
+        return await _draft_for(db, user_id=user_id, goal_id=goal_id, domains=domains, limit=limit)
     # Research a quota dropped earlier is retried here, so those matches reach Today.
     unresearched = await db.scalars(
         select(Company.domain)
@@ -255,8 +257,6 @@ async def draft_today(
         if len(started) >= limit:
             break
         if item.kind not in _DRAFTED or item.contact is None or item.draft is not None:
-            continue
-        if domains is not None and item.domain not in domains:
             continue
         sequence = await _next_sequence(db, user_id=user_id, goal_id=goal_id, item=item)
         if sequence is None:
@@ -313,3 +313,36 @@ async def company_status(
         for d, r, c in rows.all()
     }
     return [by_domain[d.lower()] for d in domains if d.lower() in by_domain]
+
+
+async def _draft_for(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, domains: list[str], limit: int
+) -> list[DraftStarted]:
+    """A first message to the contact at each company a project asked for, best
+    fit first. The person chose these, so Today's fit score isn't required; a
+    contact who already has a draft, sent or not, is left alone."""
+    rows = await db.execute(
+        select(Company.domain, Company.primary_contact_id)
+        .where(
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            Company.domain.in_([d.lower() for d in domains]),
+            Company.primary_contact_id.is_not(None),
+        )
+        .order_by(Company.fit_score.desc().nulls_last(), Company.domain)
+    )
+    started: list[DraftStarted] = []
+    for domain, person_id in rows.all():
+        if len(started) >= limit:
+            break
+        if await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id, goal_id=goal_id):
+            continue
+        try:
+            await outreach_service.start_outreach_draft_run(
+                db, user_id=user_id, goal_id=goal_id, person_id=person_id, sequence_index=0
+            )
+        except AppError as exc:  # closed to outreach: the next company gets the slot
+            logger.info("project draft skipped for %s: %s", domain, exc.code)
+            continue
+        started.append(DraftStarted(domain=domain, kind="reach_out", sequence_index=0))
+    return started

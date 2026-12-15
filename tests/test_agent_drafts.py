@@ -135,18 +135,48 @@ async def test_the_daily_drafts_retry_research_the_quota_dropped(db_session, mon
     assert jobs == [("research_agent_matches", str(owner), str(goal_id), ["bare.example"])]
 
 
-async def test_drafts_can_be_limited_to_a_projects_companies(db_session, monkeypatch):
+async def test_a_project_drafts_its_own_companies_even_when_today_leaves_them_out(
+    db_session, monkeypatch
+):
+    # The person asked for these companies; a project doesn't wait for Today's fit score.
     calls = _record(monkeypatch)
     owner = await _owner(db_session, "only@drafts.test")
     goal_id = await goal_id_for(db_session, owner)
     for domain in ("in.com", "out.com"):
         await _company(db_session, owner, domain)
 
+    async def nothing_today(db, *, user_id, goal_id):
+        from app.schemas.today import TodayQueue
+
+        return TodayQueue(items=[])
+
+    monkeypatch.setattr(agent_tools.today_service, "queue", nothing_today)
+
     started = await agent_tools.draft_today(
         db_session, user_id=owner, goal_id=goal_id, limit=5, domains=["in.com"]
     )
 
-    assert [s.domain for s in started] == ["in.com"] and len(calls) == 1
+    assert [(s.domain, s.kind) for s in started] == [("in.com", "reach_out")]
+    assert [seq for _, seq in calls] == [0]
+
+
+async def test_a_project_skips_a_company_with_a_draft_waiting(db_session, monkeypatch):
+    calls = _record(monkeypatch)
+    owner = await _owner(db_session, "waiting@drafts.test")
+    goal_id = await goal_id_for(db_session, owner)
+    await _company(db_session, owner, "w.com")
+    person = await _person_for(db_session, owner, "w.com")
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=owner,
+        person_id=person,
+        drafts=[{"channel": "email", "sequence_index": 0, "body": "Hi"}],
+        goal_id=goal_id,
+    )
+    started = await agent_tools.draft_today(
+        db_session, user_id=owner, goal_id=goal_id, limit=5, domains=["w.com"]
+    )
+    assert started == [] and calls == []
 
 
 async def test_company_status_says_researched_and_whom_to_write_to(db_session):

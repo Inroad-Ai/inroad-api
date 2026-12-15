@@ -4,7 +4,7 @@ signing, retries and error handling stay in one place."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from app.pipelines.founder_customers.schemas.sourcing import (
@@ -56,6 +56,7 @@ class CustomerSearchClient(SourcingClient):
         poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float,
         clock: Callable[[], float] = time.monotonic,
+        on_read: Callable[[SourcingCustomerSearch], Awaitable[None] | None] | None = None,
     ) -> SourcingCustomerSearch:
         return await self._poll(
             lambda: self.get_customer_search(search_id),
@@ -63,4 +64,5 @@ class CustomerSearchClient(SourcingClient):
             max_interval=poll_interval,
             timeout=timeout,
             clock=clock,
+            on_read=on_read,
         )

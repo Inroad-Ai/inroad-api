@@ -4,7 +4,7 @@ it returns: competitors and customers in one response."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -217,3 +217,5 @@ class FounderRun(FounderResultBody):
     created_at: datetime
     finished_at: datetime | None = None
     product: FounderRunProduct
+    # While the search runs: what it is doing, stage by stage (founder_progress).
+    progress: list[dict[str, Any]] = Field(default_factory=list)

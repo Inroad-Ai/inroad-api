@@ -8,6 +8,7 @@ client cannot be built from settings without a service key."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -468,7 +469,7 @@ class SourcingClient:
         max_interval: float,
         timeout: float,
         clock: Callable[[], float],
-        on_read: Callable[[_Run], None] | None = None,
+        on_read: Callable[[_Run], Awaitable[None] | None] | None = None,
     ) -> _Run:
         """Reads until terminal, waiting POLL_START_SECONDS first and doubling
         up to max_interval."""
@@ -477,7 +478,9 @@ class SourcingClient:
         while True:
             run = await read()
             if on_read is not None:
-                on_read(run)
+                seen = on_read(run)
+                if inspect.isawaitable(seen):
+                    await seen
             if run.is_terminal:
                 return run
             if clock() + interval > deadline:

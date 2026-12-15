@@ -16,7 +16,8 @@ def test_every_spec_is_complete(key):
     spec = JOURNEYS[key]
     assert spec.key == key and spec.label
     assert issubclass(spec.intent_model, BaseModel)
-    assert spec.run_kinds and set(spec.pipelines) == set(spec.run_kinds)
+    # A journey with no search yet has no run kinds and no pipelines.
+    assert set(spec.pipelines) == set(spec.run_kinds)
     assert set(spec.profile_fields) <= set(spec.intent_model.model_fields)
     assert set(spec.pipelines.values()) <= spec.job_names()
     for path in (*spec.jobs, *filter(None, [spec.router, spec.snapshot_builder])):

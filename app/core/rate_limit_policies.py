@@ -49,6 +49,7 @@ ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
     "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR
 )
 ONBOARDING_LINK_PER_USER = RateLimit("onboarding-link:user", limit=30, window_seconds=_HOUR)
+ONBOARDING_COMPLETE_PER_USER = RateLimit("onboarding-complete:user", limit=10, window_seconds=_HOUR)
 ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
     "onboarding-understand:user", limit=20, window_seconds=_HOUR
 )

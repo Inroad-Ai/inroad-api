@@ -24,11 +24,14 @@ from app.schemas.agents import (
     GoalOrderIn,
     LLMChoiceOut,
     MatchesIn,
+    PeopleIn,
+    PeopleOutcomes,
+    ResearchQueued,
     RunFinishIn,
     SavedIds,
     UserContext,
 )
-from app.services import agent_capability, agent_tools
+from app.services import agent_capability, agent_research, agent_tools
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
@@ -129,6 +132,30 @@ async def draft_today(
         db, user_id=user_id, goal_id=goal_id, limit=body.limit, domains=body.domains
     )
     return DraftsStarted(started=started)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/research", response_model=ResearchQueued, dependencies=_write
+)
+async def request_research(
+    user_id: UUID, goal_id: UUID, body: PeopleIn, db: AsyncSession = Depends(get_db)
+) -> ResearchQueued:
+    queued = await agent_research.request(
+        db, user_id=user_id, goal_id=goal_id, domains=body.domains
+    )
+    return ResearchQueued(queued=queued)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people", response_model=PeopleOutcomes, dependencies=_write
+)
+async def find_people(
+    user_id: UUID, goal_id: UUID, body: PeopleIn, db: AsyncSession = Depends(get_db)
+) -> PeopleOutcomes:
+    items = await agent_tools.find_people(
+        db, user_id=user_id, goal_id=goal_id, domains=body.domains
+    )
+    return PeopleOutcomes(items=items)
 
 
 @router.get(

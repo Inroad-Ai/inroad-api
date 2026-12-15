@@ -124,7 +124,7 @@ async def test_saved_matches_get_researched_like_the_fixed_pipeline(
     client, db_session, monkeypatch
 ):
     # Today ranks reach-outs by a score read from research; an unresearched match never shows.
-    from app.services import agent_tools
+    from app.services import agent_research
 
     class _Pool:
         jobs: list[tuple] = []
@@ -132,8 +132,14 @@ async def test_saved_matches_get_researched_like_the_fixed_pipeline(
         async def enqueue_job(self, name, *args, **kwargs):
             self.jobs.append((name, *args))
 
+        async def set(self, *args, **kwargs):
+            return None
+
+        async def mget(self, keys):
+            return [None] * len(keys)
+
     pool = _Pool()
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: pool)
     user = await make_user(db_session, "research@example.com")
     goal_id = await goal_id_for(db_session, user)
     url = f"/internal/v1/users/{user}/goals/{goal_id}/matches"
@@ -157,13 +163,16 @@ async def test_saved_matches_get_researched_like_the_fixed_pipeline(
 
 
 async def test_a_failed_research_start_still_saves_the_matches(client, db_session, monkeypatch):
-    from app.services import agent_tools
+    from app.services import agent_research
 
     class _Down:
         async def enqueue_job(self, *args, **kwargs):
             raise ConnectionError("redis down")
 
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: _Down())
+        async def set(self, *args, **kwargs):
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: _Down())
     user = await make_user(db_session, "research-down@example.com")
     goal_id = await goal_id_for(db_session, user)
     response = await client.post(
@@ -401,7 +410,7 @@ async def test_daily_drafts_only_on_the_users_own_goal(client, db_session):
 
 async def test_founder_matches_are_not_researched(client, db_session, monkeypatch):
     # Founder customers don't show on a founder screen, and research spends sourcing's people quota.
-    from app.services import agent_tools
+    from app.services import agent_research
 
     class _Pool:
         jobs: list[tuple] = []
@@ -409,8 +418,14 @@ async def test_founder_matches_are_not_researched(client, db_session, monkeypatc
         async def enqueue_job(self, name, *args, **kwargs):
             self.jobs.append((name, *args))
 
+        async def set(self, *args, **kwargs):
+            return None
+
+        async def mget(self, keys):
+            return [None] * len(keys)
+
     pool = _Pool()
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: pool)
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: pool)
     user = await make_user(db_session, "founder-save@example.com")
     goal_id = await goal_id_for(db_session, user, "founder")
     response = await client.post(
@@ -435,3 +450,32 @@ async def test_context_carries_years_of_experience_for_the_seniority_rule(db_ses
     context = await agent_tools.context(db_session, user_id=user)
 
     assert context.profile is not None and context.profile.experience_years == 8.0
+
+
+async def test_research_and_people_routes_are_the_users_own(client, db_session, monkeypatch):
+    from app.services import agent_research
+    from app.services.connectors import enrichment
+    from tests.test_agent_research import _Redis
+
+    async def no_keys(db, *, user_id):
+        return {}
+
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: _Redis())
+    monkeypatch.setattr(enrichment, "resolve_credentials", no_keys)
+    owner = await make_user(db_session, "rp-owner@example.com")
+    other = await make_user(db_session, "rp-other@example.com")
+    goal_id = await goal_id_for(db_session, owner)
+    base = f"/internal/v1/users/{owner}/goals/{goal_id}"
+    body = {"domains": ["a.example"]}
+
+    assert (
+        await client.post(f"{base}/research", json=body, headers=await cap_for(owner))
+    ).json() == {"queued": []}
+    people = await client.post(f"{base}/people", json=body, headers=await cap_for(owner))
+    assert people.json() == {"items": [{"domain": "a.example", "outcome": "no_key"}]}
+    stranger = await client.post(
+        f"/internal/v1/users/{other}/goals/{goal_id}/people",
+        json=body,
+        headers=await cap_for(other),
+    )
+    assert stranger.status_code == 404

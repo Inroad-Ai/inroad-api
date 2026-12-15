@@ -104,6 +104,27 @@ class CompanyStatus(BaseModel):
     domain: str
     researched: bool
     has_contact: bool
+    # none (never asked), queued, done or failed: a project waits only on queued.
+    research: str = "none"
+
+
+class PeopleIn(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=20)
+
+
+class ResearchQueued(BaseModel):
+    queued: list[str]
+
+
+class PeopleOutcome(BaseModel):
+    domain: str
+    # had_contact, found, no_one, no_key (Hunter not connected), cap_reached,
+    # not_researched or failed: what the project tells the person.
+    outcome: str
+
+
+class PeopleOutcomes(BaseModel):
+    items: list[PeopleOutcome]
 
 
 class CompanyStatusList(BaseModel):

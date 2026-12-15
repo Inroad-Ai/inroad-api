@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.core.settings import settings
 from app.db.session import async_session_factory
+from app.services import agent_research
 from app.services import companies as companies_service
 from app.services.sourcing_research import research_via_sourcing
 
@@ -24,6 +25,13 @@ async def research_agent_matches(
     ctx: dict[str, Any], user_id: str, goal_id: str, domains: list[str]
 ) -> int:
     slots = asyncio.Semaphore(settings.match_research_concurrency)
+    redis = ctx.get("redis")
+
+    async def outcome(domain: str, state: str) -> None:
+        if redis is not None:
+            await agent_research.mark(
+                redis, user_id=user_id, goal_id=goal_id, domains=[domain], state=state
+            )
 
     async def one(domain: str) -> bool:
         async with slots:
@@ -31,11 +39,13 @@ async def research_agent_matches(
                 dossier = await research_via_sourcing(domain)
             except Exception as exc:  # noqa: BLE001 - one unreadable domain drops only that company
                 logger.warning("agent match research failed for %s: %s", domain, type(exc).__name__)
+                await outcome(domain, agent_research.FAILED)
                 return False
         async with async_session_factory() as db:
             await companies_service.save_research_result(
                 db, user_id=UUID(user_id), dossier=dossier, goal_id=UUID(goal_id)
             )
+        await outcome(domain, agent_research.DONE)
         return True
 
     return sum(await asyncio.gather(*(one(domain) for domain in domains)))

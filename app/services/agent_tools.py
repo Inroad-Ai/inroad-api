@@ -9,7 +9,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import llm_assignments as llm_assignments_db
 from app.db import outreach as outreach_db
@@ -26,18 +25,21 @@ from app.schemas.agents import (
     GoalBrief,
     LLMChoiceOut,
     MatchesIn,
+    PeopleOutcome,
     ProfileBrief,
     SavedCompany,
     UserContext,
 )
 from app.schemas.today import TodayItem, TodayKind
+from app.services import agent_research, match_ready_email
 from app.services import companies as companies_service
-from app.services import match_ready_email
+from app.services import contacts as contacts_service
 from app.services import matching as matching_service
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
 from app.services import today as today_service
 from app.services.connectors import connections as connections_service
+from app.services.connectors import enrichment
 from app.services.match_fit import experience_years
 
 logger = logging.getLogger(__name__)
@@ -162,11 +164,9 @@ async def save_matches(
 async def _start_research(*, user_id: UUID, goal_id: UUID, domains: list[str]) -> None:
     """Research the new matches on the worker, as the fixed match pipeline does:
     Today and the company page read their scores and details from it."""
-    if not domains:
-        return
     try:
-        await get_arq_pool().enqueue_job(
-            "research_agent_matches", str(user_id), str(goal_id), domains[:RESEARCHED_PER_SAVE]
+        await agent_research.start(
+            user_id=user_id, goal_id=goal_id, domains=domains[:RESEARCHED_PER_SAVE]
         )
     except Exception:  # noqa: BLE001 - the matches are saved; research can start from their pages
         logger.warning("agent match research did not start", exc_info=True)
@@ -245,7 +245,7 @@ async def draft_today(
             Company.user_id == user_id,
             Company.goal_id == goal_id,
             Company.verified_via == VERIFIED_VIA,
-            Company.profile_json.is_(None),
+            ~agent_research.researched(),
         )
         .order_by(Company.fit_score.desc().nulls_last(), Company.domain)
         .limit(RESEARCHED_PER_SAVE)
@@ -300,7 +300,7 @@ async def company_status(
     """Whether each of the goal's companies is researched yet and has someone
     to write to; domains the goal doesn't hold are left out."""
     rows = await db.execute(
-        select(Company.domain, Company.profile_json.is_not(None), Company.primary_contact_id)
+        select(Company.domain, agent_research.researched(), Company.primary_contact_id)
         .where(
             Company.user_id == user_id,
             Company.goal_id == goal_id,
@@ -308,9 +308,18 @@ async def company_status(
         )
         .order_by(Company.domain)
     )
+    found = rows.all()
+    research = await agent_research.current(
+        user_id=user_id, goal_id=goal_id, domains=[d for d, _, _ in found]
+    )
     by_domain = {
-        d: CompanyStatus(domain=d, researched=bool(r), has_contact=c is not None)
-        for d, r, c in rows.all()
+        d: CompanyStatus(
+            domain=d,
+            researched=bool(r),
+            has_contact=c is not None,
+            research=agent_research.DONE if r else research.get(d, "none"),
+        )
+        for d, r, c in found
     }
     return [by_domain[d.lower()] for d in domains if d.lower() in by_domain]
 
@@ -346,3 +355,62 @@ async def _draft_for(
             continue
         started.append(DraftStarted(domain=domain, kind="reach_out", sequence_index=0))
     return started
+
+
+async def find_people(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, domains: list[str]
+) -> list[PeopleOutcome]:
+    """For the goal's researched companies whose own site named nobody to write
+    to: one Hunter domain search each with the user's own key (counted against
+    their monthly lookup cap), then Apollo or Hunter for the pick's email. A
+    company that already has a contact is left alone; nothing is spent without
+    a key."""
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    credentials = await enrichment.resolve_credentials(db, user_id=user_id)
+    wanted = [d.lower() for d in domains]
+    rows = await db.execute(
+        select(
+            Company.domain, Company.id, Company.primary_contact_id, agent_research.researched()
+        ).where(Company.user_id == user_id, Company.goal_id == goal_id, Company.domain.in_(wanted))
+    )
+    companies = {d: (cid, contact, done) for d, cid, contact, done in rows.all()}
+    out: list[PeopleOutcome] = []
+    capped = False
+    for domain in wanted:
+        company = companies.get(domain)
+        if company is not None and company[1] is not None:
+            out.append(PeopleOutcome(domain=domain, outcome="had_contact"))
+        elif "hunter" not in credentials:
+            out.append(PeopleOutcome(domain=domain, outcome="no_key"))
+        elif company is None or not company[2]:
+            out.append(PeopleOutcome(domain=domain, outcome="not_researched"))
+        elif capped:
+            out.append(PeopleOutcome(domain=domain, outcome="cap_reached"))
+        else:
+            outcome = await _look_up(db, user_id=user_id, goal_id=goal_id, company_id=company[0])
+            capped = outcome == "cap_reached"
+            out.append(PeopleOutcome(domain=domain, outcome=outcome))
+    return out
+
+
+async def _look_up(db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID) -> str:
+    try:
+        await contacts_service.find_more_contacts(
+            db, user_id=user_id, goal_id=goal_id, company_id=company_id
+        )
+        await contacts_service.enrich_first_pick(
+            db, user_id=user_id, goal_id=goal_id, company_id=company_id
+        )
+        await db.commit()
+    except AppError as exc:
+        await db.rollback()
+        if exc.code == "enrichment_cap_reached":
+            return "cap_reached"
+        logger.info("people lookup failed: %s", exc.code)
+        return "failed"
+    contact = await db.scalar(
+        select(Company.primary_contact_id).where(
+            Company.user_id == user_id, Company.id == company_id
+        )
+    )
+    return "found" if contact is not None else "no_one"

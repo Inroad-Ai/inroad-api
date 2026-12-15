@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.schemas.company import CompanyStage
-from app.services import agent_tools, today
+from app.services import agent_research, agent_tools, today
 from app.services import outreach as outreach_service
 from tests.goal_helpers import goal_id_for
 from tests.test_contacts import _owner
@@ -115,7 +115,13 @@ async def test_the_daily_drafts_retry_research_the_quota_dropped(db_session, mon
         async def enqueue_job(self, name, *args, **kwargs):
             jobs.append((name, *args))
 
-    monkeypatch.setattr(agent_tools, "get_arq_pool", lambda: _Pool())
+        async def set(self, *args, **kwargs):
+            return None
+
+        async def mget(self, keys):
+            return [None] * len(keys)
+
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: _Pool())
     owner = await _owner(db_session, "retry@drafts.test")
     goal_id = await goal_id_for(db_session, owner)
     for domain, via in (("bare.example", "agents"), ("mine.example", None)):
@@ -179,8 +185,11 @@ async def test_a_project_skips_a_company_with_a_draft_waiting(db_session, monkey
     assert started == [] and calls == []
 
 
-async def test_company_status_says_researched_and_whom_to_write_to(db_session):
+async def test_company_status_says_researched_and_whom_to_write_to(db_session, monkeypatch):
     from app.services import companies as companies_service
+    from tests.test_agent_research import _Redis
+
+    monkeypatch.setattr(agent_research, "get_arq_pool", lambda: _Redis())
 
     owner = await _owner(db_session, "status@drafts.test")
     goal_id = await goal_id_for(db_session, owner)

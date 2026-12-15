@@ -59,3 +59,15 @@ async def test_the_brief_is_started_and_read_through_the_api():
         "get" in paths["/api/founder-brief/latest"]
         and "get" in paths["/api/founder-brief/{job_id}"]
     )
+
+
+async def test_an_industry_is_explored_through_the_api():
+    import httpx
+
+    from app.main import app
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        paths = (await client.get("/openapi.json")).json()["paths"]
+    assert "post" in paths["/api/industries"] and "get" in paths["/api/industries/{job_id}"]

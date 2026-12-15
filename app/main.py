@@ -42,6 +42,7 @@ from app.routers import (
     research,
     resume,
     review,
+    tailor,
     today,
 )
 from app.routers import settings as settings_router
@@ -111,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(goals_routes.router)
     app.include_router(ask.router)
     app.include_router(projects.router)
+    app.include_router(tailor.router)
     app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)

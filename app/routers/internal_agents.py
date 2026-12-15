@@ -50,6 +50,7 @@ from app.services import (
     agent_reach_out,
     agent_research,
     agent_sending,
+    agent_tailor,
     agent_tools,
 )
 
@@ -374,3 +375,19 @@ async def fresh_contacts(
 ) -> FreshContacts:
     found = await agent_sending.fresh_contacts(db, user_id=user_id, goal_id=goal_id, limit=limit)
     return FreshContacts(items=[FreshContactOut.model_validate(c.__dict__) for c in found])
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/companies/{company_id}/tailor-input",
+    dependencies=_read,
+)
+async def tailor_input(
+    user_id: UUID,
+    goal_id: UUID,
+    company_id: UUID,
+    role: str | None = Query(default=None, max_length=300),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await agent_tailor.tailor_input(
+        db, user_id=user_id, goal_id=goal_id, company_id=company_id, role=role
+    )

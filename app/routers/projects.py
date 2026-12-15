@@ -72,23 +72,23 @@ async def list_projects(user_id: UUID = Depends(require_user_id)) -> Any:
 
 
 @router.get("/{project_id}")
-async def open_project(project_id: str, user_id: UUID = Depends(require_user_id)) -> Any:
+async def open_project(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     return await _relay("GET", f"/v1/projects/{project_id}", params={"user_id": str(user_id)})
 
 
 @router.post("/{project_id}/pause")
-async def pause(project_id: str, user_id: UUID = Depends(require_user_id)) -> Any:
+async def pause(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     return await _relay("POST", f"/v1/projects/{project_id}/pause", json={"user_id": str(user_id)})
 
 
 @router.post("/{project_id}/resume")
-async def resume(project_id: str, user_id: UUID = Depends(require_user_id)) -> Any:
+async def resume(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     payload = await _with_capability(user_id, {})
     return await _relay("POST", f"/v1/projects/{project_id}/resume", json=payload)
 
 
 @router.post("/{project_id}/approve")
-async def approve(project_id: str, user_id: UUID = Depends(require_user_id)) -> Any:
+async def approve(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     """The person reviewed the drafts. Marks the project done; sends nothing."""
     return await _relay(
         "POST", f"/v1/projects/{project_id}/approve", json={"user_id": str(user_id)}

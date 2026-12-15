@@ -17,11 +17,12 @@ from tests.test_internal_agents import _Caps
 
 async def test_projects_go_to_agents_as_the_signed_in_user(monkeypatch):
     me, stranger, goal = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    missing_id, project_id = uuid.uuid4(), uuid.uuid4()
     calls: list[tuple] = []
 
     async def call(method, path, *, scope, json=None, params=None):
         calls.append((method, path, json, params))
-        if path.endswith("/missing"):
+        if path.endswith(f"/{missing_id}"):
             return httpx.Response(404)
         if path.endswith("/approve"):
             return httpx.Response(409)
@@ -37,13 +38,16 @@ async def test_projects_go_to_agents_as_the_signed_in_user(monkeypatch):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
             created = await c.post("/api/projects", json=body)
             listed = await c.get("/api/projects")
-            missing = await c.get("/api/projects/missing")
-            early = await c.post("/api/projects/p1/approve")
+            missing = await c.get(f"/api/projects/{missing_id}")
+            early = await c.post(f"/api/projects/{project_id}/approve")
+            spliced = await c.get("/api/projects/..%2Fusers")
     finally:
         app.dependency_overrides.clear()
 
     assert created.status_code == 202 and listed.status_code == 200
     assert (missing.status_code, early.status_code) == (404, 409)
+    # Only a project UUID reaches agents' path; anything else is refused here.
+    assert spliced.status_code in (404, 422) and not any("users" in c[1] for c in calls)
     create_call = calls[0]
     assert create_call[2]["user_id"] == str(me) and create_call[2]["goal_id"] == str(goal)
     assert await agent_capability.allows(create_call[2]["capability"], me)

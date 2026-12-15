@@ -3,9 +3,12 @@ own process alongside the FastAPI app - not started by it."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from arq import func
 from arq.connections import RedisSettings
 
+from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
@@ -30,6 +33,15 @@ from app.journeys.loader import worker_functions
 from app.services.research_jobs import complete_company_research
 
 
+async def _on_startup(ctx: dict[str, Any]) -> None:
+    # Jobs and crons that queue work (the pending-runs dispatcher above all) use the shared pool.
+    await startup_arq_pool()
+
+
+async def _on_shutdown(ctx: dict[str, Any]) -> None:
+    await shutdown_arq_pool()
+
+
 class WorkerSettings:
     functions = [
         complete_company_research,
@@ -51,3 +63,5 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     job_timeout = JOB_TIMEOUT_SECONDS
+    on_startup = _on_startup
+    on_shutdown = _on_shutdown

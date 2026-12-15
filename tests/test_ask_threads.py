@@ -41,3 +41,35 @@ async def test_open_and_delete_go_to_agents_as_the_signed_in_user(monkeypatch):
     assert opened.json() == {"items": [{"role": "user", "text": "hi"}]}
     assert removed.status_code == 204 and missing.status_code == 404
     assert all(params == {"user_id": str(me)} for _, _, params in calls)
+
+
+async def test_approving_in_ask_gives_agents_a_capability_long_enough_for_a_project(monkeypatch):
+    from app.routers import ask
+    from app.services import agent_capability
+
+    ttls: list[int] = []
+
+    async def mint(user_id, *, ttl_seconds=agent_capability.TURN_TTL_SECONDS):
+        ttls.append(ttl_seconds)
+        return "cap"
+
+    async def stream(*args, **kwargs):
+        async def empty():
+            yield b""
+
+        return empty()
+
+    monkeypatch.setattr(agents_client, "available", lambda: True)
+    monkeypatch.setattr(agent_capability, "mint", mint)
+    monkeypatch.setattr(ask.agents_client, "stream", stream)
+    app.dependency_overrides[require_user_id] = lambda: uuid.uuid4()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            await c.post(
+                "/api/ask/threads/thread-mine1/resume",
+                json={"approval_id": "a1", "decision": "approve"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert ttls == [agent_capability.LONG_WORK_TTL_SECONDS]

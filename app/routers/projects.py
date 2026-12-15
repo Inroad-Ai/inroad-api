@@ -19,8 +19,6 @@ from app.services import agent_capability, agents_client
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
-# Long enough for research to finish; resuming mints a fresh one.
-PROJECT_CAPABILITY_TTL_SECONDS = 3 * 60 * 60
 _NOT_FOUND = AppError("project_not_found", "Project not found", status_code=404)
 _NOT_READY = AppError("project_not_ready", "There is nothing to approve yet.", status_code=409)
 
@@ -46,7 +44,9 @@ async def _relay(
 
 
 async def _with_capability(user_id: UUID, body: dict[str, Any]) -> dict[str, Any]:
-    capability = await agent_capability.mint(user_id, ttl_seconds=PROJECT_CAPABILITY_TTL_SECONDS)
+    capability = await agent_capability.mint(
+        user_id, ttl_seconds=agent_capability.LONG_WORK_TTL_SECONDS
+    )
     return {**body, "user_id": str(user_id), "capability": capability}
 
 

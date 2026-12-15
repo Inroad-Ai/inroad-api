@@ -14,6 +14,8 @@ from app.core.settings import settings
 
 _PREFIX = "agents:cap:"
 TURN_TTL_SECONDS = 30 * 60
+# Long work (a project, or one started from an Ask approval): research alone can take 45 minutes.
+LONG_WORK_TTL_SECONDS = 3 * 60 * 60
 
 
 class _Store(Protocol):

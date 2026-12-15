@@ -128,7 +128,10 @@ async def resume(
 ) -> StreamingResponse:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
-    capability = await agent_capability.mint(user_id)
+    # Approving can start a project or a search that outlives the turn.
+    capability = await agent_capability.mint(
+        user_id, ttl_seconds=agent_capability.LONG_WORK_TTL_SECONDS
+    )
     return _sse(
         await agents_client.stream(
             "POST",

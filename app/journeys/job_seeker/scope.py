@@ -41,13 +41,35 @@ async def current_goal_id(
     return goal.id
 
 
+async def selected_goal_id(
+    request: Request,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> UUID:
+    """As current_goal_id, but the selected goal may be any of the person's
+    goals: drafts and messages exist for founder goals too (Ask writes them)."""
+    if request.path_params.get("goal_id") is None:
+        selected = await _selected_goal(request, user_id, db, journey=None)
+        if selected is not None:
+            return selected
+    return await current_goal_id(request, user_id, db)
+
+
 async def _selected_job_search(request: Request, user_id: UUID, db: AsyncSession) -> UUID | None:
-    """The header's goal, only if it is this person's job search. The web sends
-    whichever goal is selected, a founder goal included, so anything else is
+    return await _selected_goal(request, user_id, db, journey=JOURNEY)
+
+
+async def _selected_goal(
+    request: Request, user_id: UUID, db: AsyncSession, *, journey: str | None
+) -> UUID | None:
+    """The header's goal, only if it is this person's (and of `journey`, when
+    given). The web sends whichever goal is selected, so anything else is
     ignored rather than refused."""
     try:
         goal_id = UUID(request.headers.get(GOAL_HEADER, ""))
     except ValueError:
         return None
     goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
-    return goal.id if goal is not None and goal.journey == JOURNEY else None
+    if goal is None or (journey is not None and goal.journey != journey):
+        return None
+    return goal.id

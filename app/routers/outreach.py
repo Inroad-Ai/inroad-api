@@ -13,7 +13,7 @@ from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import OUTREACH_DRAFT_PER_USER
 from app.db.session import get_db
-from app.journeys.job_seeker.scope import current_goal_id
+from app.journeys.job_seeker.scope import selected_goal_id
 from app.schemas.outreach import (
     GmailDraftOut,
     GmailSendOut,
@@ -36,7 +36,7 @@ _OUTREACH_CLOSED_RESPONSE = {
 @router.get("", response_model=list[OutreachDraftOut])
 async def list_outreach_drafts(
     person_id: UUID,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[OutreachDraftOut]:
@@ -59,7 +59,7 @@ async def list_outreach_drafts(
 async def draft_outreach(
     person_id: UUID,
     sequence_index: int,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
@@ -76,7 +76,7 @@ async def draft_outreach(
 @router.get("/runs", response_model=list[OutreachDraftRunResult])
 async def list_active_outreach_draft_runs(
     person_id: UUID,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[OutreachDraftRunResult]:
@@ -90,7 +90,7 @@ async def list_active_outreach_draft_runs(
 async def get_outreach_draft_run(
     person_id: UUID,
     run_id: UUID,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> OutreachDraftRunResult:
@@ -111,7 +111,7 @@ async def save_outreach_draft(
     channel: OutreachChannel,
     sequence_index: int,
     body: OutreachDraftEdit,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> OutreachDraftOut:
@@ -135,7 +135,7 @@ async def save_outreach_draft(
 async def create_gmail_draft(
     person_id: UUID,
     sequence_index: int,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> GmailDraftOut:
@@ -153,7 +153,7 @@ async def create_gmail_draft(
 async def send_outreach_email(
     person_id: UUID,
     sequence_index: int,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> GmailSendOut:

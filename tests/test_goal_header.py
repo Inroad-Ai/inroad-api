@@ -41,3 +41,17 @@ async def test_anything_else_falls_back_to_the_default(db_session):
 
     for value in (str(founder.id), str(theirs.id), "not-a-uuid", str(uuid.uuid4())):
         assert await current_goal_id(_request(value), user, db_session) == default.id
+
+
+async def test_review_and_messages_follow_a_selected_founder_goal(db_session):
+    from app.journeys.job_seeker.scope import selected_goal_id
+
+    user = await make_user(db_session, "header-founder@goal.test")
+    other = await make_user(db_session, "header-founder-other@goal.test")
+    default = await job_seeker_service.default_goal(db_session, user_id=user)
+    founder = await goal_for(db_session, user, "founder")
+    theirs = await goal_for(db_session, other, "founder")
+
+    assert await selected_goal_id(_request(str(founder.id)), user, db_session) == founder.id
+    assert await selected_goal_id(_request(str(theirs.id)), user, db_session) == default.id
+    assert await selected_goal_id(_request(None), user, db_session) == default.id

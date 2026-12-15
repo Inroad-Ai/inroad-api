@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
@@ -16,12 +17,15 @@ from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
+from app.pipelines.founder_customers.services import agent_stages
 from app.schemas.agents import (
     CompanyBrief,
     CompanyStatusList,
     DraftIn,
     DraftsIn,
     DraftsStarted,
+    FreshContactOut,
+    FreshContacts,
     GoalBrief,
     GoalCreateIn,
     GoalOrderIn,
@@ -314,3 +318,59 @@ async def quiet_threads(
         db, user_id=user_id, goal_id=goal_id, quiet_for=timedelta(days=days)
     )
     return QuietThreads(items=[QuietThreadOut.model_validate(t.__dict__) for t in found])
+
+
+async def _founder_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID) -> None:
+    run = await agent_tools.handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.goal_id != goal_id or run.kind != "founder_customers":
+        raise agent_tools.RUN_NOT_HANDED_OFF
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=_write,
+)
+async def start_founder_stage(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
+    await _founder_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    await agent_stages.start(user_id=user_id, run_id=run_id, stage=stage)
+    return {"stage": stage, "status": "queued"}
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+    dependencies=_read,
+)
+async def founder_stage_status(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    await _founder_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return await agent_stages.status(run_id=run_id, stage=stage)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/result",
+    dependencies=_write,
+)
+async def save_founder_result(
+    user_id: UUID, goal_id: UUID, run_id: UUID, db: AsyncSession = Depends(get_db)
+) -> dict[str, int]:
+    await _founder_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return await agent_stages.save(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/fresh-contacts",
+    response_model=FreshContacts,
+    dependencies=_read,
+)
+async def fresh_contacts(
+    user_id: UUID,
+    goal_id: UUID,
+    limit: int = Query(default=3, ge=1, le=10),
+    db: AsyncSession = Depends(get_db),
+) -> FreshContacts:
+    found = await agent_sending.fresh_contacts(db, user_id=user_id, goal_id=goal_id, limit=limit)
+    return FreshContacts(items=[FreshContactOut.model_validate(c.__dict__) for c in found])

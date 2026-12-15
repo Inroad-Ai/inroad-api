@@ -135,3 +135,17 @@ async def test_quiet_threads_are_sent_messages_with_no_reply_and_room_for_one_mo
 
     assert [(t.domain, t.next_sequence) for t in threads] == [("quiet.com", 1)]
     assert threads[0].last_body == "b" and threads[0].days_quiet == 8
+
+
+async def test_fresh_contacts_have_an_email_and_no_message_yet(db_session):
+    owner = await _owner(db_session, "fresh@agents.test")
+    goal_id = await goal_id_for(db_session, owner)
+    fresh = await _contact(db_session, owner, "fresh.com")
+    written = await _contact(db_session, owner, "written.com")
+    no_email = await _contact(db_session, owner, "noemail.com")
+    await db_session.execute(update(Person).where(Person.id == no_email).values(email=None))
+    await _sent(db_session, owner, goal_id, written, 0, days_ago=1)
+
+    found = await agent_sending.fresh_contacts(db_session, user_id=owner, goal_id=goal_id, limit=5)
+
+    assert [(c.person_id, c.domain) for c in found] == [(fresh, "fresh.com")]

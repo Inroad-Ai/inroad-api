@@ -253,3 +253,15 @@ class QuietThreadOut(BaseModel):
 
 class QuietThreads(BaseModel):
     items: list[QuietThreadOut]
+
+
+class FreshContactOut(BaseModel):
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    domain: str
+    company_name: str | None = None
+
+
+class FreshContacts(BaseModel):
+    items: list[FreshContactOut]

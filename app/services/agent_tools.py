@@ -209,7 +209,8 @@ async def finish_run(
         error="The agent could not finish this run." if status == "failed" else None,
         error_code=error_code,
     )
-    if status == "completed" and run.goal_id is not None:
+    # The "matches ready" email is about company matches, not a founder's customers.
+    if status == "completed" and run.goal_id is not None and run.kind == "company_match":
         result = await matching_service.get_match_run(
             db, user_id=user_id, goal_id=run.goal_id, run_id=run_id
         )

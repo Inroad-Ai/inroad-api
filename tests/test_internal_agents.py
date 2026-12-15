@@ -479,3 +479,48 @@ async def test_research_and_people_routes_are_the_users_own(client, db_session, 
         headers=await cap_for(other),
     )
     assert stranger.status_code == 404
+
+
+async def test_founder_stages_only_for_a_run_handed_off_on_that_goal(
+    client, db_session, monkeypatch
+):
+    from app.pipelines.founder_customers.services import agent_stages
+    from tests.career_arc_builders import FakeRedis
+
+    fake = FakeRedis()
+    monkeypatch.setattr(agent_stages, "get_arq_pool", lambda: fake)
+    user = await make_user(db_session, "stages@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=goal_id, kind="founder_customers"
+    )
+    cap = await cap_for(user)
+    path = f"/internal/v1/users/{user}/goals/{goal_id}/founder/runs/{run.id}/stages/buyers"
+    assert (await client.post(path, headers=cap)).status_code == 404  # not handed off
+
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=user, run_id=run.id, to="inroad-agents"
+    )
+    started = await client.post(path, headers=cap)
+    assert started.status_code == 202 and started.json()["status"] == "queued"
+    assert (await client.get(path, headers=cap)).json()["status"] == "queued"
+
+    other_goal = (
+        f"/internal/v1/users/{user}/goals/{uuid.uuid4()}/founder/runs/{run.id}/stages/buyers"
+    )
+    assert (await client.post(other_goal, headers=cap)).status_code == 404
+
+
+async def test_founder_stages_refuse_a_job_search_run(client, db_session):
+    user = await make_user(db_session, "stages-kind@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=goal_id, kind="company_match"
+    )
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=user, run_id=run.id, to="inroad-agents"
+    )
+    path = f"/internal/v1/users/{user}/goals/{goal_id}/founder/runs/{run.id}/result"
+    assert (await client.post(path, headers=await cap_for(user))).status_code == 404

@@ -140,3 +140,46 @@ async def quiet_threads(
             )
         )
     return sorted(found, key=lambda t: -t.days_quiet)
+
+
+@dataclass
+class FreshContact:
+    person_id: UUID
+    person_name: str
+    person_title: str | None
+    domain: str
+    company_name: str | None
+
+
+async def fresh_contacts(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> list[FreshContact]:
+    """The goal's chosen contacts with an email and no message of any kind
+    yet, best fit first: who a first message could go to today."""
+    written = select(OutreachDraft.person_id).where(
+        OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
+    )
+    rows = await db.execute(
+        select(Person, Company)
+        .join(Company, and_(Company.primary_contact_id == Person.id, Company.user_id == user_id))
+        .where(
+            Person.user_id == user_id,
+            Company.goal_id == goal_id,
+            Person.email.is_not(None),
+            Person.stage != PersonStage.closed.value,
+            Company.stage == CompanyStage.researched.value,
+            Person.id.not_in(written),
+        )
+        .order_by(Company.fit_score.desc().nulls_last(), Company.domain)
+        .limit(limit)
+    )
+    return [
+        FreshContact(
+            person_id=person.id,
+            person_name=person.name,
+            person_title=person.title,
+            domain=company.domain,
+            company_name=company.homepage_title,
+        )
+        for person, company in rows.all()
+    ]

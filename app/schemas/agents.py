@@ -224,3 +224,32 @@ class CompanyBrief(BaseModel):
 class DraftIn(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1, max_length=6000)
+
+
+class SendIn(BaseModel):
+    """The text the person approved, sent word for word."""
+
+    sequence_index: int = Field(ge=0, le=5)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=6000)
+
+
+class SentOut(BaseModel):
+    message_id: str
+    thread_id: str
+
+
+class QuietThreadOut(BaseModel):
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    domain: str
+    company_name: str | None = None
+    last_subject: str
+    last_body: str
+    days_quiet: int
+    next_sequence: int
+
+
+class QuietThreads(BaseModel):
+    items: list[QuietThreadOut]

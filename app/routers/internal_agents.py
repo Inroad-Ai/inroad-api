@@ -5,6 +5,7 @@ HTTP only; see services/agent_tools.py."""
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
@@ -28,15 +29,25 @@ from app.schemas.agents import (
     MatchesIn,
     PeopleIn,
     PeopleOutcomes,
+    QuietThreadOut,
+    QuietThreads,
     ReachOutDomain,
     ResearchProgress,
     ResearchQueued,
     ResearchStarted,
     RunFinishIn,
     SavedIds,
+    SendIn,
+    SentOut,
     UserContext,
 )
-from app.services import agent_capability, agent_reach_out, agent_research, agent_tools
+from app.services import (
+    agent_capability,
+    agent_reach_out,
+    agent_research,
+    agent_sending,
+    agent_tools,
+)
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
@@ -261,3 +272,45 @@ async def finish_run(
         db, user_id=body.user_id, run_id=run_id, status=body.status, error_code=body.error_code
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/send",
+    response_model=SentOut,
+    dependencies=_write,
+)
+async def send_approved(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    body: SendIn,
+    db: AsyncSession = Depends(get_db),
+) -> SentOut:
+    """Irreversible. Agents calls this only after the person approved this exact text."""
+    sent = await agent_sending.send_approved(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=body.sequence_index,
+        subject=body.subject,
+        body=body.body,
+    )
+    return SentOut(message_id=sent.message_id, thread_id=sent.thread_id)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/quiet-threads",
+    response_model=QuietThreads,
+    dependencies=_read,
+)
+async def quiet_threads(
+    user_id: UUID,
+    goal_id: UUID,
+    days: int = Query(default=7, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+) -> QuietThreads:
+    found = await agent_sending.quiet_threads(
+        db, user_id=user_id, goal_id=goal_id, quiet_for=timedelta(days=days)
+    )
+    return QuietThreads(items=[QuietThreadOut.model_validate(t.__dict__) for t in found])

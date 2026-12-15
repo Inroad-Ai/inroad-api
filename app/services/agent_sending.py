@@ -1,0 +1,142 @@
+"""What agents may do with sending: send a message the person approved in
+Ask, word for word, through the one Gmail send path, and list the sent
+messages that went quiet so agents can ask whether to follow up."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import and_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.db import outreach as outreach_db
+from app.models.company import Company
+from app.models.outreach_draft import OutreachDraft
+from app.models.person import Person
+from app.schemas.company import CompanyStage
+from app.schemas.people import PersonStage
+from app.services import outreach_gmail, people_records
+from app.services import settings as settings_service
+from app.services.connectors.gmail_api import GmailSend
+
+_ALREADY_SENT = AppError("outreach_already_sent", "This message was already sent.", status_code=409)
+_PREVIOUS_NOT_SENT = AppError(
+    "previous_message_not_sent",
+    "Send the earlier message first; a follow-up only follows a sent message.",
+    status_code=409,
+)
+# A reply the person marked (on the company or the person) ends the thread.
+_ANSWERED = (
+    CompanyStage.responded.value,
+    CompanyStage.interviewing.value,
+    CompanyStage.closed.value,
+    CompanyStage.rejected.value,
+)
+
+
+@dataclass
+class QuietThread:
+    person_id: UUID
+    person_name: str
+    person_title: str | None
+    domain: str
+    company_name: str | None
+    last_subject: str
+    last_body: str
+    days_quiet: int
+    next_sequence: int
+
+
+async def send_approved(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int,
+    subject: str,
+    body: str,
+) -> GmailSend:
+    """Saves the approved text as the draft for that step, then sends it. The
+    send path re-checks everything (closed contact, address, Gmail, do not
+    contact, daily cap) and refuses a second send of the same step."""
+    await people_records.get_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    drafts = {
+        d.sequence_index: d
+        for d in await outreach_db.list_drafts(
+            db, user_id=user_id, person_id=person_id, goal_id=goal_id
+        )
+        if d.channel == "email"
+    }
+    if drafts.get(sequence_index) is not None and drafts[sequence_index].sent_at:
+        raise _ALREADY_SENT
+    if sequence_index > 0 and not (
+        drafts.get(sequence_index - 1) and drafts[sequence_index - 1].sent_at
+    ):
+        raise _PREVIOUS_NOT_SENT
+    await outreach_db.upsert_drafts(
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        drafts=[
+            {"channel": "email", "sequence_index": sequence_index, "subject": subject, "body": body}
+        ],
+        goal_id=goal_id,
+    )
+    await db.commit()
+    return await outreach_gmail.send_outreach_email(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id, sequence_index=sequence_index
+    )
+
+
+async def quiet_threads(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, quiet_for: timedelta
+) -> list[QuietThread]:
+    """People whose last sent email is older than `quiet_for`, with no reply
+    marked, no next step drafted yet, and room for one more under the
+    person's follow-up limit. Longest quiet first."""
+    limit = (await settings_service.get_settings(db, user_id=user_id)).max_sequence_index
+    rows = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.channel == "email",
+        )
+    )
+    by_person: dict[UUID, list[tuple[OutreachDraft, Person, Company]]] = {}
+    for draft, person, company in rows.all():
+        by_person.setdefault(person.id, []).append((draft, person, company))
+    now = datetime.now(UTC)
+    found = []
+    for steps in by_person.values():
+        steps.sort(key=lambda s: s[0].sequence_index)
+        last, person, company = steps[-1]
+        if last.sent_at is None or now - last.sent_at < quiet_for:
+            continue
+        if company.stage in _ANSWERED or person.stage in (
+            PersonStage.replied.value,
+            PersonStage.closed.value,
+        ):
+            continue
+        if last.sequence_index + 1 > limit:
+            continue
+        found.append(
+            QuietThread(
+                person_id=person.id,
+                person_name=person.name,
+                person_title=person.title,
+                domain=company.domain,
+                company_name=company.homepage_title,
+                last_subject=last.subject or "",
+                last_body=last.body,
+                days_quiet=(now - last.sent_at).days,
+                next_sequence=last.sequence_index + 1,
+            )
+        )
+    return sorted(found, key=lambda t: -t.days_quiet)

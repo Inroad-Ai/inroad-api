@@ -1,0 +1,137 @@
+"""Sending what the person approved, and finding the sent messages that went
+quiet so agents can ask whether to follow up. Every send goes through the one
+Gmail send path; nothing here sends without an approved text."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select, update
+
+from app.core.errors import AppError
+from app.db import outreach as outreach_db
+from app.models.company import Company
+from app.models.outreach_draft import OutreachDraft
+from app.models.person import Person
+from app.schemas.company import CompanyStage
+from app.services import agent_sending
+from app.services.connectors.gmail_api import GmailSend
+from tests.goal_helpers import goal_id_for
+from tests.test_contacts import _owner
+from tests.test_today import _company
+
+
+async def _contact(db, owner, domain: str, stage: CompanyStage | None = None):
+    company_id = await _company(db, owner, domain, stage)
+    person_id = await db.scalar(select(Company.primary_contact_id).where(Company.id == company_id))
+    await db.execute(update(Person).where(Person.id == person_id).values(email=f"ceo@{domain}"))
+    return person_id
+
+
+async def _sent(db, owner, goal_id, person_id, sequence: int, days_ago: int) -> None:
+    await outreach_db.upsert_drafts(
+        db,
+        user_id=owner,
+        person_id=person_id,
+        drafts=[{"channel": "email", "sequence_index": sequence, "subject": "s", "body": "b"}],
+        goal_id=goal_id,
+    )
+    await db.execute(
+        update(OutreachDraft)
+        .where(OutreachDraft.person_id == person_id, OutreachDraft.sequence_index == sequence)
+        .values(sent_at=datetime.now(UTC) - timedelta(days=days_ago))
+    )
+
+
+def _capture(monkeypatch) -> list[dict]:
+    sends: list[dict] = []
+
+    async def send(db, *, user_id, goal_id, person_id, sequence_index=0):
+        rows = await outreach_db.list_drafts(
+            db, user_id=user_id, person_id=person_id, goal_id=goal_id
+        )
+        draft = next(d for d in rows if d.sequence_index == sequence_index)
+        sends.append({"seq": sequence_index, "subject": draft.subject, "body": draft.body})
+        return GmailSend(message_id="m1", thread_id="t1")
+
+    monkeypatch.setattr(agent_sending.outreach_gmail, "send_outreach_email", send)
+    return sends
+
+
+async def test_the_approved_text_is_what_gets_sent(db_session, monkeypatch):
+    sends = _capture(monkeypatch)
+    owner = await _owner(db_session, "send@agents.test")
+    goal_id = await goal_id_for(db_session, owner)
+    person_id = await _contact(db_session, owner, "send.com")
+
+    sent = await agent_sending.send_approved(
+        db_session,
+        user_id=owner,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=0,
+        subject="Hello",
+        body="Approved words",
+    )
+
+    assert sent.message_id == "m1"
+    assert sends == [{"seq": 0, "subject": "Hello", "body": "Approved words"}]
+
+
+async def test_no_follow_up_before_the_first_message_and_no_second_send(db_session, monkeypatch):
+    _capture(monkeypatch)
+    owner = await _owner(db_session, "order@agents.test")
+    goal_id = await goal_id_for(db_session, owner)
+    person_id = await _contact(db_session, owner, "order.com")
+
+    with pytest.raises(AppError) as early:
+        await agent_sending.send_approved(
+            db_session,
+            user_id=owner,
+            goal_id=goal_id,
+            person_id=person_id,
+            sequence_index=1,
+            subject="Again",
+            body="Following up",
+        )
+    assert early.value.code == "previous_message_not_sent"
+
+    await _sent(db_session, owner, goal_id, person_id, 0, days_ago=1)
+    with pytest.raises(AppError) as twice:
+        await agent_sending.send_approved(
+            db_session,
+            user_id=owner,
+            goal_id=goal_id,
+            person_id=person_id,
+            sequence_index=0,
+            subject="Hi",
+            body="Again",
+        )
+    assert twice.value.code == "outreach_already_sent"
+
+
+async def test_quiet_threads_are_sent_messages_with_no_reply_and_room_for_one_more(db_session):
+    owner = await _owner(db_session, "quiet@agents.test")
+    goal_id = await goal_id_for(db_session, owner)
+    quiet = await _contact(db_session, owner, "quiet.com")
+    recent = await _contact(db_session, owner, "recent.com")
+    replied = await _contact(db_session, owner, "replied.com", CompanyStage.responded)
+    drafted = await _contact(db_session, owner, "drafted.com")
+    for person_id in (quiet, replied, drafted):
+        await _sent(db_session, owner, goal_id, person_id, 0, days_ago=8)
+    await _sent(db_session, owner, goal_id, recent, 0, days_ago=2)
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=owner,
+        person_id=drafted,
+        drafts=[{"channel": "email", "sequence_index": 1, "subject": "s", "body": "b"}],
+        goal_id=goal_id,
+    )
+
+    threads = await agent_sending.quiet_threads(
+        db_session, user_id=owner, goal_id=goal_id, quiet_for=timedelta(days=7)
+    )
+
+    assert [(t.domain, t.next_sequence) for t in threads] == [("quiet.com", 1)]
+    assert threads[0].last_body == "b" and threads[0].days_quiet == 8

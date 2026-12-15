@@ -22,15 +22,36 @@ logger = logging.getLogger(__name__)
 
 # Older threads are not watched: a reply after this long is not a reply to this outreach.
 WATCH_FOR = timedelta(days=45)
+# Replies come soonest after sending, so fresh threads are read on every run and
+# old ones rarely: the cron runs at :05 and :35, and this keeps the calls per
+# person small as the number of open threads grows.
+_FRESH = timedelta(days=3)
+_RECENT = timedelta(days=14)
+
+
+def due(sent_at: datetime, now: datetime) -> bool:
+    """Whether a thread sent at `sent_at` is read on this run."""
+    age = now - sent_at
+    first_half_hour = now.minute < 30
+    if age < _FRESH:
+        return True
+    if age < _RECENT:
+        return first_half_hour and now.hour % 6 == 0
+    return first_half_hour and now.hour == 6
+
+
 _MOVED_ON = (CompanyStage.researched.value, CompanyStage.contacted.value)
 
 
 async def check_replies(db: AsyncSession, *, user_id: UUID) -> int:
     """How many people were newly marked as replied. Nothing changes when the
     mailbox can't be read (no Gmail, or connected before reply tracking)."""
-    threads = await outreach_db.list_open_threads(
-        db, user_id=user_id, since=datetime.now(UTC) - WATCH_FOR
-    )
+    now = datetime.now(UTC)
+    threads = [
+        t
+        for t in await outreach_db.list_open_threads(db, user_id=user_id, since=now - WATCH_FOR)
+        if t[0].sent_at is not None and due(t[0].sent_at, now)
+    ]
     if not threads:
         return 0
     token = await connections_service.get_valid_oauth_access_token(
@@ -68,14 +89,5 @@ async def check_replies(db: AsyncSession, *, user_id: UUID) -> int:
     return len(marked)
 
 
-async def check_all(db: AsyncSession) -> int:
-    found = 0
-    for user_id in await outreach_db.users_with_open_threads(
-        db, since=datetime.now(UTC) - WATCH_FOR
-    ):
-        try:
-            found += await check_replies(db, user_id=user_id)
-        except Exception:  # noqa: BLE001 - one mailbox failing must not stop the others
-            logger.warning("reply check failed for a user", exc_info=True)
-            await db.rollback()
-    return found
+async def users_to_check(db: AsyncSession) -> list[UUID]:
+    return await outreach_db.users_with_open_threads(db, since=datetime.now(UTC) - WATCH_FOR)

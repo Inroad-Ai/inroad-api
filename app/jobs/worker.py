@@ -11,6 +11,7 @@ from arq.connections import RedisSettings
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
+from app.jobs.check_replies import check_user_replies_job
 from app.jobs.check_replies import cron_job as check_replies_cron
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
@@ -56,6 +57,7 @@ class WorkerSettings:
         func(research_agent_matches, timeout=RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS),
         # Never retried: an email that may have gone out must not go twice.
         func(send_scheduled_job, max_tries=1),
+        func(check_user_replies_job, timeout=300),
         *worker_functions(),
     ]
     cron_jobs = [

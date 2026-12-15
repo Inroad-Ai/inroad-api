@@ -71,3 +71,68 @@ async def test_an_industry_is_explored_through_the_api():
     ) as client:
         paths = (await client.get("/openapi.json")).json()["paths"]
     assert "post" in paths["/api/industries"] and "get" in paths["/api/industries/{job_id}"]
+
+
+async def test_a_journey_recommendation_is_asked_through_the_api():
+    import httpx
+
+    from app.main import app
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        paths = (await client.get("/openapi.json")).json()["paths"]
+    assert "post" in paths["/api/journey-recommendation"]
+
+
+async def test_the_journey_facts_come_from_the_draft_and_the_resume_never_links(db_session):
+    from app.schemas.onboarding import DraftRowIn, OnboardingDraftIn
+    from app.services import agent_journey
+    from app.services.onboarding import drafts
+    from tests.test_outreach import _make_profile
+
+    owner = await make_user(db_session, "journey-facts@onboarding.test")
+    assert await agent_journey.facts_for(db_session, user_id=owner) == {}
+
+    await drafts.save_draft(
+        db_session,
+        user_id=owner,
+        body=OnboardingDraftIn(
+            step=3,
+            rows=[
+                DraftRowIn(key="role", value="Founder"),
+                DraftRowIn(key="company", value="Bookly"),
+                DraftRowIn(key="github", value="https://github.com/someone"),
+            ],
+            about="I run a booking app for clinics",
+            goal="",
+        ),
+    )
+    await _make_profile(db_session, owner)
+
+    facts = await agent_journey.facts_for(db_session, user_id=owner)
+
+    assert facts["Role"] == "Founder" and facts["Company"] == "Bookly"
+    assert facts["Skills"] == "Python, Postgres, Kafka"
+    assert facts["Latest title"] == "Senior Backend Engineer"
+    assert "github" not in str(facts).lower()
+
+
+async def test_the_relay_uses_the_scope_a_route_asks_for(monkeypatch):
+    import httpx
+
+    from app.routers import tailor
+    from app.services import agents_client
+
+    scopes: list[str] = []
+
+    async def call(method, path, *, scope, **kwargs):
+        scopes.append(scope)
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(agents_client, "available", lambda: True)
+    monkeypatch.setattr(agents_client, "call", call)
+
+    await tailor._relay("POST", "/v1/journey-recommendation", scope="plans:read", json={})
+    await tailor._relay("POST", "/v1/tailor", json={})
+    assert scopes == ["plans:read", "plans:write"]

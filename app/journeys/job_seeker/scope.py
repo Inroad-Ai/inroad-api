@@ -8,10 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.db.session import get_db
+from app.goals import db as goals_db
 from app.goals import service as goals_service
 from app.journeys.job_seeker import service as job_seeker_service
 from app.journeys.job_seeker.service import JOURNEY
 
+GOAL_HEADER = "x-inroad-goal"
 _NOT_FOUND = AppError("goal_not_found", "Goal not found", status_code=404)
 
 
@@ -20,10 +22,14 @@ async def current_goal_id(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> UUID:
-    """The goal a job_seeker route acts on: the one in the path, or on the
-    pre-goals paths the person's default job search."""
+    """The goal a job_seeker route acts on: the one in the path; else the one
+    the person selected in the web app (X-Inroad-Goal) when it is one of their
+    own job searches; else their default job search."""
     raw = request.path_params.get("goal_id")
     if raw is None:
+        selected = await _selected_job_search(request, user_id, db)
+        if selected is not None:
+            return selected
         return (await job_seeker_service.default_goal(db, user_id=user_id)).id
     try:
         goal_id = UUID(str(raw))
@@ -33,3 +39,15 @@ async def current_goal_id(
     if goal.journey != JOURNEY:
         raise _NOT_FOUND
     return goal.id
+
+
+async def _selected_job_search(request: Request, user_id: UUID, db: AsyncSession) -> UUID | None:
+    """The header's goal, only if it is this person's job search. The web sends
+    whichever goal is selected, a founder goal included, so anything else is
+    ignored rather than refused."""
+    try:
+        goal_id = UUID(request.headers.get(GOAL_HEADER, ""))
+    except ValueError:
+        return None
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    return goal.id if goal is not None and goal.journey == JOURNEY else None

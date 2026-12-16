@@ -131,6 +131,19 @@ async def start_review(*, user_id: UUID, capability: str, delay_seconds: int = 0
         raise AGENTS_UNAVAILABLE
 
 
+async def plan_steps(*, user_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
+    """What the plan for a handed-off run has done so far."""
+    response = await call(
+        "GET",
+        f"/v1/plans/by-run/{run_id}/steps",
+        scope="plans:read",
+        params={"user_id": str(user_id)},
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+    return list(response.json().get("steps", []))
+
+
 async def delete_user(user_id: UUID) -> None:
     if available():
         await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")

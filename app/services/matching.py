@@ -21,7 +21,14 @@ from app.goals import runs as goal_runs
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
-from app.schemas.pipeline import LeftOut, MatchRunListResponse, MatchRunResult, Nudge
+from app.schemas.pipeline import (
+    LeftOut,
+    MatchRunListResponse,
+    MatchRunResult,
+    Nudge,
+    RunStep,
+)
+from app.services import agents_client
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +78,12 @@ async def get_latest_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID
         result.last_with_matches = await pipeline_run_db.latest_run_id_with_matches(
             db, user_id=user_id, goal_id=goal_id, kind=_KIND, excluding=run.id
         )
+    if run.handed_off_to and run.status == "running" and agents_client.available():
+        try:
+            steps = await agents_client.plan_steps(user_id=user_id, run_id=run.id)
+            result.steps = [RunStep.model_validate(s) for s in steps]
+        except AppError:  # the steps are a view; the run reads without them
+            logger.warning("match run steps not readable")
     return result
 
 

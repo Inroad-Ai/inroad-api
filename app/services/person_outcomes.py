@@ -47,13 +47,17 @@ async def set_outcome(
         return person
 
     values: dict[str, object] = await _undo(db, user_id=user_id, person=person, goal_id=goal_id)
-    repick = person.outcome == _WRONG_PERSON
+    # A meet people person has no company, so no contact pick to redo.
+    has_company = person.company_id is not None
+    repick = has_company and person.outcome == _WRONG_PERSON
     restored_status = values.get("email_status", person.email_status)
     restore = repick and await _should_restore(db, user_id=user_id, person=person, goal_id=goal_id)
 
     if wanted is not None:
-        was_primary = wanted == _WRONG_PERSON and await _is_primary(
-            db, user_id=user_id, person=person, goal_id=goal_id
+        was_primary = (
+            has_company
+            and wanted == _WRONG_PERSON
+            and await _is_primary(db, user_id=user_id, person=person, goal_id=goal_id)
         )
         await outcomes_db.insert_outcome(
             db,
@@ -67,7 +71,7 @@ async def set_outcome(
         values.update(outcome=wanted, outcome_at=datetime.now(UTC))
         if wanted == _BOUNCED and person.email:
             values["email_status"] = EmailStatus.bounced.value
-        if wanted == _WRONG_PERSON:
+        if wanted == _WRONG_PERSON and has_company:
             repick = True
             values.update(contact_rank=None, contact_reason=None, contact_fallback=False)
             await _release_primary(db, user_id=user_id, person=person, goal_id=goal_id)

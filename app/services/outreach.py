@@ -548,7 +548,8 @@ async def _run_steps(
     )
     who = ", ".join(filter(None, [person.name, person.title]))
     if company is not None:
-        who = f"{who} at {company.homepage_title or company.domain}"
+        # The domain, not the page title, which is often a slogan.
+        who = f"{who} at {company.domain}"
     state = {"completed": "done", "failed": "failed"}.get(run.status, "running")
     return [
         RunStep(label="Reading what we know about them", state="done", detail=who),

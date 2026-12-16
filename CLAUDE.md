@@ -87,7 +87,8 @@ silently is not.
   that journey uses stays there; code others use too stays in the layers here
   and is imported. One journey never imports from another. The first is
   `pipelines/founder_customers/` (see its README), plugged in by
-  `journeys/founder/`.
+  `journeys/founder/`. The second is `pipelines/meet_people/`, plugged in by
+  `journeys/meet_people/`.
 - `schemas/` — every request/response gets a Pydantic model here. Nothing
   crosses a router boundary without one.
 - `db/` — the only layer allowed to touch Postgres directly. Services call

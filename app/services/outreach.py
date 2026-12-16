@@ -9,6 +9,7 @@ get_outreach_draft_run for the result.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -69,6 +70,10 @@ _PREVIOUS_FOLLOW_UP_MISSING = AppError(
 )
 
 _LINKEDIN_MAX_CHARS = 600
+# Added to an AI-drafted email that lacks it; the user may delete it.
+OPT_OUT_LINE = "If this is not relevant, tell me and I won't write again."
+_SIMILAR_AT = 0.9
+_SIMILAR_TO_LAST = 10
 
 # Enough of the sender's history to ground one specific connection, not the
 # whole resume: a longer prompt buys nothing here and the model picks worse
@@ -357,6 +362,37 @@ def _prior_section(prior: list[OutreachDraft]) -> str:
     return "".join(parts)
 
 
+def with_opt_out(body: str) -> str:
+    if "won't write again" in body.lower() or "will not write again" in body.lower():
+        return body
+    return f"{body.rstrip()}\n\n{OPT_OUT_LINE}"
+
+
+def _shingles(text: str) -> set[tuple[str, ...]]:
+    words = re.findall(r"[^\W_]+", text.lower())
+    return {tuple(words[i : i + 5]) for i in range(len(words) - 4)}
+
+
+def similarity(a: str, b: str) -> float:
+    """Jaccard similarity of word 5-grams."""
+    left, right = _shingles(a), _shingles(b)
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+async def draft_warnings(db: AsyncSession, *, user_id: UUID, draft: OutreachDraft) -> list[str]:
+    """A warning only: an email that reads almost like one already sent."""
+    if draft.channel != OutreachChannel.email.value:
+        return []
+    sent = await outreach_db.recent_sent_bodies(
+        db, user_id=user_id, exclude_id=draft.id, limit=_SIMILAR_TO_LAST
+    )
+    if any(similarity(draft.body, body) >= _SIMILAR_AT for body in sent):
+        return ["message_too_similar"]
+    return []
+
+
 def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
     """Structured output that parsed is not the same as output worth
     showing: a blank field validates against the schema and renders as an
@@ -468,7 +504,7 @@ async def draft_outreach(
                 "channel": OutreachChannel.email.value,
                 "sequence_index": sequence_index,
                 "subject": drafted.email_subject,
-                "body": drafted.email_body,
+                "body": with_opt_out(drafted.email_body),
             },
             {
                 "channel": OutreachChannel.linkedin.value,

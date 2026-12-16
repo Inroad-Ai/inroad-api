@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
@@ -126,7 +126,9 @@ async def save_outreach_draft(
         edit=body,
         goal_id=goal_id,
     )
-    return OutreachDraftOut.model_validate(draft)
+    out = OutreachDraftOut.model_validate(draft)
+    out.warnings = await outreach_service.draft_warnings(db, user_id=user_id, draft=draft)
+    return out
 
 
 @router.post(
@@ -155,6 +157,10 @@ async def create_gmail_draft(
 async def send_outreach_email(
     person_id: UUID,
     sequence_index: int,
+    allow_risky: bool = Query(
+        default=False,
+        description="Send to an address that is not verified (accept_all, unverified, unknown).",
+    ),
     goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
@@ -162,7 +168,12 @@ async def send_outreach_email(
     """Irreversible: Gmail has no unsend. The confirm step is on the client,
     deliberately - a second server round trip would not make it any safer."""
     sent = await outreach_gmail_service.send_outreach_email(
-        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
+        db,
+        user_id=user_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        goal_id=goal_id,
+        allow_risky=allow_risky,
     )
     return GmailSendOut(message_id=sent.message_id, thread_id=sent.thread_id)
 

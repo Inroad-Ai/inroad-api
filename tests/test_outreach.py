@@ -146,7 +146,9 @@ async def test_drafting_persists_one_row_per_channel(db_session):
     by_channel = {draft.channel: draft for draft in drafts}
     assert set(by_channel) == {OutreachChannel.email.value, OutreachChannel.linkedin.value}
     assert by_channel["email"].subject == DRAFTED.email_subject
-    assert by_channel["email"].body == DRAFTED.email_body
+    # The opt-out line is added to an AI draft that lacks it.
+    assert by_channel["email"].body == outreach_service.with_opt_out(DRAFTED.email_body)
+    assert by_channel["email"].body.endswith(outreach_service.OPT_OUT_LINE)
     # A DM has no subject line, so the row carries none rather than a copy
     # of the email's.
     assert by_channel["linkedin"].subject is None

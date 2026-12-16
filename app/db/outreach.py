@@ -167,6 +167,26 @@ async def clear_sent(
     return draft
 
 
+async def recent_sent_bodies(
+    db: AsyncSession, *, user_id: UUID, exclude_id: UUID | None, limit: int = 10
+) -> list[str]:
+    """The bodies of the user's last sent emails, newest first, across goals."""
+    filters = [
+        OutreachDraft.user_id == user_id,
+        OutreachDraft.channel == "email",
+        OutreachDraft.sent_at.is_not(None),
+    ]
+    if exclude_id is not None:
+        filters.append(OutreachDraft.id != exclude_id)
+    result = await db.execute(
+        select(OutreachDraft.body)
+        .where(*filters)
+        .order_by(OutreachDraft.sent_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
 async def last_sent_by_company(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_ids: list[UUID]
 ) -> dict[UUID, datetime]:

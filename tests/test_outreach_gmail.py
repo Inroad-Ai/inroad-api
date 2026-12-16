@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.models.company import Company
@@ -585,6 +586,8 @@ async def test_sending_the_same_draft_twice_is_refused(db_session, monkeypatch):
 
 
 async def test_an_edit_re_arms_the_send(db_session, monkeypatch):
+    # Two sends in a row: the gap between sends has its own tests.
+    monkeypatch.setattr(settings, "send_min_gap_seconds", 0)
     user_id, person = await _setup(db_session, email="rearm@outreach.test")
     await _save_email_draft(db_session, user_id, person.id)
     await _connect_gmail(db_session, user_id)

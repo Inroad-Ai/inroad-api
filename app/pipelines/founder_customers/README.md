@@ -25,6 +25,8 @@ waits for it, and saves one result with competitors and customers. All the searc
 | `POST /api/goals/{goal_id}/founder/customers` | Starts a search for the goal's product, or returns the one already running |
 | `GET /api/goals/{goal_id}/founder/customers/latest` | The newest search: its status, competitors and customers |
 | `GET /api/goals/{goal_id}/founder/customers/{run_id}` | One search |
+| `POST /api/goals/{goal_id}/founder/product-read` | Reads the founder's website (run kind `founder_product_read`) |
+| `GET /api/goals/{goal_id}/founder/product-read/latest` | The newest read and the rows it suggests |
 
 A goal can exist before its product is complete. Starting a search then
 answers 422 `founder_product_incomplete` and names the missing parts.
@@ -84,3 +86,11 @@ folder: `app/journeys/registry.py`, `app/jobs/timeouts.py`,
 `app/models/__init__.py`, settings, rate limits and the migration.
 
 Tests: `tests/founder_customers/`.
+
+## Read my site
+
+`services/product_reads.py` and `jobs/read_product.py` send the website, and
+nothing else, to sourcing's `/v1/product-reads`, wait for it and keep the
+suggested rows in `founder_results` under the run's id. The product on the
+goal does not change: the founder uses the rows on the Your product page,
+which saves them with the usual `PATCH /api/goals/{id}`.

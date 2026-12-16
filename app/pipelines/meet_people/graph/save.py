@@ -12,11 +12,13 @@ from app.pipelines.meet_people.services.runs import FEW
 from app.pipelines.step_logging import logged_step
 
 FEW_NOTE = "We found {count} {people}. Try a wider place or more roles to find more."
+# Sourcing's note for one round; wrong once another round found people.
+_ROUND_NONE_KEPT = "No person passed the checks in this round."
 
 
 @logged_step("save")
 async def save(state: MeetPeopleState) -> dict[str, Any]:
-    notes = list(state.notes)
+    notes = [n for n in state.notes if not (state.people and n == _ROUND_NONE_KEPT)]
     if not state.needs_detail and len(state.people) < FEW:
         count = len(state.people)
         notes.append(FEW_NOTE.format(count=count, people="person" if count == 1 else "people"))

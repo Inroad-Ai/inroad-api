@@ -23,3 +23,18 @@ class DoNotContactOut(BaseModel):
     value: str
     reason: str | None
     created_at: datetime
+
+
+class DomainCheckItem(BaseModel):
+    status: Literal["ok", "missing", "unknown"]
+    message: str
+
+
+class DomainCheckOut(BaseModel):
+    """Whether the connected Gmail's domain is set up for sending: spf, dmarc,
+    dkim. Empty for a Gmail address, which Google manages."""
+
+    domain: str
+    managed_by_google: bool
+    checks: dict[str, DomainCheckItem] = Field(default_factory=dict)
+    message: str

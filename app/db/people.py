@@ -152,9 +152,13 @@ async def list_people(
 ) -> tuple[list[tuple[PersonModel, str]], int]:
     """(person, company_domain) pairs, newest-updated first, across every
     company the caller owns - what the contacts board's columns page
-    through. The join is inner, not outer: a person row never outlives its
-    company (ondelete='CASCADE'), so every row has one."""
-    filters = [PersonModel.user_id == user_id, PersonModel.goal_id == goal_id]
+    through. Only people with a company: a meet people person has none and
+    is read through that journey's own routes."""
+    filters = [
+        PersonModel.user_id == user_id,
+        PersonModel.goal_id == goal_id,
+        PersonModel.company_id.is_not(None),
+    ]
     if stage:
         filters.append(PersonModel.stage == stage)
 

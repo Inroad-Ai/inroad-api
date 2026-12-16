@@ -12,7 +12,8 @@ from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.core.errors import FounderProductIncomplete
 from app.pipelines.founder_customers.schemas.founder import FounderRun
-from app.pipelines.founder_customers.services import founder_runs
+from app.pipelines.founder_customers.schemas.product_read import ProductReadRun
+from app.pipelines.founder_customers.services import founder_runs, product_reads
 
 JOURNEY = "founder"
 
@@ -48,3 +49,21 @@ async def get_latest_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> F
         db, user_id=user_id, goal_id=goal_id, kind=founder_runs.KIND
     )
     return await founder_runs.read_run(db, user_id=user_id, run=run)
+
+
+async def start_product_read(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, website: str
+) -> PipelineRun:
+    """Reads the founder's own website to suggest the Your product rows."""
+    goal = await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    return await product_reads.start_read(db, user_id=user_id, goal_id=goal.id, website=website)
+
+
+async def get_latest_product_read(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> ProductReadRun:
+    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    run = await goal_runs.get_latest_goal_run(
+        db, user_id=user_id, goal_id=goal_id, kind=product_reads.KIND
+    )
+    return await product_reads.read_run(db, user_id=user_id, run=run)

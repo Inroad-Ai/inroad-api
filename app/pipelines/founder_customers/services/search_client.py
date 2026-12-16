@@ -7,6 +7,10 @@ import time
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
+from app.pipelines.founder_customers.schemas.product_read import (
+    SourcingProductRead,
+    SourcingProductReadRequest,
+)
 from app.pipelines.founder_customers.schemas.sourcing import (
     SourcingCustomerSearch,
     SourcingCustomerSearchRequest,
@@ -65,4 +69,43 @@ class CustomerSearchClient(SourcingClient):
             timeout=timeout,
             clock=clock,
             on_read=on_read,
+        )
+
+    async def submit_product_read(self, request: SourcingProductReadRequest) -> SourcingProductRead:
+        """Safe to retry: the same request_id always names the same read."""
+        response = await self._send(
+            "POST",
+            "/v1/product-reads",
+            scope=SCOPE_RESEARCH_COLLECT,
+            json=request.model_dump(mode="json"),
+            expected=(200, 202),
+        )
+        read = self._parse(response, SourcingProductRead, "product read")
+        if read.request_id != request.request_id:
+            raise SourcingProtocolError("response names a different request_id")
+        return read
+
+    async def get_product_read(self, read_id: UUID) -> SourcingProductRead:
+        response = await self._send(
+            "GET", f"/v1/product-reads/{read_id}", scope=SCOPE_RESEARCH_READ, expected=(200,)
+        )
+        read = self._parse(response, SourcingProductRead, "product read")
+        if read.id != read_id:
+            raise SourcingProtocolError("response names a different read")
+        return read
+
+    async def wait_for_product_read(
+        self,
+        read_id: UUID,
+        *,
+        poll_interval: float = POLL_INTERVAL_SECONDS,
+        timeout: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> SourcingProductRead:
+        return await self._poll(
+            lambda: self.get_product_read(read_id),
+            "product read",
+            max_interval=poll_interval,
+            timeout=timeout,
+            clock=clock,
         )

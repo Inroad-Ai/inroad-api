@@ -44,6 +44,9 @@ class OutreachDraftOut(BaseModel):
     scheduled_for: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    # Saved anyway. "message_too_similar": this email reads almost like one
+    # already sent, which mail filters notice.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class OutreachDraftRunResult(PipelineRunOut):

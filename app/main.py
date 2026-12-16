@@ -45,6 +45,7 @@ from app.routers import (
     research,
     resume,
     review,
+    sender_domain,
     tailor,
     today,
 )
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
     _include_goal_scoped(today.router)
     _include_goal_scoped(review.router)
     app.include_router(do_not_contact.router)
+    app.include_router(sender_domain.router)
     app.include_router(goals_routes.router)
     app.include_router(ask.router)
     app.include_router(projects.router)

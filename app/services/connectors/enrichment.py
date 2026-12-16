@@ -122,6 +122,18 @@ def _miss_key(
     return f"{accounts}:{(domain or organization_name or '').lower()}:{name.strip().lower()}"
 
 
+class ContactOptedOut(Exception):
+    """A provider answered 451: the person asked it to stop using their data.
+    Raised only to callers that ask for it (waterfall's raise_opt_out)."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(f"{provider} reports the person opted out")
+        self.provider = provider
+
+
+_OPTED_OUT_STATUS = 451
+
+
 async def waterfall(
     credentials: dict[str, str],
     *,
@@ -129,6 +141,7 @@ async def waterfall(
     organization_name: str | None,
     domain: str | None,
     before_lookup: Callable[[], Awaitable[None]] | None = None,
+    raise_opt_out: bool = False,
 ) -> tuple[ContactMatch | None, str | None]:
     """(None, None) means at least one connected provider was tried and none
     had anything new - not an error. Raises if every provider that was
@@ -140,7 +153,11 @@ async def waterfall(
     is actionable by them.
 
     `before_lookup` runs before each provider call (never for a remembered
-    miss), so a caller can count the lookup or refuse it by raising."""
+    miss), so a caller can count the lookup or refuse it by raising.
+
+    With `raise_opt_out`, a 451 from any provider raises ContactOptedOut at
+    once, so the caller can drop the person; without it a 451 is one more
+    refusal, as before."""
     miss_key = _miss_key(credentials, name, organization_name, domain)
     if await _misses.has(miss_key):
         return None, None
@@ -157,6 +174,8 @@ async def waterfall(
         try:
             match = await _lookup(provider, credential, name, organization_name, domain)
         except httpx.HTTPStatusError as exc:
+            if raise_opt_out and exc.response.status_code == _OPTED_OUT_STATUS:
+                raise ContactOptedOut(provider) from None
             logger.warning(
                 "%s rejected the match request: %s %s",
                 provider,

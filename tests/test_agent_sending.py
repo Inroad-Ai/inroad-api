@@ -25,7 +25,11 @@ from tests.test_today import _company
 async def _contact(db, owner, domain: str, stage: CompanyStage | None = None):
     company_id = await _company(db, owner, domain, stage)
     person_id = await db.scalar(select(Company.primary_contact_id).where(Company.id == company_id))
-    await db.execute(update(Person).where(Person.id == person_id).values(email=f"ceo@{domain}"))
+    await db.execute(
+        update(Person)
+        .where(Person.id == person_id)
+        .values(email=f"ceo@{domain}", email_status="verified")
+    )
     return person_id
 
 

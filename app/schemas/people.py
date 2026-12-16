@@ -31,7 +31,8 @@ class PersonOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    company_id: UUID
+    # Null for a meet people person (no company in the goal).
+    company_id: UUID | None = None
     name: str
     role_category: PersonRole
     title: str | None = None

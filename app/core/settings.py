@@ -93,6 +93,36 @@ class Settings(BaseSettings):
     )
     # Emails one person may send in any rolling 24 hours, across all goals.
     send_daily_cap: int = Field(default=30, ge=1, le=500, validation_alias="INROAD_SEND_DAILY_CAP")
+    # Sender protection (services/send_guard.py). The trust gate refuses
+    # guessed and bounced addresses, and risky ones unless the user insists.
+    send_trust_gate_enabled: bool = Field(
+        default=True, validation_alias="INROAD_SEND_TRUST_GATE_ENABLED"
+    )
+    # Seconds between two sends from one user.
+    send_min_gap_seconds: int = Field(
+        default=120, ge=0, le=3600, validation_alias="INROAD_SEND_MIN_GAP_SECONDS"
+    )
+    # A new sender's slow start: under 7 days up to 10 a day, under 14 up to 20,
+    # then send_daily_cap. Days count from the user's first send.
+    send_ramp_days: tuple[int, int] = Field(
+        default=(7, 14), validation_alias="INROAD_SEND_RAMP_DAYS"
+    )
+    send_ramp_caps: tuple[int, int] = Field(
+        default=(10, 20), validation_alias="INROAD_SEND_RAMP_CAPS"
+    )
+    # Sending pauses when this many of the last send_bounce_window sends
+    # bounced within send_bounce_days.
+    send_bounce_window: int = Field(
+        default=20, ge=1, le=500, validation_alias="INROAD_SEND_BOUNCE_WINDOW"
+    )
+    send_bounce_limit: int = Field(
+        default=2, ge=1, le=100, validation_alias="INROAD_SEND_BOUNCE_LIMIT"
+    )
+    send_bounce_days: int = Field(
+        default=7, ge=1, le=90, validation_alias="INROAD_SEND_BOUNCE_DAYS"
+    )
+    # Follow-ups after the first email, at most.
+    followups_max: int = Field(default=2, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
     # Goal runs working at once for one person, across all their goals. Extra
     # runs stay pending until the dispatcher cron finds a free slot.
     max_concurrent_runs_per_user: int = Field(
@@ -120,6 +150,10 @@ class Settings(BaseSettings):
     # Sourcing's customer search deadline (600 s) plus room for the queue.
     sourcing_customer_search_timeout_seconds: float = Field(
         default=720.0, gt=0, validation_alias="INROAD_SOURCING_CUSTOMER_SEARCH_TIMEOUT_SECONDS"
+    )
+    # Sourcing's people search deadline (180 s) plus room for the queue.
+    sourcing_people_search_timeout_seconds: float = Field(
+        default=240.0, gt=0, validation_alias="INROAD_SOURCING_PEOPLE_SEARCH_TIMEOUT_SECONDS"
     )
 
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a

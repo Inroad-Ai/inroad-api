@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.contact_ledger import ContactLedger
 from app.models.do_not_contact import DoNotContact
+from app.models.person import Person
 
 
 async def lock_user_sends(db: AsyncSession, *, user_id: UUID) -> None:
@@ -65,6 +66,40 @@ async def record_send(db: AsyncSession, *, user_id: UUID, goal_id: UUID, email: 
     db.add(row)
     await db.flush()
     return row.id
+
+
+async def first_and_last_send(
+    db: AsyncSession, *, user_id: UUID
+) -> tuple[datetime | None, datetime | None]:
+    row = (
+        await db.execute(
+            select(func.min(ContactLedger.sent_at), func.max(ContactLedger.sent_at)).where(
+                ContactLedger.user_id == user_id
+            )
+        )
+    ).one()
+    return row[0], row[1]
+
+
+async def recent_bounces(db: AsyncSession, *, user_id: UUID, window: int, since: datetime) -> int:
+    """Addresses among the user's last `window` sends whose person was marked
+    bounced since `since`."""
+    last_sent = (
+        select(ContactLedger.email)
+        .where(ContactLedger.user_id == user_id)
+        .order_by(ContactLedger.sent_at.desc())
+        .limit(window)
+        .subquery()
+    )
+    count = await db.scalar(
+        select(func.count(func.distinct(func.lower(Person.email)))).where(
+            Person.user_id == user_id,
+            func.lower(Person.email).in_(select(last_sent.c.email)),
+            Person.outcome == "bounced",
+            Person.outcome_at >= since,
+        )
+    )
+    return count or 0
 
 
 async def release_send(db: AsyncSession, *, user_id: UUID, ledger_id: UUID) -> None:

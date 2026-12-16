@@ -140,6 +140,42 @@ async def test_enough_people_in_round_0_means_no_widening(db_session, setup, mon
     assert result.widen_prompts == []
 
 
+async def test_no_wider_round_when_it_would_repeat_the_same_searches(
+    db_session, setup, monkeypatch
+):
+    from tests.meet_people.fakes import PLAN
+
+    narrow = {**PLAN, "places": [], "role_synonyms": []}
+    fake = FakeSourcing({0: {"people": FIVE[:2], "plan": narrow}})
+
+    _, _, result = await _run(db_session, monkeypatch, fake, "meet-norepeat@example.com")
+
+    assert [b["round"] for b in fake.sent] == [0]
+    assert result.counts.rounds == 1 and len(result.people) == 2
+
+
+async def test_synonyms_alone_go_straight_to_round_2(db_session, setup, monkeypatch):
+    from tests.meet_people.fakes import PLAN
+
+    plan = {**PLAN, "places": []}
+    fake = FakeSourcing(
+        {
+            0: {
+                "people": FIVE[:2],
+                "plan": plan,
+                "notes": ["No person passed the checks in this round."],
+            },
+            2: {"people": FIVE[2:], "plan": plan},
+        }
+    )
+
+    _, _, result = await _run(db_session, monkeypatch, fake, "meet-synonyms@example.com")
+
+    assert [b["round"] for b in fake.sent] == [0, 2]
+    assert len(result.people) == 5
+    assert "No person passed the checks in this round." not in result.notes
+
+
 async def test_too_few_widens_twice_then_says_so(db_session, setup, monkeypatch):
     fake = FakeSourcing({0: {"people": FIVE[:2]}, 1: {"people": []}, 2: {"people": []}})
 

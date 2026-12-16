@@ -29,14 +29,29 @@ async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
     return {"people": kept, "round_people": [], "removed": dict(removed)}
 
 
+def _wider(round_: int, plan) -> bool:
+    """Whether sourcing would search anything new in this round. Round 1 moves
+    to the second place; round 2 also searches by the role synonyms."""
+    if round_ == 1:
+        return len(plan.places) > 1
+    return round_ == 2 and (len(plan.places) > 1 or bool(plan.role_synonyms))
+
+
+def _next_round(state: MeetPeopleState) -> int | None:
+    assert state.plan is not None
+    return next((r for r in range(state.round + 1, LAST_ROUND + 1) if _wider(r, state.plan)), None)
+
+
 def widen_or_score(state: MeetPeopleState) -> str:
-    """Another, wider round when too few people passed. Never padded."""
+    """Another, wider round when too few people passed and a wider round would
+    search something new; a repeat of the same searches finds nobody new.
+    Never padded."""
     if state.needs_detail or state.plan is None or state.plan.too_vague:
         return "score"
-    if len(state.people) < ENOUGH and state.round < LAST_ROUND:
+    if len(state.people) < ENOUGH and _next_round(state) is not None:
         return "next_round"
     return "score"
 
 
 async def next_round(state: MeetPeopleState) -> dict[str, Any]:
-    return {"round": state.round + 1, "search": None}
+    return {"round": _next_round(state), "search": None}

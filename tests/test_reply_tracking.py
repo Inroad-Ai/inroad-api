@@ -7,6 +7,7 @@ from __future__ import annotations
 import httpx
 from sqlalchemy import select
 
+from app.core.settings import settings
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -33,6 +34,8 @@ def _gmail(monkeypatch, sends: list[dict]) -> None:
 
 
 async def test_a_follow_up_goes_into_the_first_messages_thread(db_session, monkeypatch):
+    # Two sends in a row: the gap between sends has its own tests.
+    monkeypatch.setattr(settings, "send_min_gap_seconds", 0)
     sends: list[dict] = []
     _gmail(monkeypatch, sends)
     owner = await _owner(db_session, "thread@reply.test")

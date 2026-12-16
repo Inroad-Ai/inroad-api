@@ -79,6 +79,25 @@ async def _run(db_session, monkeypatch, fake: FakeSourcing, email: str, intent=N
     return user_id, goal, result
 
 
+async def test_a_run_started_by_the_goal_alone_uses_the_goals_words(db_session, setup, monkeypatch):
+    from app.goals import runs as goal_runs
+
+    fake = FakeSourcing()
+    use_sourcing(monkeypatch, fake)
+    user_id = await make_user(db_session, "meet-bare@example.com")
+    goal = await meet_goal(db_session, user_id)
+    # What onboarding and the goal runs route do: no params.
+    run = await goal_runs.start_goal_run(
+        db_session, user_id=user_id, goal_id=goal.id, kind="meet_people_find"
+    )
+
+    await job_module.find_people_job({}, str(run.id), str(user_id), str(goal.id))
+
+    result = await meet_service.get_run(db_session, user_id=user_id, goal_id=goal.id, run_id=run.id)
+    assert result.status == "completed" and len(result.people) == 5
+    assert fake.sent[0]["who"] == "Product managers at fintech startups"
+
+
 async def test_starting_twice_returns_the_same_run(db_session, setup):
     user_id = await make_user(db_session, "meet-twice@example.com")
     goal = await meet_goal(db_session, user_id)

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.goals import runs as goal_runs
+from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
@@ -39,10 +40,18 @@ async def start_run(
 
 
 async def load_intent(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MeetPeopleIntent:
+    """The run's own copy of the goal's words. A run started from the goal
+    alone (onboarding, the goal runs route) has none: the goal's intent then."""
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
     if run is None or run.kind != KIND:
         raise MeetRunNotFound()
-    return MeetPeopleIntent.model_validate((run.params or {})["intent"])
+    saved = (run.params or {}).get("intent")
+    if saved is None:
+        if run.goal_id is None:
+            raise MeetRunNotFound()
+        goal = await goals_service.get_goal(db, user_id=user_id, goal_id=run.goal_id)
+        saved = goal.intent
+    return MeetPeopleIntent.model_validate(saved)
 
 
 def _person(person, sources) -> MeetPerson:

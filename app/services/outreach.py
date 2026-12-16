@@ -37,6 +37,7 @@ from app.schemas.outreach import (
     OutreachDraftRunResult,
     WaitingDraft,
 )
+from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
 from app.services import people_records
 from app.services import profile as profile_service
@@ -521,8 +522,38 @@ async def _run_result(
         update={
             "sequence_index": (run.params or {}).get("sequence_index", 0),
             "drafts": [OutreachDraftOut.model_validate(row) for row in drafts],
+            "steps": await _run_steps(
+                db, user_id=user_id, goal_id=goal_id, person_id=person_id, run=run
+            ),
         }
     )
+
+
+async def _run_steps(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, run: PipelineRun
+) -> list[RunStep]:
+    """Read from the run and its step row: what the draft job has done so far."""
+    step = await pipeline_step_db.get_latest_step(
+        db, pipeline_run_id=run.id, step_name=DRAFT_STEP_NAME
+    )
+    if step is None:
+        if run.status in ("pending", "running"):
+            return [RunStep(label="Waiting for a free worker", state="running")]
+        return []
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+    )
+    who = ", ".join(filter(None, [person.name, person.title]))
+    if company is not None:
+        who = f"{who} at {company.homepage_title or company.domain}"
+    state = {"completed": "done", "failed": "failed"}.get(run.status, "running")
+    return [
+        RunStep(label="Reading what we know about them", state="done", detail=who),
+        RunStep(label="Writing the email and LinkedIn message", state=state),
+    ]
 
 
 async def get_outreach_draft_run(

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.pipeline import PipelineRunOut
+from app.schemas.pipeline import PipelineRunOut, RunStep
 
 
 class OutreachChannel(StrEnum):
@@ -51,6 +51,8 @@ class OutreachDraftRunResult(PipelineRunOut):
     # Empty until the run completes; a completed draft run always carries
     # both channel rows at the sequence position it drafted.
     drafts: list[OutreachDraftOut] = Field(default_factory=list)
+    # What the job is doing, so the page can show it while it waits.
+    steps: list[RunStep] = Field(default_factory=list)
 
 
 class OutreachDraftEdit(BaseModel):

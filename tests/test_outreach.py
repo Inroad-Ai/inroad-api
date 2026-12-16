@@ -1358,7 +1358,7 @@ async def test_a_draft_run_says_what_it_is_doing(db_session, monkeypatch):
         db_session, pipeline_run_id=run.id, step_name="draft_outreach"
     )
     assert await steps() == [
-        ("Reading what we know about them", "done", "Jane Doe, CEO at acme.com"),
+        ("Reading what we know about them", "done", "Jane Doe, CEO at Acme"),
         ("Writing the email and LinkedIn message", "running", None),
     ]
 

@@ -15,4 +15,5 @@ SPEC = JourneySpec(
         "app.jobs.draft_outreach:draft_outreach_job",
     ),
     router="app.journeys.job_seeker.routes:router",
+    default_title="Job search",
 )

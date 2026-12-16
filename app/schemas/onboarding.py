@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.profile import RegionOption, WorkPreferenceOption
+from app.goals.schemas import GoalOut
+from app.schemas.pipeline import PipelineRunOut
+from app.schemas.profile import (
+    ProfileOut,
+    ProfileUpsert,
+    RegionOption,
+    WorkPreferenceOption,
+)
 
 JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people"]
 RowKey = Literal[
@@ -48,6 +55,25 @@ class DraftRowIn(BaseModel):
         return cleaned or None
 
 
+class UnderstandFields(BaseModel):
+    """What the profile and the match are filled from once the person confirms."""
+
+    target_roles: list[str]
+    work_preference: list[WorkPreferenceOption]
+    regions: list[RegionOption]
+    location: str | None
+    years_experience: int | None
+    skills: list[str]
+
+
+class ConfirmedAnswers(BaseModel):
+    """What the person confirmed at step 3, kept so a return lands back where
+    they left off. `intent` is the journey's own details."""
+
+    fields: UnderstandFields
+    intent: dict[str, Any] = Field(default_factory=dict)
+
+
 class OnboardingDraftOut(BaseModel):
     lookup_status: LookupStatus
     name: str | None
@@ -56,6 +82,7 @@ class OnboardingDraftOut(BaseModel):
     about: str
     goal: str
     journey: JourneyKey | None
+    confirmed: ConfirmedAnswers | None = None
 
 
 class OnboardingDraftIn(BaseModel):
@@ -65,6 +92,7 @@ class OnboardingDraftIn(BaseModel):
     about: str = Field(default="", max_length=4000)
     goal: str = Field(default="", max_length=2000)
     journey: JourneyKey | None = None
+    confirmed: ConfirmedAnswers | None = None
 
 
 class UnderstandIn(BaseModel):
@@ -82,17 +110,6 @@ class UnderstandConfirm(BaseModel):
     label: str
     question: str
     value: str
-
-
-class UnderstandFields(BaseModel):
-    """What the profile and the match are filled from once the person confirms."""
-
-    target_roles: list[str]
-    work_preference: list[WorkPreferenceOption]
-    regions: list[RegionOption]
-    location: str | None
-    years_experience: int | None
-    skills: list[str]
 
 
 class UnderstandOut(BaseModel):
@@ -114,3 +131,22 @@ class LinkReadOut(BaseModel):
     rows: list[DraftRow]
     name: str | None = None
     about: str | None = None
+
+
+class OnboardingCompleteIn(BaseModel):
+    """Everything onboarding finishes with, in one call."""
+
+    journey: JourneyKey
+    profile: ProfileUpsert
+    # The person's goal sentence; it titles the goal.
+    title: str = Field(default="", max_length=120)
+    # The journey's own details (industry, who to meet), checked against the
+    # journey before anything is saved.
+    intent: dict[str, Any] = Field(default_factory=dict)
+
+
+class OnboardingCompleteOut(BaseModel):
+    profile: ProfileOut
+    goal: GoalOut
+    # None when the journey has no search yet, or the queue was down.
+    run: PipelineRunOut | None = None

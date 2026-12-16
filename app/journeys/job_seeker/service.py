@@ -54,3 +54,10 @@ async def default_goal(db: AsyncSession, *, user_id: UUID) -> Goal:
     return await goals_service.update_goal(
         db, user_id=user_id, goal_id=goal.id, body=GoalUpdate(intent=fresh.model_dump(mode="json"))
     )
+
+
+async def current_default_goal(db: AsyncSession, *, user_id: UUID) -> Goal | None:
+    """Like default_goal, but a read: never creates a goal."""
+    if await find_default_goal(db, user_id=user_id) is None:
+        return None
+    return await default_goal(db, user_id=user_id)

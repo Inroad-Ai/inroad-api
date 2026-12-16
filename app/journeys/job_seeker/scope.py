@@ -24,13 +24,17 @@ async def current_goal_id(
 ) -> UUID:
     """The goal a job_seeker route acts on: the one in the path; else the one
     the person selected in the web app (X-Inroad-Goal) when it is one of their
-    own job searches; else their default job search."""
+    own job searches; else their default job search. A person with none gets
+    a 404: onboarding creates the goal, a request never does."""
     raw = request.path_params.get("goal_id")
     if raw is None:
         selected = await _selected_job_search(request, user_id, db)
         if selected is not None:
             return selected
-        return (await job_seeker_service.default_goal(db, user_id=user_id)).id
+        goal = await job_seeker_service.current_default_goal(db, user_id=user_id)
+        if goal is None:
+            raise _NOT_FOUND
+        return goal.id
     try:
         goal_id = UUID(str(raw))
     except ValueError as exc:

@@ -25,7 +25,9 @@ def _limit_reached() -> AppError:
     )
 
 
-def _validated_intent(journey: str, intent: dict[str, Any]) -> dict[str, Any]:
+def validate_intent(journey: str, intent: dict[str, Any]) -> dict[str, Any]:
+    """The intent as the journey stores it, or a 422. Public so onboarding can
+    check a goal's details before saving anything."""
     spec = get_journey(journey)
     try:
         return spec.intent_model.model_validate(intent).model_dump(mode="json")
@@ -73,7 +75,7 @@ async def get_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal:
 async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> Goal:
     spec = get_journey(body.journey)
     facts = await _profile_facts(db, user_id=user_id, fields=spec.profile_fields)
-    intent = _validated_intent(body.journey, {**facts, **body.intent})
+    intent = validate_intent(body.journey, {**facts, **body.intent})
 
     await goals_db.lock_user_goals(db, user_id=user_id)
     if await goals_db.count_active(db, user_id=user_id) >= settings.goals_max_active:
@@ -95,7 +97,7 @@ async def update_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: G
             raise AppError("goal_duplicate", "You already have a goal like this.", status_code=409)
         values["title"] = body.title
     if body.intent is not None:
-        values["intent"] = _validated_intent(goal.journey, {**goal.intent, **body.intent})
+        values["intent"] = validate_intent(goal.journey, {**goal.intent, **body.intent})
         values["intent_version"] = goal.intent_version + 1
     if not values:
         return goal

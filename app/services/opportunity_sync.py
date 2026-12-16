@@ -99,10 +99,10 @@ def snapshot_hash(profile: IntelligenceProfile) -> str:
 
 
 async def _goal_for(db: AsyncSession, user_id: UUID) -> Goal | None:
-    """The person's job search, or None when it cannot be made (the goal cap is
-    full): one user's goals never stop the sync for the others."""
+    """The person's job search, or None when they have none (a founder, say) or
+    it cannot be read: one user's goals never stop the sync for the others."""
     try:
-        return await job_seeker_service.default_goal(db, user_id=user_id)
+        return await job_seeker_service.current_default_goal(db, user_id=user_id)
     except AppError:
         return None
 

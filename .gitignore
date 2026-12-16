@@ -11,3 +11,7 @@ venv/
 
 # Real profiles and their marks for the matching eval set.
 evals/matching/private/
+
+# Real addresses for the seed script. Never commit these.
+scripts/*.csv
+*consented*.csv

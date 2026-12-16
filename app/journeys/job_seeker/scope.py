@@ -41,6 +41,16 @@ async def current_goal_id(
     return goal.id
 
 
+async def current_job_search(request: Request, user_id: UUID, db: AsyncSession) -> UUID | None:
+    """As current_goal_id, for reads: a person with no job search stays without
+    one rather than getting a default made for them."""
+    selected = await _selected_job_search(request, user_id, db)
+    if selected is not None:
+        return selected
+    goal = await job_seeker_service.find_default_goal(db, user_id=user_id)
+    return goal.id if goal else None
+
+
 async def selected_goal_id(
     request: Request,
     user_id: UUID = Depends(require_user_id),

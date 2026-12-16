@@ -55,3 +55,29 @@ async def test_review_and_messages_follow_a_selected_founder_goal(db_session):
     assert await selected_goal_id(_request(str(founder.id)), user, db_session) == founder.id
     assert await selected_goal_id(_request(str(theirs.id)), user, db_session) == default.id
     assert await selected_goal_id(_request(None), user, db_session) == default.id
+
+
+async def test_the_latest_match_follows_the_selected_job_search(db_session):
+    """Home and Companies poll /api/companies/match/latest, which has no goal in its path."""
+    from app.db import pipeline_run as pipeline_run_db
+    from app.goals import db as goals_db
+    from app.routers.companies_match import get_latest_match
+
+    user = await make_user(db_session, "header-match@goal.test")
+    default = await job_seeker_service.default_goal(db_session, user_id=user)
+    second = await goals_db.create_goal(
+        db_session, user_id=user, journey="job_seeker", title="Second search", intent={}
+    )
+    old = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=default.id, kind="company_match"
+    )
+    new = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=second.id, kind="company_match"
+    )
+
+    async def latest(goal: str | None):
+        found = await get_latest_match(_request(goal), user_id=user, db=db_session)
+        return found.id
+
+    assert await latest(str(second.id)) == new.id
+    assert await latest(None) == old.id

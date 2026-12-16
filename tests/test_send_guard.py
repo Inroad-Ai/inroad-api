@@ -65,6 +65,8 @@ async def _send(db, user_id, goal_id, person):
 
 @pytest.fixture
 async def two_goals(db_session, monkeypatch):
+    # These tests send back to back; the gap has its own tests.
+    monkeypatch.setattr(settings, "send_min_gap_seconds", 0)
     user_id = await make_user(db_session, "guard@example.com")
     goal_a = await _goal(db_session, user_id, "A")
     goal_b = await _goal(db_session, user_id, "B")

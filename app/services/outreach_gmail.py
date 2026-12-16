@@ -57,6 +57,8 @@ class _Outgoing:
     sent_at: datetime | None
     # The earlier sent step's thread, so a follow-up lands in it.
     thread_id: str | None = None
+    # How far the address is trusted (services/email_trust.py).
+    email_status: str | None = None
 
 
 async def _resolve(
@@ -124,6 +126,7 @@ async def _resolve(
         body=email_draft.body,
         sent_at=email_draft.sent_at,
         thread_id=earlier[-1] if earlier else None,
+        email_status=person.email_status,
     )
 
 
@@ -146,7 +149,13 @@ async def create_gmail_draft(
 
 
 async def send_outreach_email(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = 0,
+    allow_risky: bool = False,
 ) -> GmailSend:
     """Sends the saved draft, as the user, from their own mailbox. The
     person's stage is deliberately left alone: moving the pipeline is a
@@ -162,7 +171,14 @@ async def send_outreach_email(
         raise _ALREADY_SENT
 
     ledger_id = await send_guard.check_and_record(
-        db, user_id=user_id, goal_id=goal_id, email=outgoing.to
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        email=outgoing.to,
+        email_status=outgoing.email_status,
+        body=outgoing.body,
+        sequence_index=sequence_index,
+        allow_risky=allow_risky,
     )
 
     # Marked before the call, not after. If the response is lost in transit
@@ -215,7 +231,13 @@ async def send_outreach_email(
 
 
 async def check_sendable(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = 0,
+    allow_risky: bool = False,
 ) -> None:
     """Raises every refusal a send would give now, without sending. The person
     row lock _resolve takes is released by the caller's next commit."""
@@ -224,3 +246,9 @@ async def check_sendable(
     )
     if outgoing.sent_at is not None:
         raise _ALREADY_SENT
+    send_guard.check_message(
+        email_status=outgoing.email_status,
+        body=outgoing.body,
+        sequence_index=sequence_index,
+        allow_risky=allow_risky,
+    )

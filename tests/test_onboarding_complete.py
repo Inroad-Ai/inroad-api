@@ -111,9 +111,10 @@ async def test_only_a_journey_with_a_search_starts_one(db_session, pool):
         "job_seeker": True,
         "founder": False,
         "explore": False,
-        "meet_people": False,
+        # Who to meet is enough to search: the goal holds it.
+        "meet_people": True,
     }
-    assert len(pool.enqueued) == 1
+    assert len(pool.enqueued) == 2
 
 
 async def test_the_job_goal_carries_the_profile_the_person_confirmed(db_session, pool):

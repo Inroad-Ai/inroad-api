@@ -438,3 +438,51 @@ async def test_another_users_matches_never_become_the_pointer(db_session):
     )
 
     assert latest.last_with_matches is None
+
+
+async def _handed_off_run(db_session, monkeypatch, email):
+    _patch_pool(monkeypatch)
+    owner = await make_user(db_session, email)
+    goal = await goal_for(db_session, owner)
+    run = await matching_service.start_match_run(db_session, user_id=owner, goal_id=goal.id)
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=owner, run_id=run.id, to="inroad-agents"
+    )
+    return owner, goal, run
+
+
+async def test_a_running_run_handed_to_agents_shows_their_steps(db_session, monkeypatch):
+    from app.services import agents_client
+
+    owner, goal, run = await _handed_off_run(db_session, monkeypatch, "steps@matching.test")
+    step = {"label": "Finding open roles", "state": "done", "detail": "19 open roles found"}
+    asked: list[tuple] = []
+
+    async def plan_steps(*, user_id, run_id):
+        asked.append((user_id, run_id))
+        return [step]
+
+    monkeypatch.setattr(agents_client, "available", lambda: True)
+    monkeypatch.setattr(agents_client, "plan_steps", plan_steps)
+
+    latest = await matching_service.get_latest_match_run(db_session, user_id=owner, goal_id=goal.id)
+
+    assert [s.model_dump() for s in latest.steps] == [step]
+    assert asked == [(owner, run.id)]
+
+
+async def test_the_run_still_reads_when_agents_cannot_say_what_it_is_doing(db_session, monkeypatch):
+    from app.services import agents_client
+
+    owner, goal, _ = await _handed_off_run(db_session, monkeypatch, "nosteps@matching.test")
+
+    async def down(*, user_id, run_id):
+        raise agents_client.AGENTS_UNAVAILABLE
+
+    monkeypatch.setattr(agents_client, "available", lambda: True)
+    monkeypatch.setattr(agents_client, "plan_steps", down)
+
+    latest = await matching_service.get_latest_match_run(db_session, user_id=owner, goal_id=goal.id)
+
+    assert latest.steps == [] and latest.status.value == "running"

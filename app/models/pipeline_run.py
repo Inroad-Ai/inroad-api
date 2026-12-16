@@ -38,6 +38,8 @@ class PipelineRun(Base):
     # branches on.
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # "inroad-agents" while the super agent runs it; agents finishes it.
+    handed_off_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

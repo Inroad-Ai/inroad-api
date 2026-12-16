@@ -29,6 +29,7 @@ class UserSettingsOut(BaseModel):
     # that could drift from the backend's own limit.
     max_sequence_index: int
     opportunity_alerts_enabled: bool
+    daily_review_enabled: bool
 
 
 class UserSettingsUpdate(BaseModel):
@@ -36,3 +37,4 @@ class UserSettingsUpdate(BaseModel):
 
     follow_up_cadence: FollowUpCadence | None = None
     opportunity_alerts_enabled: bool | None = None
+    daily_review_enabled: bool | None = None

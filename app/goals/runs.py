@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -8,16 +9,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
-from app.journeys.registry import get_journey
+from app.goals.schemas import GoalUpdate
+from app.journeys.registry import get_journey, job_for
+from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
+from app.services import agents_client
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 # Kinds a person can start with only a goal. Others need params (a draft needs a
 # person) and have their own routes.
 STARTABLE_BY_GOAL = frozenset({"company_match"})
+
+logger = logging.getLogger(__name__)
 
 _RUN_NOT_FOUND = AppError("run_not_found", "Run not found", status_code=404)
 
@@ -37,8 +45,7 @@ async def start_goal_run(
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.status != "active":
         raise AppError("goal_not_active", "Resume this goal before running it.", status_code=409)
-    spec = get_journey(goal.journey)
-    if kind not in spec.run_kinds or (params is None and kind not in STARTABLE_BY_GOAL):
+    if job_for(goal.journey, kind) is None or (params is None and kind not in STARTABLE_BY_GOAL):
         raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
     active = await pipeline_run_db.find_active_run(
         db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
@@ -93,3 +100,20 @@ async def get_latest_goal_run(
     if run is None:
         raise _RUN_NOT_FOUND
     return run
+
+
+async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: GoalUpdate) -> Goal:
+    """Saves the edit. When agents runs goals and the edit changed what the goal
+    searches for, a new search starts, so results follow the goal."""
+    before = (await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)).intent_version
+    goal = await goals_service.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
+    if goal.intent_version == before or goal.status != "active" or not agents_client.available():
+        return goal
+    for kind in sorted(STARTABLE_BY_GOAL & set(get_journey(goal.journey).run_kinds)):
+        try:
+            # The same quota as the find-matches button, so edits can't start searches past it.
+            await enforce(MATCH_PER_USER, str(user_id))
+            await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
+        except AppError as exc:  # the edit is saved; the person can start the search again
+            logger.warning("search after a goal edit did not start: %s", exc.code)
+    return goal

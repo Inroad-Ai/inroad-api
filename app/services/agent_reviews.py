@@ -1,0 +1,57 @@
+"""Hands users to inroad-agents for the daily review. Agents can't start work
+for a user on its own: every internal tool needs a capability minted here.
+
+Everyone with an active goal who signed in within ACTIVE_WITHIN and did not
+turn the review off, a capped number per run, each started at a different moment
+of the window. A manual run is for one user, never everyone."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.core.settings import settings
+from app.db import settings as settings_db
+from app.db import users as users_db
+from app.goals import db as goals_db
+from app.services import agent_capability, agents_client
+
+logger = logging.getLogger(__name__)
+
+# Long enough for the review's own search plan, which runs up to 15 minutes.
+CAPABILITY_TTL_SECONDS = 30 * 60
+# Nobody who stopped using Inroad keeps getting drafts written and searches run.
+ACTIVE_WITHIN = timedelta(days=14)
+
+
+async def start_review_for(db: AsyncSession, *, user_id: UUID, delay_seconds: int = 0) -> None:
+    capability = await agent_capability.mint(user_id, ttl_seconds=CAPABILITY_TTL_SECONDS)
+    await agents_client.start_review(
+        user_id=user_id, capability=capability, delay_seconds=delay_seconds
+    )
+
+
+async def start_daily_reviews(db: AsyncSession) -> int:
+    if not (settings.agents_daily_review_enabled and agents_client.available()):
+        return 0
+    turned_off = await settings_db.users_without_daily_review(db)
+    active = await users_db.users_signed_in_since(db, since=datetime.now(UTC) - ACTIVE_WITHIN)
+    users = [
+        u for u in await goals_db.users_with_active_goals(db) if u in active and u not in turned_off
+    ]
+    users = users[: settings.agents_daily_review_max_users]
+    spread = settings.agents_daily_review_spread_seconds
+    started = 0
+    for index, user_id in enumerate(users):
+        delay = (index * spread) // len(users) if spread else 0
+        try:
+            await start_review_for(db, user_id=user_id, delay_seconds=delay)
+        except AppError as exc:  # one user's failure must not stop the others
+            logger.warning("daily review hand-off failed for a user: %s", exc.code)
+            continue
+        started += 1
+    return started

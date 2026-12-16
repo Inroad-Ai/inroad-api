@@ -4,7 +4,9 @@ this service stores and returns."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from app.core.settings import settings
@@ -55,11 +57,17 @@ async def start_search(
 
 
 async def wait_for_search(
-    client: CustomerSearchClient, search: SourcingCustomerSearch
+    client: CustomerSearchClient,
+    search: SourcingCustomerSearch,
+    on_progress: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
 ) -> SourcingCustomerSearch:
+    async def relay(read: SourcingCustomerSearch) -> None:
+        if on_progress is not None and read.progress:
+            await on_progress(read.progress)
+
     if not search.is_terminal:
         search = await client.wait_for_customer_search(
-            search.id, timeout=settings.sourcing_customer_search_timeout_seconds
+            search.id, timeout=settings.sourcing_customer_search_timeout_seconds, on_read=relay
         )
     if search.status.value == "failed":
         error = search.error

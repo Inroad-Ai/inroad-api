@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 _DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 _SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 _PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+_THREAD_URL = "https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}"
 
 _DRAFT_FAILED = AppError("gmail_draft_failed", "Gmail would not accept the draft", status_code=502)
 _SEND_FAILED = AppError("gmail_send_failed", "Gmail would not send the message", status_code=502)
@@ -150,7 +151,9 @@ async def create_draft(access_token: str, *, to: str, subject: str, body: str) -
     return GmailDraft(draft_id=draft_id, message_id=message_id)
 
 
-async def send_message(access_token: str, *, to: str, subject: str, body: str) -> GmailSend:
+async def send_message(
+    access_token: str, *, to: str, subject: str, body: str, thread_id: str | None = None
+) -> GmailSend:
     """Irreversible the moment Gmail accepts it. Gmail's own "Undo Send" is a
     delay in its web client, not a server feature, so there is nothing to
     call to take this back - the confirm step in the UI is the only guard."""
@@ -161,7 +164,8 @@ async def send_message(access_token: str, *, to: str, subject: str, body: str) -
             response = await client.post(
                 _SEND_URL,
                 headers={"Authorization": f"Bearer {access_token}"},
-                json={"raw": raw},
+                # A follow-up joins the first message's thread in the sender's mailbox.
+                json={"raw": raw, **({"threadId": thread_id} if thread_id else {})},
             )
         except httpx.HTTPError as exc:
             raise _UNREACHABLE from exc
@@ -199,3 +203,27 @@ async def mailbox_address(access_token: str) -> str | None:
         logger.warning("gmail profile lookup failed: %s", response.status_code)
         return None
     return response.json().get("emailAddress")
+
+
+async def thread_replied(access_token: str, *, thread_id: str, own_address: str) -> bool | None:
+    """Whether anyone but the sender wrote in the thread, read from the From
+    headers only. None when it can't be told: a mailbox connected before
+    reply tracking has no metadata permission, and a failure is not an answer."""
+    async with _client() as client:
+        try:
+            response = await client.get(
+                _THREAD_URL.format(thread_id=thread_id),
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"format": "metadata", "metadataHeaders": "From"},
+            )
+        except httpx.HTTPError:
+            return None
+    if response.status_code != 200:
+        return None
+    own = own_address.strip().lower()
+    for message in response.json().get("messages", []):
+        headers = (message.get("payload") or {}).get("headers") or []
+        sender = next((h.get("value", "") for h in headers if h.get("name") == "From"), "")
+        if sender and own not in sender.lower():
+            return True
+    return False

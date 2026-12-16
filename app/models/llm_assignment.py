@@ -13,7 +13,13 @@ from app.models.base import Base
 # A fixed set, enforced by a CHECK: adding one is a code change here plus a
 # migration, not a silent widening. Resume parsing is not one of them: it
 # always runs on the platform key (settings.resume_parse_llm_provider).
-PURPOSE_VALUES = ("outreach_draft",)
+PURPOSE_VALUES = (
+    "outreach_draft",
+    "agent_concierge",
+    "agent_planner",
+    "agent_writer",
+    "agent_reader",
+)
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:

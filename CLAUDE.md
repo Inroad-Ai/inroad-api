@@ -229,9 +229,12 @@ By default this repo does not crawl or extract company data itself:
 
 ## Email
 
-- Gmail API via OAuth with the `gmail.send` scope. Never SMTP with app
-  passwords, that path is explicitly rejected, see `inroad-docs`'s
-  `project-overview.md` for why.
+- Gmail API via OAuth. Never SMTP with app passwords, that path is
+  explicitly rejected, see `inroad-docs`'s `project-overview.md` for why.
+- Scopes: the dedicated sender for auth mail uses `gmail.send`. A person's
+  own mailbox uses `gmail.compose` (draft and send) and `gmail.metadata`
+  (message headers only, to notice replies; never bodies). Nothing is sent
+  without the person approving it.
 
 ## API client
 

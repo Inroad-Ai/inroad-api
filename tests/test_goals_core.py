@@ -163,3 +163,33 @@ async def test_a_parallel_first_request_gets_the_goal_the_other_one_made(db_sess
     goal = await job_seeker_service.default_goal(db_session, user_id=user_id)
 
     assert goal.journey == "job_seeker"
+
+
+async def test_reorder_sets_priority_and_ignores_goals_that_are_not_the_users(db_session):
+    from app.goals.schemas import GoalOrder
+
+    user_id = await make_user(db_session, "order@example.com")
+    other = await make_user(db_session, "order-other@example.com")
+    await service.create_goal(db_session, user_id=user_id, body=_create("First"))
+    second = await service.create_goal(db_session, user_id=user_id, body=_create("Second"))
+    foreign = await service.create_goal(db_session, user_id=other, body=_create("Theirs"))
+
+    listed = await service.reorder_goals(
+        db_session, user_id=user_id, body=GoalOrder(goal_ids=[second.id, foreign.id])
+    )
+
+    assert [g.title for g in listed.items] == ["Second", "First"]
+    assert [g.title for g in (await service.list_goals(db_session, user_id=other)).items] == [
+        "Theirs"
+    ]
+
+
+async def test_reorder_route_needs_a_session():
+    import httpx
+
+    from app.main import app
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.post("/api/goals/order", json={"goal_ids": []})).status_code == 401

@@ -40,6 +40,7 @@ async def put_settings(
         user_id=user_id,
         follow_up_cadence=body.follow_up_cadence,
         opportunity_alerts_enabled=body.opportunity_alerts_enabled,
+        daily_review_enabled=body.daily_review_enabled,
     )
 
 

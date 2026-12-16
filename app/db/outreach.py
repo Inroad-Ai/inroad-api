@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 
@@ -54,6 +55,7 @@ async def upsert_drafts(
             # A redraft is a different email from the one that was sent, so
             # the send guard resets with it.
             "sent_at": None,
+            "scheduled_for": None,
             "updated_at": func.now(),
         },
         # The conflict arm is a write like any other, so it carries the
@@ -207,3 +209,83 @@ async def next_unsent_by_person(
     for draft in result.scalars().all():
         first.setdefault(draft.person_id, draft)
     return first
+
+
+async def list_waiting(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int = 50
+) -> list[tuple[OutreachDraft, Person, Company]]:
+    """The goal's unsent email drafts with their person and company, newest first."""
+    result = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.sent_at.is_(None),
+        )
+        .order_by(OutreachDraft.created_at.desc())
+        .limit(limit)
+    )
+    return [(d, p, c) for d, p, c in result.all()]
+
+
+async def set_gmail_ids(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int,
+    thread_id: str,
+    message_id: str,
+) -> None:
+    """Where the sent email lives in the sender's Gmail. Does not commit."""
+    await db.execute(
+        update(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.sequence_index == sequence_index,
+        )
+        .values(gmail_thread_id=thread_id, gmail_message_id=message_id)
+    )
+
+
+async def list_open_threads(
+    db: AsyncSession, *, user_id: UUID, since: datetime
+) -> list[tuple[OutreachDraft, Person, Company]]:
+    """Sent emails with a Gmail thread, to people not yet marked as replied
+    or closed, newest first: the threads a reply could still arrive in."""
+    result = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.channel == "email",
+            OutreachDraft.gmail_thread_id.is_not(None),
+            OutreachDraft.sent_at >= since,
+            Person.stage.not_in(("replied", "closed")),
+        )
+        .order_by(OutreachDraft.sent_at.desc())
+    )
+    return [(d, p, c) for d, p, c in result.all()]
+
+
+async def users_with_open_threads(db: AsyncSession, *, since: datetime) -> list[UUID]:
+    """Every user with a sent email thread recent enough to watch for a reply.
+    A system-wide read for the reply cron; it returns ids only."""
+    rows = await db.scalars(
+        select(OutreachDraft.user_id)
+        .where(
+            OutreachDraft.channel == "email",
+            OutreachDraft.gmail_thread_id.is_not(None),
+            OutreachDraft.sent_at >= since,
+        )
+        .distinct()
+    )
+    return list(rows)

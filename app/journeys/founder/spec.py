@@ -11,6 +11,9 @@ SPEC = JourneySpec(
     profile_fields=(),
     run_kinds=("founder_customers",),
     pipelines={"founder_customers": "find_customers_job"},
-    jobs=("app.pipelines.founder_customers.jobs.find_customers:find_customers_job",),
+    jobs=(
+        "app.pipelines.founder_customers.jobs.find_customers:find_customers_job",
+        "app.pipelines.founder_customers.jobs.find_customers:founder_agent_stage_job",
+    ),
     router="app.journeys.founder.routes:router",
 )

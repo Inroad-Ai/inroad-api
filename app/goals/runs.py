@@ -23,7 +23,7 @@ from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 # Kinds a person can start with only a goal. Others need params (a draft needs a
 # person) and have their own routes.
-STARTABLE_BY_GOAL = frozenset({"company_match"})
+STARTABLE_BY_GOAL = frozenset({"company_match", "meet_people_find"})
 
 logger = logging.getLogger(__name__)
 

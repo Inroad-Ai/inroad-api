@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
+from app.db.session import get_db
+from app.journeys.meet_people import service
+from app.pipelines.meet_people.schemas.meet import MeetPeopleRun
+
+router = APIRouter(prefix="/api/goals/{goal_id}/meet-people", tags=["meet-people"])
+
+
+@router.post(
+    "/search",
+    response_model=MeetPeopleRun,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(MEET_PEOPLE_RUN_PER_USER))],
+)
+async def start_search(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPeopleRun:
+    return await service.start_run(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get("/search/latest", response_model=MeetPeopleRun)
+async def get_latest_search(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPeopleRun:
+    return await service.get_latest_run(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get("/search/{run_id}", response_model=MeetPeopleRun)
+async def get_search(
+    goal_id: UUID,
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPeopleRun:
+    return await service.get_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)

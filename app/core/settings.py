@@ -121,6 +121,10 @@ class Settings(BaseSettings):
     sourcing_customer_search_timeout_seconds: float = Field(
         default=720.0, gt=0, validation_alias="INROAD_SOURCING_CUSTOMER_SEARCH_TIMEOUT_SECONDS"
     )
+    # Sourcing's people search deadline (180 s) plus room for the queue.
+    sourcing_people_search_timeout_seconds: float = Field(
+        default=240.0, gt=0, validation_alias="INROAD_SOURCING_PEOPLE_SEARCH_TIMEOUT_SECONDS"
+    )
 
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.

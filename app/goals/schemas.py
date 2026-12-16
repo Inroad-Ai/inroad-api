@@ -30,6 +30,7 @@ class GoalOut(BaseModel):
     intent: dict[str, Any]
     intent_version: int
     status: GoalStatus
+    priority: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -37,6 +38,12 @@ class GoalOut(BaseModel):
 class GoalListOut(BaseModel):
     items: list[GoalOut]
     max_active: int
+
+
+class GoalOrder(BaseModel):
+    """Goal ids, most important first; the user's other goals keep their order after them."""
+
+    goal_ids: list[uuid.UUID] = Field(max_length=20)
 
 
 class RunCreate(BaseModel):

@@ -17,7 +17,7 @@ from app.jobs.pipeline_job import run_pipeline_job
 from app.journeys.job_seeker.schemas import JobSeekerIntent
 from app.pipelines.company_match_graph import build_company_match_graph
 from app.pipelines.state import CompanyMatchState
-from app.services import match_ready_email
+from app.services import agent_handoff, match_ready_email
 from app.services import matching as matching_service
 
 
@@ -29,8 +29,17 @@ def _provider_if_needed():
 
 
 async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_id: str) -> None:
-    async def work(db: AsyncSession) -> None:
+    async def work(db: AsyncSession) -> object:
         goal = await goals_service.get_goal(db, user_id=UUID(user_id), goal_id=UUID(goal_id))
+        if agent_handoff.enabled():
+            return await agent_handoff.hand_off(
+                db,
+                run_id=UUID(run_id),
+                user_id=UUID(user_id),
+                goal_id=goal.id,
+                journey=goal.journey,
+                kind="company_match",
+            )
         profile = JobSeekerIntent.model_validate(goal.intent)
         if not profile.target_roles:
             raise AppError(

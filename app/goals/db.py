@@ -20,7 +20,17 @@ async def lock_user_goals(db: AsyncSession, *, user_id: UUID) -> None:
 
 async def list_goals(db: AsyncSession, *, user_id: UUID) -> list[Goal]:
     result = await db.execute(
-        select(Goal).where(Goal.user_id == user_id).order_by(Goal.created_at.asc())
+        select(Goal)
+        .where(Goal.user_id == user_id)
+        .order_by(Goal.priority.asc(), Goal.created_at.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def users_with_active_goals(db: AsyncSession) -> list[UUID]:
+    """Every user with an active goal: for system jobs only, never a request."""
+    result = await db.execute(
+        select(Goal.user_id).where(Goal.status == "active").distinct().order_by(Goal.user_id)
     )
     return list(result.scalars().all())
 
@@ -57,7 +67,11 @@ async def find_duplicate(
 async def create_goal(
     db: AsyncSession, *, user_id: UUID, journey: str, title: str, intent: dict[str, Any]
 ) -> Goal:
-    goal = Goal(user_id=user_id, journey=journey, title=title, intent=intent)
+    # A new goal goes after the ones the person already ordered.
+    last = await db.scalar(select(func.max(Goal.priority)).where(Goal.user_id == user_id))
+    goal = Goal(
+        user_id=user_id, journey=journey, title=title, intent=intent, priority=(last or 0) + 1
+    )
     db.add(goal)
     await db.commit()
     await db.refresh(goal)
@@ -84,3 +98,17 @@ async def delete_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> bool
     result = await db.execute(delete(Goal).where(Goal.user_id == user_id, Goal.id == goal_id))
     await db.commit()
     return result.rowcount > 0
+
+
+async def set_priorities(db: AsyncSession, *, user_id: UUID, ordered_ids: list[UUID]) -> int:
+    """Renumbers all of the user's goals in one locked pass: the listed ones
+    first in the order given, the rest after them in their current order."""
+    await lock_user_goals(db, user_id=user_id)
+    current = await list_goals(db, user_id=user_id)
+    by_id = {g.id: g for g in current}
+    listed = [by_id[i] for i in dict.fromkeys(ordered_ids) if i in by_id]
+    rest = [g for g in current if g not in listed]
+    for position, goal in enumerate([*listed, *rest], start=1):
+        goal.priority = position
+    await db.commit()
+    return len(listed)

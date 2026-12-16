@@ -41,3 +41,11 @@ async def upsert_settings(
     result = await db.execute(statement, execution_options={"populate_existing": True})
     await db.commit()
     return result.scalar_one()
+
+
+async def users_without_daily_review(db: AsyncSession) -> set[UUID]:
+    """Everyone who turned the daily review off: for the system job only."""
+    rows = await db.scalars(
+        select(UserSettings.user_id).where(UserSettings.daily_review_enabled.is_(False))
+    )
+    return set(rows)

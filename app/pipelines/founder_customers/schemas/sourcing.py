@@ -74,6 +74,8 @@ class SourcingCustomerSearch(BaseModel):
     candidates_seen: int = 0
     removed: dict[str, int] = Field(default_factory=dict)
     usage: dict[str, Any] | None = None
+    # Stage by stage, while sourcing still holds it.
+    progress: list[dict[str, Any]] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     timings: list[dict[str, Any]] = Field(default_factory=list)
 

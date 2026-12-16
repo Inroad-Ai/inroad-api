@@ -237,3 +237,12 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+async def mark_handed_off(db: AsyncSession, *, user_id: UUID, run_id: UUID, to: str) -> None:
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.id == run_id)
+        .values(handed_off_to=to)
+    )
+    await db.commit()

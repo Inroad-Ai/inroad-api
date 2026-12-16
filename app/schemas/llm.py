@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # The request-scoped purposes a user may redirect to their own key. Matches
 # the CHECK in models/llm_assignment.py.
-LLMPurpose = Literal["outreach_draft"]
+LLMPurpose = Literal[
+    "outreach_draft", "agent_concierge", "agent_planner", "agent_writer", "agent_reader"
+]
 
 # Providers a user may bring a key for. A subset of the platform providers:
 # claude has no per-user path yet.

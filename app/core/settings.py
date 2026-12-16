@@ -125,6 +125,38 @@ class Settings(BaseSettings):
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
+    # inroad-agents: the super agent and Ask Inroad. Off means goal runs use the
+    # journeys' fixed pipelines and Ask Inroad answers 503.
+    agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
+    agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    # The daily review: each user who opted in and has an active goal is handed to
+    # agents once a day (new matches when stale, the day's drafts). Off like the
+    # other crons.
+    agents_daily_review_enabled: bool = Field(
+        default=False, validation_alias="INROAD_AGENTS_DAILY_REVIEW_ENABLED"
+    )
+    # At most this many reviews are started per run, spread over this many seconds,
+    # so a large user base is a steady trickle rather than one burst of model calls.
+    agents_daily_review_max_users: int = Field(
+        default=500, ge=1, validation_alias="INROAD_AGENTS_DAILY_REVIEW_MAX_USERS"
+    )
+    agents_daily_review_spread_seconds: int = Field(
+        default=3600, ge=0, le=3600, validation_alias="INROAD_AGENTS_DAILY_REVIEW_SPREAD_SECONDS"
+    )
+    agents_daily_review_hour_utc: int = Field(
+        default=6, ge=0, le=23, validation_alias="INROAD_AGENTS_DAILY_REVIEW_HOUR_UTC"
+    )
+    agents_timeout_seconds: float = Field(
+        default=15.0, gt=0, validation_alias="INROAD_AGENTS_TIMEOUT_SECONDS"
+    )
+    # A-03 for calls INTO this API from inroad-agents: its public key only, and the
+    # callers allowed on /internal/v1. Empty means every internal route answers 503.
+    agents_trusted_issuers: str = Field(
+        default="", validation_alias="INROAD_AGENTS_TRUSTED_ISSUERS"
+    )
+    agents_callers: list[str] = Field(
+        default_factory=list, validation_alias="INROAD_AGENTS_CALLERS"
+    )
     intelligence_timeout_seconds: float = Field(
         default=10.0, gt=0, validation_alias="INROAD_INTELLIGENCE_TIMEOUT_SECONDS"
     )

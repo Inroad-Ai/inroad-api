@@ -54,6 +54,14 @@ class Nudge(BaseModel):
     ]
 
 
+class RunStep(BaseModel):
+    """One thing inroad-agents did or is doing for a handed-off run."""
+
+    label: str
+    state: Literal["running", "done", "failed"]
+    detail: str | None = None
+
+
 class MatchRunResult(PipelineRunOut):
     # Filled as soon as the matches are saved, while their research is still
     # running; empty on a run that matched nothing, which is a valid, honest
@@ -82,6 +90,8 @@ class MatchRunResult(PipelineRunOut):
     # matches but an earlier run did: that earlier run's id, so the page can
     # still show its matches. Null otherwise.
     last_with_matches: UUID | None = None
+    # Set only on GET /match/latest while inroad-agents is working on the run.
+    steps: list[RunStep] = Field(default_factory=list)
 
 
 class MatchRunListResponse(BaseModel):

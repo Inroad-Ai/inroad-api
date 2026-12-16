@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +17,9 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderRun,
     FounderRunProduct,
 )
+from app.pipelines.founder_customers.services import founder_progress
+
+logger = logging.getLogger(__name__)
 
 KIND = "founder_customers"
 
@@ -55,6 +60,12 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         db, user_id=user_id, pipeline_run_id=run.id
     )
     result = FounderResultBody.model_validate(stored) if stored is not None else FounderResultBody()
+    progress: list[dict[str, Any]] = []
+    if run.status in ("pending", "running"):
+        try:
+            progress = await founder_progress.load(run.id)
+        except Exception:  # noqa: BLE001 - progress is a view; the run reads without it
+            logger.warning("founder search progress not readable", exc_info=True)
     return FounderRun(
         **result.model_dump(),
         run_id=run.id,
@@ -64,6 +75,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         created_at=run.created_at,
         finished_at=run.finished_at,
         product=FounderRunProduct(name=_profile_of(run).product.name),
+        progress=progress,
     )
 
 

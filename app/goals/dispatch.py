@@ -9,7 +9,7 @@ from app.core.arq_pool import get_arq_pool
 from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import db as goals_db
-from app.journeys.registry import get_journey
+from app.journeys.registry import job_for
 from app.models.pipeline_run import PipelineRun
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ async def try_dispatch(db: AsyncSession, run: PipelineRun) -> bool:
         goal = await goals_db.get_goal(db, user_id=run.user_id, goal_id=run.goal_id)
         if goal is None or goal.status != "active":
             return False
-        job_name = get_journey(goal.journey).pipelines[run.kind]
+        job_name = job_for(goal.journey, run.kind)
         await get_arq_pool().enqueue_job(job_name, str(run.id), str(run.user_id), str(goal.id))
         await pipeline_run_db.mark_enqueued(db, user_id=run.user_id, run_id=run.id)
         return True

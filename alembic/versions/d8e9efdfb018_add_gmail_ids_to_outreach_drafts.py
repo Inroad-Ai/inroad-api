@@ -1,7 +1,7 @@
 """add gmail ids to outreach drafts
 
 Revision ID: d8e9efdfb018
-Revises: b7c8d9e0f1a2
+Revises: 05465387b25e
 Create Date: 2026-12-16 00:53:04.468870
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'd8e9efdfb018'
-down_revision: Union[str, Sequence[str], None] = 'b7c8d9e0f1a2'
+down_revision: Union[str, Sequence[str], None] = '05465387b25e'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -1,0 +1,134 @@
+"""The people search's calls to inroad-sourcing: send the brief for a round,
+wait for it, and turn the answer into candidates."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+from uuid import UUID
+
+from app.core.settings import settings
+from app.journeys.meet_people.schemas import MeetPeopleIntent
+from app.pipelines.meet_people.core.errors import PeopleSearchFailed, PeopleSearchUnavailable
+from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.schemas.sourcing import (
+    SourcingPeopleSearch,
+    SourcingPeopleSearchRequest,
+    SourcingPlan,
+)
+from app.pipelines.meet_people.services.search_client import PeopleSearchClient
+from app.services.onboarding.sources.domain_site import FREE_MAIL_DOMAINS
+from app.services.sourcing_client import (
+    SourcingAuthError,
+    SourcingDisabled,
+    SourcingNotConfigured,
+    SourcingProtocolError,
+    SourcingUnavailable,
+    SourcingWaitTimeout,
+)
+
+MAX_SKIP_NAMES = 100
+
+# Sourcing could not be reached or did not answer in time.
+_UNREACHABLE = (
+    SourcingNotConfigured,
+    SourcingUnavailable,
+    SourcingWaitTimeout,
+    SourcingProtocolError,
+    SourcingAuthError,
+    SourcingDisabled,
+)
+
+
+def open_client() -> PeopleSearchClient:
+    try:
+        return PeopleSearchClient.from_settings()
+    except SourcingNotConfigured:
+        raise PeopleSearchUnavailable() from None
+
+
+def own_domain(email: str | None) -> str | None:
+    """The user's own work domain, so colleagues are not suggested."""
+    domain = (email or "").rpartition("@")[2].strip().lower()
+    return domain if domain and domain not in FREE_MAIL_DOMAINS else None
+
+
+def request(
+    intent: MeetPeopleIntent,
+    *,
+    run_id: UUID,
+    round_: int,
+    plan: SourcingPlan | None,
+    skip_names: list[str],
+    skip_domains: list[str],
+) -> SourcingPeopleSearchRequest:
+    """`run_id:round` is sourcing's idempotency key: a retried job finds the
+    same search instead of paying for a second one. No user id, no name."""
+    return SourcingPeopleSearchRequest(
+        request_id=f"{run_id}:{round_}",
+        who=intent.who,
+        why=intent.why,
+        where=intent.where,
+        leave_out=intent.leave_out,
+        skip_names=skip_names[:MAX_SKIP_NAMES],
+        skip_domains=skip_domains,
+        round=round_,
+        plan=plan if round_ > 0 else None,
+    )
+
+
+async def submit(
+    client: PeopleSearchClient, body: SourcingPeopleSearchRequest
+) -> SourcingPeopleSearch:
+    try:
+        return await client.submit(body)
+    except _UNREACHABLE:
+        raise PeopleSearchUnavailable() from None
+
+
+async def wait(
+    client: PeopleSearchClient,
+    search: SourcingPeopleSearch,
+    on_read: Callable[[SourcingPeopleSearch], Awaitable[None]] | None = None,
+) -> SourcingPeopleSearch:
+    if not search.is_terminal:
+        try:
+            search = await client.wait(
+                search.id, timeout=settings.sourcing_people_search_timeout_seconds, on_read=on_read
+            )
+        except _UNREACHABLE:
+            raise PeopleSearchUnavailable() from None
+    if search.status.value == "failed":
+        error = search.error
+        raise PeopleSearchFailed(error.code if error else "unknown", error.message if error else "")
+    return search
+
+
+def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
+    """Only people with a source whose quote holds their name."""
+    found = []
+    for person in search.people:
+        sources = [s for s in person.sources if person.name in s.quote]
+        if not sources:
+            continue
+        found.append(
+            Candidate(
+                name=person.name,
+                title=person.title,
+                org=person.org,
+                org_domain=person.org_domain,
+                place=person.place,
+                links=person.links,
+                sources=sources,
+                found_by=person.found_by,
+                email=person.email,
+                email_status="published" if person.email else None,
+                email_provider="github" if person.email else None,
+            )
+        )
+    return found
+
+
+def add_usage(total: dict[str, int], usage: dict[str, Any] | None) -> None:
+    for key in ("olostep_credits", "olostep_searches", "olostep_reads", "llm_calls"):
+        total[key] = total.get(key, 0) + int((usage or {}).get(key, 0))

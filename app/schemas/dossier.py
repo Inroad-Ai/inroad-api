@@ -159,6 +159,8 @@ class PersonRole(StrEnum):
     hr = "hr"
     recruiter = "recruiter"
     employee = "employee"
+    # A meet people person, found by name on a public page: no company role.
+    other = "other"
 
 
 class EmailStatus(StrEnum):

@@ -37,6 +37,8 @@ OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seco
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
 FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_HOUR)
+# Each meet people search spends up to about 200 Olostep credits.
+MEET_PEOPLE_RUN_PER_USER = RateLimit("meet-people-run:user", limit=3, window_seconds=24 * _HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.

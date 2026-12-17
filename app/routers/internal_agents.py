@@ -29,6 +29,7 @@ from app.schemas.agents import (
     GoalBrief,
     GoalCreateIn,
     GoalOrderIn,
+    GoalUpdateIn,
     LLMChoiceOut,
     MatchesIn,
     PeopleIn,
@@ -41,6 +42,8 @@ from app.schemas.agents import (
     ResearchStarted,
     RunFinishIn,
     SavedIds,
+    SearchPreferencesIn,
+    SearchPreferencesOut,
     SendIn,
     SentOut,
     UserContext,
@@ -122,6 +125,22 @@ async def create_goal(
     return await agent_tools.create_goal(
         db, user_id=user_id, body=GoalCreate.model_validate(body.model_dump())
     )
+
+
+@router.patch("/users/{user_id}/goals/{goal_id}", response_model=GoalBrief, dependencies=_write)
+async def update_goal(
+    user_id: UUID, goal_id: UUID, body: GoalUpdateIn, db: AsyncSession = Depends(get_db)
+) -> GoalBrief:
+    return await agent_tools.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
+
+
+@router.patch(
+    "/users/{user_id}/search-preferences", response_model=SearchPreferencesOut, dependencies=_write
+)
+async def update_search_preferences(
+    user_id: UUID, body: SearchPreferencesIn, db: AsyncSession = Depends(get_db)
+) -> SearchPreferencesOut:
+    return await agent_tools.update_search_preferences(db, user_id=user_id, body=body)
 
 
 @router.post(

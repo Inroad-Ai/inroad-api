@@ -524,3 +524,145 @@ async def test_founder_stages_refuse_a_job_search_run(client, db_session):
     )
     path = f"/internal/v1/users/{user}/goals/{goal_id}/founder/runs/{run.id}/result"
     assert (await client.post(path, headers=await cap_for(user))).status_code == 404
+
+
+async def _profile(db_session, email: str, **values):
+    from app.db import profiles as profiles_db
+
+    user = await make_user(db_session, email)
+    base = {"first_name": "Test", "last_name": "User", "email": email, "phone": "+440000000"}
+    await profiles_db.upsert_profile(db_session, user_id=user, values={**base, **values})
+    return user
+
+
+async def test_a_goal_is_renamed_not_added(client, db_session):
+    user = await make_user(db_session, "rename@example.com")
+    goal_id = await goal_id_for(db_session, user)
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/goals/{goal_id}",
+        json={"title": "DevOps engineer"},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(goal_id) and response.json()["title"] == "DevOps engineer"
+    context = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
+    assert [g["title"] for g in context["goals"]] == ["DevOps engineer"]
+
+
+async def test_renaming_into_another_goals_title_is_409(client, db_session):
+    from app.goals import db as goals_db
+
+    user = await make_user(db_session, "dupe@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    await goals_db.create_goal(
+        db_session, user_id=user, journey="job_seeker", title="DevOps engineer", intent={}
+    )
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/goals/{goal_id}",
+        json={"title": "devops engineer"},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 409
+
+
+async def test_someone_elses_goal_cannot_be_renamed(client, db_session):
+    user = await make_user(db_session, "mine@example.com")
+    other = await make_user(db_session, "theirs@example.com")
+    theirs = await goal_id_for(db_session, other)
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/goals/{theirs}",
+        json={"title": "Mine now"},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 404
+
+
+async def test_new_target_roles_change_the_goal_and_the_profile_it_follows(client, db_session):
+    from app.db import profiles as profiles_db
+    from app.journeys.job_seeker import service as job_seeker
+
+    user = await _profile(db_session, "roles@example.com", target_roles=["Backend Engineer"])
+    goal = await job_seeker.default_goal(db_session, user_id=user)
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/goals/{goal.id}",
+        json={"title": "DevOps engineer", "target_roles": ["DevOps Engineer"]},
+        headers=await cap_for(user),
+    )
+
+    assert response.json()["intent"]["target_roles"] == ["DevOps Engineer"]
+    profile = await profiles_db.get_profile_by_user_id(db_session, user_id=user)
+    assert profile is not None and profile.target_roles == ["DevOps Engineer"]
+    # The default goal is re-synced from the profile on every read; it must keep the edit.
+    again = await job_seeker.default_goal(db_session, user_id=user)
+    assert again.intent["target_roles"] == ["DevOps Engineer"]
+
+
+async def test_search_preferences_update_the_profile_and_the_job_goals(client, db_session):
+    from app.db import profiles as profiles_db
+    from app.journeys.job_seeker import service as job_seeker
+
+    user = await _profile(
+        db_session,
+        "prefs@example.com",
+        work_preference=["onsite"],
+        regions=["us"],
+        location="Karachi, PK",
+    )
+    goal = await job_seeker.default_goal(db_session, user_id=user)
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/search-preferences",
+        json={
+            "work_preference": ["onsite", "relocation"],
+            "regions": ["us", "canada"],
+            "excluded_places": ["il"],
+        },
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 200
+    profile = await profiles_db.get_profile_by_user_id(db_session, user_id=user)
+    assert profile is not None
+    assert profile.work_preference == ["onsite", "relocation"]
+    assert profile.regions == ["us", "canada"] and profile.excluded_places == ["IL"]
+    assert profile.location == "Karachi, PK"  # not sent, so not touched
+    after = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()["goals"]
+    assert [g["id"] for g in after] == [str(goal.id)]
+    assert after[0]["intent"]["regions"] == ["us", "canada"]
+    assert after[0]["intent"]["excluded_places"] == ["IL"]
+
+
+async def test_an_unknown_region_is_refused(client, db_session):
+    user = await _profile(db_session, "bad@example.com")
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/search-preferences",
+        json={"regions": ["mars"]},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_search_preferences_need_a_profile(client, db_session):
+    user = await make_user(db_session, "noprofile@example.com")
+
+    response = await client.patch(
+        f"/internal/v1/users/{user}/search-preferences",
+        json={"regions": ["canada"]},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "profile_required"

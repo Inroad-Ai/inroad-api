@@ -4,6 +4,7 @@ slow stays a background job. Every query is filtered by the user id."""
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -14,20 +15,27 @@ from app.db import llm_assignments as llm_assignments_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.db import profiles as profiles_db
 from app.goals import db as goals_db
+from app.goals import runs as goal_runs
 from app.goals import service as goals_service
-from app.goals.schemas import GoalCreate
+from app.goals.schemas import GoalCreate, GoalUpdate
+from app.journeys.job_seeker import service as job_seeker_service
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
+from app.models.profile import Profile
 from app.schemas.agents import (
     CompanyStatus,
     DraftStarted,
     GoalBrief,
+    GoalUpdateIn,
     LLMChoiceOut,
     MatchesIn,
     PeopleOutcome,
     ProfileBrief,
     SavedCompany,
+    SearchPreferencesIn,
+    SearchPreferencesOut,
     UserContext,
 )
 from app.schemas.company import CompanyStage
@@ -120,6 +128,67 @@ async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> G
     goal = await goals_service.create_goal(db, user_id=user_id, body=body)
     await db.commit()
     return GoalBrief.model_validate(goal, from_attributes=True)
+
+
+async def update_goal(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: GoalUpdateIn
+) -> GoalBrief:
+    """Changes a goal the person already has. The default job search is kept in
+    step with the profile on every read, so its target roles are saved there too."""
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    intent: dict[str, list[str]] | None = None
+    if body.target_roles is not None:
+        if goal.journey != job_seeker_service.JOURNEY:
+            raise AppError(
+                "target_roles_job_goal_only",
+                "Only a job search has target roles.",
+                status_code=422,
+            )
+        intent = {"target_roles": body.target_roles}
+        default = await job_seeker_service.find_default_goal(db, user_id=user_id)
+        if default is not None and default.id == goal.id:
+            await _save_profile_fields(
+                db, user_id=user_id, values={"target_roles": body.target_roles}
+            )
+    updated = await goal_runs.edit_goal(
+        db, user_id=user_id, goal_id=goal_id, body=GoalUpdate(title=body.title, intent=intent)
+    )
+    await db.commit()
+    return GoalBrief.model_validate(updated, from_attributes=True)
+
+
+async def _save_profile_fields(
+    db: AsyncSession, *, user_id: UUID, values: dict[str, Any]
+) -> Profile:
+    profile = await profiles_db.update_profile_fields(db, user_id=user_id, values=values)
+    if profile is None:
+        raise AppError("profile_required", "Finish your profile first.", status_code=409)
+    return profile
+
+
+async def update_search_preferences(
+    db: AsyncSession, *, user_id: UUID, body: SearchPreferencesIn
+) -> SearchPreferencesOut:
+    """Saves the changed preferences on the profile (the source of truth) and on
+    each active job search, which searches again."""
+    changes: dict[str, Any] = {
+        key: [getattr(v, "value", v) for v in value] if isinstance(value, list) else value
+        for key, value in body.model_dump(exclude_unset=True).items()
+        if value is not None
+    }
+    profile = await _save_profile_fields(db, user_id=user_id, values=changes)
+    for goal in await goals_db.list_goals(db, user_id=user_id):
+        if goal.journey == job_seeker_service.JOURNEY and goal.status == "active":
+            await goal_runs.edit_goal(
+                db, user_id=user_id, goal_id=goal.id, body=GoalUpdate(intent=changes)
+            )
+    await db.commit()
+    return SearchPreferencesOut(
+        work_preference=list(profile.work_preference),
+        regions=list(profile.regions),
+        excluded_places=list(profile.excluded_places),
+        location=profile.location,
+    )
 
 
 async def reorder_goals(db: AsyncSession, *, user_id: UUID, goal_ids: list[UUID]) -> None:

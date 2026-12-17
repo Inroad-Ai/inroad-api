@@ -3,11 +3,18 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
+
+from app.schemas.profile import (
+    RegionOption,
+    WorkPreferenceOption,
+    anywhere_stands_alone,
+    known_places,
+)
 
 
 class GoalBrief(BaseModel):
@@ -145,6 +152,54 @@ class RunFinishIn(BaseModel):
     user_id: UUID
     status: Literal["completed", "failed"]
     error_code: str | None = Field(default=None, max_length=60)
+
+
+class GoalUpdateIn(BaseModel):
+    """A change to a goal that already exists: its title, and for a job search
+    the roles it looks for."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    target_roles: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
+        default=None, min_length=1, max_length=6
+    )
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> GoalUpdateIn:
+        if self.title is None and self.target_roles is None:
+            raise ValueError("send a title or target_roles")
+        return self
+
+
+class SearchPreferencesIn(BaseModel):
+    """The saved search preferences, each field only when it changes."""
+
+    work_preference: list[WorkPreferenceOption] | None = Field(default=None, max_length=4)
+    regions: list[RegionOption] | None = Field(default=None, max_length=9)
+    excluded_places: list[str] | None = Field(default=None, max_length=60)
+    location: str | None = Field(default=None, max_length=200)
+
+    @field_validator("regions")
+    @classmethod
+    def _anywhere(cls, values: list[RegionOption] | None) -> list[RegionOption] | None:
+        return None if values is None else anywhere_stands_alone(values)
+
+    @field_validator("excluded_places")
+    @classmethod
+    def _places(cls, values: list[str] | None) -> list[str] | None:
+        return known_places(values)
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> SearchPreferencesIn:
+        if not self.model_fields_set:
+            raise ValueError("send at least one preference")
+        return self
+
+
+class SearchPreferencesOut(BaseModel):
+    work_preference: list[str]
+    regions: list[str]
+    excluded_places: list[str]
+    location: str | None
 
 
 class GoalOrderIn(BaseModel):

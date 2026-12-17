@@ -57,3 +57,19 @@ async def update_career_arc(
     result = await db.execute(statement, execution_options={"populate_existing": True})
     await db.commit()
     return result.scalar_one()
+
+
+async def update_profile_fields(
+    db: AsyncSession, *, user_id: UUID, values: dict[str, Any]
+) -> Profile | None:
+    """Changes only the given columns of an existing profile (an upsert would
+    need every required column). None when the user has no profile."""
+    statement = (
+        update(Profile)
+        .where(Profile.user_id == user_id)
+        .values(**values, updated_at=func.now())
+        .returning(Profile)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    await db.commit()
+    return result.scalar_one_or_none()

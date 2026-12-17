@@ -36,7 +36,7 @@ def merge_into(into: Candidate, other: Candidate) -> None:
     urls = {s.url for s in into.sources}
     into.sources += [s for s in other.sources if s.url not in urls]
     into.found_by = list(dict.fromkeys(into.found_by + other.found_by))
-    for field in ("title", "org", "org_domain", "place", "email", "email_status"):
+    for field in ("title", "org", "org_domain", "place", "context", "email", "email_status"):
         if getattr(into, field) is None:
             setattr(into, field, getattr(other, field))
     for field in ("website", "linkedin", "github"):
@@ -59,19 +59,24 @@ def dedupe(people: list[Candidate], removed: Counter[str]) -> list[Candidate]:
 async def gate(
     people: list[Candidate],
     *,
-    known: dict[str, bool],
+    known: dict[str, str],
     is_blocked: Callable[[str | None, str | None], Awaitable[bool]],
     removed: Counter[str],
     max_per_org: int = MAX_PER_ORG,
 ) -> list[Candidate]:
-    """`known` maps a normalized name already in this goal to whether the
-    user turned them down. `is_blocked(email, domain)` asks do_not_contact."""
+    """`known` maps a normalized name already in this goal to "dismissed"
+    (turned down), "contacted" (the user acts on them) or "saved" (found by
+    an earlier search: kept, and stored once per goal by the save).
+    `is_blocked(email, domain)` asks do_not_contact."""
     per_org: Counter[str] = Counter()
     kept: list[Candidate] = []
     for person in people:
-        name = norm_name(person.name)
-        if name in known:
-            removed["dismissed" if known[name] else "already_saved"] += 1
+        status = known.get(norm_name(person.name))
+        if status == "dismissed":
+            removed["dismissed"] += 1
+            continue
+        if status == "contacted":
+            removed["already_saved"] += 1
             continue
         email_domain = person.email.rpartition("@")[2].lower() if person.email else None
         domains = {d for d in (person.org_domain, email_domain) if d}

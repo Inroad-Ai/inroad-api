@@ -116,6 +116,8 @@ class Person(Base):
     found_by: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     fit_score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     why: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The checks behind fit_score: [{criterion, result, evidence, points}].
+    fit_breakdown: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True
     )

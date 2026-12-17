@@ -68,6 +68,8 @@ class SourcingFoundPerson(BaseModel):
     links: SourcingPersonLinks = Field(default_factory=SourcingPersonLinks)
     sources: list[SourcingPersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)
+    # GitHub only: the bio and up to 3 repositories, for scoring.
+    context: str | None = None
 
 
 class SourcingFoundCompany(BaseModel):
@@ -77,6 +79,8 @@ class SourcingFoundCompany(BaseModel):
     name: str
     source_url: str
     why: str = ""
+    # Sourcing already read its team page: not read again here.
+    team_page_read: bool = False
 
 
 class SourcingPeopleSearch(BaseModel):

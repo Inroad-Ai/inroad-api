@@ -32,9 +32,22 @@ from app.utils.domain import is_valid_domain, normalize_domain
 logger = logging.getLogger(__name__)
 
 TURNED_OFF_NOTE = "Team pages were not read, because reading people from websites is turned off."
-EMPTY_NOTE = "{count} team pages listed nobody we could read."
-FAILED_NOTE = "{count} team pages could not be read this time."
 _WORD = re.compile(r"[^\W_]+")
+# The same words and rule as inroad-sourcing's gates/rules.py role_fits.
+_STOP_WORDS = frozenset(
+    {"a", "an", "and", "at", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with",
+     "who", "people", "person", "persons", "someone", "anyone", "working", "work", "works",
+     "based"}
+)  # fmt: skip
+_MODIFIERS = frozenset(
+    {"startup", "senior", "junior", "lead", "principal", "staff", "early", "stage", "aspiring"}
+)
+_FUNCTION_WORDS = frozenset(
+    {"manager", "engineer", "developer", "designer", "director", "head", "lead", "officer",
+     "founder", "cofounder", "co", "ceo", "cto", "cfo", "coo", "cmo", "cpo", "vp", "vice",
+     "president", "chief", "specialist", "analyst", "consultant", "partner", "owner"}
+)  # fmt: skip
+_LEAD_WORDS = frozenset({"head", "lead", "director", "vp", "chief"})
 
 
 @dataclass(frozen=True)
@@ -58,22 +71,31 @@ class TeamPages:
     removed: Counter[str] = field(default_factory=Counter)
 
     def notes(self) -> list[str]:
-        if self.turned_off:
-            return [TURNED_OFF_NOTE]
-        notes = [EMPTY_NOTE.format(count=self.empty)] if self.empty else []
-        return notes + ([FAILED_NOTE.format(count=self.failed)] if self.failed else [])
+        # Empty and failed pages are totalled over the run and noted once at save.
+        return [TURNED_OFF_NOTE] if self.turned_off else []
 
 
-def _words(text: str | None) -> set[str]:
-    out = set()
+def _words(text: str | None) -> list[str]:
+    out = []
     for word in _WORD.findall((text or "").lower()):
-        out.add(word[:-1] if len(word) > 3 and word.endswith("s") else word)
+        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        out.append(word)
     return out
 
 
 def title_fits(title: str | None, roles: list[str]) -> bool:
-    have = _words(title)
-    return any(wanted and wanted <= have for wanted in (_words(r) for r in roles))
+    """All the role's words are in the title, or the title leads the role's
+    field: "Head of Product" fits "Product Manager". Modifiers are not needed."""
+    have = set(_words(title))
+    for role in roles:
+        wanted = [w for w in _words(role) if w not in _STOP_WORDS and w not in _MODIFIERS]
+        if wanted and all(w in have for w in wanted):
+            return True
+        field = [w for w in wanted if w not in _FUNCTION_WORDS]
+        if field and all(w in have for w in field) and have & _LEAD_WORDS:
+            return True
+    return False
 
 
 def _is_fresh(listing: SourcingPeopleList, policy: TeamPagePolicy) -> bool:

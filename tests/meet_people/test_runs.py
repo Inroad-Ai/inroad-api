@@ -229,6 +229,32 @@ async def test_unreachable_sourcing_fails_with_a_plain_message(db_session, setup
     assert "sourcing" not in (run.error or "").lower()
 
 
+WEB_DOWN = "Web search did not answer this time."
+
+
+async def test_a_web_search_that_never_answered_fails_instead_of_finding_nobody(
+    db_session, setup, monkeypatch
+):
+    fake = FakeSourcing({0: {"people": [], "notes": [WEB_DOWN]}})
+
+    with pytest.raises(AppError):
+        await _run(db_session, monkeypatch, fake, "meet-webdown@example.com")
+
+    run = await _last_run(db_session)
+    assert (run.status, run.error_code) == ("failed", "people_search_web_down")
+    assert "not available" in (run.error or "")
+
+
+async def test_people_from_another_source_keep_the_run_when_the_web_was_down(
+    db_session, setup, monkeypatch
+):
+    fake = FakeSourcing({0: {"people": FIVE, "notes": [WEB_DOWN]}})
+
+    _, _, result = await _run(db_session, monkeypatch, fake, "meet-partial@example.com")
+
+    assert result.status == "completed" and len(result.people) == len(FIVE)
+
+
 async def test_a_retried_job_reuses_the_sourcing_search(db_session, setup, monkeypatch):
     fake = FakeSourcing({0: {"people": FIVE, "status": "running"}}, fail_gets=99)
     with pytest.raises(AppError):

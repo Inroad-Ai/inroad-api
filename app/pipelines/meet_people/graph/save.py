@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.pipelines.meet_people.core.errors import PeopleSearchWebDown
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.meet import MeetCounts
@@ -16,6 +17,11 @@ FEW_NOTE = "We found {count} {people}. Try a wider place or more roles to find m
 # Sourcing's note for one round; wrong once another round found people.
 _ROUND_NONE_KEPT = "No person passed the checks in this round."
 MAX_REMOVED_NOTES = 3
+# Sourcing's notes when the web was not searched at all.
+WEB_DOWN_NOTES = (
+    "Web search did not answer this time.",
+    "The web was not searched, because web search is not set up.",
+)
 # Why people were left out, in plain words, most useful first. (one, many)
 REMOVED_NOTES = {
     "role_does_not_fit": (
@@ -74,6 +80,8 @@ def removed_notes(removed: dict[str, int]) -> list[str]:
 
 @logged_step("save")
 async def save(state: MeetPeopleState) -> dict[str, Any]:
+    if not state.people and any(n in WEB_DOWN_NOTES for n in state.notes):
+        raise PeopleSearchWebDown()
     notes = [n for n in state.notes if not (state.people and n == _ROUND_NONE_KEPT)]
     notes += team_page_notes(state.team_pages_empty, state.team_pages_failed)
     notes += removed_notes(state.removed)

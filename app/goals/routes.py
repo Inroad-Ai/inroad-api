@@ -34,7 +34,11 @@ async def list_goals(
 async def create_goal(
     body: GoalCreate, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
 ) -> GoalOut:
-    return GoalOut.model_validate(await service.create_goal(db, user_id=user_id, body=body))
+    goal = await service.create_goal(db, user_id=user_id, body=body)
+    # Built first: a lost start race rolls back and expires the goal.
+    created = GoalOut.model_validate(goal)
+    await runs.start_first_search(db, user_id=user_id, goal=goal)
+    return created
 
 
 @router.post("/order", response_model=GoalListOut)

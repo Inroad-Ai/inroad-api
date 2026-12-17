@@ -76,7 +76,7 @@ async def check_replies(db: AsyncSession, *, user_id: UUID) -> int:
             person_id=person.id,
             new_stage=PersonStage.replied,
         )
-        if company.stage in _MOVED_ON:
+        if company is not None and company.stage in _MOVED_ON:
             await companies_service.update_stage(
                 db,
                 user_id=user_id,

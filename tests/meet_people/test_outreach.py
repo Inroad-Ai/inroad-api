@@ -1,0 +1,126 @@
+"""Writing to a person a meet people search found: no company, so the draft
+is built from why they were picked and what their page says."""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import update
+
+from app.models.person import Person
+from app.pipelines.meet_people.db import meet_people as meet_db
+from app.pipelines.meet_people.schemas.meet import Candidate
+from app.services import outreach as outreach_service
+from tests.helpers import make_user
+from tests.meet_people.fakes import meet_goal
+from tests.test_outreach import DRAFTED, FakeProvider, _make_profile
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _meet_person(db_session, email: str, **changes):
+    user_id = await make_user(db_session, email)
+    await _make_profile(db_session, user_id)
+    goal = await meet_goal(db_session, user_id, {"who": "Rust maintainers", "why": "To learn"})
+    candidate = Candidate.model_validate(
+        {
+            "name": "Andrew Gallant",
+            "title": None,
+            "org": "openai",
+            "place": "Marlborough, MA",
+            "found_by": ["github"],
+            "fit": 100,
+            "why": "Maintains ripgrep, a Rust tool with 71k stars.",
+            "fit_breakdown": [
+                {
+                    "criterion": "role",
+                    "result": "match",
+                    "evidence": "ripgrep maintainer",
+                    "points": 67,
+                }
+            ],
+            "sources": [
+                {
+                    "kind": "github",
+                    "url": "https://github.com/BurntSushi",
+                    "quote": "Repositories: ripgrep",
+                    "seen_at": "2026-12-16T09:00:00Z",
+                }
+            ],
+        }
+    )
+    await meet_db.save_run(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        run_id=await _run_id(db_session, user_id, goal.id),
+        people=[candidate],
+        plan=None,
+        counts={},
+        notes=[],
+    )
+    person = (await meet_db.goal_people(db_session, user_id=user_id, goal_id=goal.id))[0][0]
+    if changes:
+        await db_session.execute(update(Person).where(Person.id == person.id).values(**changes))
+        await db_session.refresh(person)
+    return user_id, goal, person
+
+
+async def _run_id(db_session, user_id, goal_id):
+    from app.db import pipeline_run as pipeline_run_db
+
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user_id, goal_id=goal_id, kind="meet_people_find"
+    )
+    return run.id
+
+
+async def test_a_meet_person_is_written_to_from_their_page_and_the_senders_wish(db_session):
+    user_id, goal, person = await _meet_person(db_session, "meet-draft@example.com")
+    provider = FakeProvider(DRAFTED)
+
+    drafts = await outreach_service.draft_outreach(
+        db_session, user_id=user_id, goal_id=goal.id, person_id=person.id, provider=provider
+    )
+
+    assert {d.channel for d in drafts} == {"email", "linkedin"}
+    prompt = provider.prompts[0]
+    assert "Maintains ripgrep" in prompt and "ripgrep maintainer" in prompt
+    assert "Why they want to meet them: To learn" in prompt
+    assert "github.com/BurntSushi" in prompt
+
+
+async def test_a_meet_person_with_nothing_known_is_refused(db_session):
+    from app.core.errors import AppError
+
+    user_id, goal, person = await _meet_person(
+        db_session, "meet-empty@example.com", why=None, fit_breakdown=None
+    )
+
+    with pytest.raises(AppError) as caught:
+        await outreach_service.draft_outreach(
+            db_session,
+            user_id=user_id,
+            goal_id=goal.id,
+            person_id=person.id,
+            provider=FakeProvider(DRAFTED),
+        )
+
+    assert caught.value.code == "person_context_missing"
+
+
+async def test_a_meet_persons_draft_shows_in_the_review_queue(db_session):
+    user_id, goal, person = await _meet_person(db_session, "meet-review@example.com")
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+    )
+
+    waiting = await outreach_service.waiting_for_review(
+        db_session, user_id=user_id, goal_id=goal.id
+    )
+
+    assert [w.person_name for w in waiting] == ["Andrew Gallant"]
+    assert waiting[0].company_id is None and waiting[0].company_domain is None

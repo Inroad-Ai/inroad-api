@@ -174,10 +174,13 @@ def use_sourcing(monkeypatch, fake: FakeSourcing) -> None:
 
 
 class FakeModel:
-    """Scores everyone 80 unless told otherwise; or fails."""
+    """Answers every check "match", with evidence from the person's line,
+    unless told otherwise per name: {"Hina Raza": {"role": "no"}}. Or fails."""
 
-    def __init__(self, fits: dict[str, int] | None = None, error: Exception | None = None) -> None:
-        self.fits = fits or {}
+    def __init__(
+        self, checks: dict[str, dict[str, str]] | None = None, error: Exception | None = None
+    ) -> None:
+        self.checks = checks or {}
         self.error = error
         self.prompts: list[str] = []
 
@@ -189,12 +192,17 @@ class FakeModel:
         for line in prompt.splitlines():
             head, _, rest = line.partition(". ")
             if head.isdigit() and " | " in rest:
-                name = rest.split(" | ")[0]
+                name, title, _org, place, quote = rest.split(" | ", 4)
+                wanted = self.checks.get(name, {})
+                evidence = {"role": title, "field": quote, "place": place}
                 people.append(
                     {
                         "n": int(head),
-                        "fit": self.fits.get(name, 80),
-                        "why": f"{rest.split(' | ')[-1]}",
+                        **{
+                            c: {"result": wanted.get(c, "match"), "evidence": evidence[c]}
+                            for c in ("role", "field", "place")
+                        },
+                        "why": quote,
                     }
                 )
         return schema.model_validate({"people": people})

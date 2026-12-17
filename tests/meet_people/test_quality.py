@@ -96,12 +96,24 @@ async def test_a_mentor_with_no_place_and_no_field_is_a_weak_match():
         title="Lead Product Manager",
         url="https://adplist.org/mentors/james-nicholls",
     )
-    model = Answers(checks(role=("match", "Lead Product Manager")))
+    hina = candidate(
+        "Hina Raza",
+        "Hina Raza, Head of Product at SadaPay, a Karachi fintech.",
+        title="Head of Product",
+        org="SadaPay",
+        place="Karachi",
+    )
+    # People are numbered best first by code's own checks, so Hina is 1.
+    model = Answers(
+        checks(role=("match", "Head of Product"), field=("match", "fintech"),
+               place=("match", "Karachi"), n=1),
+        checks(role=("match", "Lead Product Manager"), n=2),
+    )  # fmt: skip
     removed: Counter[str] = Counter()
 
-    kept = await scoring.score(model, FINTECH_KARACHI, [mentor], FINTECH_PLAN, removed, [])
+    kept = await scoring.score(model, FINTECH_KARACHI, [mentor, hina], FINTECH_PLAN, removed, [])
 
-    assert kept == [] and removed["low_fit"] == 1
+    assert kept == [hina] and removed["low_fit"] == 1
     assert mentor.fit == 56  # role match 50 + field unknown 3 + place unknown 3
     assert [(c.criterion, c.result, c.points) for c in mentor.fit_breakdown] == [
         ("role", "match", 50),
@@ -155,8 +167,58 @@ async def test_an_active_github_maintainer_passes_on_their_repositories():
     prompt = model.prompts[0]
     assert "REPOSITORIES: Bio: Rust compiler contributor." in prompt
     assert "WHERE: Berlin" in prompt and "TOPICS: Rust" in prompt
-    # Without the model: a partial role from the repositories still passes.
-    assert scoring.code_fit(anna, intent, plan) == 75
+    # Without the model: a 1.2k star repository in the wanted area is a role match.
+    assert scoring.code_fit(anna, intent, plan) == 100
+
+
+async def test_a_maintainer_with_no_title_passes_with_only_the_role_asked_for():
+    intent = MeetPeopleIntent(who="Open source maintainers")
+    plan = SourcingPlan(roles=["Open source maintainer"])
+    dev = candidate(
+        "Ravi Dev",
+        "Ravi Dev. Repositories: tinyhttp (Go, 350 stars).",
+        kind="github",
+        found_by=["github"],
+        context="Repositories:\n- tinyhttp (Go, 350 stars): A small HTTP router.",
+    )
+    small = candidate(
+        "Sam Small",
+        "Sam Small. Repositories: notes (Go, 3 stars).",
+        kind="github",
+        found_by=["github"],
+        context="Repositories:\n- notes (Go, 3 stars): Open source maintainer notes.",
+    )
+
+    kept = await scoring.score(None, intent, [dev, small], plan, Counter(), [])
+
+    assert dev in kept and dev.fit == 100
+    # A small project is only a partial role: 50, below the cutoff, but not nothing.
+    assert small.fit == 50
+
+
+async def test_when_nobody_reaches_60_the_closest_role_matches_stay_with_a_note():
+    intent = MeetPeopleIntent(who="Open source maintainers")
+    plan = SourcingPlan(roles=["Open source maintainer"])
+    people = [
+        candidate(
+            f"Dev Number{n}",
+            f"Dev Number{n}. Repositories: lib{n} (Go, {n} stars).",
+            kind="github",
+            found_by=["github"],
+            context=f"Repositories:\n- lib{n} (Go, {n} stars): Open source maintainer tools.",
+        )
+        for n in range(1, 8)
+    ]
+    stranger = candidate("Some Stranger", "Some Stranger spoke at a meetup.")
+    removed: Counter[str] = Counter()
+    notes: list[str] = []
+
+    kept = await scoring.score(None, intent, [*people, stranger], plan, removed, notes)
+
+    assert len(kept) == 5 and all(p.fit == 50 for p in kept)
+    assert scoring.CLOSEST_NOTE in notes
+    # Two more weak role matches and one unknown were not kept.
+    assert removed["low_fit"] == 3
 
 
 async def test_a_check_the_user_gave_nothing_for_shares_its_points():

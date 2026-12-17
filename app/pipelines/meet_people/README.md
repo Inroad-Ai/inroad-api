@@ -25,6 +25,12 @@ same words: the round after its last round, with its plan (no planning
 call). When no wider round is left it answers 409
 `search_as_wide_as_it_gets`. With other words, a fresh search.
 
+## When a search starts and how it ends
+
+- Onboarding and `POST /api/goals` both start a meet people goal's first search, best effort. The web also starts one on a goal that was never searched.
+- A run where every web search failed and no other source found anyone ends `failed` with `people_search_web_down`, never "we found 0 people".
+- A person has no company. Drafting to them (`app/services/outreach_meet.py`) uses why they were picked and what their page says, and their drafts show in the review queue with no company fields.
+
 ## Where things live
 
 | Folder | Holds |

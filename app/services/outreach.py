@@ -40,7 +40,7 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import people_records
+from app.services import outreach_meet, people_records
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -467,27 +467,41 @@ async def draft_outreach(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
 
-    company = await companies_db.get_company(
-        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
-    )
-    if company is None:
-        raise _PERSON_NOT_FOUND
     profile = await profile_service.get_profile(db, user_id=user_id)
-
     goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
-    founder = goal is not None and goal.journey == "founder"
-    sections = (
-        _build_founder_sections(person=person, company=company, profile=profile, intent=goal.intent)
-        if founder and goal is not None
-        else _build_sections(person=person, company=company, profile=profile)
-    )
-    prompt = (
-        (_FOUNDER_PROMPT if founder else _PROMPT).format(sections=sections)
-        if sequence_index == 0
-        else _FOLLOW_UP_PROMPT.format(
-            step=sequence_index, sections=sections + _prior_section(prior)
+    if person.company_id is None:
+        # A meet people person has no company: written from their public page.
+        sections = outreach_meet.build_sections(
+            person=person, profile=profile, intent=goal.intent if goal else None
         )
-    )
+        prompt = (
+            outreach_meet.PROMPT.format(sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index, sections=sections + _prior_section(prior)
+            )
+        )
+    else:
+        company = await companies_db.get_company(
+            db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+        )
+        if company is None:
+            raise _PERSON_NOT_FOUND
+        founder = goal is not None and goal.journey == "founder"
+        sections = (
+            _build_founder_sections(
+                person=person, company=company, profile=profile, intent=goal.intent
+            )
+            if founder and goal is not None
+            else _build_sections(person=person, company=company, profile=profile)
+        )
+        prompt = (
+            (_FOUNDER_PROMPT if founder else _PROMPT).format(sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index, sections=sections + _prior_section(prior)
+            )
+        )
     drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
 
     person = await people_records.get_person(
@@ -681,9 +695,9 @@ async def waiting_for_review(
             person_id=person.id,
             person_name=person.name,
             person_title=person.title,
-            company_id=company.id,
-            company_domain=company.domain,
-            company_name=company.homepage_title,
+            company_id=company.id if company else None,
+            company_domain=company.domain if company else None,
+            company_name=company.homepage_title if company else None,
             sequence_index=draft.sequence_index,
             subject=draft.subject,
             body=draft.body,

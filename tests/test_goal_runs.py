@@ -199,3 +199,25 @@ async def test_a_run_that_needs_params_cannot_be_started_from_a_goal_alone(db_se
         db_session, user_id=user, goal_id=goal.id, kind="company_match"
     )
     assert started.kind == "company_match"
+
+
+async def test_a_new_meet_people_goal_starts_its_first_search(db_session, pool):
+    user = await make_user(db_session, "first-search@example.com")
+    goal = await service.create_goal(
+        db_session,
+        user_id=user,
+        body=GoalCreate(journey="meet_people", title="Meet people", intent={"who": "Founders"}),
+    )
+
+    run = await runs.start_first_search(db_session, user_id=user, goal=goal)
+
+    assert run is not None and run.kind == "meet_people_find"
+    assert [name for name, _ in pool.enqueued] == ["find_people_job"]
+
+
+async def test_other_journeys_do_not_start_a_search_when_the_goal_is_created(db_session, pool):
+    user = await make_user(db_session, "no-first-search@example.com")
+    goal = await _goal(db_session, user, "Backend")
+
+    assert await runs.start_first_search(db_session, user_id=user, goal=goal) is None
+    assert pool.enqueued == []

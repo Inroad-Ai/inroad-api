@@ -11,7 +11,7 @@ from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import ENRICH_PERSON_PER_USER, PERSON_OUTCOME_PER_USER
 from app.db.session import get_db
-from app.journeys.job_seeker.scope import current_goal_id
+from app.journeys.job_seeker.scope import current_goal_id, selected_goal_id
 from app.schemas.people import (
     PersonDetail,
     PersonEnrichOut,
@@ -44,7 +44,7 @@ async def list_people(
 @router.get("/{person_id}", response_model=PersonDetail)
 async def get_person(
     person_id: UUID,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PersonDetail:
@@ -57,7 +57,7 @@ async def get_person(
 async def update_person_stage(
     person_id: UUID,
     body: PersonStageUpdate,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PersonOut:
@@ -74,7 +74,7 @@ async def update_person_stage(
 )
 async def enrich_person(
     person_id: UUID,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PersonEnrichOut:
@@ -96,7 +96,7 @@ async def enrich_person(
 async def set_person_outcome(
     person_id: UUID,
     body: PersonOutcomeUpdate,
-    goal_id: UUID = Depends(current_goal_id),
+    goal_id: UUID = Depends(selected_goal_id),
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PersonOut:

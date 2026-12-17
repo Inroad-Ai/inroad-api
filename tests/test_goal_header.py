@@ -57,6 +57,17 @@ async def test_review_and_messages_follow_a_selected_founder_goal(db_session):
     assert await selected_goal_id(_request(None), user, db_session) == default.id
 
 
+async def test_person_actions_follow_a_selected_meet_people_goal(db_session):
+    """A meet people person lives in a meet people goal: marking them wrong or
+    contacted must not fall back to a job search the person may not have."""
+    from app.journeys.job_seeker.scope import selected_goal_id
+
+    user = await make_user(db_session, "header-meet@goal.test")
+    meet = await goal_for(db_session, user, "meet_people")
+
+    assert await selected_goal_id(_request(str(meet.id)), user, db_session) == meet.id
+
+
 async def test_the_latest_match_follows_the_selected_job_search(db_session):
     """Home and Companies poll /api/companies/match/latest, which has no goal in its path."""
     from app.db import pipeline_run as pipeline_run_db

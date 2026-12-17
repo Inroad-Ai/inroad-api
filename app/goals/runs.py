@@ -25,6 +25,10 @@ from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 # person) and have their own routes.
 STARTABLE_BY_GOAL = frozenset({"company_match", "meet_people_find"})
 
+# Kinds that start by themselves when a goal is created, so its page has
+# results waiting. Company matching stays a button: it needs the user's profile.
+FIRST_SEARCH_ON_CREATE = frozenset({"meet_people_find"})
+
 logger = logging.getLogger(__name__)
 
 _RUN_NOT_FOUND = AppError("run_not_found", "Run not found", status_code=404)
@@ -117,3 +121,17 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
         except AppError as exc:  # the edit is saved; the person can start the search again
             logger.warning("search after a goal edit did not start: %s", exc.code)
     return goal
+
+
+async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> PipelineRun | None:
+    """Starts the goal's first search when its journey has one that goes by
+    itself. The goal is already saved: a search that cannot start is logged,
+    never raised, and the goal page offers the button."""
+    kinds = sorted(FIRST_SEARCH_ON_CREATE & set(get_journey(goal.journey).run_kinds))
+    if not kinds or goal.status != "active":
+        return None
+    try:
+        return await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
+    except AppError as exc:
+        logger.warning("first search did not start for user %s: %s", user_id, exc.code)
+        return None

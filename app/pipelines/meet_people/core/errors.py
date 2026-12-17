@@ -31,3 +31,17 @@ class PeopleSearchFailed(AppError):
             status_code=424,
             details={"sourcing_code": code},
         )
+
+
+class PeopleSearchWebDown(AppError):
+    """Every web search failed and nothing else found anyone: no result at
+    all says nothing about the people, so the run fails instead of reporting
+    that nobody was found."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "people_search_web_down",
+            "Our web search is not available right now, so nothing was searched. "
+            "Try again in a few minutes.",
+            status_code=424,
+        )

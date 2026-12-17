@@ -52,6 +52,29 @@ class RegionOption(StrEnum):
     worldwide = "worldwide"
 
 
+def anywhere_stands_alone(values: list[RegionOption]) -> list[RegionOption]:
+    """ "Anywhere" already includes every region; beside others it would be
+    read as one more region."""
+    if RegionOption.worldwide in values:
+        return [RegionOption.worldwide]
+    return list(dict.fromkeys(values))
+
+
+def known_places(values: list[str] | None) -> list[str] | None:
+    if values is None:
+        return None
+    kept: list[str] = []
+    for value in values:
+        place = value.strip()
+        place = place.upper() if len(place) == 2 else place.lower()
+        # Any two-letter code: the web's country list is wider than ours.
+        if place not in EXCLUDED_REGION_VALUES and not (len(place) == 2 and place.isalpha()):
+            raise ValueError(f"unknown country or region: {value[:40]}")
+        if place not in kept:
+            kept.append(place)
+    return kept
+
+
 class ProfileUpsert(BaseModel):
     first_name: str = Field(min_length=1, max_length=200)
     last_name: str = Field(min_length=1, max_length=200)
@@ -101,27 +124,12 @@ class ProfileUpsert(BaseModel):
     @field_validator("regions")
     @classmethod
     def _anywhere_stands_alone(cls, values: list[RegionOption]) -> list[RegionOption]:
-        """ "Anywhere" already includes every region; beside others it would be
-        read as one more region."""
-        if RegionOption.worldwide in values:
-            return [RegionOption.worldwide]
-        return list(dict.fromkeys(values))
+        return anywhere_stands_alone(values)
 
     @field_validator("excluded_places")
     @classmethod
     def _known_places(cls, values: list[str] | None) -> list[str] | None:
-        if values is None:
-            return None
-        kept: list[str] = []
-        for value in values:
-            place = value.strip()
-            place = place.upper() if len(place) == 2 else place.lower()
-            # Any two-letter code: the web's country list is wider than ours.
-            if place not in EXCLUDED_REGION_VALUES and not (len(place) == 2 and place.isalpha()):
-                raise ValueError(f"unknown country or region: {value[:40]}")
-            if place not in kept:
-                kept.append(place)
-        return kept
+        return known_places(values)
 
 
 class ProfileOut(BaseModel):

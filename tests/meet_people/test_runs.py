@@ -136,7 +136,8 @@ async def test_enough_people_in_round_0_means_no_widening(db_session, setup, mon
     assert (
         ayesha.sources[0].url == "https://lu.ma/ayesha" and "Ayesha Khan" in ayesha.sources[0].quote
     )
-    assert ayesha.fit == 80 and ayesha.why
+    assert ayesha.fit == 100 and ayesha.why
+    assert [c.criterion for c in ayesha.fit_breakdown] == ["role", "field", "place"]
     assert result.widen_prompts == []
 
 
@@ -277,12 +278,16 @@ async def test_team_pages_add_people_merge_repeats_and_count_empty_pages(
     assert result.counts.team_pages_empty == 1
     assert result.counts.removed["duplicate"] == 1
     assert result.counts.removed["role_does_not_fit"] == 1
+    assert "We could not read people from 1 company website." in result.notes
 
 
-async def test_dismissed_and_never_contact_people_are_removed(db_session, setup, monkeypatch):
+async def test_dismissed_contacted_and_never_contact_people_are_removed(
+    db_session, setup, monkeypatch
+):
     fake = FakeSourcing()
     user_id, goal, first = await _run(db_session, monkeypatch, fake, "meet-again@example.com")
     ayesha = next(p for p in first.people if p.name == "Ayesha Khan")
+    bilal = next(p for p in first.people if p.name == "Bilal Ahmed")
     await person_outcomes.set_outcome(
         db_session,
         user_id=user_id,
@@ -290,6 +295,7 @@ async def test_dismissed_and_never_contact_people_are_removed(db_session, setup,
         person_id=ayesha.id,
         outcome=PersonOutcomeValue.wrong_person,
     )
+    await db_session.execute(update(Person).where(Person.id == bilal.id).values(stage="contacted"))
     db_session.add(DoNotContact(user_id=user_id, kind="domain", value="newco.io"))
     await db_session.commit()
     fake.rounds = {0: {"people": [*FIVE, person("New Person", "NewCo", "newco.io")]}}
@@ -300,11 +306,17 @@ async def test_dismissed_and_never_contact_people_are_removed(db_session, setup,
         db_session, user_id=user_id, goal_id=goal.id, run_id=second.run_id
     )
 
-    assert fake.sent[-1]["skip_names"] == ["Ayesha Khan"]
-    assert result.people == []
+    # Only people turned down or contacted are skipped, turned down first.
+    assert fake.sent[-1]["skip_names"] == ["Ayesha Khan", "Bilal Ahmed"]
+    # People from the earlier search are found again, stored once per goal.
+    assert {p.name for p in result.people} == {"Sara Malik", "Usman Tariq", "Hina Raza"}
+    assert not any(p.is_new for p in result.people) and result.no_new_people
     assert result.counts.removed["dismissed"] == 1
-    assert result.counts.removed["already_saved"] == 4
+    assert result.counts.removed["already_saved"] == 1
     assert result.counts.removed["do_not_contact"] == 1
+    assert "1 person you turned down was left out." in result.notes
+    stored = (await db_session.execute(select(Person).where(Person.user_id == user_id))).all()
+    assert len(stored) == 5
 
 
 async def test_bad_scores_fall_back_to_code_scoring(db_session, setup, monkeypatch):
@@ -314,19 +326,21 @@ async def test_bad_scores_fall_back_to_code_scoring(db_session, setup, monkeypat
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-fallback@example.com")
 
     assert len(result.people) == 5
-    assert all(p.fit == 60 for p in result.people)
+    # Role match 50, field not stated 3, place Karachi 25: the same points as the model's.
+    assert all(p.fit == 78 for p in result.people)
     assert all(p.name in (p.why or "") for p in result.people)
     assert any("ranked by their titles" in n for n in result.notes)
 
 
 async def test_low_fits_are_dropped(db_session, setup, monkeypatch):
     model, _ = setup
-    model.fits = {"Hina Raza": 30}
+    model.checks = {"Hina Raza": {"role": "no"}}
 
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-lowfit@example.com")
 
     assert "Hina Raza" not in {p.name for p in result.people}
     assert result.counts.removed["low_fit"] == 1
+    assert "1 person was left out because they were a weak match." in result.notes
 
 
 async def test_emails_for_the_top_five_and_the_opt_out(db_session, setup, monkeypatch):

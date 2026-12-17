@@ -80,6 +80,21 @@ async def test_at_most_three_per_org():
     assert len(kept) == 3 and removed == {"too_many_from_org": 1}
 
 
+async def test_only_turned_down_and_contacted_people_are_gated_out():
+    removed: Counter[str] = Counter()
+
+    async def never(email, domain):
+        return False
+
+    people = [candidate(name=n, org=n, domain=None) for n in ("Ann One", "Ben Two", "Cat Three")]
+    known = {"ann one": "dismissed", "ben two": "contacted", "cat three": "saved"}
+
+    kept = await gates.gate(people, known=known, is_blocked=never, removed=removed)
+
+    assert [p.name for p in kept] == ["Cat Three"]
+    assert removed == {"dismissed": 1, "already_saved": 1}
+
+
 def test_a_why_must_name_something_from_the_quote():
     person = candidate()
 
@@ -88,16 +103,31 @@ def test_a_why_must_name_something_from_the_quote():
     assert scoring.checked_why("", person) == person.sources[0].quote
 
 
-def test_code_scoring_counts_roles_and_topics():
-    plan = SourcingPlan(roles=["Product Manager"], topics=["payments"])
+def test_code_checks_give_the_same_points_as_the_model():
+    plan = SourcingPlan(roles=["Product Manager"], topics=["payments"], places=["Karachi"])
+    intent = MeetPeopleIntent(who="Product managers", where=["Karachi"])
 
-    assert scoring.code_fit(candidate(), plan) == 70
-    assert scoring.code_fit(candidate(title="Engineer", quote="Ayesha Khan codes."), plan) == 40
+    # Role match 50, field "payments" in the quote 25, place not stated 3.
+    assert scoring.code_fit(candidate(), intent, plan) == 78
+    engineer = candidate(title="Engineer", quote="Ayesha Khan codes.", place="Karachi")
+    # Role near (sourcing let the title through) 25, field unknown 3, place 25.
+    assert scoring.code_fit(engineer, intent, plan) == 53
 
 
-def test_team_page_titles_must_fit_a_role():
-    assert title_fits("Senior Product Managers", ["Product Manager"])
-    assert not title_fits("Accountant", ["Product Manager", "PM"])
+@pytest.mark.parametrize(
+    ("title", "role", "fits"),
+    [
+        ("Head of Product", "Product Manager", True),
+        ("Marketing Manager", "Product Manager", False),
+        ("Founder & CEO", "Founder", True),
+        ("CTO", "Software Engineer", False),
+        ("Senior Product Managers", "Product Manager", True),
+        ("Co-founder & CEO", "Startup Founder", True),
+        ("Accountant", "PM", False),
+    ],
+)
+def test_team_page_titles_use_sourcings_rule(title, role, fits):
+    assert title_fits(title, [role]) is fits
 
 
 def test_only_a_work_domain_is_skipped():
@@ -115,4 +145,6 @@ def client():
 def test_the_routes_need_a_token(client):
     goal = uuid4()
     assert client.post(f"/api/goals/{goal}/meet-people/search").status_code == 401
+    assert client.post(f"/api/goals/{goal}/meet-people/search?find_more=true").status_code == 401
     assert client.get(f"/api/goals/{goal}/meet-people/search/latest").status_code == 401
+    assert client.get(f"/api/goals/{goal}/meet-people/people").status_code == 401

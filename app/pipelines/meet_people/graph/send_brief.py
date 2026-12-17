@@ -1,5 +1,7 @@
 """Node: sends the round's brief to sourcing. No user id, name or email
-crosses. Before round 0 it works out who to skip."""
+crosses. Before the run's first round it works out who to skip: people the
+user turned down or already contacts; for Find more, everyone already in the
+goal, turned down first."""
 
 from __future__ import annotations
 
@@ -15,16 +17,18 @@ from app.pipelines.step_logging import logged_step
 @logged_step("send_brief")
 async def send_brief(state: MeetPeopleState) -> dict[str, Any]:
     updates: dict[str, Any] = {}
-    if state.round == 0:
+    if state.round == state.start_round:
         names = await meet_db.goal_people_names(
             state.db, user_id=state.user_id, goal_id=state.goal_id
         )
-        known = {gates.norm_name(name): dismissed for name, dismissed in names}
+        known = {gates.norm_name(name): status for name, status in names}
         user = await users_db.get_user_by_id(state.db, user_id=state.user_id)
         domain = people_search.own_domain(user.email if user else None)
+        # Names come turned down first, so the cap keeps those.
+        skip = [name for name, status in names if state.find_more or status != "saved"]
         updates = {
             "known": known,
-            "skip_names": [name for name, dismissed in names if dismissed],
+            "skip_names": skip[: people_search.MAX_SKIP_NAMES],
             "skip_domains": [domain] if domain else [],
         }
     body = people_search.request(

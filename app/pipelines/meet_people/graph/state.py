@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,22 +23,28 @@ class MeetPeopleState(BaseModel):
     user_id: UUID
     goal_id: UUID
     intent: MeetPeopleIntent
+    # The worker's Redis, for progress; None when there is none (tests).
+    redis: Any = None
 
+    # Find more starts past the rounds the last run searched, with its plan.
+    start_round: int = 0
+    find_more: bool = False
     round: int = 0
     plan: SourcingPlan | None = None
     search: SourcingPeopleSearch | None = None
     needs_detail: bool = False
-    # Asked of sourcing, worked out once before round 0.
+    # Asked of sourcing, worked out once before the first round.
     skip_names: list[str] = Field(default_factory=list)
     skip_domains: list[str] = Field(default_factory=list)
-    # A normalized name already in this goal -> the user turned them down.
-    known: dict[str, bool] = Field(default_factory=dict)
+    # A normalized name already in this goal -> "dismissed", "contacted" or "saved".
+    known: dict[str, str] = Field(default_factory=dict)
     read_domains: list[str] = Field(default_factory=list)
     # This round's people before the checks, then everyone kept so far.
     round_people: list[Candidate] = Field(default_factory=list)
     people: list[Candidate] = Field(default_factory=list)
     candidates_seen: int = 0
     team_pages_empty: int = 0
+    team_pages_failed: int = 0
     removed: dict[str, int] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
     usage: dict[str, int] = Field(default_factory=dict)

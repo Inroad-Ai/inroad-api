@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipelines.meet_people.schemas.sourcing import SourcingPersonLinks, SourcingPersonSource
+
+CheckResult = Literal["match", "partial", "unknown", "no"]
+
+
+class FitCheck(BaseModel):
+    """One part of a fit score: did the person's role, field or place match,
+    the words that show it, and the points it gave."""
+
+    criterion: Literal["role", "field", "place"]
+    result: CheckResult
+    evidence: str
+    points: int
 
 
 class Candidate(BaseModel):
@@ -22,12 +35,14 @@ class Candidate(BaseModel):
     links: SourcingPersonLinks = Field(default_factory=SourcingPersonLinks)
     sources: list[SourcingPersonSource] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)
+    context: str | None = None
     email: str | None = None
     email_status: str | None = None
     email_provider: str | None = None
     email_checked_at: datetime | None = None
     fit: int | None = None
     why: str | None = None
+    fit_breakdown: list[FitCheck] = Field(default_factory=list)
 
 
 class MeetCounts(BaseModel):
@@ -39,6 +54,7 @@ class MeetCounts(BaseModel):
     olostep_credits: int = 0
     llm_calls: int = 0
     team_pages_empty: int = 0
+    team_pages_failed: int = 0
     rounds: int = 1
 
 
@@ -62,12 +78,31 @@ class MeetPerson(BaseModel):
     found_by: list[str] = Field(default_factory=list)
     fit: int | None = None
     why: str | None = None
+    fit_breakdown: list[FitCheck] = Field(default_factory=list)
     email: str | None = None
     email_status: str | None = None
     email_provider: str | None = None
     stage: str
     outcome: str | None = None
+    # First found by the newest search of this goal.
+    is_new: bool = False
     sources: list[MeetSource] = Field(default_factory=list)
+
+
+class MeetProgressStep(BaseModel):
+    """One step of the search as sourcing reports it: names and counts only."""
+
+    stage: str
+    state: str
+    label: str
+    detail: str | None = None
+
+
+class MeetRunIntent(BaseModel):
+    """The words the run searched with, its own copy of the goal's."""
+
+    who: str
+    where: list[str] = Field(default_factory=list)
 
 
 class MeetPeopleRun(BaseModel):
@@ -84,3 +119,26 @@ class MeetPeopleRun(BaseModel):
     widen_prompts: list[str] = Field(default_factory=list)
     error: str | None = None
     error_code: str | None = None
+    progress: list[MeetProgressStep] = Field(default_factory=list)
+    intent: MeetRunIntent | None = None
+    # Finished, and everyone it found was already in the goal.
+    no_new_people: bool = False
+
+
+class MeetSearchGroup(BaseModel):
+    """People from searches with the same words on the same day."""
+
+    run_ids: list[UUID] = Field(default_factory=list)
+    intent: MeetRunIntent | None = None
+    started_at: datetime | None = None
+    people: list[MeetPerson] = Field(default_factory=list)
+
+
+class MeetGoalPeople(BaseModel):
+    """Every person a goal's searches found: the newest search first, then
+    earlier ones. People the user already acts on are always in in_progress."""
+
+    current: MeetSearchGroup | None = None
+    earlier: list[MeetSearchGroup] = Field(default_factory=list)
+    in_progress: list[MeetPerson] = Field(default_factory=list)
+    total: int = 0

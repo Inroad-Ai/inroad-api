@@ -233,12 +233,13 @@ async def next_unsent_by_person(
 
 async def list_waiting(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int = 50
-) -> list[tuple[OutreachDraft, Person, Company]]:
-    """The goal's unsent email drafts with their person and company, newest first."""
+) -> list[tuple[OutreachDraft, Person, Company | None]]:
+    """The goal's unsent email drafts with their person and company, newest
+    first. A meet people person has no company."""
     result = await db.execute(
         select(OutreachDraft, Person, Company)
         .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
-        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
         .where(
             OutreachDraft.user_id == user_id,
             OutreachDraft.goal_id == goal_id,
@@ -277,13 +278,14 @@ async def set_gmail_ids(
 
 async def list_open_threads(
     db: AsyncSession, *, user_id: UUID, since: datetime
-) -> list[tuple[OutreachDraft, Person, Company]]:
+) -> list[tuple[OutreachDraft, Person, Company | None]]:
     """Sent emails with a Gmail thread, to people not yet marked as replied
-    or closed, newest first: the threads a reply could still arrive in."""
+    or closed, newest first: the threads a reply could still arrive in. A
+    meet people person has no company."""
     result = await db.execute(
         select(OutreachDraft, Person, Company)
         .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
-        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
         .where(
             OutreachDraft.user_id == user_id,
             OutreachDraft.channel == "email",

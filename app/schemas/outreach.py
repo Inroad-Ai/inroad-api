@@ -93,8 +93,9 @@ class WaitingDraft(BaseModel):
     person_id: UUID
     person_name: str
     person_title: str | None = None
-    company_id: UUID
-    company_domain: str
+    # None for a person a meet people search found.
+    company_id: UUID | None = None
+    company_domain: str | None = None
     company_name: str | None = None
     sequence_index: int
     subject: str | None = None

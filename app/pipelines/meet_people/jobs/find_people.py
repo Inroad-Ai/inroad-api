@@ -15,7 +15,7 @@ async def find_people_job(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
     run_uuid, user_uuid = UUID(run_id), UUID(user_id)
 
     async def work(db: AsyncSession) -> object:
-        intent = await runs.load_intent(db, user_id=user_uuid, run_id=run_uuid)
+        start = await runs.load_start(db, user_id=user_uuid, run_id=run_uuid)
         sourcing = people_search.open_client()
         try:
             state = MeetPeopleState(
@@ -24,7 +24,12 @@ async def find_people_job(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
                 pipeline_run_id=run_uuid,
                 user_id=user_uuid,
                 goal_id=UUID(goal_id),
-                intent=intent,
+                intent=start.intent,
+                redis=ctx.get("redis"),
+                start_round=start.start_round,
+                round=start.start_round,
+                plan=start.plan,
+                find_more=start.find_more,
             )
             # Up to 3 rounds of 5 nodes, then 3 more: well inside 50.
             await build_meet_people_graph().ainvoke(state, {"recursion_limit": 50})

@@ -28,6 +28,7 @@ from app.services.sourcing_client import (
 )
 
 MAX_SKIP_NAMES = 100
+LAST_ROUND = 2
 
 # Sourcing could not be reached or did not answer in time.
 _UNREACHABLE = (
@@ -121,6 +122,7 @@ def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
                 links=person.links,
                 sources=sources,
                 found_by=person.found_by,
+                context=person.context,
                 email=person.email,
                 email_status="published" if person.email else None,
                 email_provider="github" if person.email else None,
@@ -132,3 +134,16 @@ def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
 def add_usage(total: dict[str, int], usage: dict[str, Any] | None) -> None:
     for key in ("olostep_credits", "olostep_searches", "olostep_reads", "llm_calls"):
         total[key] = total.get(key, 0) + int((usage or {}).get(key, 0))
+
+
+def _wider(round_: int, plan: SourcingPlan) -> bool:
+    """Whether sourcing would search anything new in this round. Round 1 moves
+    to the second place; round 2 also searches by the role synonyms."""
+    if round_ == 1:
+        return len(plan.places) > 1
+    return round_ == 2 and (len(plan.places) > 1 or bool(plan.role_synonyms))
+
+
+def next_round(plan: SourcingPlan, after: int) -> int | None:
+    """The first round after `after` that searches something new, or None."""
+    return next((r for r in range(after + 1, LAST_ROUND + 1) if _wider(r, plan)), None)

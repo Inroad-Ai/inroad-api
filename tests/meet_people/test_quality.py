@@ -582,3 +582,20 @@ async def test_a_run_that_finds_nobody_new_says_so(db_session, setup, monkeypatc
     )
 
     assert result.no_new_people and len(result.people) == 5
+
+
+@pytest.mark.parametrize(
+    "active", [["role"], ["role", "field"], ["role", "place"], list(scoring.CRITERIA)]
+)
+def test_every_fit_comes_with_one_reason_per_check(active):
+    from itertools import product
+
+    results = ("match", "partial", "unknown", "no")
+    possible = set()
+    for combo in product(results, repeat=len(active)):
+        checks = {c: Check(result=r, evidence="x") for c, r in zip(active, combo, strict=True)}
+        fit, rows = scoring.fit_from(checks, active)
+        assert [row.criterion for row in rows] == active
+        possible.add(fit)
+    # 90 and 85 are not scores this scorer gives, so one shown without rows came from elsewhere.
+    assert 90 not in possible and 85 not in possible

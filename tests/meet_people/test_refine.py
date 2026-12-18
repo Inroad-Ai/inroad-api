@@ -28,7 +28,7 @@ def test_options_that_repeat_the_goal_or_each_other_are_dropped():
 
     options = refine.checked_options(INTENT, answer)
 
-    assert [o.label for o in options] == ["In Berlin", "Startups only"]
+    assert [o.label for o in options] == ["Same people in Berlin", "Startups only"]
 
 
 def test_blank_options_are_dropped_and_the_rest_are_cut_to_size():
@@ -69,3 +69,22 @@ async def test_the_prompt_carries_the_goal_and_the_people_found():
 
     assert [o.label for o in options] == ["In Berlin"]
     assert "Product leaders who mentor" in model.prompts[0] and "London" in model.prompts[0]
+
+
+def test_anywhere_is_not_a_place():
+    answer = _answer(("Nearby titles", "Design leads", ["Anywhere"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert option.where == []
+
+
+def test_a_places_only_change_is_labelled_by_the_code():
+    answer = _answer(
+        ("People with product title nearby", "Product leaders who mentor", ["Austria", "France"]),
+        ("Senior ones", "Senior product leaders who mentor", ["London"]),
+    )
+
+    options = refine.checked_options(INTENT, answer)
+
+    assert [o.label for o in options] == ["Same people in Austria, France", "Senior ones"]

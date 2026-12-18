@@ -11,6 +11,7 @@ from app.pipelines.meet_people.graph.merge_and_gate import (
     next_round,
     widen_or_score,
 )
+from app.pipelines.meet_people.graph.refine import refine
 from app.pipelines.meet_people.graph.save import save
 from app.pipelines.meet_people.graph.score import score
 from app.pipelines.meet_people.graph.send_brief import send_brief
@@ -29,6 +30,7 @@ def build_meet_people_graph():
     graph.add_node("next_round", next_round)
     graph.add_node("score", score)
     graph.add_node("find_emails", find_emails)
+    graph.add_node("refine", refine)
     graph.add_node("save", save)
 
     graph.add_edge(START, "send_brief")
@@ -40,7 +42,8 @@ def build_meet_people_graph():
     )
     graph.add_edge("next_round", "send_brief")
     graph.add_edge("score", "find_emails")
-    graph.add_edge("find_emails", "save")
+    graph.add_edge("find_emails", "refine")
+    graph.add_edge("refine", "save")
     graph.add_edge("save", END)
 
     return graph.compile()

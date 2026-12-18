@@ -178,16 +178,22 @@ class FakeModel:
     unless told otherwise per name: {"Hina Raza": {"role": "no"}}. Or fails."""
 
     def __init__(
-        self, checks: dict[str, dict[str, str]] | None = None, error: Exception | None = None
+        self,
+        checks: dict[str, dict[str, str]] | None = None,
+        error: Exception | None = None,
+        options: list[dict] | None = None,
     ) -> None:
         self.checks = checks or {}
         self.error = error
+        self.options = options or []
         self.prompts: list[str] = []
 
     async def generate_structured(self, prompt: str, schema):
         self.prompts.append(prompt)
         if self.error is not None:
             raise self.error
+        if schema.__name__ == "Suggestions":
+            return schema.model_validate({"options": self.options})
         people = []
         for line in prompt.splitlines():
             head, _, rest = line.partition(". ")

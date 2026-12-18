@@ -48,3 +48,4 @@ class MeetPeopleState(BaseModel):
     removed: dict[str, int] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
     usage: dict[str, int] = Field(default_factory=dict)
+    refine_options: list[dict[str, Any]] = Field(default_factory=list)

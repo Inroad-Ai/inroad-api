@@ -98,6 +98,37 @@ async def test_a_run_started_by_the_goal_alone_uses_the_goals_words(db_session, 
     assert fake.sent[0]["who"] == "Product managers at fintech startups"
 
 
+async def test_a_finished_run_carries_checked_refine_options(db_session, setup, monkeypatch):
+    model, _ = setup
+    model.options = [
+        {
+            "label": "Same people in Berlin",
+            "who": "Product managers at fintech startups",
+            "where": ["Berlin"],
+        },
+        {"label": "Senior only", "who": "Heads of product at fintech startups", "where": []},
+        {"label": "", "who": "No label", "where": []},
+    ]
+    fake = FakeSourcing()
+
+    _, _, result = await _run(db_session, monkeypatch, fake, "meet-refine@example.com")
+
+    assert [o.label for o in result.refine_options] == ["Same people in Berlin", "Senior only"]
+    assert result.refine_options[0].where == ["Berlin"]
+
+
+async def test_a_run_without_a_model_still_finishes_with_no_refine_options(
+    db_session, setup, monkeypatch
+):
+    model, _ = setup
+    model.error = LLMInvalidResponseError("bad")
+    fake = FakeSourcing()
+
+    _, _, result = await _run(db_session, monkeypatch, fake, "meet-norefine@example.com")
+
+    assert result.status == "completed" and result.refine_options == []
+
+
 async def test_starting_twice_returns_the_same_run(db_session, setup):
     user_id = await make_user(db_session, "meet-twice@example.com")
     goal = await meet_goal(db_session, user_id)

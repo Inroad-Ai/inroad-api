@@ -78,6 +78,14 @@ def removed_notes(removed: dict[str, int]) -> list[str]:
     return notes[:MAX_REMOVED_NOTES]
 
 
+def _plan_with_options(state: MeetPeopleState) -> dict[str, Any] | None:
+    """The plan sourcing made, with this run's refine options kept beside it."""
+    plan = state.plan.model_dump(mode="json") if state.plan else {}
+    if state.refine_options:
+        plan["refine_options"] = state.refine_options
+    return plan or None
+
+
 @logged_step("save")
 async def save(state: MeetPeopleState) -> dict[str, Any]:
     if not state.people and any(n in WEB_DOWN_NOTES for n in state.notes):
@@ -106,7 +114,7 @@ async def save(state: MeetPeopleState) -> dict[str, Any]:
         goal_id=state.goal_id,
         run_id=state.pipeline_run_id,
         people=state.people,
-        plan=state.plan.model_dump(mode="json") if state.plan else None,
+        plan=_plan_with_options(state),
         counts=counts.model_dump(mode="json"),
         notes=notes,
     )

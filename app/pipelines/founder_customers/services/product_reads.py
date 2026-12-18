@@ -1,7 +1,6 @@
 """Read my site: a run that asks inroad-sourcing to read the founder's own
-website and keeps the suggested product rows. The product on the goal does
-not change; the founder confirms the rows on the Your product page, which
-saves them with the usual PATCH."""
+website and keeps the suggested product rows. The saved product does not
+change; the web fills only its empty fields from the rows and saves them."""
 
 from __future__ import annotations
 
@@ -27,11 +26,17 @@ WAIT_SECONDS = 300.0
 
 
 async def start_read(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, website: str
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, website: str
 ) -> PipelineRun:
-    """One read per goal at a time: a second start returns the read in flight."""
+    """One read per product and website at a time: a second start returns the
+    read in flight."""
     return await goal_runs.start_goal_run(
-        db, user_id=user_id, goal_id=goal_id, kind=KIND, params={"website": website}
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=KIND,
+        params={"website": website},
+        subject=str(product_id),
     )
 
 

@@ -40,6 +40,7 @@ async def list_active_runs(
     goal_id: UUID | None,
     kind: str,
     params: dict[str, Any] | None = None,
+    subject: str | None = None,
 ) -> list[PipelineRun]:
     """Pending or running runs for this user, goal and kind, newest first. `params`
     narrows by containment, so {"person_id": ...} matches every sequence
@@ -52,6 +53,8 @@ async def list_active_runs(
     statement = _in_scope(statement, goal_id)
     if params is not None:
         statement = statement.where(PipelineRun.params.contains(params))
+    if subject is not None:
+        statement = statement.where(PipelineRun.subject == subject)
     result = await db.execute(statement.order_by(PipelineRun.created_at.desc()))
     return list(result.scalars().all())
 
@@ -63,10 +66,13 @@ async def find_active_run(
     goal_id: UUID | None,
     kind: str,
     params: dict[str, Any] | None = None,
+    subject: str | None = None,
 ) -> PipelineRun | None:
     """Checked before enqueueing, so a second click gets the run already in
     flight instead of a second one."""
-    runs = await list_active_runs(db, user_id=user_id, goal_id=goal_id, kind=kind, params=params)
+    runs = await list_active_runs(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
+    )
     return runs[0] if runs else None
 
 
@@ -97,9 +103,11 @@ async def get_pipeline_run(
 
 
 async def get_latest_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str, subject: str | None = None
 ) -> PipelineRun | None:
     statement = select(PipelineRun).where(PipelineRun.user_id == user_id, PipelineRun.kind == kind)
+    if subject is not None:
+        statement = statement.where(PipelineRun.subject == subject)
     result = await db.execute(
         _in_scope(statement, goal_id).order_by(PipelineRun.created_at.desc()).limit(1)
     )

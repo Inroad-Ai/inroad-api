@@ -1,6 +1,6 @@
 # Founder finding customers (api side)
 
-Starts a run for a founder's goal, sends the search to `inroad-sourcing`,
+Starts a run for one product of a founder's goal, sends the search to `inroad-sourcing`,
 waits for it, and saves one result with competitors and customers. All the searching happens in
 `inroad-sourcing/app/pipelines/founder_customers/`; its README lists the steps.
 
@@ -8,7 +8,7 @@ waits for it, and saves one result with competitors and customers. All the searc
 
 | # | What happens | File |
 |---|---|---|
-| 1 | The product is saved on the goal, all at once or part by part | `POST` or `PATCH /api/goals`, checked by `journeys/founder/schemas.py` |
+| 1 | The product is saved as a row of the goal, checked by `journeys/founder/schemas.py` | `POST` or `PUT .../founder/products`, `db/founder_products.py` |
 | 2 | A run is created with its own copy of the product, and its job is queued | `journeys/founder/`, `services/founder_runs.py`, `jobs/find_customers.py` |
 | 3 | The brief is sent, with no user details in it | `graph/send_search_brief.py`, `services/founder_search.py` |
 | 4 | The graph waits until the search is finished | `graph/wait_for_search.py` |
@@ -22,13 +22,23 @@ waits for it, and saves one result with competitors and customers. All the searc
 
 | Call | What it does |
 |---|---|
-| `POST /api/goals/{goal_id}/founder/customers` | Starts a search for the goal's product, or returns the one already running |
-| `GET /api/goals/{goal_id}/founder/customers/latest` | The newest search: its status, competitors and customers |
-| `GET /api/goals/{goal_id}/founder/customers/{run_id}` | One search |
-| `POST /api/goals/{goal_id}/founder/product-read` | Reads the founder's website (run kind `founder_product_read`) |
-| `GET /api/goals/{goal_id}/founder/product-read/latest` | The newest read and the rows it suggests |
+All under `/api/goals/{goal_id}/founder/products`:
 
-A goal can exist before its product is complete. Starting a search then
+| Call | What it does |
+|---|---|
+| `GET ""`, `POST ""` | The goal's products (up to 10), or adds one |
+| `GET`, `PUT`, `DELETE /{product_id}` | One product: read, replace its details, remove it |
+| `POST /{product_id}/customers` | Starts a search for the product, or returns the one already running |
+| `GET /{product_id}/customers/latest` | The newest search: its status, competitors and customers |
+| `GET /{product_id}/customers/{run_id}` | One search |
+| `POST /{product_id}/product-read` | Reads the founder's website (run kind `founder_product_read`) |
+| `GET /{product_id}/product-read/latest` | The newest read and the rows it suggests |
+
+A product's runs carry its id in `pipeline_runs.subject`, so two products of
+one goal never share a search. Onboarding saves the first product on
+`goals.intent`; the first product list turns it into a product row.
+
+A product can exist before it is complete. Starting a search then
 answers 422 `founder_product_incomplete` and names the missing parts.
 
 ## How a person is named
@@ -70,7 +80,7 @@ is one line in `PROVIDERS`.
 | `services/` | Runs, the brief, and the client for the search (`search_client.py`) |
 | `graph/` | The LangGraph steps |
 | `jobs/` | The background job |
-| `models/`, `db/` | The results table and the queries on it |
+| `models/`, `db/` | The products and results tables and the queries on them |
 | `schemas/` | `founder.py` is what the browser sends and gets, `sourcing.py` is what sourcing sends back |
 | `core/` | Error codes and messages |
 
@@ -91,6 +101,6 @@ Tests: `tests/founder_customers/`.
 
 `services/product_reads.py` and `jobs/read_product.py` send the website, and
 nothing else, to sourcing's `/v1/product-reads`, wait for it and keep the
-suggested rows in `founder_results` under the run's id. The product on the
-goal does not change: the founder uses the rows on the Your product page,
-which saves them with the usual `PATCH /api/goals/{id}`.
+suggested rows in `founder_results` under the run's id. The product does not
+change: the founder uses the rows on the Your product page, which saves them
+with `PUT .../founder/products/{product_id}`.

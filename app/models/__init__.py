@@ -22,6 +22,7 @@ from app.models.research_run import ResearchRun
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
+from app.pipelines.founder_customers.models.founder_product import FounderProduct
 from app.pipelines.founder_customers.models.founder_result import FounderResult
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 
@@ -33,6 +34,7 @@ __all__ = [
     "ContactLedger",
     "DoNotContact",
     "EnrichmentUsage",
+    "FounderProduct",
     "FounderResult",
     "Goal",
     "LLMAssignment",

@@ -8,6 +8,20 @@ class FounderRunNotFound(AppError):
         super().__init__("founder_run_not_found", "We couldn't find that search.", status_code=404)
 
 
+class FounderProductNotFound(AppError):
+    def __init__(self) -> None:
+        super().__init__("founder_product_not_found", "Product not found", status_code=404)
+
+
+class FounderProductLimit(AppError):
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            "founder_product_limit",
+            f"You can have {limit} products. Remove one to add another.",
+            status_code=409,
+        )
+
+
 class FounderProductIncomplete(AppError):
     def __init__(self, missing: list[str]) -> None:
         super().__init__(

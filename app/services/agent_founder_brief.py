@@ -1,6 +1,7 @@
 """What inroad-agents' Market Mapper works from for a founder goal: the
-product, its customer types and the latest customer search, with the proof
-quotes the search read. No user details."""
+product the brief was last asked for, its customer types and that product's
+latest customer search, with the proof quotes the search read. No user
+details."""
 
 from __future__ import annotations
 
@@ -19,17 +20,30 @@ _NOT_FOUNDER = AppError("not_a_founder_goal", "This is not a founder goal.", sta
 _MAX_CUSTOMERS = 30
 
 
+async def choose_product(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> None:
+    await founder_service.mark_brief_requested(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id
+    )
+
+
 async def brief_input(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict[str, Any]:
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.journey != "founder":
         raise _NOT_FOUNDER
-    intent = FounderIntent.model_validate(goal.intent or {})
+    chosen = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
+    intent = FounderIntent.model_validate(chosen.intent if chosen else {})
     product = intent.product
-    try:
-        run = await founder_service.get_latest_run(db, user_id=user_id, goal_id=goal_id)
-        customers, competitors = run.customers, run.competitors
-    except AppError:  # no search yet: the brief says so rather than failing
-        customers, competitors = [], []
+    customers, competitors = [], []
+    if chosen is not None:
+        try:
+            run = await founder_service.get_latest_run(
+                db, user_id=user_id, goal_id=goal_id, product_id=chosen.id
+            )
+            customers, competitors = run.customers, run.competitors
+        except AppError:  # no search yet: the brief says so rather than failing
+            pass
     return {
         "product": {
             "name": product.name if product else goal.title,

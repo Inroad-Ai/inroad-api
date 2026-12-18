@@ -139,18 +139,23 @@ async def enrich_person(
     gap, but the same address is never put back). If nothing connected has
     anything new the person comes back unchanged with found=False."""
     person = await get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
-    company = await companies_db.get_company(
-        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
-    )
-    if company is None:
-        raise _PERSON_NOT_FOUND
+    if person.company_id is None:
+        # Someone a meet people search found: the organization is what their page said.
+        organization_name, domain = person.org_name, person.org_domain
+    else:
+        company = await companies_db.get_company(
+            db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+        )
+        if company is None:
+            raise _PERSON_NOT_FOUND
+        organization_name, domain = company.homepage_title, company.domain
 
     match, provider = await find_contact_info(
         db,
         user_id=user_id,
         name=person.name,
-        organization_name=company.homepage_title,
-        domain=company.domain,
+        organization_name=organization_name,
+        domain=domain,
     )
 
     values: dict[str, object] = {}

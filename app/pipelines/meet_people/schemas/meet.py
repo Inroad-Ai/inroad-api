@@ -105,6 +105,14 @@ class MeetRunIntent(BaseModel):
     where: list[str] = Field(default_factory=list)
 
 
+class RefineOption(BaseModel):
+    """One way to refine the goal, as the words the next search would use."""
+
+    label: str
+    who: str
+    where: list[str] = Field(default_factory=list)
+
+
 class MeetPeopleRun(BaseModel):
     run_id: UUID
     status: str
@@ -117,6 +125,7 @@ class MeetPeopleRun(BaseModel):
     notes: list[str] = Field(default_factory=list)
     needs_detail: bool = False
     widen_prompts: list[str] = Field(default_factory=list)
+    refine_options: list[RefineOption] = Field(default_factory=list)
     error: str | None = None
     error_code: str | None = None
     progress: list[MeetProgressStep] = Field(default_factory=list)

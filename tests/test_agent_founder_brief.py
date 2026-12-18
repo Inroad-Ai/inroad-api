@@ -36,6 +36,30 @@ async def test_the_input_is_the_product_the_types_and_the_latest_customers(db_se
     assert found["customers"][0]["buyer"] == {"name": "Ana", "title": None}
 
 
+async def test_the_brief_follows_the_product_it_was_last_asked_for(db_session):
+    from app.journeys.founder import service as founder_service
+    from app.journeys.founder.schemas import FounderProductIn
+    from tests.founder_customers.test_runs import PROFILE, _goal
+
+    owner = await make_user(db_session, "brief-two@founder.test")
+    goal = await _goal(db_session, owner)
+    second = await founder_service.create_product(
+        db_session,
+        user_id=owner,
+        goal_id=goal.id,
+        body=FounderProductIn(intent={"product": {**PROFILE["product"], "name": "Second"}}),
+    )
+
+    first = await agent_founder_brief.brief_input(db_session, user_id=owner, goal_id=goal.id)
+    await agent_founder_brief.choose_product(
+        db_session, user_id=owner, goal_id=goal.id, product_id=second.id
+    )
+    chosen = await agent_founder_brief.brief_input(db_session, user_id=owner, goal_id=goal.id)
+
+    assert first["product"]["name"] == "LabSprint"
+    assert chosen["product"]["name"] == "Second" and chosen["customers"] == []
+
+
 async def test_a_job_search_goal_has_no_founder_brief(db_session):
     owner = await make_user(db_session, "brief-job@founder.test")
     with pytest.raises(AppError) as refused:

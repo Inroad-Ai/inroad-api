@@ -52,7 +52,7 @@ async def start_goal_run(
     if job_for(goal.journey, kind) is None or (params is None and kind not in STARTABLE_BY_GOAL):
         raise AppError("unknown_run_kind", f"No run kind called {kind!r}.", status_code=422)
     active = await pipeline_run_db.find_active_run(
-        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+        db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
     )
     if active is not None:
         return active
@@ -64,7 +64,7 @@ async def start_goal_run(
         # A concurrent start won the unique index: hand back its run.
         await db.rollback()
         active = await pipeline_run_db.find_active_run(
-            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params
+            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
         )
         if active is None:
             raise
@@ -97,10 +97,12 @@ async def get_goal_run(
 
 
 async def get_latest_goal_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kind: str
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kind: str, subject: str | None = None
 ) -> PipelineRun:
     await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
-    run = await pipeline_run_db.get_latest_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+    run = await pipeline_run_db.get_latest_run(
+        db, user_id=user_id, goal_id=goal_id, kind=kind, subject=subject
+    )
     if run is None:
         raise _RUN_NOT_FOUND
     return run

@@ -25,12 +25,15 @@ KIND = "founder_customers"
 
 
 async def start_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, profile: FounderProfile
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, profile: FounderProfile
 ) -> PipelineRun:
-    """One search per goal at a time: a second start returns the run in flight,
-    even if the product was edited since. The run keeps its own copy of the
-    product, so a later edit never changes what a search was for."""
-    active = await pipeline_run_db.find_active_run(db, user_id=user_id, goal_id=goal_id, kind=KIND)
+    """One search per product at a time: a second start returns the run in
+    flight, even if the product was edited since. The run keeps its own copy of
+    the product, so a later edit never changes what a search was for."""
+    subject = str(product_id)
+    active = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=KIND, subject=subject
+    )
     if active is not None:
         return active
     return await goal_runs.start_goal_run(
@@ -39,6 +42,7 @@ async def start_run(
         goal_id=goal_id,
         kind=KIND,
         params={"profile": profile.model_dump(mode="json")},
+        subject=subject,
     )
 
 

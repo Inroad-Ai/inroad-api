@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 import json
 from contextlib import asynccontextmanager
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -19,9 +19,10 @@ from app.core.security import create_access_token
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
-from app.goals.schemas import GoalCreate, GoalUpdate
+from app.goals.schemas import GoalCreate
 from app.jobs import pipeline_job
 from app.journeys.founder import service as founder_service
+from app.journeys.founder.schemas import FounderProductIn
 from app.main import app
 from app.pipelines.founder_customers.core.errors import (
     FounderProductIncomplete,
@@ -101,16 +102,37 @@ async def _goal(db_session, user_id, intent=None, title="Find customers"):
     )
 
 
+async def _first_product(db_session, user_id, goal):
+    listed = await founder_service.list_products(db_session, user_id=user_id, goal_id=goal.id)
+    return listed.items[0]
+
+
+async def _search(db_session, user_id, goal, product_id):
+    return await founder_service.start_run(
+        db_session, user_id=user_id, goal_id=goal.id, product_id=product_id
+    )
+
+
 async def _start(db_session, user_id):
     """A goal with the full product, and its search."""
     goal = await _goal(db_session, user_id)
-    run = await founder_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
-    return goal, run
+    product = await _first_product(db_session, user_id, goal)
+    return goal, await _search(db_session, user_id, goal, product.id)
 
 
 async def _read(db_session, user_id, goal, run):
     return await founder_service.get_run(
-        db_session, user_id=user_id, goal_id=goal.id, run_id=run.id
+        db_session, user_id=user_id, goal_id=goal.id, product_id=UUID(run.subject), run_id=run.id
+    )
+
+
+async def _save(db_session, user_id, goal, product_id, intent):
+    return await founder_service.update_product(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        product_id=product_id,
+        body=FounderProductIn(intent=intent),
     )
 
 
@@ -149,6 +171,7 @@ async def test_starting_copies_the_product_and_queues_the_search(db_session, que
     goal, run = await _start(db_session, user_id)
 
     assert (run.kind, run.status, run.goal_id) == ("founder_customers", "pending", goal.id)
+    assert run.subject == str((await _first_product(db_session, user_id, goal)).id)
     assert run.params["profile"]["product"]["name"] == "LabSprint"
     assert queue.enqueued == [("find_customers_job", (str(run.id), str(user_id), str(goal.id)))]
 
@@ -156,17 +179,15 @@ async def test_starting_copies_the_product_and_queues_the_search(db_session, que
 async def test_a_goal_can_be_made_before_its_product_but_not_searched(db_session, queue):
     user_id = await make_user(db_session, "founder-early@example.com")
     goal = await _goal(db_session, user_id, {"product": PROFILE["product"]})
+    product = await _first_product(db_session, user_id, goal)
 
     with pytest.raises(FounderProductIncomplete) as exc_info:
-        await founder_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+        await _search(db_session, user_id, goal, product.id)
     assert exc_info.value.details == {"missing": ["customer_types", "where"]}
     assert queue.enqueued == []
 
-    rest = {key: PROFILE[key] for key in ("customer_types", "where")}
-    await goals_service.update_goal(
-        db_session, user_id=user_id, goal_id=goal.id, body=GoalUpdate(intent=rest)
-    )
-    run = await founder_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+    await _save(db_session, user_id, goal, product.id, PROFILE)
+    run = await _search(db_session, user_id, goal, product.id)
     assert run.status == "pending"
 
 
@@ -186,30 +207,84 @@ async def test_a_goal_refuses_wrong_product_details(db_session, bad):
 async def test_a_second_start_returns_the_search_in_flight(db_session, queue):
     user_id = await make_user(db_session, "founder-busy@example.com")
     goal, run = await _start(db_session, user_id)
-    renamed = {"product": {**PROFILE["product"], "name": "Renamed"}}
-    await goals_service.update_goal(
-        db_session, user_id=user_id, goal_id=goal.id, body=GoalUpdate(intent=renamed)
+    product_id = UUID(run.subject)
+    await _save(
+        db_session,
+        user_id,
+        goal,
+        product_id,
+        profile(product={**PROFILE["product"], "name": "Renamed"}),
     )
 
-    again = await founder_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+    again = await _search(db_session, user_id, goal, product_id)
 
     assert again.id == run.id and len(queue.enqueued) == 1
     # The run still shows the product it was started for.
     assert (await _read(db_session, user_id, goal, run)).product.name == "LabSprint"
 
 
-async def test_two_goals_keep_their_searches_apart(db_session, queue):
+async def test_onboarding_product_becomes_the_goals_first_product(db_session):
+    user_id = await make_user(db_session, "founder-adopt@example.com")
+    goal = await _goal(db_session, user_id)
+
+    listed = await founder_service.list_products(db_session, user_id=user_id, goal_id=goal.id)
+    again = await founder_service.list_products(db_session, user_id=user_id, goal_id=goal.id)
+
+    assert [p.intent.product.name for p in listed.items] == ["LabSprint"]
+    assert [p.id for p in again.items] == [listed.items[0].id]
+    stored = await goals_service.get_goal(db_session, user_id=user_id, goal_id=goal.id)
+    assert stored.intent == {}
+
+
+async def test_two_products_of_one_founder_keep_their_searches_apart(db_session, queue):
     user_id = await make_user(db_session, "founder-two@example.com")
-    first, run = await _start(db_session, user_id)
-    second = await _goal(db_session, user_id, title="Another product")
+    goal, run = await _start(db_session, user_id)
+    second = await founder_service.create_product(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        body=FounderProductIn(intent=profile(product={**PROFILE["product"], "name": "Second"})),
+    )
 
     with pytest.raises(AppError) as exc_info:
-        await _read(db_session, user_id, second, run)
-    assert exc_info.value.code == "run_not_found"
+        await founder_service.get_run(
+            db_session, user_id=user_id, goal_id=goal.id, product_id=second.id, run_id=run.id
+        )
+    assert exc_info.value.code == "founder_product_not_found"
 
-    other = await founder_service.start_run(db_session, user_id=user_id, goal_id=second.id)
-    latest = await founder_service.get_latest_run(db_session, user_id=user_id, goal_id=first.id)
+    other = await _search(db_session, user_id, goal, second.id)
+    latest = await founder_service.get_latest_run(
+        db_session, user_id=user_id, goal_id=goal.id, product_id=UUID(run.subject)
+    )
     assert other.id != run.id and latest.run_id == run.id
+    assert len(queue.enqueued) == 2
+
+
+async def test_a_founder_cannot_add_more_than_the_limit(db_session, monkeypatch):
+    monkeypatch.setattr(founder_service, "MAX_PRODUCTS", 2)
+    user_id = await make_user(db_session, "founder-limit@example.com")
+    goal = await _goal(db_session, user_id)
+    body = FounderProductIn(intent={"product": PROFILE["product"]})
+    await founder_service.create_product(db_session, user_id=user_id, goal_id=goal.id, body=body)
+
+    with pytest.raises(AppError) as exc_info:
+        await founder_service.create_product(
+            db_session, user_id=user_id, goal_id=goal.id, body=body
+        )
+    assert exc_info.value.code == "founder_product_limit"
+
+
+async def test_a_deleted_product_is_gone(db_session):
+    user_id = await make_user(db_session, "founder-delete@example.com")
+    goal = await _goal(db_session, user_id)
+    product = await _first_product(db_session, user_id, goal)
+
+    await founder_service.delete_product(
+        db_session, user_id=user_id, goal_id=goal.id, product_id=product.id
+    )
+
+    listed = await founder_service.list_products(db_session, user_id=user_id, goal_id=goal.id)
+    assert listed.items == []
 
 
 async def test_a_pending_run_reads_back_with_empty_lists(db_session, queue):
@@ -229,7 +304,8 @@ async def test_another_users_goal_is_not_found(db_session, queue):
 
     for call in (
         _read(db_session, other, goal, run),
-        founder_service.start_run(db_session, user_id=other, goal_id=goal.id),
+        _search(db_session, other, goal, UUID(run.subject)),
+        founder_service.list_products(db_session, user_id=other, goal_id=goal.id),
     ):
         with pytest.raises(AppError) as exc_info:
             await call
@@ -241,7 +317,7 @@ async def test_a_job_search_goal_has_no_customer_search(db_session, queue):
     goal = await goal_for(db_session, user_id)
 
     with pytest.raises(AppError) as exc_info:
-        await founder_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+        await _search(db_session, user_id, goal, uuid4())
     assert exc_info.value.code == "goal_not_found" and queue.enqueued == []
 
 
@@ -390,13 +466,17 @@ def client():
 
 
 def test_starting_over_http_needs_a_token(client):
-    assert client.post(f"/api/goals/{uuid4()}/founder/customers").status_code == 401
+    path = f"/api/goals/{uuid4()}/founder/products/{uuid4()}/customers"
+    assert client.post(path).status_code == 401
+    assert client.get(f"/api/goals/{uuid4()}/founder/products").status_code == 401
 
 
 def test_a_bad_goal_id_over_http_is_a_422(client):
     headers = {"Authorization": f"Bearer {create_access_token(uuid4())}"}
 
-    response = client.post("/api/goals/not-an-id/founder/customers", headers=headers)
+    response = client.post(
+        f"/api/goals/not-an-id/founder/products/{uuid4()}/customers", headers=headers
+    )
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"

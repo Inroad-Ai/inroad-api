@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipelines.founder_customers.schemas.founder import (
@@ -28,3 +31,27 @@ class FounderIntent(BaseModel):
 
     def to_profile(self) -> FounderProfile:
         return FounderProfile.model_validate(self.model_dump())
+
+
+class FounderProductIn(BaseModel):
+    """The whole product as the founder saves it; parts may still be missing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent: FounderIntent = Field(default_factory=FounderIntent)
+
+
+class FounderProductOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    goal_id: UUID
+    intent: FounderIntent
+    brief_requested_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class FounderProductListOut(BaseModel):
+    items: list[FounderProductOut]
+    max_products: int

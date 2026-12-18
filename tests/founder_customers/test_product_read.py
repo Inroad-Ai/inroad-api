@@ -1,11 +1,11 @@
 """Read my site: starting a read of the founder's website, the job that asks
 sourcing and keeps the suggested rows, and reading them back. The product on
-the goal never changes here."""
+the product never changes here."""
 
 from __future__ import annotations
 
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -16,6 +16,7 @@ from app.pipelines.founder_customers.services import product_reads
 from tests.founder_customers.test_runs import (  # noqa: F401
     PROFILE,
     FakeSourcing,
+    _first_product,
     _goal,
     _patch_session_factory,
     _use_sourcing,
@@ -57,10 +58,17 @@ def _read_body(request_id: str, status: str = "completed", **extra) -> dict:
 
 async def _start(db_session, user_id, intent=None):
     goal = await _goal(db_session, user_id, intent=intent)
+    product = await _first_product(db_session, user_id, goal)
     run = await founder_service.start_product_read(
-        db_session, user_id=user_id, goal_id=goal.id, website=WEBSITE
+        db_session, user_id=user_id, goal_id=goal.id, product_id=product.id, website=WEBSITE
     )
     return goal, run
+
+
+async def _latest(db_session, user_id, goal, run):
+    return await founder_service.get_latest_product_read(
+        db_session, user_id=user_id, goal_id=goal.id, product_id=UUID(run.subject)
+    )
 
 
 async def test_starting_queues_a_read_without_touching_the_product(db_session, queue):  # noqa: F811
@@ -69,7 +77,8 @@ async def test_starting_queues_a_read_without_touching_the_product(db_session, q
 
     assert run.kind == product_reads.KIND and run.params == {"website": WEBSITE}
     assert queue.enqueued[-1][0] == "read_product_job"
-    assert goal.intent["product"] is None
+    product = await _first_product(db_session, user_id, goal)
+    assert run.subject == str(product.id) and product.intent.product is None
 
 
 async def test_a_second_start_returns_the_read_in_flight(db_session, queue):  # noqa: F811
@@ -77,7 +86,11 @@ async def test_a_second_start_returns_the_read_in_flight(db_session, queue):  # 
     goal, run = await _start(db_session, user_id)
 
     again = await founder_service.start_product_read(
-        db_session, user_id=user_id, goal_id=goal.id, website=WEBSITE
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        product_id=UUID(run.subject),
+        website=WEBSITE,
     )
 
     assert again.id == run.id
@@ -92,9 +105,7 @@ async def test_the_job_keeps_the_suggested_rows(db_session, queue, monkeypatch):
 
     await job_module.read_product_job({}, str(run.id), str(user_id), str(goal.id))
 
-    latest = await founder_service.get_latest_product_read(
-        db_session, user_id=user_id, goal_id=goal.id
-    )
+    latest = await _latest(db_session, user_id, goal, run)
     assert latest.status == "completed" and latest.website == WEBSITE
     assert latest.product is not None and latest.product.price.value == "From $9 a month"
     assert latest.product.segments[0].quote == ""
@@ -116,11 +127,10 @@ async def test_a_failed_read_fails_the_run(db_session, queue, monkeypatch):  # n
     with pytest.raises(FounderSearchFailed):
         await job_module.read_product_job({}, str(run.id), str(user_id), str(goal.id))
 
-    latest = await founder_service.get_latest_product_read(
-        db_session, user_id=user_id, goal_id=goal.id
-    )
+    latest = await _latest(db_session, user_id, goal, run)
     assert (latest.status, latest.product) == ("failed", None)
 
 
 def test_a_read_over_http_needs_a_token_and_a_website(client):  # noqa: F811
-    assert client.post(f"/api/goals/{uuid4()}/founder/product-read", json={}).status_code == 401
+    path = f"/api/goals/{uuid4()}/founder/products/{uuid4()}/product-read"
+    assert client.post(path, json={}).status_code == 401

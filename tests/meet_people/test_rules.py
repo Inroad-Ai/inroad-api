@@ -107,11 +107,11 @@ def test_code_checks_give_the_same_points_as_the_model():
     plan = SourcingPlan(roles=["Product Manager"], topics=["payments"], places=["Karachi"])
     intent = MeetPeopleIntent(who="Product managers", where=["Karachi"])
 
-    # Role match 50, field "payments" in the quote 25, place not stated 3.
-    assert scoring.code_fit(candidate(), intent, plan) == 78
+    # Role match 50, field "payments" in the quote 25, place not stated 8.
+    assert scoring.code_fit(candidate(), intent, plan) == 83
     engineer = candidate(title="Engineer", quote="Ayesha Khan codes.", place="Karachi")
-    # Role near (sourcing let the title through) 25, field unknown 3, place 25.
-    assert scoring.code_fit(engineer, intent, plan) == 53
+    # Role near (sourcing let the title through) 25, field unknown 8, place 25.
+    assert scoring.code_fit(engineer, intent, plan) == 58
 
 
 @pytest.mark.parametrize(

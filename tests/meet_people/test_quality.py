@@ -88,7 +88,7 @@ def checks(role=("unknown", "not stated"), field=("unknown", "not stated"), plac
 # --- explainable fit (A3) -----------------------------------------------------------
 
 
-async def test_a_mentor_with_no_place_and_no_field_is_a_weak_match():
+async def test_a_mentor_with_no_place_and_no_field_is_a_good_match_below_a_full_one():
     # An ADPList mentor, for "product managers at fintech startups, Karachi".
     mentor = candidate(
         "James Nicholls",
@@ -113,12 +113,12 @@ async def test_a_mentor_with_no_place_and_no_field_is_a_weak_match():
 
     kept = await scoring.score(model, FINTECH_KARACHI, [mentor, hina], FINTECH_PLAN, removed, [])
 
-    assert kept == [hina] and removed["low_fit"] == 1
-    assert mentor.fit == 56  # role match 50 + field unknown 3 + place unknown 3
+    assert kept == [hina, mentor] and removed["low_fit"] == 0
+    assert mentor.fit == 66  # role match 50 + field unknown 8 + place unknown 8
     assert [(c.criterion, c.result, c.points) for c in mentor.fit_breakdown] == [
         ("role", "match", 50),
-        ("field", "unknown", 3),
-        ("place", "unknown", 3),
+        ("field", "unknown", 8),
+        ("place", "unknown", 8),
     ]
 
 
@@ -231,9 +231,9 @@ async def test_a_check_the_user_gave_nothing_for_shares_its_points():
     # No place named: role and field share 100 as 50 to 25.
     assert [(c.criterion, c.points) for c in person_.fit_breakdown] == [
         ("role", 67),
-        ("field", 4),
+        ("field", 11),
     ]
-    assert person_.fit == 71
+    assert person_.fit == 77
 
 
 async def test_evidence_the_person_does_not_have_does_not_count():
@@ -597,5 +597,12 @@ def test_every_fit_comes_with_one_reason_per_check(active):
         fit, rows = scoring.fit_from(checks, active)
         assert [row.criterion for row in rows] == active
         possible.add(fit)
-    # 90 and 85 are not scores this scorer gives, so one shown without rows came from elsewhere.
-    assert 90 not in possible and 85 not in possible
+        assert 0 <= fit <= 100
+    assert max(possible) == 100 and min(possible) == 0
+
+
+@pytest.mark.parametrize("criterion", scoring.CRITERIA)
+def test_a_check_the_page_does_not_answer_earns_between_nothing_and_a_partial(criterion):
+    points = scoring.POINTS[criterion]
+
+    assert points["no"] < points["unknown"] < points["partial"] < points["match"]

@@ -383,8 +383,8 @@ async def test_bad_scores_fall_back_to_code_scoring(db_session, setup, monkeypat
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-fallback@example.com")
 
     assert len(result.people) == 5
-    # Role match 50, field not stated 3, place Karachi 25: the same points as the model's.
-    assert all(p.fit == 78 for p in result.people)
+    # Role match 50, field not stated 8, place Karachi 25: the same points as the model's.
+    assert all(p.fit == 83 for p in result.people)
     assert all(p.name in (p.why or "") for p in result.people)
     assert any("ranked by their titles" in n for n in result.notes)
 

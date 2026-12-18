@@ -124,3 +124,28 @@ async def test_a_meet_persons_draft_shows_in_the_review_queue(db_session):
 
     assert [w.person_name for w in waiting] == ["Andrew Gallant"]
     assert waiting[0].company_id is None and waiting[0].company_domain is None
+
+
+async def test_a_meet_person_can_be_looked_up_for_an_email(db_session, monkeypatch):
+    from app.schemas.dossier import EmailStatus
+    from app.services import people_records
+    from app.services.connectors.contact_match import ContactMatch
+
+    user_id, goal, person = await _meet_person(db_session, "meet-lookup@example.com")
+    seen: dict = {}
+
+    async def found(db, *, user_id, name, organization_name, domain):
+        seen.update(name=name, organization_name=organization_name, domain=domain)
+        match = ContactMatch(
+            email="andrew@example.org", linkedin_url=None, email_status=EmailStatus.verified
+        )
+        return match, "hunter"
+
+    monkeypatch.setattr(people_records, "find_contact_info", found)
+
+    result = await people_records.enrich_person(
+        db_session, user_id=user_id, goal_id=goal.id, person_id=person.id
+    )
+
+    assert result.found and result.person.email == "andrew@example.org"
+    assert seen == {"name": "Andrew Gallant", "organization_name": "openai", "domain": None}

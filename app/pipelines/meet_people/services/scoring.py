@@ -35,11 +35,13 @@ NOT_STATED = "not stated"
 FALLBACK_NOTE = "People were ranked by their titles, because the scoring model was unavailable."
 CRITERIA = ("role", "field", "place")
 # Points per check. A check the user gave nothing for (no place, no topics)
-# is skipped and its points are shared across the others in proportion.
+# is skipped and its points are shared across the others in proportion. A page
+# that says nothing about a field or place earns about a third of its points:
+# not contradicted, but not shown either.
 POINTS = {
     "role": {"match": 50, "partial": 25, "unknown": 10, "no": 0},
-    "field": {"match": 25, "partial": 12, "unknown": 3, "no": 0},
-    "place": {"match": 25, "partial": 12, "unknown": 3, "no": 0},
+    "field": {"match": 25, "partial": 12, "unknown": 8, "no": 0},
+    "place": {"match": 25, "partial": 12, "unknown": 8, "no": 0},
 }
 _STARS = re.compile(r"([\d][\d,.]*)\s*(k?)\s+stars", re.IGNORECASE)
 _MAINTAINER = re.compile(r"maintainer|open[- ]source|contributor", re.IGNORECASE)

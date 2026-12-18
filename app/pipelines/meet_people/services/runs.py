@@ -32,6 +32,7 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetRunIntent,
     MeetSearchGroup,
     MeetSource,
+    RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
 from app.pipelines.meet_people.services import people_search, progress
@@ -223,6 +224,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
         notes=list(stored.notes) if stored else [],
         needs_detail=needs_detail,
         widen_prompts=list(plan.get("widen_prompts") or []) if (few or needs_detail) else [],
+        refine_options=[RefineOption.model_validate(o) for o in plan.get("refine_options") or []],
         error=run.error,
         error_code=run.error_code,
         progress=await _progress(run),

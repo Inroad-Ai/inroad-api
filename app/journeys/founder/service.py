@@ -5,17 +5,31 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.goals import db as goals_db
 from app.goals import runs as goal_runs
 from app.goals import service as goals_service
-from app.journeys.founder.schemas import FounderIntent
+from app.journeys.founder.schemas import (
+    FounderIntent,
+    FounderProductIn,
+    FounderProductListOut,
+    FounderProductOut,
+)
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
-from app.pipelines.founder_customers.core.errors import FounderProductIncomplete
+from app.pipelines.founder_customers.core.errors import (
+    FounderProductIncomplete,
+    FounderProductLimit,
+    FounderProductNotFound,
+)
+from app.pipelines.founder_customers.db import founder_products as products_db
+from app.pipelines.founder_customers.models.founder_product import FounderProduct
 from app.pipelines.founder_customers.schemas.founder import FounderRun
 from app.pipelines.founder_customers.schemas.product_read import ProductReadRun
 from app.pipelines.founder_customers.services import founder_runs, product_reads
 
 JOURNEY = "founder"
+# Each product runs its own searches, which spend Olostep and LLM credits.
+MAX_PRODUCTS = 10
 
 
 async def _founder_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal:
@@ -25,45 +39,154 @@ async def _founder_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Go
     return goal
 
 
-async def start_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
-    """Searches for the product saved on the goal."""
+async def _adopt_goal_intent(db: AsyncSession, *, user_id: UUID, goal: Goal) -> None:
+    """Onboarding and POST /api/goals save the first product on the goal; it
+    becomes the goal's first product row the first time products are read."""
+    if not goal.intent:
+        return
+    await goals_db.lock_user_goals(db, user_id=user_id)
+    if await products_db.count_products(db, user_id=user_id, goal_id=goal.id) == 0:
+        intent = FounderIntent.model_validate(goal.intent).model_dump(mode="json")
+        await products_db.create_product(db, user_id=user_id, goal_id=goal.id, intent=intent)
+    await goals_db.update_goal(db, user_id=user_id, goal_id=goal.id, values={"intent": {}})
+
+
+async def list_products(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> FounderProductListOut:
     goal = await _founder_goal(db, user_id=user_id, goal_id=goal_id)
-    intent = FounderIntent.model_validate(goal.intent)
+    await _adopt_goal_intent(db, user_id=user_id, goal=goal)
+    products = await products_db.list_products(db, user_id=user_id, goal_id=goal.id)
+    return FounderProductListOut(
+        items=[FounderProductOut.model_validate(p) for p in products], max_products=MAX_PRODUCTS
+    )
+
+
+async def get_product(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> FounderProduct:
+    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    product = await products_db.get_product(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id
+    )
+    if product is None:
+        raise FounderProductNotFound()
+    return product
+
+
+async def create_product(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: FounderProductIn
+) -> FounderProduct:
+    goal = await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    await _adopt_goal_intent(db, user_id=user_id, goal=goal)
+    await goals_db.lock_user_goals(db, user_id=user_id)
+    if await products_db.count_products(db, user_id=user_id, goal_id=goal.id) >= MAX_PRODUCTS:
+        raise FounderProductLimit(MAX_PRODUCTS)
+    return await products_db.create_product(
+        db, user_id=user_id, goal_id=goal.id, intent=body.intent.model_dump(mode="json")
+    )
+
+
+async def update_product(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, body: FounderProductIn
+) -> FounderProduct:
+    await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    product = await products_db.update_product(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product_id,
+        values={"intent": body.intent.model_dump(mode="json")},
+    )
+    if product is None:
+        raise FounderProductNotFound()
+    return product
+
+
+async def delete_product(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> None:
+    """The product's runs stay in pipeline_runs, so its history is not lost."""
+    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    if not await products_db.delete_product(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id
+    ):
+        raise FounderProductNotFound()
+
+
+async def start_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> PipelineRun:
+    """Searches for this product as it is saved now."""
+    product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    intent = FounderIntent.model_validate(product.intent)
     missing = intent.missing()
     if missing:
         raise FounderProductIncomplete(missing)
     return await founder_runs.start_run(
-        db, user_id=user_id, goal_id=goal.id, profile=intent.to_profile()
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product.id,
+        profile=intent.to_profile(),
     )
 
 
-async def get_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID) -> FounderRun:
-    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+async def get_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, run_id: UUID
+) -> FounderRun:
+    await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     run = await goal_runs.get_goal_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    if run.subject != str(product_id):
+        raise FounderProductNotFound()
     return await founder_runs.read_run(db, user_id=user_id, run=run)
 
 
-async def get_latest_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> FounderRun:
-    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+async def get_latest_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> FounderRun:
+    await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     run = await goal_runs.get_latest_goal_run(
-        db, user_id=user_id, goal_id=goal_id, kind=founder_runs.KIND
+        db, user_id=user_id, goal_id=goal_id, kind=founder_runs.KIND, subject=str(product_id)
     )
     return await founder_runs.read_run(db, user_id=user_id, run=run)
 
 
 async def start_product_read(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, website: str
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, website: str
 ) -> PipelineRun:
-    """Reads the founder's own website to suggest the Your product rows."""
-    goal = await _founder_goal(db, user_id=user_id, goal_id=goal_id)
-    return await product_reads.start_read(db, user_id=user_id, goal_id=goal.id, website=website)
+    """Reads the founder's own website to suggest this product's rows."""
+    product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    return await product_reads.start_read(
+        db, user_id=user_id, goal_id=goal_id, product_id=product.id, website=website
+    )
 
 
 async def get_latest_product_read(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
 ) -> ProductReadRun:
-    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     run = await goal_runs.get_latest_goal_run(
-        db, user_id=user_id, goal_id=goal_id, kind=product_reads.KIND
+        db, user_id=user_id, goal_id=goal_id, kind=product_reads.KIND, subject=str(product_id)
     )
     return await product_reads.read_run(db, user_id=user_id, run=run)
+
+
+async def mark_brief_requested(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> None:
+    await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    if not await products_db.mark_brief_requested(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id
+    ):
+        raise FounderProductNotFound()
+
+
+async def brief_product(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> FounderProduct | None:
+    """The product the goal's market brief is about: the one it was last asked
+    for, else the first."""
+    goal = await _founder_goal(db, user_id=user_id, goal_id=goal_id)
+    await _adopt_goal_intent(db, user_id=user_id, goal=goal)
+    products = await products_db.list_products(db, user_id=user_id, goal_id=goal.id)
+    asked = [p for p in products if p.brief_requested_at is not None]
+    if asked:
+        return max(asked, key=lambda p: p.brief_requested_at)
+    return products[0] if products else None

@@ -35,13 +35,12 @@ def test_blank_options_are_dropped_and_the_rest_are_cut_to_size():
     answer = _answer(
         ("", "Someone", []),
         ("No who", "", []),
-        ("x" * 200, "y" * 500, ["a", "b", "c", "d", "e"]),
+        ("x" * 200, "y" * 500, []),
     )
 
     (option,) = refine.checked_options(INTENT, answer)
 
     assert len(option.label) == refine.MAX_LABEL and len(option.who) == refine.MAX_WHO
-    assert len(option.where) == refine.MAX_WHERE
 
 
 def test_at_most_four_options_are_kept():
@@ -72,11 +71,11 @@ async def test_the_prompt_carries_the_goal_and_the_people_found():
 
 
 def test_anywhere_is_not_a_place():
-    answer = _answer(("Nearby titles", "Design leads", ["Anywhere"]))
+    answer = _answer(("Same, anywhere", INTENT.who, ["Anywhere"]))
 
     (option,) = refine.checked_options(INTENT, answer)
 
-    assert option.where == []
+    assert option.where == [] and option.label == "Same people, any place"
 
 
 def test_a_places_only_change_is_labelled_by_the_code():
@@ -88,3 +87,19 @@ def test_a_places_only_change_is_labelled_by_the_code():
     options = refine.checked_options(INTENT, answer)
 
     assert [o.label for o in options] == ["Same people in Austria, France", "Senior ones"]
+
+
+def test_an_option_that_changes_who_keeps_the_users_places():
+    answer = _answer(("Seniors", "Senior product leaders who mentor", ["Berlin", "Google"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert option.where == ["London"] and option.who == "Senior product leaders who mentor"
+
+
+def test_the_cut_to_size_test_still_cuts_places_when_only_the_places_change():
+    answer = _answer(("Places", INTENT.who, ["a", "b", "c", "d", "e"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert len(option.where) == refine.MAX_WHERE

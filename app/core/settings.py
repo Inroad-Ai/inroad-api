@@ -162,6 +162,11 @@ class Settings(BaseSettings):
     # inroad-agents: the super agent and Ask Inroad. Off means goal runs use the
     # journeys' fixed pipelines and Ask Inroad answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
+    # Explore: copy the industries inroad-sourcing publishes
+    # (app/pipelines/industry_explore/jobs/copy_industries.py). Off by default.
+    explore_copy_enabled: bool = Field(
+        default=False, validation_alias="INROAD_EXPLORE_COPY_ENABLED"
+    )
     agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
     # The daily review: each user who opted in and has an active goal is handed to
     # agents once a day (new matches when stale, the day's drafts). Off like the

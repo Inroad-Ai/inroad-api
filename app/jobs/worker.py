@@ -33,6 +33,8 @@ from app.jobs.timeouts import (
     OUTREACH_DRAFT_TIMEOUT_SECONDS,
 )
 from app.journeys.loader import worker_functions
+from app.pipelines.industry_explore.jobs.copy_industries import copy_industries
+from app.pipelines.industry_explore.jobs.copy_industries import cron_job as copy_industries_cron
 from app.services.research_jobs import complete_company_research
 
 
@@ -58,6 +60,7 @@ class WorkerSettings:
         # Never retried: an email that may have gone out must not go twice.
         func(send_scheduled_job, max_tries=1),
         func(check_user_replies_job, timeout=300),
+        copy_industries,
         *worker_functions(),
     ]
     cron_jobs = [
@@ -66,6 +69,8 @@ class WorkerSettings:
         dispatch_pending_runs_cron(),
         agents_daily_review_cron(),
         check_replies_cron(),
+        # Explore: copies published industries; off unless INROAD_EXPLORE_COPY_ENABLED.
+        copy_industries_cron(),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

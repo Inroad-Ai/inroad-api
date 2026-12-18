@@ -19,10 +19,18 @@ from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
+from app.models.saved_item import SavedItem
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
 from app.pipelines.founder_customers.models.founder_result import FounderResult
+from app.pipelines.industry_explore.models.industry import (
+    ExplorePrimer,
+    Industry,
+    IndustryCompany,
+    IndustryEvent,
+    IndustryProblem,
+)
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 
 __all__ = [
@@ -33,8 +41,13 @@ __all__ = [
     "ContactLedger",
     "DoNotContact",
     "EnrichmentUsage",
+    "ExplorePrimer",
     "FounderResult",
     "Goal",
+    "Industry",
+    "IndustryCompany",
+    "IndustryEvent",
+    "IndustryProblem",
     "LLMAssignment",
     "MatchRating",
     "MeetPeopleResult",
@@ -51,6 +64,7 @@ __all__ = [
     "RatingSync",
     "RefreshToken",
     "ResearchRun",
+    "SavedItem",
     "SyncCursor",
     "TodayItemState",
     "User",

@@ -214,6 +214,11 @@ class Settings(BaseSettings):
 
     # Request limits (core/rate_limit_policies.py), counted in Redis.
     rate_limit_enabled: bool = Field(default=True, validation_alias="INROAD_RATE_LIMIT_ENABLED")
+    # Meet people searches one person may start per 24 hours. Each search can
+    # spend about 200 Olostep credits, so raise it knowingly.
+    meet_people_runs_per_day: int = Field(
+        default=50, ge=1, le=1000, validation_alias="INROAD_MEET_PEOPLE_RUNS_PER_DAY"
+    )
     # How many reverse proxies in front of this API append to X-Forwarded-For.
     # 0 trusts no header and uses the socket address; set it to the real hop
     # count when deployed, or every user shares the proxy's address.

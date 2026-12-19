@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.settings import settings
 from app.db import settings as settings_db
 from app.models.user_settings import UserSettings
 from app.schemas.settings import FOLLOW_UP_COUNTS, FollowUpCadence, UserSettingsOut
@@ -16,7 +17,7 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
     cadence = FollowUpCadence(row.follow_up_cadence) if row else _DEFAULT_CADENCE
     return UserSettingsOut(
         follow_up_cadence=cadence,
-        max_sequence_index=FOLLOW_UP_COUNTS[cadence],
+        max_sequence_index=min(FOLLOW_UP_COUNTS[cadence], settings.followups_max),
         opportunity_alerts_enabled=row.opportunity_alerts_enabled if row else False,
         daily_review_enabled=row.daily_review_enabled if row else True,
     )

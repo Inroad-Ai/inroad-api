@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
+from app.core.settings import Settings, settings
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.journeys.registry import job_for
 from app.main import app
@@ -50,8 +51,12 @@ def test_where_and_leave_out_are_cleaned_and_bounded():
 def test_the_run_kind_belongs_to_meet_people():
     assert job_for("meet_people", "meet_people_find") == "find_people_job"
     assert job_for("job_seeker", "meet_people_find") is None
-    assert MEET_PEOPLE_RUN_PER_USER.limit == 3
+    assert MEET_PEOPLE_RUN_PER_USER.limit == settings.meet_people_runs_per_day
     assert MEET_PEOPLE_RUN_PER_USER.window_seconds == 24 * 3600
+
+
+def test_a_person_gets_fifty_searches_a_day_unless_the_server_says_otherwise():
+    assert Settings.model_fields["meet_people_runs_per_day"].default == 50
 
 
 def test_repeats_merge_by_name_and_org_domain_or_profile():

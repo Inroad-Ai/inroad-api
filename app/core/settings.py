@@ -163,6 +163,21 @@ class Settings(BaseSettings):
     # journeys' fixed pipelines and Ask Inroad answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
     agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    # The job seeker readiness check: how complete the profile is for a search,
+    # and the few questions that make the first search better. Off: its routes
+    # answer 404 and nothing else changes.
+    job_seeker_readiness_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_READINESS_ENABLED"
+    )
+    # Matching also asks sourcing's opportunity index (open roles, hiring
+    # posts) beside discovery; what it returns goes through the same fit check.
+    # Off: matching is unchanged. Needs OPPORTUNITY_INDEX_ENABLED in sourcing.
+    job_seeker_evidence_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_ENABLED"
+    )
+    job_seeker_evidence_timeout_seconds: float = Field(
+        default=8.0, gt=0, le=30, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_TIMEOUT_SECONDS"
+    )
     # The daily review: each user who opted in and has an active goal is handed to
     # agents once a day (new matches when stale, the day's drafts). Off like the
     # other crons.

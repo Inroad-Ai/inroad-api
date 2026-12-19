@@ -121,8 +121,9 @@ class Settings(BaseSettings):
     send_bounce_days: int = Field(
         default=7, ge=1, le=90, validation_alias="INROAD_SEND_BOUNCE_DAYS"
     )
-    # Follow-ups after the first email, at most.
-    followups_max: int = Field(default=2, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
+    # Follow-ups after the first email, at most, whatever the person's cadence
+    # says. The cadence options (1, 2, 3) sit at or under it.
+    followups_max: int = Field(default=3, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
     # Goal runs working at once for one person, across all their goals. Extra
     # runs stay pending until the dispatcher cron finds a free slot.
     max_concurrent_runs_per_user: int = Field(

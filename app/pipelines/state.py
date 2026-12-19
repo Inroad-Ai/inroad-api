@@ -7,6 +7,7 @@ node's own boundary."""
 from __future__ import annotations
 
 import operator
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -30,6 +31,13 @@ class ProfileSnapshot(BaseModel):
     projects: list[dict[str, Any]] = Field(default_factory=list)
     education: list[dict[str, Any]] = Field(default_factory=list)
     summary: str | None = None
+    # Years the person typed; used only when no dated job gives them.
+    stated_years: float | None = None
+    stated_years_at: datetime | None = None
+    # The field the person picked; None means detect it from job titles.
+    career_field: str | None = None
+    specialties: list[str] = Field(default_factory=list)
+    shifts: list[str] = Field(default_factory=list)
 
 
 class MatchCandidate(BaseModel):

@@ -23,6 +23,7 @@ from app.db import profiles as profiles_db
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.goal import Goal
 from app.models.notification import Notification
+from app.models.profile import Profile
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.intelligence import IntelligenceMatch, IntelligenceProfile
 from app.services import match_fit, match_ratings
@@ -73,14 +74,14 @@ async def build_profile(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> In
         followed_domains=await companies_db.followed_domains(
             db, user_id=user_id, limit=MAX_FOLLOWED_DOMAINS, goal_id=goal_id
         ),
-        years_experience=_years(resume),
+        years_experience=_years(resume, profile),
         excluded_countries=sorted(
             match_fit.excluded_countries(profile.excluded_places if profile else [])
         ),
     )
 
 
-def _years(resume: dict[str, Any]) -> float | None:
+def _years(resume: dict[str, Any], profile: Profile | None) -> float | None:
     history = resume.get("work_history")
     summary = resume.get("summary")
     return match_fit.experience_years(
@@ -89,6 +90,8 @@ def _years(resume: dict[str, Any]) -> float | None:
             if isinstance(history, list)
             else [],
             summary=summary if isinstance(summary, str) else None,
+            stated_years=profile.stated_years if profile else None,
+            stated_years_at=profile.stated_years_at if profile else None,
         )
     )
 

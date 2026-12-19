@@ -238,6 +238,7 @@ async def _discover_pass(
     client: SourcingClient,
     *,
     wanted: int,
+    saved: set[str],
     skip: set[str],
     search_roles: list[str] | None = None,
     pass_name: str = "",
@@ -266,7 +267,8 @@ async def _discover_pass(
     taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
     ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
     ranked = _with_evidence(ranked, indexed.notes)
-    already_saved = len(found) - len(fresh)
+    # Only the person's own companies: the wider pass also skips what the first one saw.
+    already_saved = sum(1 for c in found if c.domain in saved)
     return _Pass(
         ranked=ranked,
         rejected={f"sourcing.{k}": v for k, v in (outcome.rejected if outcome else {}).items()}
@@ -285,7 +287,7 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     wanted = settings.match_default_company_count
     client = SourcingClient.from_settings()
     try:
-        first = await _discover_pass(state, client, wanted=wanted, skip=existing)
+        first = await _discover_pass(state, client, wanted=wanted, saved=existing, skip=existing)
         if first is None:
             return {"candidates": []}
         passes = [first]
@@ -296,6 +298,7 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
                     state,
                     client,
                     wanted=wanted,
+                    saved=existing,
                     skip=existing | first.domains,
                     search_roles=wider,
                     pass_name=".widened",

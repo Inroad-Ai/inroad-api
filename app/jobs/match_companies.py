@@ -10,22 +10,19 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.core.llm.provider import get_llm_provider
-from app.core.settings import settings
+from app.db.session import async_session_factory
 from app.goals import service as goals_service
 from app.jobs.pipeline_job import run_pipeline_job
 from app.journeys.job_seeker.schemas import JobSeekerIntent
-from app.pipelines.company_match_graph import build_company_match_graph
+from app.pipelines.company_match_graph import build_company_match_graph, match_provider
+from app.pipelines.job_seeker.services import agent_search
 from app.pipelines.state import CompanyMatchState
 from app.services import agent_handoff, match_ready_email
 from app.services import matching as matching_service
 
 
 def _provider_if_needed():
-    """Only the legacy backends make model calls in this graph."""
-    if settings.match_discovery_backend == "sourcing" and settings.research_backend == "sourcing":
-        return None
-    return get_llm_provider()
+    return match_provider()
 
 
 async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_id: str) -> None:
@@ -68,3 +65,11 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
         )
 
     await run_pipeline_job("match_companies", UUID(run_id), work)
+
+
+async def job_seeker_agent_stage_job(
+    ctx: dict[str, Any], run_id: str, user_id: str, stage: str
+) -> None:
+    """One stage of a job search handed to inroad-agents; agents reads its status."""
+    async with async_session_factory() as db:
+        await agent_search.run_stage(db, user_id=UUID(user_id), run_id=UUID(run_id), stage=stage)

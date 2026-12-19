@@ -111,7 +111,7 @@ async def test_job_marks_the_run_completed_on_success(db_session, monkeypatch):
             return {}
 
     monkeypatch.setattr(match_companies_module, "build_company_match_graph", lambda: FakeGraph())
-    monkeypatch.setattr(match_companies_module, "get_llm_provider", lambda: FakeProvider())
+    monkeypatch.setattr(match_companies_module, "_provider_if_needed", lambda: FakeProvider())
 
     await match_companies_module.match_companies({}, str(run.id), str(owner), str(run.goal_id))
 

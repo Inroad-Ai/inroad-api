@@ -665,8 +665,8 @@ async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
             user_id=user_id,
             person_id=person.id,
             provider=FakeProvider(DRAFTED),
-            sequence_index=4,
-            goal_id=await goal_id_for(db_session, user_id),  # light caps at 3 follow-ups
+            sequence_index=2,
+            goal_id=await goal_id_for(db_session, user_id),  # light caps at 1 follow-up
         )
 
     assert exc_info.value.code == "follow_up_limit_reached"

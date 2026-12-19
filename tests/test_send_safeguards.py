@@ -96,14 +96,14 @@ def test_one_link_is_fine_two_are_refused():
     assert (error.value.code, error.value.status_code) == ("too_many_links", 422)
 
 
-def test_two_follow_ups_then_no_more():
-    for step in (0, 1, 2):
+def test_three_follow_ups_then_no_more():
+    for step in (0, 1, 2, 3):
         send_guard.check_message(
             email_status="verified", body="", sequence_index=step, allow_risky=False
         )
     with pytest.raises(AppError) as error:
         send_guard.check_message(
-            email_status="verified", body="", sequence_index=3, allow_risky=False
+            email_status="verified", body="", sequence_index=4, allow_risky=False
         )
     assert (error.value.code, error.value.status_code) == ("followup_limit", 422)
 

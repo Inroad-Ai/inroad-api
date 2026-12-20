@@ -73,6 +73,27 @@ named. An account that refuses (bad key, no credits) is asked once, and a
 note tells the founder. The limits are in `EmailPolicy`; a new email provider
 is one line in `PROVIDERS`.
 
+## How a founder writes to a customer
+
+| Call, under `/api/goals/{goal_id}/founder` | What it does |
+|---|---|
+| `POST /products/{product_id}/outreach` | Saves one customer of a run as a person to write to. Asking again returns the same one |
+| `GET /outreach` | Every customer the founder started to write to, with the message's status |
+| `PATCH /outreach/{person_id}` | An email address the founder typed, kept as unverified |
+
+1. `services/outreach_contacts.py` turns the customer into a `people` row and a
+   `founder_contacts` row, which keeps a copy of the customer, so a newer
+   search never takes the message's facts away.
+2. The shared outreach feature (`app/services/outreach.py`) does the drafting,
+   sending, follow-ups and reply tracking.
+3. `app/services/outreach_founder.py` puts the facts together: the product,
+   the customer's own home page (read once, kept in `founder_contacts.site`)
+   and what was found about them. It checks every draft in code: no pasted
+   lines, claims, adverts or numbers that are not in the facts. Three tries,
+   then it fails and nothing is saved.
+
+Nothing is sent by itself.
+
 ## What is in each folder
 
 | Folder | Holds |
@@ -80,7 +101,7 @@ is one line in `PROVIDERS`.
 | `services/` | Runs, the brief, and the client for the search (`search_client.py`) |
 | `graph/` | The LangGraph steps |
 | `jobs/` | The background job |
-| `models/`, `db/` | The products and results tables and the queries on them |
+| `models/`, `db/` | The products, results and contacts tables and the queries on them |
 | `schemas/` | `founder.py` is what the browser sends and gets, `sourcing.py` is what sourcing sends back |
 | `core/` | Error codes and messages |
 

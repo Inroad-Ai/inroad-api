@@ -10,6 +10,7 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.goals import service as goals_service
+from app.journeys.job_seeker.readiness_routes import router as readiness_router
 from app.journeys.job_seeker.scope import current_goal_id
 from app.schemas.match_rating import LearningOut
 from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
@@ -17,6 +18,7 @@ from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
 
 router = APIRouter(prefix="/api/goals/{goal_id}/job-seeker", tags=["job-seeker"])
+router.include_router(readiness_router)
 
 
 @router.post(

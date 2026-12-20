@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
@@ -69,6 +69,17 @@ class _Extraction(BaseModel):
     )
     regions: list[str] = Field(default_factory=list)
     suggested_journey: JourneyKey = "job_seeker"
+
+    # json_object mode only describes the schema, so the model sends null for a
+    # list it has nothing for, or one bare string; rejecting either fails onboarding.
+    @field_validator("skills", "target_roles", "work_preference", "regions", mode="before")
+    @classmethod
+    def _as_list(cls, value: object) -> object:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [value]
+        return value
 
 
 def _row(label: str, value: str | None, source: Literal["told", "inferred"] = "told"):

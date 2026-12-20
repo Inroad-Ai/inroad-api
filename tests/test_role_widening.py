@@ -136,3 +136,37 @@ def test_one_nudge_per_action():
         {"fit.different role": 2, "sourcing.no_matching_posting": 3},
     )
     assert actions.count("add_role") == 1
+
+
+def test_a_profile_without_where_is_asked_for_it_not_told_to_relocate():
+    fresh = ProfileSnapshot(target_roles=["Backend Engineer"])
+    [line] = suggest(fresh, {"fit.location": 5})
+    assert "Add your country and how you want to work" in line
+    assert "relocation" not in line
+
+
+def test_the_level_line_points_at_years_when_there_is_no_history():
+    fresh = ProfileSnapshot(target_roles=["Backend Engineer"], stated_years=2)
+    [line] = suggest(fresh, {"fit.senior role": 2})
+    assert "years of experience" in line
+
+
+ONSITE_NURSE = ProfileSnapshot(
+    target_roles=["ICU Staff Nurse"],
+    work_preference=["onsite", "relocation"],
+    regions=["uae"],
+    location="Lahore, Pakistan",
+)
+
+
+def test_hands_on_work_is_never_told_to_add_remote():
+    assert suggest(ONSITE_NURSE, {"fit.location": 2}) == []
+    developer = ONSITE_NURSE.model_copy(update={"target_roles": ["Backend Engineer"]})
+    assert "Add Remote" in suggest(developer, {"fit.location": 2})[0]
+
+
+def test_projects_are_asked_for_only_where_work_can_be_shown():
+    actions = {n.action for n in nudges_for("matching", ONSITE_NURSE, {})}
+    assert "add_projects" not in actions
+    designer = ONSITE_NURSE.model_copy(update={"target_roles": ["Product Designer"]})
+    assert "add_projects" in {n.action for n in nudges_for("matching", designer, {})}

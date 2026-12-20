@@ -40,6 +40,37 @@ class WorkPreferenceOption(StrEnum):
     relocation = "relocation"
 
 
+class ShiftOption(StrEnum):
+    day = "day"
+    night = "night"
+    rotating = "rotating"
+    evenings = "evenings"
+    weekends = "weekends"
+    on_call = "on_call"
+    per_diem = "per_diem"
+    split = "split"
+    site_rotation = "site_rotation"
+
+
+MAX_SPECIALTIES = 6
+
+
+def clean_texts(values: list[str], *, max_chars: int, limit: int) -> list[str]:
+    """Trimmed, blank and case-insensitive repeats dropped, then checked."""
+    kept: list[str] = []
+    for value in values:
+        text = " ".join(str(value).split())
+        if not text:
+            continue
+        if len(text) > max_chars:
+            raise ValueError(f"each entry must be at most {max_chars} characters")
+        if text.lower() not in (k.lower() for k in kept):
+            kept.append(text)
+    if len(kept) > limit:
+        raise ValueError(f"at most {limit} entries")
+    return kept
+
+
 class RegionOption(StrEnum):
     pakistan = "pakistan"
     middle_east = "middle_east"
@@ -120,6 +151,39 @@ class ProfileUpsert(BaseModel):
             "untouched; send null to clear it."
         ),
     )
+    stated_years: float | None = Field(
+        default=None,
+        ge=0,
+        le=60,
+        description="Years of experience the person states. Omit to keep; null clears.",
+    )
+    career_field: str | None = Field(
+        default=None,
+        max_length=40,
+        pattern=r"^[a-z_]+$",
+        description=(
+            "The field the person picked (see /readiness field_options). Omit to keep; "
+            "null goes back to detecting it from job titles."
+        ),
+    )
+    specialties: list[str] | None = Field(
+        default=None, description="Omit to keep the saved list; send [] to clear it."
+    )
+    shifts: list[ShiftOption] | None = Field(
+        default=None, description="Omit to keep the saved list; send [] to clear it."
+    )
+
+    @field_validator("specialties")
+    @classmethod
+    def _specialties(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        return clean_texts(values, max_chars=60, limit=MAX_SPECIALTIES)
+
+    @field_validator("shifts")
+    @classmethod
+    def _shifts(cls, values: list[ShiftOption] | None) -> list[ShiftOption] | None:
+        return None if values is None else list(dict.fromkeys(values))
 
     @field_validator("regions")
     @classmethod
@@ -153,6 +217,10 @@ class ProfileOut(BaseModel):
     regions: list[RegionOption] = Field(default_factory=list)
     excluded_places: list[str] = Field(default_factory=list)
     target_roles: list[str]
+    stated_years: float | None = None
+    career_field: str | None = None
+    specialties: list[str] = Field(default_factory=list)
+    shifts: list[ShiftOption] = Field(default_factory=list)
     summary: str | None = None
     skills: list[str] = Field(default_factory=list)
     work_history: list[WorkHistoryEntry] = Field(default_factory=list)

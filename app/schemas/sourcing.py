@@ -415,6 +415,55 @@ class SourcingDiscoveryRequest(BaseModel):
     exclude_domains: list[str] = Field(default_factory=list, max_length=200)
 
 
+class SourcingOpportunityRequest(BaseModel):
+    """POST /v1/opportunities/search: the same minimized fields as discovery,
+    nothing about the person beyond them."""
+
+    roles: list[str] = Field(min_length=1, max_length=4)
+    keywords: list[str] = Field(default_factory=list, max_length=6)
+    locations: list[str] = Field(default_factory=list, max_length=2)
+    remote: bool = False
+    onsite: bool = False
+    relocation: bool = False
+    relocation_places: list[str] = Field(default_factory=list, max_length=8)
+    include_early: bool = False
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class SourcingOpportunityEvidence(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    # open_role, hiring_post or funding; tier open_role, likely_hiring or early_signal.
+    evidence_type: str
+    tier: str
+    source: str
+    title: str
+    url: str | None = None
+    excerpt: str | None = None
+    locations: list[str] = Field(default_factory=list)
+    countries: list[str] = Field(default_factory=list)
+    workplace_type: str | None = None
+    event_at: datetime | None = None
+    observed_at: datetime
+
+
+class SourcingOpportunity(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    domain: str
+    company_name: str | None = None
+    tier: str
+    score: float
+    countries: list[str] = Field(default_factory=list)
+    evidence: list[SourcingOpportunityEvidence] = Field(default_factory=list)
+
+
+class SourcingOpportunities(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SourcingOpportunity] = Field(default_factory=list)
+
+
 class SourcingDiscoveryEvidence(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

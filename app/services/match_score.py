@@ -76,6 +76,13 @@ class Person:
     years: float | None
 
 
+def _specialty_terms(profile: ProfileSnapshot) -> list[str]:
+    """ "ICU / Critical care" is two terms a posting may use on their own."""
+    return [
+        part.strip() for name in profile.specialties for part in name.split("/") if part.strip()
+    ]
+
+
 def person(profile: ProfileSnapshot) -> Person:
     jobs = [_text(entry, "title", "description") for entry in profile.work_history]
     projects = [_text(entry, "name", "description") for entry in profile.projects]
@@ -83,7 +90,9 @@ def person(profile: ProfileSnapshot) -> Person:
     summary = (profile.summary or "").lower()
     return Person(
         targets=tuple(profile.target_roles),
-        listed=frozenset(skill_key(skill) for skill in profile.skills),
+        listed=frozenset(
+            skill_key(skill) for skill in [*profile.skills, *_specialty_terms(profile)]
+        ),
         latest_work=jobs[0] if jobs else "",
         other_work=" ".join(jobs[1:] + projects),
         summary=summary,

@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
 from app.schemas.sourcing import SourcingPerson
 
@@ -98,13 +99,37 @@ class Buyer:
     profile: str | None = None
 
 
+def _channels(person: SourcingPerson) -> tuple[str | None, str | None]:
+    channels = {channel.kind: channel.value for channel in reversed(person.channels)}
+    return channels.get("email"), channels.get("profile_link")
+
+
+def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | None:
+    """The person sourcing chose, as a buyer: their first staff role that a page
+    shows. None when they are gone or no page shows a role, and the rules then
+    choose."""
+    for person in people:
+        if person.id != person_id:
+            continue
+        email, profile = _channels(person)
+        for affiliation in person.affiliations:
+            if affiliation.kind != "staff":
+                continue
+            for role in affiliation.roles:
+                evidence = [*role.evidence, *affiliation.evidence]
+                if evidence:
+                    return Buyer(
+                        person.display_name, role.title, evidence[0].page_url, email, profile
+                    )
+    return None
+
+
 def best_buyer(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> Buyer | None:
     """The best fit on the staff, or None. Board members and advisors do not
     buy. Among equals, someone with an address or profile, then page order."""
     best: tuple[tuple[int, int, int], Buyer] | None = None
     for person in people:
-        channels = {channel.kind: channel.value for channel in reversed(person.channels)}
-        email, profile = channels.get("email"), channels.get("profile_link")
+        email, profile = _channels(person)
         for affiliation in person.affiliations:
             if affiliation.kind != "staff":
                 continue

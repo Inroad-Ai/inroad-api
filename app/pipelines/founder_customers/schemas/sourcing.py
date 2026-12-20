@@ -41,6 +41,17 @@ class SourcingContactRoute(BaseModel):
     route: Literal["email", "contact_form", "join_link", "profile", "phone", "none"] = "none"
     person: ContactPerson | None = None
     link: str | None = None
+    # The person sourcing chose to write to, and whether anyone was found on
+    # the company's site. Sourcing never sends a name or an email here.
+    buyer_id: UUID | None = None
+    people_found: bool = False
+
+
+class SourcingFoundWith(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    source: str
+    query: str
 
 
 class SourcingFoundCustomer(BaseModel):
@@ -54,6 +65,7 @@ class SourcingFoundCustomer(BaseModel):
     rank: int
     proof: list[Proof]
     found_by: list[str] = Field(default_factory=list)
+    found_with: list[SourcingFoundWith] = Field(default_factory=list)
     address: str | None = None
     phone: str | None = None
     contact: SourcingContactRoute = Field(default_factory=SourcingContactRoute)

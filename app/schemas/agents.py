@@ -6,15 +6,18 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.schemas.profile import (
     RegionOption,
+    ShiftOption,
     WorkPreferenceOption,
     anywhere_stands_alone,
     known_places,
 )
+from app.services import career_fields
+from app.utils.countries import country_code
 
 
 class GoalBrief(BaseModel):
@@ -26,9 +29,17 @@ class GoalBrief(BaseModel):
     status: str
     priority: int
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def country(self) -> str | None:
+        """ISO code of the place this goal searches from, read here so agents
+        never parse "Lahore, Pakistan" or "Dubai" themselves."""
+        return country_code(self.intent.get("location"))
+
 
 class ProfileBrief(BaseModel):
-    """The minimum an agent needs: never resume text, history, name or contact details."""
+    """The minimum an agent needs: never resume text, history, name, contact
+    details or licences."""
 
     target_roles: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
@@ -38,6 +49,52 @@ class ProfileBrief(BaseModel):
     excluded_places: list[str] = Field(default_factory=list)
     # match_fit.experience_years: a number, never the work history it comes from.
     experience_years: float | None = None
+    # The career field key (nursing, civil_engineering...), picked or read from titles.
+    career_field: str | None = None
+    field_label: str | None = None
+    specialties: list[str] = Field(default_factory=list)
+    shifts: list[str] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def country(self) -> str | None:
+        return country_code(self.location)
+
+
+class ReadinessBrief(BaseModel):
+    """How complete the profile is for a job search, and what to ask next."""
+
+    score: int
+    level: str
+    asks: list[str] = Field(default_factory=list, max_length=3)
+
+
+class ProfileDetailsIn(BaseModel):
+    """Field details a person confirmed in chat, each only when it changes."""
+
+    career_field: str | None = Field(default=None, pattern=r"^[a-z_]+$", max_length=40)
+    specialties: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
+        default=None, max_length=6
+    )
+    shifts: list[ShiftOption] | None = Field(default=None, max_length=9)
+    years: int | None = Field(default=None, ge=0, le=60)
+
+    @field_validator("career_field")
+    @classmethod
+    def _known_field(cls, value: str | None) -> str | None:
+        if value is not None and value not in career_fields.BY_KEY:
+            raise PydanticCustomError("unknown_field", "career_field is not a known field")
+        return value
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> ProfileDetailsIn:
+        if not self.model_fields_set:
+            raise PydanticCustomError("nothing_to_change", "send at least one detail")
+        return self
+
+
+class JobSearchRunOut(BaseModel):
+    run_id: UUID
 
 
 class SavedCompany(BaseModel):
@@ -51,6 +108,8 @@ class UserContext(BaseModel):
     profile: ProfileBrief | None
     goals: list[GoalBrief]
     saved_companies: list[SavedCompany]
+    # None when the readiness check is off or the person has no job search.
+    readiness: ReadinessBrief | None = None
 
 
 class LLMChoiceOut(BaseModel):

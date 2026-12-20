@@ -666,3 +666,132 @@ async def test_search_preferences_need_a_profile(client, db_session):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "profile_required"
+
+
+async def test_context_gives_country_codes_and_the_field_never_licences(client, db_session):
+    from app.goals import db as goals_db
+
+    user = await _profile(
+        db_session,
+        "ctx-field@example.com",
+        location="Lahore, Pakistan",
+        target_roles=["ICU Staff Nurse"],
+        shifts=["night"],
+        resume_parsed_json={"certificates": [{"name": "PNC Registered Nurse", "issuer": "PNC"}]},
+    )
+    await goals_db.create_goal(
+        db_session,
+        user_id=user,
+        journey="job_seeker",
+        title="Dubai",
+        intent={"location": "Dubai", "target_roles": ["ICU Staff Nurse"]},
+    )
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
+    profile = body["profile"]
+    assert (profile["country"], profile["career_field"], profile["field_label"]) == (
+        "PK",
+        "nursing",
+        "Nursing",
+    )
+    assert profile["shifts"] == ["night"]
+    assert "AE" in {g["country"] for g in body["goals"]}
+    assert "PNC" not in str(body)
+    assert body["readiness"] is None  # the readiness check is off
+
+
+async def test_context_carries_readiness_when_it_is_on(client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "job_seeker_readiness_enabled", True)
+    user = await _profile(db_session, "ctx-ready@example.com", target_roles=["Staff Nurse"])
+    await goal_id_for(db_session, user)
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
+    readiness = body["readiness"]
+    assert 0 <= readiness["score"] <= 100 and readiness["asks"]
+
+
+async def test_profile_details_are_checked_and_saved(client, db_session):
+    user = await _profile(db_session, "details@example.com", target_roles=["Staff Nurse"])
+    path = f"/internal/v1/users/{user}/profile-details"
+    cap = await cap_for(user)
+
+    saved = await client.patch(
+        path,
+        json={"career_field": "nursing", "specialties": ["ICU"], "shifts": ["night"], "years": 6},
+        headers=cap,
+    )
+    assert saved.status_code == 200
+    assert (saved.json()["specialties"], saved.json()["shifts"]) == (["ICU"], ["night"])
+    assert saved.json()["experience_years"] == 6
+
+    assert (
+        await client.patch(path, json={"career_field": "astronaut"}, headers=cap)
+    ).status_code == 422
+    assert (
+        await client.patch(path, json={"shifts": ["sometimes"]}, headers=cap)
+    ).status_code == 422
+    assert (await client.patch(path, json={}, headers=cap)).status_code == 422
+
+
+async def test_profile_details_need_a_profile(client, db_session):
+    user = await make_user(db_session, "details-none@example.com")
+    response = await client.patch(
+        f"/internal/v1/users/{user}/profile-details",
+        json={"shifts": ["day"]},
+        headers=await cap_for(user),
+    )
+    assert response.status_code == 409
+
+
+async def test_job_search_stages_only_on_its_own_handed_off_run(client, db_session, monkeypatch):
+    from app.pipelines.job_seeker.services import agent_search
+    from tests.career_arc_builders import FakeRedis
+
+    fake = FakeRedis()
+    monkeypatch.setattr(agent_search, "get_arq_pool", lambda: fake)
+    user = await make_user(db_session, "job-stages@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    cap = await cap_for(user)
+
+    opened = await client.post(
+        f"/internal/v1/users/{user}/goals/{goal_id}/job-seeker/runs", headers=cap
+    )
+    assert opened.status_code == 201
+    run_id = opened.json()["run_id"]
+    path = f"/internal/v1/users/{user}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/search"
+    started = await client.post(path, headers=cap)
+    assert started.status_code == 202
+    assert fake.enqueued == [("job_seeker_agent_stage_job", (run_id, str(user), "search"))]
+    assert (await client.get(path, headers=cap)).json()["status"] == "queued"
+
+    other_goal = path.replace(str(goal_id), str(uuid.uuid4()))
+    assert (await client.post(other_goal, headers=cap)).status_code == 404
+    unknown = path.replace("/search", "/drafts")
+    assert (await client.post(unknown, headers=cap)).status_code == 422
+
+    stranger = await make_user(db_session, "job-stages-other@example.com")
+    theirs = path.replace(str(user), str(stranger), 1)
+    assert (await client.post(theirs, headers=await cap_for(stranger))).status_code == 404
+
+
+async def test_job_search_stages_refuse_a_founder_run(client, db_session):
+    user = await make_user(db_session, "job-stages-founder@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=goal_id, kind="founder_customers"
+    )
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(
+        db_session, user_id=user, run_id=run.id, to="inroad-agents"
+    )
+    path = f"/internal/v1/users/{user}/goals/{goal_id}/job-seeker/runs/{run.id}/stages/search"
+    assert (await client.post(path, headers=await cap_for(user))).status_code == 404
+
+
+async def test_job_search_routes_need_a_capability(client, db_session):
+    user = await make_user(db_session, "job-stages-cap@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    response = await client.post(f"/internal/v1/users/{user}/goals/{goal_id}/job-seeker/runs")
+    assert response.status_code == 403

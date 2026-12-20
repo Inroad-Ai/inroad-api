@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
@@ -24,6 +25,9 @@ from app.journeys.job_seeker import service as job_seeker_service
 from app.models.company import Company
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.pipelines.job_seeker.schemas.readiness import QuestionAnswers
+from app.pipelines.job_seeker.services import readiness as readiness_service
+from app.pipelines.state import ProfileSnapshot
 from app.schemas.agents import (
     CompanyStatus,
     DraftStarted,
@@ -33,6 +37,8 @@ from app.schemas.agents import (
     MatchesIn,
     PeopleOutcome,
     ProfileBrief,
+    ProfileDetailsIn,
+    ReadinessBrief,
     SavedCompany,
     SearchPreferencesIn,
     SearchPreferencesOut,
@@ -40,7 +46,7 @@ from app.schemas.agents import (
 )
 from app.schemas.company import CompanyStage
 from app.schemas.today import TodayItem, TodayKind
-from app.services import agent_research, match_ready_email
+from app.services import agent_research, career_fields, match_ready_email
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import matching as matching_service
@@ -77,18 +83,62 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
         .limit(_SAVED_LIMIT)
     )
     return UserContext(
-        profile=(
-            ProfileBrief.model_validate(
-                {**snapshot.model_dump(), "experience_years": experience_years(snapshot)}
-            )
-            if snapshot
-            else None
-        ),
+        profile=_profile_brief(snapshot) if snapshot else None,
         goals=[GoalBrief.model_validate(g, from_attributes=True) for g in goals],
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
         ],
+        readiness=(
+            await _readiness(db, user_id=user_id)
+            if any(g.journey == _RESEARCHED_JOURNEY for g in goals)
+            else None
+        ),
     )
+
+
+def _profile_brief(snapshot: ProfileSnapshot) -> ProfileBrief:
+    field, _ = career_fields.field_of(snapshot)
+    return ProfileBrief.model_validate(
+        {
+            **snapshot.model_dump(),
+            "experience_years": experience_years(snapshot),
+            "career_field": field.key if field else None,
+            "field_label": field.label if field else None,
+        }
+    )
+
+
+async def _readiness(db: AsyncSession, *, user_id: UUID) -> ReadinessBrief | None:
+    if not settings.job_seeker_readiness_enabled:
+        return None
+    found = await readiness_service.get_readiness(db, user_id=user_id)
+    return ReadinessBrief(
+        score=found.score, level=found.level, asks=[q.prompt for q in found.questions][:3]
+    )
+
+
+async def update_profile_details(
+    db: AsyncSession, *, user_id: UUID, body: ProfileDetailsIn
+) -> ProfileBrief:
+    """Saves the details through the readiness answers, so chat and the profile
+    page check them the same way."""
+    if await profiles_db.get_profile_by_user_id(db, user_id=user_id) is None:
+        raise AppError("profile_required", "Finish your profile first.", status_code=409)
+    answers: dict[str, Any] = {}
+    if "career_field" in body.model_fields_set:
+        answers["field"] = body.career_field
+    if body.specialties is not None:
+        answers["specialties"] = body.specialties
+    if body.shifts is not None:
+        answers["shifts"] = body.shifts
+    if body.years is not None:
+        answers["years"] = body.years
+    await readiness_service.save_answers(
+        db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
+    )
+    snapshot = await profile_service.find_snapshot(db, user_id=user_id)
+    assert snapshot is not None
+    return _profile_brief(snapshot)
 
 
 async def llm_choice(db: AsyncSession, *, user_id: UUID, purpose: str) -> LLMChoiceOut:

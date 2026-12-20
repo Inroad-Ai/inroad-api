@@ -98,6 +98,17 @@ class MeetProgressStep(BaseModel):
     detail: str | None = None
 
 
+class MeetPreviewPerson(BaseModel):
+    """Someone a running search has found, before scoring and the email
+    lookup. Shown while the run goes on; the saved list replaces it."""
+
+    name: str
+    title: str | None = None
+    org: str | None = None
+    place: str | None = None
+    source_url: str | None = None
+
+
 class MeetRunIntent(BaseModel):
     """The words the run searched with, its own copy of the goal's."""
 
@@ -129,6 +140,8 @@ class MeetPeopleRun(BaseModel):
     error: str | None = None
     error_code: str | None = None
     progress: list[MeetProgressStep] = Field(default_factory=list)
+    # Only while the run is going: who it has found so far.
+    preview: list[MeetPreviewPerson] = Field(default_factory=list)
     intent: MeetRunIntent | None = None
     # Finished, and everyone it found was already in the goal.
     no_new_people: bool = False

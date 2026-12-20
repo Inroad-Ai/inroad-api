@@ -29,13 +29,14 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetGoalPeople,
     MeetPeopleRun,
     MeetPerson,
+    MeetPreviewPerson,
     MeetRunIntent,
     MeetSearchGroup,
     MeetSource,
     RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
-from app.pipelines.meet_people.services import people_search, progress
+from app.pipelines.meet_people.services import people_search, preview, progress
 
 KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
@@ -202,6 +203,16 @@ async def _progress(run: PipelineRun) -> list:
     return await progress.read(redis, run.id)
 
 
+async def _preview(run: PipelineRun) -> list[MeetPreviewPerson]:
+    if run.status not in ("pending", "running"):
+        return []
+    try:
+        redis = arq_pool.get_arq_pool()
+    except RuntimeError:
+        return []
+    return await preview.read(redis, run.id)
+
+
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> MeetPeopleRun:
     if run.kind != KIND or run.goal_id is None:
         raise MeetRunNotFound()
@@ -228,6 +239,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
         error=run.error,
         error_code=run.error_code,
         progress=await _progress(run),
+        preview=await _preview(run),
         intent=_intent(run),
         no_new_people=(
             run.status == "completed" and not needs_detail and not any(p.is_new for p in shown)

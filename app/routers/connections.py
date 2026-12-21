@@ -7,7 +7,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from app.schemas.connection import (
     OAuthStartOut,
 )
 from app.services.connectors import connections as connections_service
+from app.services.google_oauth import frontend_for
 from app.utils.http_client import get_client
 
 router = APIRouter(prefix="/api/connections", tags=["connections"])
@@ -74,14 +75,18 @@ async def delete_connection(
 @router.post("/{provider}/oauth/start", response_model=OAuthStartOut)
 async def start_oauth(
     provider: OAuthProvider,
+    request: Request,
     return_to: OAuthReturnTo = Query(default="integrations"),
     user_id: UUID = Depends(require_user_id),
 ) -> OAuthStartOut:
     """Authenticated, unlike the callback below. Returns the URL rather than
     redirecting itself, since the caller is a fetch, not a browser
     navigation - the frontend does the navigation once it has this."""
+    frontend = frontend_for(request.headers.get("origin"), request.headers.get("referer"))
     return OAuthStartOut(
-        authorize_url=connections_service.start_oauth(provider, user_id, return_to=return_to)
+        authorize_url=connections_service.start_oauth(
+            provider, user_id, return_to=return_to, frontend=frontend
+        )
     )
 
 
@@ -98,7 +103,9 @@ async def oauth_callback(
     which Inroad user this is for (see services/connectors/oauth.py)."""
     return_to = connections_service.oauth_return_to(state, provider=provider)
     return_page = _RETURN_PAGES.get(return_to or "", _RETURN_PAGES["integrations"])
-    landing_page = f"{settings.app_url.rstrip('/')}{return_page}"
+    # Back to the site the person connected from: sign-ins are per site.
+    site = connections_service.oauth_frontend(state, provider=provider) or settings.app_url
+    landing_page = f"{site.rstrip('/')}{return_page}"
 
     # urlencode, not an f-string: `error` is whatever the provider put in
     # the callback, and an unescaped `&` in it would let a crafted callback

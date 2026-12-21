@@ -12,6 +12,7 @@ from app.db import send_guard as send_guard_db
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.services import gates, people_search
+from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.step_logging import logged_step
 
 ENOUGH = 5
@@ -20,6 +21,9 @@ ENOUGH = 5
 @logged_step("merge_and_gate")
 async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
     removed: Counter[str] = Counter(state.removed)
+    stop = await stop_requests.mode(state.db, user_id=state.user_id, run_id=state.pipeline_run_id)
+    if stop == "discard":
+        return {"stop": stop, "people": [], "round_people": []}
 
     async def is_blocked(email: str | None, domain: str | None) -> bool:
         return await send_guard_db.is_blocked(
@@ -35,7 +39,7 @@ async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
         run_id=state.pipeline_run_id,
         people=kept,
     )
-    return {"people": kept, "round_people": [], "removed": dict(removed)}
+    return {"stop": stop, "people": kept, "round_people": [], "removed": dict(removed)}
 
 
 def _next_round(state: MeetPeopleState) -> int | None:
@@ -47,7 +51,7 @@ def widen_or_score(state: MeetPeopleState) -> str:
     """Another, wider round when too few people passed and a wider round would
     search something new; a repeat of the same searches finds nobody new.
     Never padded."""
-    if state.needs_detail or state.plan is None or state.plan.too_vague:
+    if state.stop or state.needs_detail or state.plan is None or state.plan.too_vague:
         return "score"
     if len(state.people) < ENOUGH and _next_round(state) is not None:
         return "next_round"

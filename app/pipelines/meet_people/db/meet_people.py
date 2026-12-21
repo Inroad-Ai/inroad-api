@@ -8,10 +8,11 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, delete, func, or_, select, true
+from sqlalchemy import and_, case, delete, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 from app.pipelines.meet_people.schemas.meet import Candidate
@@ -200,6 +201,8 @@ async def save_run(
             Person.fit_score.is_(None),
             Person.stage == STARTING_STAGE,
             Person.outcome.is_(None),
+            # Someone already written to stays.
+            ~exists().where(OutreachDraft.person_id == Person.id, OutreachDraft.user_id == user_id),
             Person.dedup_key.not_in(list(by_key)) if by_key else true(),
         )
     )

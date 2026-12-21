@@ -98,6 +98,13 @@ class MeetProgressStep(BaseModel):
     detail: str | None = None
 
 
+class StopSearchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # False removes what this search added. Earlier people are never touched.
+    keep: bool
+
+
 class MeetPreviewPerson(BaseModel):
     """Someone a running search has found, before scoring and the email
     lookup. Shown while the run goes on; the saved list replaces it."""
@@ -144,6 +151,8 @@ class MeetPeopleRun(BaseModel):
     preview: list[MeetPreviewPerson] = Field(default_factory=list)
     intent: MeetRunIntent | None = None
     # Finished, and everyone it found was already in the goal.
+    # Set when the person asked this run to stop.
+    stop: Literal["keep", "discard"] | None = None
     no_new_people: bool = False
 
 

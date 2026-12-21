@@ -10,6 +10,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import GOAL_RESEARCH_PER_USER
 from app.goals import service as goals_service
 from app.goals.schemas import GoalOut
 from app.models.goal import Goal
@@ -24,6 +26,8 @@ _NO_SUCH_STEP = AppError("no_such_step", "That next step is no longer there.", s
 
 
 async def _start(*, user_id: UUID, goal: Goal | GoalOut, trigger: str, request: str | None) -> None:
+    # Every way a run starts, the goal being made included, spends the same allowance.
+    await enforce(GOAL_RESEARCH_PER_USER, str(user_id))
     capability = await agent_capability.mint(
         user_id, ttl_seconds=agent_capability.AGENT_RUN_TTL_SECONDS
     )

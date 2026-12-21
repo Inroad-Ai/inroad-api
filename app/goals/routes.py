@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import GOAL_RESEARCH_PER_USER, MATCH_PER_USER
+from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.goals import runs, service
 from app.goals.schemas import (
@@ -143,11 +143,7 @@ async def goal_research_overview(
     return await goal_research.overview(db, user_id=user_id, goal_id=goal_id)
 
 
-@router.post(
-    "/{goal_id}/research",
-    status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(limit_by_user(GOAL_RESEARCH_PER_USER))],
-)
+@router.post("/{goal_id}/research", status_code=status.HTTP_202_ACCEPTED)
 async def run_goal_research(
     goal_id: UUID,
     body: ResearchStart,

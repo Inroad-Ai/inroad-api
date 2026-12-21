@@ -10,7 +10,7 @@ import pytest
 
 from app.core.security import create_access_token
 from app.core.settings import settings
-from app.services import agent_handoff, agents_client
+from app.services import agent_handoff, agents_client, goal_research
 from tests import test_internal_agents as internal
 from tests.helpers import make_user
 
@@ -178,3 +178,22 @@ async def test_what_a_general_goal_found_includes_people_and_companies(client, d
     body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
 
     assert sorted(i["name"] for i in body["results"]["items"]) == ["Ana Climate", "found.example"]
+
+
+async def test_starting_research_automatically_spends_the_same_allowance(
+    client, db_session, agents, monkeypatch
+):
+    from app.core.rate_limit_policies import RateLimit
+
+    monkeypatch.setattr(
+        goal_research, "GOAL_RESEARCH_PER_USER", RateLimit("goal-research:user", 0, 60)
+    )
+    user = await make_user(db_session, "spent@journeys.test")
+
+    goal = await _make_goal(client, user)
+    pressed = await client.post(
+        f"/api/goals/{goal['id']}/research", json={"suggestion": None}, headers=_auth(user)
+    )
+
+    # The goal is saved either way; no plan was started and a press is told to wait.
+    assert agents.started == [] and pressed.status_code == 429

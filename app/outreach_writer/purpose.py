@@ -26,6 +26,18 @@ GENERIC = Purpose(
 
 MEET_PEOPLE = GENERIC
 
+FOUNDER = Purpose(
+    intro=(
+        "The sender is building the product described below and is writing to someone who "
+        "may have the problem it solves."
+    ),
+    ask_rules=(
+        "Connect one thing about the recipient to the problem the product solves, in plain "
+        "words, without listing features or selling. Ask for one small thing: whether that "
+        "problem is theirs, or a short call."
+    ),
+)
+
 JOB_SEEKER = Purpose(
     intro=(
         "The sender is looking for work and is writing to someone at a company they would "

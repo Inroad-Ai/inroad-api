@@ -41,7 +41,13 @@ from app.services import outreach_founder, people_records
 from tests.career_arc_builders import FakeRedis
 from tests.founder_customers.test_runs import PROFILE
 from tests.helpers import make_user
-from tests.test_outreach import FakeProvider, _make_company, _make_person, _make_profile
+from tests.test_outreach import (
+    FOUNDER_ANSWER,
+    FakeProvider,
+    _make_company,
+    _make_person,
+    _make_profile,
+)
 
 _ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 
@@ -570,10 +576,10 @@ async def test_an_older_founder_person_with_a_company_reads_the_product_row(db_s
     await db_session.execute(update(Person).where(Person.id == person.id).values(goal_id=goal.id))
     await db_session.commit()
 
-    provider, _ = await _written(db_session, user_id, goal, person.id, FakeProvider(GOOD))
+    provider, _ = await _written(db_session, user_id, goal, person.id, FakeProvider(FOUNDER_ANSWER))
 
     [prompt] = provider.prompts
-    assert prompt.startswith("Write two outreach messages from a founder")
+    assert "The sender is building the product" in prompt
     assert "LabSprint" in prompt and "Short lessons plus hands-on labs" in prompt
 
 

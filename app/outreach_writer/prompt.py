@@ -60,3 +60,12 @@ def build_prompt(*, purpose: Purpose, angle: Angle, facts: str, sender: str) -> 
         max_words=MAX_WORDS,
         sections=f"{facts}\n\n{sender}".strip(),
     )
+
+
+def follow_up_section(step: int, earlier: str) -> str:
+    return (
+        f"\n\nThis is follow-up #{step}. The earlier messages below got no reply. Write a "
+        "follow-up, not a first message: refer to the earlier one in a short clause without "
+        "repeating it, add one new, small, true thing, and keep the same ask or make it "
+        f"smaller. Never pressure them for not replying.\n\n{earlier}"
+    )

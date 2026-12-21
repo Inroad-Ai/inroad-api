@@ -41,6 +41,7 @@ from app.routers import (
     notifications,
     onboarding,
     outreach,
+    outreach_batch,
     people,
     profile,
     projects,
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     _include_goal_scoped(companies.router)
     _include_goal_scoped(people.router)
     _include_goal_scoped(outreach.router)
+    _include_goal_scoped(outreach_batch.router)
     _include_goal_scoped(outreach_evidence_routes.router)
     app.include_router(auth.router)
     app.include_router(onboarding.router)

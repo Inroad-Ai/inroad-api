@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.outreach_evidence.badge import EvidenceBadge
 from app.schemas.dossier import EmailStatus, PersonRole
 
 
@@ -80,6 +81,7 @@ class PersonListItem(PersonOut):
     is without a second request per row."""
 
     company_domain: str
+    evidence: EvidenceBadge | None = None
 
 
 class PersonListResponse(BaseModel):

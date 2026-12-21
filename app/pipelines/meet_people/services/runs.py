@@ -20,6 +20,7 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
+from app.outreach_evidence.badge import badge_for
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -220,6 +221,7 @@ def _person(person: Person, sources: list[PersonSource], latest: PipelineRun | N
         outcome=person.outcome,
         is_new=latest is not None and _is_new(person, latest),
         sources=[MeetSource.model_validate(s) for s in sources],
+        evidence=badge_for(person, sources, None),
     )
 
 

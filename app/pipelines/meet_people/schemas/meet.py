@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.outreach_evidence.badge import EvidenceBadge
 from app.pipelines.meet_people.schemas.sourcing import SourcingPersonLinks, SourcingPersonSource
 
 CheckResult = Literal["match", "partial", "unknown", "no"]
@@ -87,6 +88,7 @@ class MeetPerson(BaseModel):
     # First found by the newest search of this goal.
     is_new: bool = False
     sources: list[MeetSource] = Field(default_factory=list)
+    evidence: EvidenceBadge | None = None
 
 
 class MeetProgressStep(BaseModel):

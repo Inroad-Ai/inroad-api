@@ -30,7 +30,9 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.outreach_evidence import db as evidence_db
 from app.outreach_evidence import service as evidence_service
+from app.outreach_evidence.badge import badge_for
 from app.outreach_evidence.company_facts import company_facts
 from app.outreach_evidence.schemas import EvidencePack, EvidenceStatus
 from app.outreach_learning import service as learning
@@ -760,6 +762,9 @@ async def waiting_for_review(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID
 ) -> list[WaitingDraft]:
     rows = await outreach_db.list_waiting(db, user_id=user_id, goal_id=goal_id)
+    sources = await evidence_db.sources_by_person(
+        db, user_id=user_id, person_ids=[person.id for _, person, _ in rows]
+    )
     return [
         WaitingDraft(
             person_id=person.id,
@@ -772,6 +777,7 @@ async def waiting_for_review(
             subject=draft.subject,
             body=draft.body,
             created_at=draft.created_at,
+            evidence=badge_for(person, sources.get(person.id, []), company),
         )
         for draft, person, company in rows
     ]

@@ -84,6 +84,16 @@ async def start_goal_run(
     return run
 
 
+async def start_requested_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kind: str
+) -> PipelineRun:
+    """A run started from the goal alone. A meet people search spends its daily
+    quota on whichever of these paths starts it; its own route charges it itself."""
+    if kind == "meet_people_find":
+        await enforce(MEET_PEOPLE_RUN_PER_USER, str(user_id))
+    return await start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+
+
 async def get_goal_run(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID
 ) -> PipelineRun:
@@ -119,7 +129,7 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
         try:
             # The same quota as the find-matches button, so edits can't start searches past it.
             await enforce(MATCH_PER_USER, str(user_id))
-            await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
+            await start_requested_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
         except AppError as exc:  # the edit is saved; the person can start the search again
             logger.warning("search after a goal edit did not start: %s", exc.code)
     return goal
@@ -133,9 +143,7 @@ async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> 
     if not kinds or goal.status != "active":
         return None
     try:
-        # The quota a person's own start counts against, so new goals can't be used past it.
-        await enforce(MEET_PEOPLE_RUN_PER_USER, str(user_id))
-        return await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
+        return await start_requested_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
     except AppError as exc:
         logger.warning("first search did not start for user %s: %s", user_id, exc.code)
         return None

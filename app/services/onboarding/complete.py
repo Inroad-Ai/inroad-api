@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.goals import db as goals_db
 from app.goals import service as goals_service
-from app.goals.runs import STARTABLE_BY_GOAL, start_goal_run
+from app.goals.runs import STARTABLE_BY_GOAL, start_requested_run
 from app.goals.schemas import GoalCreate, GoalOut
 from app.journeys.registry import get_journey
 from app.models.goal import Goal
@@ -59,10 +59,10 @@ async def _start_first_search(
     if not kinds:
         return None
     try:
-        return await start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kinds[0])
+        return await start_requested_run(db, user_id=user_id, goal_id=goal_id, kind=kinds[0])
     except AppError as exc:
         # The profile and goal are saved; the dashboard can start the search.
-        if exc.code != QUEUE_UNAVAILABLE.code:
+        if exc.code not in (QUEUE_UNAVAILABLE.code, "rate_limited"):
             raise
         logger.warning("first search was not started for user %s", user_id)
         return None

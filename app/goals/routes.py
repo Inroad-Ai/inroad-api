@@ -107,7 +107,7 @@ async def start_run(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
-    run = await runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
+    run = await runs.start_requested_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
     return PipelineRunOut.model_validate(run)
 
 

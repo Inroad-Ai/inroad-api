@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.rate_limit_policies import RateLimit
+from app.core.security import create_access_token
 from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
@@ -235,4 +236,23 @@ async def test_an_automatic_first_search_counts_against_the_daily_quota(
 
     # The goal is saved; only the search is left for later.
     assert response.status_code == 201
+    assert queue.enqueued == []
+
+
+async def test_the_generic_run_route_charges_the_meet_people_quota(
+    client, db_session, queue, monkeypatch
+):
+    monkeypatch.setattr(
+        goal_runs, "MEET_PEOPLE_RUN_PER_USER", RateLimit("meet-people-run:user", 0, 60)
+    )
+    user = await make_user(db_session, "quota-generic@journeys.test")
+    goal = await meet_goal(db_session, user)
+
+    response = await client.post(
+        f"/api/goals/{goal.id}/runs",
+        json={"kind": "meet_people_find"},
+        headers={"Authorization": f"Bearer {create_access_token(user)}"},
+    )
+
+    assert response.status_code == 429, response.text
     assert queue.enqueued == []

@@ -42,6 +42,7 @@ async def draft_outreach_job(ctx: dict[str, Any], run_id: str, user_id: str, goa
         params = (run.params if run else None) or {}
         person_id = UUID(params["person_id"])
         sequence_index = int(params.get("sequence_index", 0))
+        angle = str(params.get("angle", ""))
         resolved = await llm_resolver.resolve_provider(
             db, user_id=UUID(user_id), purpose="outreach_draft"
         )
@@ -56,6 +57,7 @@ async def draft_outreach_job(ctx: dict[str, Any], run_id: str, user_id: str, goa
                 person_id=person_id,
                 provider=resolved.provider,
                 sequence_index=sequence_index,
+                angle=angle,
             )
             await pipeline_step_db.finish_step(
                 db,

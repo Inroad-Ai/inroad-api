@@ -32,6 +32,7 @@ from app.schemas.agents import (
     GoalUpdateIn,
     LLMChoiceOut,
     MatchesIn,
+    OutreachStartIn,
     PeopleIn,
     PeopleOutcomes,
     QuietThreadOut,
@@ -313,6 +314,7 @@ async def start_outreach_draft(
     goal_id: UUID,
     person_id: UUID,
     sequence_index: int = Path(ge=0, le=5),
+    body: OutreachStartIn | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
     """Starts the same draft run a person starts from the app, so the agents get
@@ -323,6 +325,7 @@ async def start_outreach_draft(
         goal_id=goal_id,
         person_id=person_id,
         sequence_index=sequence_index,
+        angle=body.angle if body else "",
     )
     return PipelineRunOut.model_validate(run)
 

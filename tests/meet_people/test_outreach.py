@@ -105,6 +105,22 @@ async def test_a_meet_person_is_written_to_from_their_page_and_the_senders_wish(
     assert email.body.startswith("Hi Andrew,\n\n") and "ripgrep" in email.body
 
 
+async def test_what_the_sender_asked_the_message_to_be_about_reaches_the_writer(db_session):
+    user_id, goal, person = await _meet_person(db_session, "meet-angle@example.com")
+    provider = FakeProvider(ANSWER)
+
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        person_id=person.id,
+        provider=provider,
+        angle="how you decide what stays out of a tool",
+    )
+
+    assert "how you decide what stays out of a tool" in provider.prompts[0]
+
+
 async def test_a_meet_person_with_nothing_known_is_refused(db_session):
     from sqlalchemy import delete
 

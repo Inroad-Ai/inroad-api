@@ -469,6 +469,7 @@ async def draft_outreach(
     person_id: UUID,
     provider: BaseLLMProvider,
     sequence_index: int = 0,
+    angle: str = "",
 ) -> list[OutreachDraft]:
     """Both channels, drafted together and saved over whatever was at this
     sequence position. Raises rather than returning a partial set: a page
@@ -523,7 +524,8 @@ async def draft_outreach(
                 person=person,
                 journey=goal.journey if goal else None,
                 sender_name=outreach_meet.sender_name(profile),
-                sender_context=outreach_meet.sender_sections(profile, intent),
+                sender_context=outreach_meet.sender_sections(profile, intent)
+                + _angle_section(angle),
             )
         else:
             prompt = _FOLLOW_UP_PROMPT.format(
@@ -554,7 +556,7 @@ async def draft_outreach(
                 person=person,
                 journey=goal.journey if goal else None,
                 sender_name=outreach_meet.sender_name(profile),
-                sender_context=_sender_section(profile, company),
+                sender_context=_sender_section(profile, company) + _angle_section(angle),
             )
         else:
             sections = (
@@ -601,12 +603,25 @@ async def draft_outreach(
     )
 
 
-def _run_params(person_id: UUID, sequence_index: int) -> dict[str, Any]:
-    return {"person_id": str(person_id), "sequence_index": sequence_index}
+def _run_params(person_id: UUID, sequence_index: int, angle: str = "") -> dict[str, Any]:
+    params: dict[str, Any] = {"person_id": str(person_id), "sequence_index": sequence_index}
+    if angle:
+        params["angle"] = angle
+    return params
+
+
+def _angle_section(angle: str) -> str:
+    return f"\n\n## What the sender asked this message to be about\n{angle}" if angle else ""
 
 
 async def start_outreach_draft_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = 0,
+    angle: str = "",
 ) -> PipelineRun:
     """Checks the cheap preconditions now, so a bad request fails with an
     immediate 404/409/400, then hands the model call to the worker. A second
@@ -620,7 +635,7 @@ async def start_outreach_draft_run(
         user_id=user_id,
         goal_id=goal_id,
         kind=_DRAFT_KIND,
-        params=_run_params(person_id, sequence_index),
+        params=_run_params(person_id, sequence_index, angle),
         subject=f"{person_id}:{sequence_index}",
     )
 

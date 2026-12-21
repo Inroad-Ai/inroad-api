@@ -364,9 +364,8 @@ async def test_a_chip_slug_resolves_only_for_its_owner(db_session):
     assert await svc.profile_chip_filters(db_session, a, "p-unknown") is None
 
 
-async def test_running_a_profile_chip_sends_its_filters_and_skips_the_catalog():
+async def test_running_a_profile_chip_sends_its_filters_and_skips_sourcing():
     seen: list[dict[str, Any]] = []
-    sourcing_paths: list[str] = []
 
     def intelligence(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
@@ -385,24 +384,15 @@ async def test_running_a_profile_chip_sends_its_filters_and_skips_the_catalog():
     async def tokens(*, audience: str, scope: str) -> str:
         return scope
 
-    def sourcing(request: httpx.Request) -> httpx.Response:
-        sourcing_paths.append(request.url.path)
-        return httpx.Response(200, json={"items": []})
-
-    def sourcing_client() -> sc.SourcingClient:
-        return sc.SourcingClient(
-            "http://sourcing.test",
-            tokens,
-            http=httpx.AsyncClient(transport=httpx.MockTransport(sourcing)),
-            max_attempts=1,
-        )
+    def no_sourcing():
+        raise AssertionError("sourcing must not be asked for a profile chip")
 
     user = uuid4()
     out = await svc.run_query(
         user,
         "p-abc",
         filters={"role_keyword": "backend"},
-        sourcing_factory=sourcing_client,
+        sourcing_factory=no_sourcing,
         intelligence_factory=lambda: ic.IntelligenceClient(
             "http://intelligence.test",
             tokens,
@@ -410,8 +400,7 @@ async def test_running_a_profile_chip_sends_its_filters_and_skips_the_catalog():
         ),
     )
     assert out.matched == 0
-    assert sourcing_paths == ["/v1/opportunities/search"]
-    assert seen == [{"user_id": str(user), "filters": {"role_keyword": "backend"}, "limit": 40}]
+    assert seen == [{"user_id": str(user), "filters": {"role_keyword": "backend"}, "limit": 20}]
 
 
 # --- routes ---

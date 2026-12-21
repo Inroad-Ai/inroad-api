@@ -72,7 +72,7 @@ async def test_a_stage_runs_its_node_on_the_kept_result_and_counts_it(
     goal, run = await _start(db_session, owner)
     await agent_stages.keep(run.id, FounderResultBody(customers=[_customer("Acme")]))
 
-    async def name_buyers(sourcing, result, profile, *, run_id):
+    async def name_buyers(sourcing, result, profile):
         return result.model_copy(update={"customers": [_customer("Acme", person=True)]})
 
     monkeypatch.setattr(agent_stages.buyers, "add_buyers", name_buyers)

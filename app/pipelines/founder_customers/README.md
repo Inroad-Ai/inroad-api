@@ -43,18 +43,26 @@ answers 422 `founder_product_incomplete` and names the missing parts.
 
 ## How a person is named
 
-1. `services/buyers.py` takes the best 10 companies and places that have their
-   own website, and asks sourcing's people collector who each site lists. A
-   site read in the last 14 days is not read again.
-2. `services/buyer_match.py` compares titles with the founder's buyer titles:
-   the same title first, then whoever leads that team, then the boss. Board
-   members, advisors and junior staff are never picked.
+1. Sourcing already collected the people of every company and place it
+   checked (its step 6) and its one AI call chose the person to write to. It
+   returns only `buyer_id` and `people_found`: never a name or an email. This
+   service starts no people run.
+2. `services/buyers.py` takes the best 25 customers with `people_found` (two
+   at a time, sourcing allows 30 reads a minute) and reads their people back.
+   The person whose id is `buyer_id` is used. If there is no `buyer_id`, or
+   the person is gone, `services/buyer_match.py` chooses by the founder's
+   buyer titles: the same title first, then whoever leads that team, then the
+   boss. Board members, advisors and junior staff are never picked.
 3. The best route wins: the person's own email if the site shows it, their
    profile link, the company's general inbox, then what sourcing already found.
 
 A contact is a bonus. If a lookup fails or takes too long (150 seconds in
 all), the customer stays and a note says how many could not be checked. All
 limits are in `BuyerPolicy`.
+
+The result's `removed` counts include `over_the_limit`: good customers cut only
+because there were already 20 of their kind to show (default 0 in old results).
+
 
 ## How an email is found
 

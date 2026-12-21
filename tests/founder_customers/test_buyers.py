@@ -4,13 +4,11 @@ people API is faked; nothing here reaches the network."""
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
 from app.pipelines.founder_customers.schemas.founder import (
-    Contact,
     Customer,
     FounderProfile,
     FounderResultBody,
@@ -24,7 +22,7 @@ from app.pipelines.founder_customers.services.buyer_match import (
     fit_of,
 )
 from app.pipelines.founder_customers.services.buyers import BuyerPolicy, add_buyers, own_domain
-from app.schemas.sourcing import SourcingCollectionRun, SourcingPeopleList, SourcingPerson
+from app.schemas.sourcing import SourcingPeopleList, SourcingPerson
 from app.services.sourcing_client import (
     SourcingConflict,
     SourcingDisabled,
@@ -53,6 +51,7 @@ def person(name: str, title: str, seniority: str | None = None, kind="staff", **
 
 
 def customer(name: str, rank: int = 1, **values) -> Customer:
+    contact = {"route": "none", "people_found": True, **values.pop("contact", {})}
     return Customer.model_validate(
         {
             "kind": "company",
@@ -62,7 +61,7 @@ def customer(name: str, rank: int = 1, **values) -> Customer:
             "why": "Runs Docker.",
             "proof": [],
             "rank": rank,
-            "contact": {"route": "none"},
+            "contact": contact,
             **values,
         }
     )
@@ -75,36 +74,24 @@ def result(*customers: Customer) -> FounderResultBody:
 class FakePeople:
     """Sourcing's people API: what each domain lists, or how it refuses."""
 
-    def __init__(self, people=None, *, errors=None, read_at=None, inboxes=(), status="completed"):
-        self.people, self.errors = people or {}, errors or {}
-        self.read_at, self.inboxes, self.status = read_at, inboxes, status
-        self.submitted: list[str] = []
+    def __init__(self, people=None, *, errors=None, inboxes=()):
+        self.people, self.errors, self.inboxes = people or {}, errors or {}, inboxes
+        self.read: list[str] = []
 
     async def list_people(self, domain: str, limit: int = 50) -> SourcingPeopleList:
-        coverage = {
-            "provider": "first_party",
-            "last_attempt_outcome": "succeeded",
-            "last_attempt_at": self.read_at,
-        }
+        self.read.append(domain)
+        if error := self.errors.get(domain):
+            raise error
         return SourcingPeopleList.model_validate(
             {
                 "domain": domain,
-                "coverage": [coverage] if self.read_at else [],
                 "people": [p.model_dump() for p in self.people.get(domain, [])],
                 "company_channels": [{"kind": "email", "value": v} for v in self.inboxes],
             }
         )
 
-    async def submit_people(self, domain: str, request_id: str) -> SourcingCollectionRun:
-        self.submitted.append(domain)
-        if error := self.errors.get(domain):
-            raise error
-        return SourcingCollectionRun(
-            id=uuid4(), request_id=request_id, domain=domain, status=self.status
-        )
-
-    async def get_people_run(self, run_id):
-        raise AssertionError("a finished run is not polled")
+    async def submit_people(self, domain: str, request_id: str):
+        raise AssertionError("the customer search already collected people")
 
 
 async def run(client, found: FounderResultBody, **policy) -> FounderResultBody:
@@ -112,7 +99,6 @@ async def run(client, found: FounderResultBody, **policy) -> FounderResultBody:
         client,
         found,
         FounderProfile.model_validate(PROFILE),
-        run_id=uuid4(),
         policy=BuyerPolicy(**policy),
     )
 
@@ -194,20 +180,52 @@ async def test_a_general_inbox_is_used_but_never_careers_or_press():
     assert saved.contact.route == "none"
 
 
-async def test_a_site_read_lately_is_not_read_again():
-    recent = FakePeople(read_at=datetime.now(UTC) - timedelta(days=1))
-    await run(recent, result(customer("Acme")))
-    assert recent.submitted == []
-    old = FakePeople(read_at=datetime.now(UTC) - timedelta(days=30))
-    await run(old, result(customer("Acme")))
-    assert old.submitted == ["acme.example"]
+async def test_the_person_the_search_chose_is_used_even_when_the_rules_prefer_another():
+    boss, chosen = person("Ann", "CTO", "c_level"), person("Bo", "VP Engineering", "vp")
+    client = FakePeople({"acme.example": [boss, chosen]})
+    contact = {"buyer_id": str(chosen.id)}
+
+    [saved] = (await run(client, result(customer("Acme", contact=contact)))).customers
+
+    assert saved.contact.person.name == "Bo"
+    assert saved.contact.buyer_id == chosen.id
+
+
+async def test_when_the_chosen_person_is_gone_the_rules_choose():
+    client = FakePeople({"acme.example": [person("Ann", "CTO", "c_level")]})
+    contact = {"buyer_id": str(uuid4())}
+
+    [saved] = (await run(client, result(customer("Acme", contact=contact)))).customers
+
+    assert saved.contact.person.name == "Ann"
+
+
+async def test_a_customer_with_no_people_found_is_not_read_and_starts_no_run():
+    client = FakePeople()
+    nobody = customer("Nobody", contact={"people_found": False})
+
+    await run(client, result(nobody, customer("Somebody")))
+
+    assert client.read == ["somebody.example"]
+
+
+async def test_a_result_saved_before_people_were_chosen_still_opens():
+    old = {"route": "none"}
+    saved = Customer.model_validate(
+        {
+            "kind": "company", "name": "Old", "customer_type": "t", "why": "w",
+            "proof": [], "rank": 1, "contact": old,
+        }
+    )  # fmt: skip
+    assert saved.contact.buyer_id is None and saved.contact.people_found is False
+    assert saved.found_with == []
 
 
 async def test_only_the_best_customers_with_their_own_site_are_looked_up():
     client = FakePeople()
     group = customer("Group", kind="community")
     await run(client, result(group, customer("A"), customer("B"), customer("C")), max_customers=2)
-    assert sorted(client.submitted) == ["a.example", "b.example"]
+    assert sorted(client.read) == ["a.example", "b.example"]
 
 
 @pytest.mark.parametrize(
@@ -232,17 +250,11 @@ async def test_failures_keep_every_customer_and_are_counted():
     assert saved.notes == [buyers.SOME_FAILED_NOTE.format(count=1)]
 
 
-async def test_a_failed_run_is_a_failed_lookup():
-    saved = await run(FakePeople(status="failed"), result(customer("Acme")))
-    assert saved.customers[0].contact == Contact(route="none")
-    assert saved.notes == [buyers.SOME_FAILED_NOTE.format(count=1)]
-
-
 async def test_turned_off_is_said_once_and_not_asked_again():
     errors = {f"{n}.example": SourcingDisabled("off") for n in "abc"}
     client = FakePeople(errors=errors)
     saved = await run(client, result(customer("A"), customer("B"), customer("C")), at_once=1)
-    assert saved.notes == [buyers.TURNED_OFF_NOTE] and client.submitted == ["a.example"]
+    assert saved.notes == [buyers.TURNED_OFF_NOTE] and client.read == ["a.example"]
 
 
 async def test_the_time_limit_keeps_what_was_found():
@@ -256,3 +268,10 @@ async def test_the_time_limit_keeps_what_was_found():
     saved = await run(client, result(customer("Slow"), customer("Fast")), total_seconds=0.3)
     assert saved.customers[1].contact.person.name == "Ann"
     assert saved.notes == [buyers.SOME_FAILED_NOTE.format(count=1)]
+
+
+def test_the_over_the_limit_count_survives_and_old_results_default_to_zero():
+    from app.pipelines.founder_customers.schemas.founder import Removed
+
+    assert Removed.model_validate({"over_the_limit": 13}).over_the_limit == 13
+    assert Removed.model_validate({"not_a_fit": 2}).over_the_limit == 0

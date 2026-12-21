@@ -149,6 +149,18 @@ class Contact(BaseModel):
     person: ContactPerson | None = None
     email: ContactEmail | None = None
     link: str | None = None
+    # The person the search chose to write to (as the people tables know them),
+    # and whether anyone was found on the company's own site. The defaults keep
+    # results saved before these existed readable.
+    buyer_id: UUID | None = None
+    people_found: bool = False
+
+
+class FoundWith(BaseModel):
+    """One source and the exact query or word that found a customer."""
+
+    source: str
+    query: str
 
 
 class Customer(BaseModel):
@@ -162,6 +174,8 @@ class Customer(BaseModel):
     # Which sources found it (job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture).
     found_by: list[str] = Field(default_factory=list)
+    # Which query found it, for each source.
+    found_with: list[FoundWith] = Field(default_factory=list)
     # A place's listed address and business phone.
     address: str | None = None
     phone: str | None = None
@@ -181,6 +195,8 @@ class Removed(BaseModel):
     government: int = 0
     wrong_place: int = 0
     not_a_fit: int = 0
+    # Good customers cut only because there are enough of their kind to show.
+    over_the_limit: int = 0
 
 
 class RunStats(BaseModel):

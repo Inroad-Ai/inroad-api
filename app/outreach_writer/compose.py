@@ -28,6 +28,7 @@ async def compose_first_message(
     org: str | None,
     sender_name: str,
     sender_context: str,
+    style: str = "",
 ) -> DraftedOutreach:
     """One message core, checked in code and repaired with the reason up to
     MAX_TRIES times, then rendered for each channel. Raises rather than
@@ -37,7 +38,7 @@ async def compose_first_message(
         purpose=purpose,
         angle=choose_angle(pack),
         facts=facts_section(person_name, org, pack),
-        sender=sender_context,
+        sender=f"{sender_context}\n\n{style}".strip(),
     )
     note = ""
     for _ in range(MAX_TRIES):

@@ -3,7 +3,16 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    SmallInteger,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,6 +56,19 @@ class UserSettings(Base):
     # Who decides that a drafted first message goes out: the person each time
     # (manual), or the rules in outreach_auto (automatic).
     sending_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    # The nightly routine: drafts for the day's best contacts at the person's
+    # own hour. Opt-in; the daily limit is its standing rule.
+    routine_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    routine_hour: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="21")
+    timezone: Mapped[str] = mapped_column(Text, nullable=False, server_default="UTC")
+    routine_daily_limit: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default="10"
+    )
+    routine_last_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -62,5 +84,9 @@ class UserSettings(Base):
         CheckConstraint(
             _in_list("sending_mode", SENDING_MODE_VALUES),
             name="user_settings_sending_mode_check",
+        ),
+        CheckConstraint("routine_hour between 0 and 23", name="user_settings_routine_hour_check"),
+        CheckConstraint(
+            "routine_daily_limit between 1 and 30", name="user_settings_routine_limit_check"
         ),
     )

@@ -5,8 +5,9 @@ alerts."""
 from __future__ import annotations
 
 from enum import StrEnum
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class FollowUpCadence(StrEnum):
@@ -28,6 +29,33 @@ FOLLOW_UP_COUNTS: dict[FollowUpCadence, int] = {
 }
 
 
+class RoutineOut(BaseModel):
+    enabled: bool
+    hour: int
+    timezone: str
+    daily_limit: int
+
+
+class RoutineUpdate(BaseModel):
+    """Only the fields sent are changed."""
+
+    enabled: bool | None = None
+    hour: int | None = Field(default=None, ge=0, le=23)
+    timezone: str | None = Field(default=None, max_length=64)
+    daily_limit: int | None = Field(default=None, ge=1, le=30)
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise ValueError("Unknown time zone, use a name like Europe/London") from None
+        return value
+
+
 class UserSettingsOut(BaseModel):
     follow_up_cadence: FollowUpCadence
     # Derived from FOLLOW_UP_COUNTS so the frontend never hardcodes a count
@@ -36,6 +64,7 @@ class UserSettingsOut(BaseModel):
     opportunity_alerts_enabled: bool
     daily_review_enabled: bool
     sending_mode: SendingMode
+    routine: RoutineOut
 
 
 class UserSettingsUpdate(BaseModel):
@@ -45,3 +74,4 @@ class UserSettingsUpdate(BaseModel):
     opportunity_alerts_enabled: bool | None = None
     daily_review_enabled: bool | None = None
     sending_mode: SendingMode | None = None
+    routine: RoutineUpdate | None = None

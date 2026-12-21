@@ -8,9 +8,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.settings import settings
 from app.db import settings as settings_db
 from app.models.user_settings import UserSettings
-from app.schemas.settings import FOLLOW_UP_COUNTS, FollowUpCadence, SendingMode, UserSettingsOut
+from app.schemas.settings import (
+    FOLLOW_UP_COUNTS,
+    FollowUpCadence,
+    RoutineOut,
+    RoutineUpdate,
+    SendingMode,
+    UserSettingsOut,
+)
 
 _DEFAULT_CADENCE = FollowUpCadence.standard
+_DEFAULT_ROUTINE_HOUR = 21
+_DEFAULT_ROUTINE_LIMIT = 10
+
+
+_ROUTINE_COLUMNS = {
+    "enabled": "routine_enabled",
+    "hour": "routine_hour",
+    "timezone": "timezone",
+    "daily_limit": "routine_daily_limit",
+}
 
 
 def _to_out(row: UserSettings | None) -> UserSettingsOut:
@@ -21,6 +38,12 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
         opportunity_alerts_enabled=row.opportunity_alerts_enabled if row else False,
         daily_review_enabled=row.daily_review_enabled if row else True,
         sending_mode=SendingMode(row.sending_mode) if row else SendingMode.manual,
+        routine=RoutineOut(
+            enabled=row.routine_enabled if row else False,
+            hour=row.routine_hour if row else _DEFAULT_ROUTINE_HOUR,
+            timezone=row.timezone if row else "UTC",
+            daily_limit=row.routine_daily_limit if row else _DEFAULT_ROUTINE_LIMIT,
+        ),
     )
 
 
@@ -39,6 +62,7 @@ async def update_settings(
     opportunity_alerts_enabled: bool | None = None,
     daily_review_enabled: bool | None = None,
     sending_mode: SendingMode | None = None,
+    routine: RoutineUpdate | None = None,
 ) -> UserSettingsOut:
     """Changes only what is given. Turning opportunity alerts on or off takes
     effect at the next opportunity sync (jobs/sync_opportunities.py)."""
@@ -49,6 +73,11 @@ async def update_settings(
         values["opportunity_alerts_enabled"] = opportunity_alerts_enabled
     if daily_review_enabled is not None:
         values["daily_review_enabled"] = daily_review_enabled
+    if routine is not None:
+        for field, column in _ROUTINE_COLUMNS.items():
+            value = getattr(routine, field)
+            if value is not None:
+                values[column] = value
     if sending_mode is not None:
         values["sending_mode"] = sending_mode.value
     if not values:

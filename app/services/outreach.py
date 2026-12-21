@@ -32,6 +32,7 @@ from app.models.profile import Profile
 from app.outreach_evidence import service as evidence_service
 from app.outreach_evidence.company_facts import company_facts
 from app.outreach_evidence.schemas import EvidenceStatus
+from app.outreach_learning import service as learning
 from app.outreach_writer.compose import compose_first_message
 from app.outreach_writer.purpose import GENERIC
 from app.schemas.career_arc import CareerArcDocument
@@ -450,6 +451,7 @@ async def _first_message(
     spec = get_journey(journey) if journey else None
     return await compose_first_message(
         provider,
+        style=await learning.style_section(db, user_id=user_id),
         purpose=(spec.outreach if spec else None) or GENERIC,
         pack=pack,
         person_name=person.name,
@@ -742,6 +744,17 @@ async def save_draft_edit(
     values["send_error"] = None
     values["send_claimed_at"] = None
 
+    previous = next(
+        (
+            d
+            for d in await outreach_db.list_drafts(
+                db, user_id=user_id, person_id=person_id, goal_id=goal_id
+            )
+            if d.channel == channel.value and d.sequence_index == sequence_index
+        ),
+        None,
+    )
+    before = previous.body if previous else ""
     draft = await outreach_db.update_draft(
         db,
         user_id=user_id,
@@ -753,6 +766,15 @@ async def save_draft_edit(
     )
     if draft is None:
         raise _DRAFT_NOT_FOUND
+    if channel is OutreachChannel.email and "body" in values:
+        await learning.record_edit(
+            db,
+            user_id=user_id,
+            person_id=person_id,
+            sequence_index=sequence_index,
+            before=before,
+            after=draft.body,
+        )
     return draft
 
 

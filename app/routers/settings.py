@@ -42,6 +42,7 @@ async def put_settings(
         opportunity_alerts_enabled=body.opportunity_alerts_enabled,
         daily_review_enabled=body.daily_review_enabled,
         sending_mode=body.sending_mode,
+        routine=body.routine,
     )
 
 

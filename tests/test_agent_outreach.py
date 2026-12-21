@@ -5,14 +5,18 @@ holds it back, scheduled by the person's sending mode."""
 from __future__ import annotations
 
 from app.db import outreach as outreach_db
+from app.db import pipeline_run as pipeline_run_db
 from app.jobs import draft_outreach as draft_job
 from app.outreach_auto import service as auto_send
+from app.schemas.agents import OutreachSubmitIn
 from app.schemas.settings import SendingMode
+from app.services import agent_capability, agent_handoff, agent_outreach, agents_client
 from app.services import outreach as outreach_service
 from app.services import settings as settings_service
 from tests import test_internal_agents as internal
 from tests.goal_helpers import goal_id_for
-from tests.test_outreach import ANSWER, _patch_pool, _setup
+from tests.meet_people.fakes import use_sessions
+from tests.test_outreach import ANSWER, DRAFTED, FakeProvider, _patch_pool, _setup
 
 caps, client, cap_for = internal.caps, internal.client, internal.cap_for
 
@@ -137,3 +141,187 @@ async def test_the_brief_for_a_follow_up_carries_the_earlier_message(client, db_
     body = (await client.get(f"{_route(user, goal, person, 1)}/brief", headers=cap)).json()
 
     assert body["earlier"][0]["subject"] == ANSWER.subject
+
+
+def _use_provider(monkeypatch, provider) -> None:
+    class Resolved:
+        def __init__(self) -> None:
+            self.provider = provider
+
+        async def aclose(self) -> None:
+            return None
+
+    async def resolve(*args, **kwargs):
+        return Resolved()
+
+    monkeypatch.setattr(draft_job.llm_resolver, "resolve_provider", resolve)
+
+
+async def _draft_run(db_session, monkeypatch, email: str):
+    pool = _patch_pool(monkeypatch)
+    use_sessions(monkeypatch, db_session)
+    user, goal, person = await _person(db_session, email)
+    run = await outreach_service.start_outreach_draft_run(
+        db_session, user_id=user, goal_id=goal, person_id=person.id, angle="hello"
+    )
+    return pool, user, goal, person, run
+
+
+def _agents_on(monkeypatch, handed: list) -> None:
+    async def start_outreach(**kwargs):
+        handed.append(kwargs)
+
+    monkeypatch.setattr(agent_handoff, "enabled", lambda: True)
+    monkeypatch.setattr(agents_client, "start_outreach", start_outreach)
+    monkeypatch.setattr(agent_capability, "_override", internal._Caps())
+
+
+async def _reload(db_session, user, run_id):
+    run = await pipeline_run_db.get_pipeline_run(db_session, user_id=user, run_id=run_id)
+    await db_session.refresh(run)
+    return run
+
+
+async def test_a_draft_run_is_handed_to_agents(db_session, monkeypatch):
+    pool, user, goal, person, run = await _draft_run(db_session, monkeypatch, "hand@agents.test")
+    handed: list = []
+    _agents_on(monkeypatch, handed)
+
+    await draft_job.draft_outreach_job({}, str(run.id), str(user), str(goal))
+
+    [sent] = handed
+    assert (sent["person_id"], sent["sequence_index"], sent["angle"]) == (person.id, 0, "hello")
+    assert sent["hold"] is False and sent["capability"]
+    found = await _reload(db_session, user, run.id)
+    assert (found.status, found.handed_off_to) == ("running", "inroad-agents")
+
+
+async def test_when_agents_cannot_be_reached_the_api_writes(db_session, monkeypatch):
+    pool, user, goal, person, run = await _draft_run(db_session, monkeypatch, "down@agents.test")
+    _agents_on(monkeypatch, [])
+
+    async def down(**kwargs):
+        raise agents_client.AGENTS_UNAVAILABLE
+
+    monkeypatch.setattr(agents_client, "start_outreach", down)
+    _use_provider(monkeypatch, FakeProvider(DRAFTED))
+
+    await draft_job.draft_outreach_job({}, str(run.id), str(user), str(goal))
+
+    found = await _reload(db_session, user, run.id)
+    assert (found.status, found.handed_off_to) == ("completed", None)
+    assert await outreach_db.list_drafts(
+        db_session, user_id=user, person_id=person.id, goal_id=goal
+    )
+
+
+async def test_a_run_agents_could_not_finish_goes_back_to_the_api_writer(
+    client, db_session, monkeypatch
+):
+    pool, user, goal, person, run = await _draft_run(db_session, monkeypatch, "back@agents.test")
+    _agents_on(monkeypatch, [])
+    await draft_job.draft_outreach_job({}, str(run.id), str(user), str(goal))
+    queued = len(pool.enqueued)
+
+    response = await client.post(
+        f"/internal/v1/runs/{run.id}/finish",
+        json={"user_id": str(user), "status": "failed", "error_code": "writer_failed"},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 204, response.text
+    found = await _reload(db_session, user, run.id)
+    assert (found.status, found.handed_off_to, found.params["writer"]) == ("pending", None, "api")
+    assert len(pool.enqueued) == queued + 1
+
+
+async def test_a_refused_message_is_not_tried_again_by_the_api(client, db_session, monkeypatch):
+    pool, user, goal, person, run = await _draft_run(db_session, monkeypatch, "nouse@agents.test")
+    _agents_on(monkeypatch, [])
+    await draft_job.draft_outreach_job({}, str(run.id), str(user), str(goal))
+
+    await client.post(
+        f"/internal/v1/runs/{run.id}/finish",
+        json={"user_id": str(user), "status": "failed", "error_code": "draft_not_usable"},
+        headers=await cap_for(user),
+    )
+
+    found = await _reload(db_session, user, run.id)
+    assert (found.status, found.error_code) == ("failed", "draft_not_usable")
+    assert "could not write" in found.error
+
+
+async def test_a_sent_message_is_never_written_over(client, db_session):
+    user, goal, person = await _person(db_session, "resend@agents.test")
+    cap = await cap_for(user)
+    await client.post(f"{_route(user, goal, person)}/submit", json=_answer(), headers=cap)
+    for channel in ("email", "linkedin"):
+        await outreach_db.mark_sent(
+            db_session,
+            user_id=user,
+            person_id=person.id,
+            channel=channel,
+            sequence_index=0,
+            goal_id=goal,
+        )
+
+    response = await client.post(
+        f"{_route(user, goal, person)}/submit", json=_answer(), headers=cap
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "outreach_already_sent"
+    [email] = [
+        d
+        for d in await outreach_db.list_drafts(
+            db_session, user_id=user, person_id=person.id, goal_id=goal
+        )
+        if d.channel == "email"
+    ]
+    assert email.sent_at is not None
+
+
+async def test_a_message_only_the_angle_justifies_is_held(client, db_session, monkeypatch):
+    user, goal, person = await _person(db_session, "angle@agents.test")
+    considered: list = []
+
+    async def consider(*args, **kwargs):
+        considered.append(kwargs)
+        return "scheduled"
+
+    monkeypatch.setattr(auto_send, "consider_first_message", consider)
+    numbered = ANSWER.message.replace("twice", "for 40 clients")
+
+    response = await client.post(
+        f"{_route(user, goal, person)}/submit",
+        json=_answer(message=numbered, angle="I have 40 clients"),
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["sending"] == "held" and considered == []
+
+
+async def test_a_writer_cannot_sign_the_message_itself(client, db_session):
+    user, goal, person = await _person(db_session, "signoff@agents.test")
+
+    response = await client.post(
+        f"{_route(user, goal, person)}/submit",
+        json=_answer(message=f"{ANSWER.message}\n\nRegards,\nSomeone Else"),
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 422
+    assert "sign-off" in response.json()["error"]["message"]
+
+
+def test_a_founder_sign_off_is_always_the_senders():
+    body = OutreachSubmitIn(
+        subject="Hello",
+        message="Hi Maya,\n\nOne line.\n\nRegards,\nSomeone Else",
+        linkedin_message="Hi Maya, one line.",
+    )
+
+    drafted = agent_outreach._founder_draft(body, "Ada Lovelace")
+
+    assert drafted.email_body == "Hi Maya,\n\nOne line.\n\nRegards,\nAda Lovelace"

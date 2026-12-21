@@ -18,6 +18,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import profiles as profiles_db
 from app.goals import db as goals_db
+from app.goals import dispatch
 from app.goals import runs as goal_runs
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
@@ -26,6 +27,7 @@ from app.models.company import Company
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.outreach_writer import compose
 from app.pipelines.founder_customers.db import founder_products as founder_products_db
 from app.pipelines.job_seeker.schemas.readiness import QuestionAnswers
 from app.pipelines.job_seeker.services import readiness as readiness_service
@@ -48,7 +50,7 @@ from app.schemas.agents import (
 )
 from app.schemas.company import CompanyStage
 from app.schemas.today import TodayItem, TodayKind
-from app.services import agent_research, career_fields, match_ready_email
+from app.services import agent_research, career_fields, match_ready_email, outreach_meet
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import matching as matching_service
@@ -336,15 +338,34 @@ async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Pi
     return run
 
 
+# Agents' own writer broke (not a refusal of the message): this service writes it.
+_WRITER_FAILED = "writer_failed"
+_FAILURES = {e.code: e.message for e in (compose.NOT_USABLE, outreach_meet.NO_PERSON_CONTEXT)}
+
+
+def _failure_message(error_code: str | None) -> str:
+    return _FAILURES.get(error_code or "", "The agent could not finish this run.")
+
+
+async def _write_it_here(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> None:
+    await pipeline_run_db.merge_params(db, user_id=user_id, run_id=run.id, values={"writer": "api"})
+    await pipeline_run_db.take_back(db, user_id=user_id, run_id=run.id, pending=True)
+    await db.refresh(run)
+    await dispatch.try_dispatch(db, run)
+
+
 async def finish_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, status: str, error_code: str | None
 ) -> None:
     run = await handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.kind == "outreach_draft" and error_code == _WRITER_FAILED:
+        await _write_it_here(db, user_id=user_id, run=run)
+        return
     await pipeline_run_db.mark_finished(
         db,
         run_id=run_id,
         status=status,
-        error="The agent could not finish this run." if status == "failed" else None,
+        error=_failure_message(error_code) if status == "failed" else None,
         error_code=error_code,
     )
     # The "matches ready" email is about company matches, not a founder's customers.

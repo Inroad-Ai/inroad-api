@@ -147,3 +147,34 @@ async def plan_steps(*, user_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
 async def delete_user(user_id: UUID) -> None:
     if available():
         await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")
+
+
+async def start_outreach(
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int,
+    run_id: UUID,
+    angle: str,
+    hold: bool,
+    capability: str,
+) -> None:
+    """Hands one draft run to inroad-agents' Outreach Writer."""
+    response = await call(
+        "POST",
+        "/v1/outreach",
+        scope="plans:write",
+        json={
+            "user_id": str(user_id),
+            "goal_id": str(goal_id),
+            "person_id": str(person_id),
+            "sequence_index": sequence_index,
+            "run_id": str(run_id),
+            "angle": angle,
+            "hold": hold,
+            "capability": capability,
+        },
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE

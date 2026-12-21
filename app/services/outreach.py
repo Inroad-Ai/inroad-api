@@ -73,6 +73,7 @@ _FOLLOW_UP_LIMIT_REACHED = AppError(
     "This sequence has no more follow-ups at your current cadence. Change it in Settings.",
     status_code=400,
 )
+_ALREADY_SENT = AppError("outreach_already_sent", "This message was already sent.", status_code=409)
 _PREVIOUS_FOLLOW_UP_MISSING = AppError(
     "previous_follow_up_missing", "Draft the previous follow-up first", status_code=409
 )
@@ -375,6 +376,12 @@ class Writing:
     prior: list[OutreachDraft]
     pack: EvidencePack | None = None
     founder: outreach_founder.FounderFacts | None = None
+    # What the sender asked the message to be about. Kept apart from who they are.
+    angle: str = ""
+
+    @property
+    def prompt_sender(self) -> str:
+        return self.sender_context + _angle_section(self.angle)
 
 
 async def writing_context(
@@ -400,6 +407,7 @@ async def writing_context(
         "sender_name": outreach_meet.sender_name(profile),
         "purpose": (spec.outreach if spec else None) or GENERIC,
         "prior": prior,
+        "angle": angle,
     }
     if founder:
         facts = await outreach_founder.facts_for(
@@ -433,7 +441,7 @@ async def writing_context(
     )
     if pack.status is EvidenceStatus.needs_context:
         raise outreach_meet.NO_PERSON_CONTEXT
-    return Writing(**base, pack=pack, sender_context=sender.strip() + _angle_section(angle))
+    return Writing(**base, pack=pack, sender_context=sender.strip())
 
 
 def channel_rows(drafted: DraftedOutreach, sequence_index: int) -> list[dict[str, Any]]:
@@ -461,11 +469,23 @@ async def save_message(
     person_id: UUID,
     sequence_index: int,
     drafted: DraftedOutreach,
+    keep_sent: bool = False,
 ) -> list[OutreachDraft]:
+    """`keep_sent` refuses a step already sent or being sent: a saved draft
+    resets the send guard, so writing over one would let it go out twice."""
     person = await people_records.get_person(
         db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
+    if keep_sent:
+        existing = await outreach_db.list_drafts(
+            db, user_id=user_id, person_id=person_id, goal_id=goal_id
+        )
+        if any(
+            d.sequence_index == sequence_index and (d.sent_at or d.send_claimed_at)
+            for d in existing
+        ):
+            raise _ALREADY_SENT
     return await outreach_db.upsert_drafts(
         db,
         user_id=user_id,
@@ -527,7 +547,7 @@ async def draft_outreach(
             person_name=writing.person.name,
             org=writing.person.org_name,
             sender_name=writing.sender_name,
-            sender_context=writing.sender_context,
+            sender_context=writing.prompt_sender,
             step=sequence_index,
             earlier=_prior_section(writing.prior),
         )

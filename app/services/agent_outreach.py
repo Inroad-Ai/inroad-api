@@ -4,6 +4,7 @@ both channels and, unless a card holds it, handled by the sending mode."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from uuid import UUID
 
@@ -27,6 +28,12 @@ from app.schemas.outreach import DraftedOutreach, OutreachChannel
 from app.services import outreach as outreach_service
 from app.services import outreach_founder
 
+# A closing line of its own, the way an email is signed.
+_SIGN_OFF = re.compile(
+    r"^[ \t]*(?:(?:kind |best )?regards|best|cheers|sincerely|thanks|thank you)[ \t]*,?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
 
 def _rejected(reason: str) -> AppError:
     return AppError("draft_rejected", reason, status_code=422)
@@ -49,7 +56,7 @@ async def brief(
         sequence_index=sequence_index,
         angle=angle,
     )
-    person, facts, sender, greeting = writing.person, [], writing.sender_context, None
+    person, facts, sender, greeting = writing.person, [], writing.prompt_sender, None
     if writing.founder is not None:
         founder = replace(writing.founder, sender="")
         sender, greeting = outreach_founder.sections(founder), founder.greeting
@@ -108,17 +115,28 @@ async def submit(
         sequence_index=sequence_index,
         angle=body.angle,
     )
+    hold = body.hold
     if writing.founder is not None:
         drafted = _founder_draft(body, writing.sender_name)
         reason = outreach_founder.check(drafted, writing.founder)
     else:
         assert writing.pack is not None
+        if _SIGN_OFF.search(body.message):
+            raise _rejected("write no greeting or sign-off; both are added for you")
         answer = checker.tidy(
             WriterAnswer(
                 fact_id=body.fact_id, noticed="", ask="", subject=body.subject, message=body.message
             )
         )
         reason = checker.check(answer, writing.pack, known=writing.sender_context)
+        # The angle comes from the writer, not the person's profile: what only it
+        # supports is never sent without them looking.
+        if (
+            reason is not None
+            and body.angle
+            and checker.check(answer, writing.pack, known=writing.prompt_sender) is None
+        ):
+            reason, hold = None, True
         drafted = render(answer, person_name=writing.person.name, sender_name=writing.sender_name)
     if reason is not None:
         raise _rejected(reason)
@@ -129,6 +147,7 @@ async def submit(
         person_id=person_id,
         sequence_index=sequence_index,
         drafted=drafted,
+        keep_sent=True,
     )
     return OutreachSubmitted(
         email_subject=drafted.email_subject,
@@ -140,7 +159,7 @@ async def submit(
             goal_id=goal_id,
             person_id=person_id,
             sequence_index=sequence_index,
-            hold=body.hold,
+            hold=hold,
         ),
     )
 
@@ -149,9 +168,9 @@ def _founder_draft(body: OutreachSubmitIn, sender_name: str) -> DraftedOutreach:
     """The writer is never given the sender's name, so the sign-off is added here."""
     if not body.linkedin_message:
         raise _rejected("A founder message needs a LinkedIn message too.")
-    email = body.message.rstrip()
-    if "Regards," not in email:
-        email = f"{email}\n\nRegards,\n{sender_name}".rstrip()
+    # Whatever closing the writer put is dropped: the sign-off is always the sender's.
+    email = _SIGN_OFF.split(body.message, maxsplit=1)[0].rstrip()
+    email = f"{email}\n\nRegards,\n{sender_name}".rstrip()
     tidied = outreach_founder.tidy(
         outreach_founder.FounderDrafted(
             customer_does="",

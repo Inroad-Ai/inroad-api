@@ -322,6 +322,19 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
     return list(result.scalars().all())
 
 
+async def take_back(db: AsyncSession, *, user_id: UUID, run_id: UUID, pending: bool) -> None:
+    """The run is this service's again: still running, or pending for another job."""
+    values: dict[str, Any] = {"handed_off_to": None}
+    if pending:
+        values |= {"status": "pending", "started_at": None, "enqueued_at": None}
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.id == run_id)
+        .values(**values)
+    )
+    await db.commit()
+
+
 async def mark_handed_off(db: AsyncSession, *, user_id: UUID, run_id: UUID, to: str) -> None:
     await db.execute(
         update(PipelineRun)

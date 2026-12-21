@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 @logged_step("refine")
 async def refine(state: MeetPeopleState) -> dict[str, Any]:
-    if not state.people:
+    if not state.people or state.stop:
         return {}
     resolved = None
     try:

@@ -13,7 +13,7 @@ from app.services.connectors import enrichment, enrichment_budget
 
 @logged_step("find_emails")
 async def find_emails(state: MeetPeopleState) -> dict[str, Any]:
-    if not state.people:
+    if not state.people or state.stop:
         return {}
 
     async def count_lookup() -> None:

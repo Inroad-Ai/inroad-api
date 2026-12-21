@@ -20,7 +20,7 @@ PURPOSE = "outreach_draft"
 
 @logged_step("score")
 async def score(state: MeetPeopleState) -> dict[str, Any]:
-    if not state.people:
+    if not state.people or state.stop == "discard":
         return {}
     removed: Counter[str] = Counter(state.removed)
     notes = list(state.notes)
@@ -39,6 +39,8 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
             state.plan,
             removed,
             notes,
+            # Stopped by hand: they saw these people, so none is dropped for a low fit.
+            keep_all=state.stop == "keep",
         )
     finally:
         if resolved is not None:

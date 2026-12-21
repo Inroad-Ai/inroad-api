@@ -42,6 +42,11 @@ KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
 FEW = 3
 MAX_GOAL_RUNS = 50
+SEARCH_RUNNING = AppError(
+    "search_already_running",
+    "A search is already running for this goal. Stop it or let it finish first.",
+    status_code=409,
+)
 AS_WIDE_AS_IT_GETS = AppError(
     "search_as_wide_as_it_gets",
     "We searched as wide as we can. Change who or where to look elsewhere.",
@@ -93,9 +98,13 @@ async def start_run(
     find_more: bool = False,
 ) -> PipelineRun:
     """One search per goal at a time: a second start returns the run in
-    flight. The run keeps its own copy of the goal's words."""
+    flight, unless it asks for something else, which is refused rather than
+    silently dropped. The run keeps its own copy of the goal's words."""
     active = await pipeline_run_db.find_active_run(db, user_id=user_id, goal_id=goal_id, kind=KIND)
     if active is not None:
+        running = (active.params or {}).get("intent")
+        if running is not None and running != intent.model_dump(mode="json"):
+            raise SEARCH_RUNNING
         return active
     params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
     if find_more:
@@ -125,6 +134,22 @@ async def load_start(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> RunSta
         plan=SourcingPlan.model_validate(plan) if plan else None,
         find_more=bool(params.get("find_more")),
     )
+
+
+async def stop_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun, keep: bool) -> None:
+    """Asks a pending or running search to stop. A finished one, or one whose
+    results are already saved, is left as it is."""
+    if run.kind != KIND or run.goal_id is None:
+        raise MeetRunNotFound()
+    if run.status not in ("pending", "running"):
+        return
+    if await meet_db.get_result(db, user_id=user_id, run_id=run.id) is not None:
+        return
+    mode = "keep" if keep else "discard"
+    await pipeline_run_db.merge_params(db, user_id=user_id, run_id=run.id, values={"stop": mode})
+    # No worker has it yet, so there is nothing to wait for.
+    await pipeline_run_db.complete_pending(db, user_id=user_id, run_id=run.id)
+    await db.refresh(run)
 
 
 async def load_intent(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MeetPeopleIntent:
@@ -241,8 +266,12 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
         progress=await _progress(run),
         preview=await _preview(run),
         intent=_intent(run),
+        stop=(run.params or {}).get("stop"),
         no_new_people=(
-            run.status == "completed" and not needs_detail and not any(p.is_new for p in shown)
+            run.status == "completed"
+            and not needs_detail
+            and not (run.params or {}).get("stop")
+            and not any(p.is_new for p in shown)
         ),
     )
 

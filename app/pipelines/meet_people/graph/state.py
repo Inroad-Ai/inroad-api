@@ -33,6 +33,8 @@ class MeetPeopleState(BaseModel):
     plan: SourcingPlan | None = None
     search: SourcingPeopleSearch | None = None
     needs_detail: bool = False
+    # Set once the person asks to stop: "keep" or "discard".
+    stop: str | None = None
     # Asked of sourcing, worked out once before the first round.
     skip_names: list[str] = Field(default_factory=list)
     skip_domains: list[str] = Field(default_factory=list)

@@ -10,7 +10,7 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
 from app.db.session import get_db
 from app.journeys.meet_people import service
-from app.pipelines.meet_people.schemas.meet import MeetGoalPeople, MeetPeopleRun
+from app.pipelines.meet_people.schemas.meet import MeetGoalPeople, MeetPeopleRun, StopSearchIn
 
 router = APIRouter(prefix="/api/goals/{goal_id}/meet-people", tags=["meet-people"])
 
@@ -49,6 +49,21 @@ async def get_latest_search(
     db: AsyncSession = Depends(get_db),
 ) -> MeetPeopleRun:
     return await service.get_latest_run(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.post("/search/{run_id}/stop", response_model=MeetPeopleRun)
+async def stop_search(
+    goal_id: UUID,
+    run_id: UUID,
+    body: StopSearchIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPeopleRun:
+    """Stops a running search, keeping or discarding what it found. It ends
+    within a few seconds; the run's `stop` says it was asked."""
+    return await service.stop_run(
+        db, user_id=user_id, goal_id=goal_id, run_id=run_id, keep=body.keep
+    )
 
 
 @router.get("/search/{run_id}", response_model=MeetPeopleRun)

@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, cast, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
@@ -160,6 +161,49 @@ async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
     )
     await db.commit()
     return result.rowcount > 0
+
+
+async def merge_params(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, values: dict[str, Any]
+) -> bool:
+    """Adds to a pending or running run's params. False once it has ended."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status.in_(("pending", "running")),
+        )
+        .values(
+            params=func.coalesce(PipelineRun.params, cast({}, JSONB)).concat(cast(values, JSONB))
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return result.rowcount > 0
+
+
+async def get_param(db: AsyncSession, *, user_id: UUID, run_id: UUID, key: str) -> str | None:
+    return await db.scalar(
+        select(PipelineRun.params[key].astext).where(
+            PipelineRun.id == run_id, PipelineRun.user_id == user_id
+        )
+    )
+
+
+async def complete_pending(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> None:
+    """Ends a run no worker has claimed yet; claim_run then finds nothing."""
+    await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status == "pending",
+        )
+        .values(status="completed", finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
 
 
 async def mark_finished(

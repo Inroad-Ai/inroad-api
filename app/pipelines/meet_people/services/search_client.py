@@ -47,6 +47,14 @@ class PeopleSearchClient(SourcingClient):
             raise SourcingProtocolError("response names a different search")
         return search
 
+    async def cancel(self, search_id: Any) -> None:
+        await self._send(
+            "POST",
+            f"/v1/people-searches/{search_id}/cancel",
+            scope=SCOPE_RESEARCH_COLLECT,
+            expected=(200, 202),
+        )
+
     async def wait(
         self,
         search_id: Any,

@@ -3,6 +3,7 @@ wait for it, and turn the answer into candidates."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -21,11 +22,14 @@ from app.services.onboarding.sources.domain_site import FREE_MAIL_DOMAINS
 from app.services.sourcing_client import (
     SourcingAuthError,
     SourcingDisabled,
+    SourcingError,
     SourcingNotConfigured,
     SourcingProtocolError,
     SourcingUnavailable,
     SourcingWaitTimeout,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_SKIP_NAMES = 100
 LAST_ROUND = 2
@@ -103,6 +107,16 @@ async def wait(
         error = search.error
         raise PeopleSearchFailed(error.code if error else "unknown", error.message if error else "")
     return search
+
+
+async def cancel(client: PeopleSearchClient, search_id: UUID) -> bool:
+    """False when sourcing could not be told, such as an older version of it."""
+    try:
+        await client.cancel(search_id)
+    except SourcingError as exc:
+        logger.warning("people search not cancelled: %s", type(exc).__name__)
+        return False
+    return True
 
 
 def candidates(search: SourcingPeopleSearch) -> list[Candidate]:

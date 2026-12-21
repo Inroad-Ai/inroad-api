@@ -11,11 +11,15 @@ from app.db import users as users_db
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.services import gates, people_search
+from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.step_logging import logged_step
 
 
 @logged_step("send_brief")
 async def send_brief(state: MeetPeopleState) -> dict[str, Any]:
+    stop = await stop_requests.mode(state.db, user_id=state.user_id, run_id=state.pipeline_run_id)
+    if stop:
+        return {"stop": stop, "search": None}
     updates: dict[str, Any] = {}
     if state.round == state.start_round:
         names = await meet_db.goal_people_names(

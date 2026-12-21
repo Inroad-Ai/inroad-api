@@ -13,6 +13,7 @@ from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
 from app.jobs.check_replies import check_user_replies_job
 from app.jobs.check_replies import cron_job as check_replies_cron
+from app.jobs.chip_live_search import chip_live_search_job
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
@@ -22,6 +23,7 @@ from app.jobs.research_agent_matches import (
     TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
 )
 from app.jobs.research_agent_matches import research_agent_matches
+from app.jobs.run_routines import cron_job as run_routines_cron
 from app.jobs.send_scheduled import cron_job as send_scheduled_cron
 from app.jobs.send_scheduled import send_user_due_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
@@ -48,6 +50,7 @@ async def _on_shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions = [
+        chip_live_search_job,
         complete_company_research,
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.
@@ -69,6 +72,7 @@ class WorkerSettings:
         agents_daily_review_cron(),
         check_replies_cron(),
         send_scheduled_cron(),
+        run_routines_cron(),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

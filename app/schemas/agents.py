@@ -281,6 +281,12 @@ class DraftIn(BaseModel):
     body: str = Field(min_length=1, max_length=6000)
 
 
+class OutreachStartIn(BaseModel):
+    """What the person asked this message to be about, in their own words."""
+
+    angle: str = Field(default="", max_length=500)
+
+
 class SendIn(BaseModel):
     """The text the person approved, sent word for word."""
 

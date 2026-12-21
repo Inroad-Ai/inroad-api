@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
+from app.outreach_writer.purpose import Purpose
+
 
 @dataclass(frozen=True)
 class JourneySpec:
@@ -30,6 +32,8 @@ class JourneySpec:
     # Title of the goal onboarding creates; the label when empty.
     default_title: str = ""
     schedules: tuple[str, ...] = field(default_factory=tuple)
+    # What this journey's first outreach message is for. None: the generic one.
+    outreach: Purpose | None = None
 
     def job_names(self) -> frozenset[str]:
         return frozenset(path.partition(":")[2] for path in self.jobs)

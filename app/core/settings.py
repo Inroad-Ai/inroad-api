@@ -291,6 +291,8 @@ class Settings(BaseSettings):
     # AI Discover chips: cache lifetime and the longest the model may take.
     ai_chips_cache_ttl_seconds: int = 86400
     ai_chips_timeout_seconds: float = 20.0
+    # How long a chip's results are kept per user.
+    chip_results_cache_ttl_seconds: int = 3600
 
     openai_api_key: str = ""
     # Small and fast on purpose, same reasoning as groq_model: this interface

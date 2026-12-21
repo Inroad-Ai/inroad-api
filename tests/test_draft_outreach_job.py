@@ -267,3 +267,44 @@ async def test_a_platform_misconfiguration_keeps_its_code_but_not_its_message(
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
     assert fetched.error_code == "llm_authentication_failed"
     assert "MODELSCOPE_API_KEY" not in fetched.error
+
+
+async def test_job_checks_automatic_sending_after_a_first_draft(db_session, monkeypatch):
+    from app.outreach_auto import db as auto_db
+    from app.schemas.settings import SendingMode
+    from app.services import settings as settings_service
+
+    _patch_session_factory(monkeypatch, db_session)
+    user_id, person = await _setup(db_session, email="job-auto@outreach.test")
+    goal_id = await goal_id_for(db_session, user_id)
+    await settings_service.update_settings(
+        db_session, user_id=user_id, sending_mode=SendingMode.automatic
+    )
+    run = await _new_run(db_session, user_id, person.id)
+    monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider(DRAFTED))
+
+    await draft_outreach_module.draft_outreach_job({}, str(run.id), str(user_id), str(goal_id))
+
+    rows, _ = await auto_db.list_log(
+        db_session, user_id=user_id, goal_id=goal_id, limit=10, offset=0
+    )
+    assert [(r.action, r.person_id) for r in rows] == [("skipped", person.id)]
+
+
+async def test_a_failing_automatic_check_does_not_fail_the_draft_run(db_session, monkeypatch):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id, person = await _setup(db_session, email="job-auto-bug@outreach.test")
+    run = await _new_run(db_session, user_id, person.id)
+    monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider(DRAFTED))
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(draft_outreach_module.auto_send, "consider_first_message", broken)
+
+    await draft_outreach_module.draft_outreach_job(
+        {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
+    )
+
+    fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
+    assert fetched.status == "completed"

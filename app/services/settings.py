@@ -38,6 +38,7 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
         opportunity_alerts_enabled=row.opportunity_alerts_enabled if row else False,
         daily_review_enabled=row.daily_review_enabled if row else True,
         sending_mode=SendingMode(row.sending_mode) if row else SendingMode.manual,
+        auto_follow_ups=row.auto_follow_ups if row else False,
         routine=RoutineOut(
             enabled=row.routine_enabled if row else False,
             hour=row.routine_hour if row else _DEFAULT_ROUTINE_HOUR,
@@ -62,6 +63,7 @@ async def update_settings(
     opportunity_alerts_enabled: bool | None = None,
     daily_review_enabled: bool | None = None,
     sending_mode: SendingMode | None = None,
+    auto_follow_ups: bool | None = None,
     routine: RoutineUpdate | None = None,
 ) -> UserSettingsOut:
     """Changes only what is given. Turning opportunity alerts on or off takes
@@ -80,6 +82,8 @@ async def update_settings(
                 values[column] = value
     if sending_mode is not None:
         values["sending_mode"] = sending_mode.value
+    if auto_follow_ups is not None:
+        values["auto_follow_ups"] = auto_follow_ups
     if not values:
         return await get_settings(db, user_id=user_id)
     return _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))

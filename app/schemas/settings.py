@@ -64,6 +64,7 @@ class UserSettingsOut(BaseModel):
     opportunity_alerts_enabled: bool
     daily_review_enabled: bool
     sending_mode: SendingMode
+    auto_follow_ups: bool
     routine: RoutineOut
 
 
@@ -74,4 +75,5 @@ class UserSettingsUpdate(BaseModel):
     opportunity_alerts_enabled: bool | None = None
     daily_review_enabled: bool | None = None
     sending_mode: SendingMode | None = None
+    auto_follow_ups: bool | None = None
     routine: RoutineUpdate | None = None

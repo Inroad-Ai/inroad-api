@@ -202,7 +202,13 @@ async def _sending(
     if hold:
         return "held"
     if sequence_index != 0:
-        return "manual"
+        return await auto_send.consider_follow_up(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            person_id=person_id,
+            sequence_index=sequence_index,
+        )
     return await auto_send.consider_first_message(
         db, user_id=user_id, goal_id=goal_id, person_id=person_id
     )

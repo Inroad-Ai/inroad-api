@@ -24,7 +24,8 @@ from app.outreach_evidence import db as evidence_db
 from app.outreach_evidence.facts import build_facts
 from app.outreach_evidence.schemas import Strength
 from app.outreach_governor import service as governor_service
-from app.outreach_governor.rules import Action, next_step
+from app.outreach_governor.rules import Action, Decision, Mailbox, next_step
+from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.schemas.company import CompanyStage
 from app.schemas.people import PersonOutcomeValue, PersonStage
 from app.services import outreach_gmail, people_records
@@ -101,6 +102,77 @@ async def send_approved(
     )
 
 
+def _decide(
+    steps: list[OutreachDraft],
+    person: Person,
+    company: Company | None,
+    sources: list[PersonSource],
+    *,
+    limit: int,
+    mailbox: Mailbox,
+    now: datetime,
+) -> Decision | None:
+    """The governor's answer from the person's sent emails, or None when none was sent."""
+    sent = [d for d in steps if d.sent_at is not None]
+    if not sent:
+        return None
+    last = max(sent, key=lambda d: d.sequence_index)
+    assert last.sent_at is not None
+    facts = build_facts(person, sources, company)
+    return next_step(
+        replied=(company is not None and company.stage in _ANSWERED)
+        or person.stage == PersonStage.replied.value,
+        closed=person.stage == PersonStage.closed.value,
+        bounced=person.outcome == PersonOutcomeValue.bounced.value,
+        follow_ups_sent=sum(1 for d in sent if d.sequence_index > 0),
+        last_sent_at=last.sent_at,
+        strong_facts=sum(1 for f in facts if f.quotable and f.strength >= Strength.pointer),
+        user_limit=limit,
+        ceiling=settings.followups_max,
+        mailbox=mailbox,
+        now=now,
+    )
+
+
+async def follow_up_is_due(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int
+) -> bool:
+    """Whether the governor, asked now, says follow-up number `sequence_index` is due. Unlike
+    quiet_threads this counts only what was sent, so a follow-up already drafted still asks."""
+    rows = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.channel == "email",
+        )
+    )
+    found = rows.all()
+    if not found:
+        return False
+    steps = [draft for draft, _, _ in found]
+    person, company = found[0][1], found[0][2]
+    now = datetime.now(UTC)
+    limit = (await settings_service.get_settings(db, user_id=user_id)).max_sequence_index
+    sources = await evidence_db.person_sources(db, user_id=user_id, person_id=person_id)
+    decision = _decide(
+        steps,
+        person,
+        company,
+        sources,
+        limit=limit,
+        mailbox=await governor_service.mailbox_health(db, user_id=user_id, now=now),
+        now=now,
+    )
+    sent = [d.sequence_index for d in steps if d.sent_at is not None]
+    return (
+        decision is not None and decision.action is Action.draft and max(sent) + 1 == sequence_index
+    )
+
+
 async def quiet_threads(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, quiet_for: timedelta
 ) -> list[QuietThread]:
@@ -129,21 +201,16 @@ async def quiet_threads(
         last, person, company = steps[-1]
         if last.sent_at is None or now - last.sent_at < quiet_for:
             continue
-        facts = build_facts(person, sources.get(person.id, []), company)
-        decision = next_step(
-            replied=(company is not None and company.stage in _ANSWERED)
-            or person.stage == PersonStage.replied.value,
-            closed=person.stage == PersonStage.closed.value,
-            bounced=person.outcome == PersonOutcomeValue.bounced.value,
-            follow_ups_sent=sum(1 for d, _, _ in steps if d.sent_at and d.sequence_index > 0),
-            last_sent_at=last.sent_at,
-            strong_facts=sum(1 for f in facts if f.quotable and f.strength >= Strength.pointer),
-            user_limit=limit,
-            ceiling=settings.followups_max,
+        decision = _decide(
+            [d for d, _, _ in steps],
+            person,
+            company,
+            sources.get(person.id, []),
+            limit=limit,
             mailbox=mailbox,
             now=now,
         )
-        if decision.action is not Action.draft:
+        if decision is None or decision.action is not Action.draft:
             continue
         found.append(
             QuietThread(

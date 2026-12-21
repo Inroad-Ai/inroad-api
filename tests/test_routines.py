@@ -7,14 +7,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import update
 
 from app.db import users as users_db
+from app.models.person import Person
+from app.pipelines.meet_people.db import meet_people as meet_db
 from app.routines import service
 from app.routines.schedule import MIN_GAP, is_due
 from app.schemas.settings import RoutineUpdate
 from app.services import outreach as outreach_service
 from app.services import settings as settings_service
 from tests.goal_helpers import goal_id_for
+from tests.meet_people.test_outreach import _meet_person
 from tests.test_agent_sending import _contact
 from tests.test_contacts import _owner
 
@@ -123,3 +127,40 @@ async def test_it_only_looks_at_the_users_own_contacts(db_session, started, monk
 
     assert await service.run_due(db_session, now=NIGHT) == 0
     assert started == []
+
+
+async def _reachable(db, login: str):
+    owner, goal, person = await _meet_person(db, login)
+    await db.execute(
+        update(Person)
+        .where(Person.id == person.id)
+        .values(email="a@gallant.dev", email_status="published")
+    )
+    return owner, goal, person
+
+
+async def test_it_drafts_for_meet_people_who_have_no_company(db_session, started, monkeypatch):
+    owner, _, person = await _reachable(db_session, "meet@night.test")
+    await _opt_in(db_session, owner, monkeypatch=monkeypatch)
+
+    assert await service.run_due(db_session, now=NIGHT) == 1
+    assert started == [str(person.id)]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"email": None},
+        {"stage": "contacted"},
+        {"outcome": "wrong_person"},
+        {"fit_score": None},
+    ],
+)
+async def test_a_meet_person_not_ready_to_be_written_to_is_left(db_session, changes):
+    owner, goal, person = await _reachable(db_session, "left@night.test")
+    ask = {"user_id": owner, "goal_id": goal.id, "limit": 5}
+    assert await meet_db.draft_candidates(db_session, **ask) == [person.id]
+
+    await db_session.execute(update(Person).where(Person.id == person.id).values(**changes))
+
+    assert await meet_db.draft_candidates(db_session, **ask) == []

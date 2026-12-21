@@ -718,6 +718,8 @@ async def save_draft_edit(
     values["sent_at"] = None
     # A scheduled send was for the text as it was; an edit takes it back.
     values["scheduled_for"] = None
+    values["send_error"] = None
+    values["send_claimed_at"] = None
 
     draft = await outreach_db.update_draft(
         db,

@@ -42,6 +42,8 @@ class OutreachDraftOut(BaseModel):
     sent_at: datetime | None = None
     # When the user asked for it to go out; cleared by a send, edit or cancel.
     scheduled_for: datetime | None = None
+    # Why a scheduled email did not go, or why its time moved.
+    send_error: str | None = None
     created_at: datetime
     updated_at: datetime
     # Saved anyway. "message_too_similar": this email reads almost like one

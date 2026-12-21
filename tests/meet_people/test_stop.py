@@ -173,6 +173,31 @@ async def test_new_words_during_a_search_are_refused_not_dropped(
     assert refused.value.code == "search_already_running"
 
 
+async def test_a_search_started_with_the_goal_alone_still_reads_back(
+    db_session,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    """Onboarding and Add goal start a run with no params at all."""
+    from app.goals import runs as goal_runs
+
+    use_sourcing(monkeypatch, FakeSourcing())
+    user_id = await make_user(db_session, "stop-bare@example.com")
+    goal = await meet_goal(db_session, user_id)
+    run = await goal_runs.start_goal_run(
+        db_session, user_id=user_id, goal_id=goal.id, kind="meet_people_find"
+    )
+
+    await job_module.find_people_job({}, str(run.id), str(user_id), str(goal.id))
+    # A request reads with its own session, not the one the run was loaded in.
+    db_session.expunge_all()
+    result = await meet_service.get_run(db_session, user_id=user_id, goal_id=goal.id, run_id=run.id)
+    everyone = await meet_service.get_goal_people(db_session, user_id=user_id, goal_id=goal.id)
+
+    assert result.status == "completed" and result.intent.who == goal.intent["who"]
+    assert everyone.total == len(result.people) > 0
+
+
 async def test_another_user_cannot_stop_it(db_session, setup, monkeypatch):  # noqa: F811
     user_id, goal, run_id = await _start(
         db_session, monkeypatch, FakeSourcing(), "stop-mine@example.com"

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, cast, func, or_, select, update
+from sqlalchemy import and_, case, cast, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,6 +167,11 @@ async def merge_params(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, values: dict[str, Any]
 ) -> bool:
     """Adds to a pending or running run's params. False once it has ended."""
+    # A run started without params holds JSON null, and null || object is an array.
+    current = case(
+        (func.jsonb_typeof(PipelineRun.params) == "object", PipelineRun.params),
+        else_=cast({}, JSONB),
+    )
     result = await db.execute(
         update(PipelineRun)
         .where(
@@ -174,9 +179,7 @@ async def merge_params(
             PipelineRun.user_id == user_id,
             PipelineRun.status.in_(("pending", "running")),
         )
-        .values(
-            params=func.coalesce(PipelineRun.params, cast({}, JSONB)).concat(cast(values, JSONB))
-        )
+        .values(params=current.concat(cast(values, JSONB)))
         .execution_options(synchronize_session=False)
     )
     await db.commit()

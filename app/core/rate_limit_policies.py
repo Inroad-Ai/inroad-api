@@ -34,6 +34,7 @@ RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 # Ask Inroad turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
+CHIP_LIVE_SEARCH_PER_USER = RateLimit("chip-live-search:user", limit=20, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)

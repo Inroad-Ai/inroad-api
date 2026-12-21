@@ -79,6 +79,9 @@ def _generic(values: list[str], *, limit: int, max_chars: int) -> list[str]:
     return kept
 
 
+generic = _generic
+
+
 # How a relocation search names each onboarding region.
 _REGION_SEARCH_NAMES = {
     "pakistan": "Pakistan",

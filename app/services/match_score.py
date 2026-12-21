@@ -207,6 +207,9 @@ def _mentions(text: str, key: str) -> bool:
     )
 
 
+mentions = _mentions
+
+
 def _level(who: Person, title: str) -> Part:
     level = match_fit.level(title)
     if who.years is None:

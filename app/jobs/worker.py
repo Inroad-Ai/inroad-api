@@ -13,6 +13,7 @@ from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
 from app.jobs.check_replies import check_user_replies_job
 from app.jobs.check_replies import cron_job as check_replies_cron
+from app.jobs.chip_live_search import chip_live_search_job
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
@@ -49,6 +50,7 @@ async def _on_shutdown(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     functions = [
+        chip_live_search_job,
         complete_company_research,
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.

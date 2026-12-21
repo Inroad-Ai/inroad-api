@@ -98,6 +98,14 @@ def test_each_rule_is_caught(changes, fragment):
     assert reason is not None and fragment in reason
 
 
+@pytest.mark.parametrize(
+    "phrase",
+    ["your recent funding round", "the investors behind it", "their clean energy work"],
+)
+def test_facts_that_merely_mention_money_or_clean_things_are_fine(phrase):
+    assert checker.check(_answer(message=MESSAGE + f" I read about {phrase}."), PACK) is None
+
+
 def test_a_number_from_the_facts_or_the_sender_is_allowed():
     message = MESSAGE.replace("every day", "since 2019 and it has 71k stars")
     assert checker.check(_answer(message=message), PACK, known="I started in 2019") is None

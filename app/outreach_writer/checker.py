@@ -25,8 +25,10 @@ _CLICHE = re.compile(
     re.IGNORECASE,
 )
 _UNSEEN_PRAISE = re.compile(
-    r"\b(?:caught my eye|impressed|impressive|clean(?:ly)?|elegant\w*|beautiful\w*"
-    r"|well[- ](?:structured|written|designed)|polished|love how|loved how|liked how)\b",
+    r"\b(?:caught my eye|impressed|impressive|elegant\w*|beautiful\w*"
+    r"|clean(?:ly)? (?:code|structure|design|api|architecture|implementation)"
+    r"|polished (?:code|work|design|product)"
+    r"|well[- ](?:structured|written|designed)|love how|loved how|liked how)\b",
     re.IGNORECASE,
 )
 _NUMBER_WORDS = re.compile(
@@ -35,7 +37,8 @@ _NUMBER_WORDS = re.compile(
     re.IGNORECASE,
 )
 _ASK_FOR_JOB_OR_MONEY = re.compile(
-    r"\b(?:hire me|hiring me|give me a job|a referral|funding|invest\w*|loan|money)\b",
+    r"\b(?:hire me|hiring me|give me a job|a referral|invest in (?:me|my)|fund (?:me|my)"
+    r"|lend me|loan me|your money)\b",
     re.IGNORECASE,
 )
 

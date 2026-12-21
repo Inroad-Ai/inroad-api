@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
+from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.journeys.job_seeker import service as job_seeker_service
@@ -25,11 +26,12 @@ from app.pipelines.build_search_queries import build_search_queries
 from app.pipelines.company_match_graph import build_save_and_research_graph, match_provider
 from app.pipelines.discover_candidates import discover_candidates
 from app.pipelines.state import CompanyMatchState, MatchCandidate
+from app.services import agent_runs
 
 logger = logging.getLogger(__name__)
 
 KIND = "company_match"
-AGENTS = "inroad-agents"
+AGENTS = agent_runs.AGENTS
 STAGES = ("search", "save")
 JOB = "job_seeker_agent_stage_job"
 # Longer than a run's own time limit; read only while the run goes.
@@ -90,11 +92,9 @@ async def open_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Pipelin
             return active
         raise SEARCH_IN_PROGRESS
     await job_seeker_service.refresh_if_default(db, user_id=user_id, goal_id=goal_id)
-    run = await pipeline_run_db.create_pipeline_run(db, user_id=user_id, goal_id=goal_id, kind=KIND)
-    await pipeline_run_db.claim_run(db, run_id=run.id)
-    await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run.id, to=AGENTS)
-    await db.refresh(run)
-    return run
+    return await agent_runs.open_handed_off(
+        db, user_id=user_id, goal_id=goal_id, kind=KIND, quota=MATCH_PER_USER
+    )
 
 
 async def start(*, user_id: UUID, run_id: UUID, stage: str) -> None:

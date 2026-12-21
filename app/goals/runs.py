@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
-from app.core.rate_limit_policies import MATCH_PER_USER
+from app.core.rate_limit_policies import MATCH_PER_USER, MEET_PEOPLE_RUN_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
@@ -133,6 +133,8 @@ async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> 
     if not kinds or goal.status != "active":
         return None
     try:
+        # The quota a person's own start counts against, so new goals can't be used past it.
+        await enforce(MEET_PEOPLE_RUN_PER_USER, str(user_id))
         return await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
     except AppError as exc:
         logger.warning("first search did not start for user %s: %s", user_id, exc.code)

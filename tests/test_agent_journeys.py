@@ -6,8 +6,13 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.rate_limit_policies import RateLimit
+from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
+from app.goals import runs as goal_runs
+from app.goals import service as goals_service
+from app.goals.schemas import GoalCreate
 from app.jobs import pipeline_job
 from app.journeys.founder import service as founder_service
 from app.pipelines.meet_people.jobs import find_people as job_module
@@ -171,3 +176,63 @@ async def test_a_goal_made_in_chat_starts_its_first_search(client, db_session, q
 
     assert response.status_code == 201, response.text
     assert queue.enqueued[-1][0] == "find_people_job"
+
+
+async def _busy_slot(db_session, user, monkeypatch) -> None:
+    """The person's one allowed run is already going."""
+    monkeypatch.setattr(settings, "max_concurrent_runs_per_user", 1)
+    other = await goals_service.create_goal(
+        db_session,
+        user_id=user,
+        body=GoalCreate(journey="meet_people", title="Busy search", intent={"who": "Someone"}),
+    )
+    run = await pipeline_run_db.create_pipeline_run(
+        db_session, user_id=user, goal_id=other.id, kind="meet_people_find"
+    )
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+
+
+@pytest.mark.parametrize("journey", ["founder", "meet-people", "job-seeker"])
+async def test_agents_cannot_open_a_run_past_the_persons_run_limit(
+    client, db_session, queue, monkeypatch, journey
+):
+    user = await make_user(db_session, f"slots-{journey}@journeys.test")
+    if journey == "founder":
+        goal = await founder_goal(db_session, user)
+    elif journey == "meet-people":
+        goal = await meet_goal(db_session, user)
+    else:
+        goal = await goals_service.create_goal(
+            db_session,
+            user_id=user,
+            body=GoalCreate(
+                journey="job_seeker", title="Job", intent={"target_roles": ["Backend Engineer"]}
+            ),
+        )
+    await _busy_slot(db_session, user, monkeypatch)
+
+    response = await client.post(
+        f"{_base(user, goal.id)}/{journey}/runs", headers=await cap_for(user)
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "runs_at_limit"
+
+
+async def test_an_automatic_first_search_counts_against_the_daily_quota(
+    client, db_session, queue, monkeypatch
+):
+    monkeypatch.setattr(
+        goal_runs, "MEET_PEOPLE_RUN_PER_USER", RateLimit("meet-people-run:user", 0, 60)
+    )
+    user = await make_user(db_session, "quota-first@journeys.test")
+
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals",
+        json={"journey": "meet_people", "title": "Meet founders", "intent": {"who": "Founders"}},
+        headers=await cap_for(user),
+    )
+
+    # The goal is saved; only the search is left for later.
+    assert response.status_code == 201
+    assert queue.enqueued == []

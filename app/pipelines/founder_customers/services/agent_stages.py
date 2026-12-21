@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
-from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import FOUNDER_RUN_PER_USER
 from app.db import companies as companies_db
 from app.db import people as people_db
@@ -39,12 +38,13 @@ from app.pipelines.founder_customers.services import (
 )
 from app.schemas.dossier import CompanyDossier, EmailStatus, PeopleResult, PersonRole
 from app.schemas.dossier import Person as DossierPerson
+from app.services import agent_runs
 from app.services import companies as companies_service
 from app.utils.domain import normalize_domain
 
 logger = logging.getLogger(__name__)
 
-AGENTS = "inroad-agents"
+AGENTS = agent_runs.AGENTS
 STAGES = ("search", "buyers", "emails")
 JOB = "founder_agent_stage_job"
 # Longer than the run's own time limit; read only while the run goes.
@@ -112,19 +112,15 @@ async def open_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Pipelin
         if active.handed_off_to == AGENTS and active.status == "running":
             return active
         raise SEARCH_IN_PROGRESS
-    await enforce(FOUNDER_RUN_PER_USER, str(user_id))
-    run = await pipeline_run_db.create_pipeline_run(
+    return await agent_runs.open_handed_off(
         db,
         user_id=user_id,
         goal_id=goal_id,
         kind=founder_runs.KIND,
+        quota=FOUNDER_RUN_PER_USER,
         params={"profile": intent.to_profile().model_dump(mode="json")},
         subject=subject,
     )
-    await pipeline_run_db.claim_run(db, run_id=run.id)
-    await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run.id, to=AGENTS)
-    await db.refresh(run)
-    return run
 
 
 async def start(*, user_id: UUID, run_id: UUID, stage: str) -> None:

@@ -13,17 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
-from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.meet_people.services import runs, search_run
+from app.services import agent_runs
 
 logger = logging.getLogger(__name__)
 
-AGENTS = "inroad-agents"
+AGENTS = agent_runs.AGENTS
 JOB = "meet_people_agent_stage_job"
 _TTL_SECONDS = 6 * 60 * 60
 _NOT_MEET_PEOPLE = AppError(
@@ -57,7 +57,6 @@ async def open_run(
         if active.handed_off_to == AGENTS and active.status == "running":
             return active
         raise runs.SEARCH_RUNNING
-    await enforce(MEET_PEOPLE_RUN_PER_USER, str(user_id))
     params = await runs.run_params(
         db,
         user_id=user_id,
@@ -65,13 +64,14 @@ async def open_run(
         intent=MeetPeopleIntent.model_validate(goal.intent),
         find_more=find_more,
     )
-    run = await pipeline_run_db.create_pipeline_run(
-        db, user_id=user_id, goal_id=goal_id, kind=runs.KIND, params=params
+    return await agent_runs.open_handed_off(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=runs.KIND,
+        quota=MEET_PEOPLE_RUN_PER_USER,
+        params=params,
     )
-    await pipeline_run_db.claim_run(db, run_id=run.id)
-    await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run.id, to=AGENTS)
-    await db.refresh(run)
-    return run
 
 
 async def start(*, user_id: UUID, run_id: UUID) -> None:

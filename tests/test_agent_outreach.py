@@ -325,3 +325,22 @@ def test_a_founder_sign_off_is_always_the_senders():
     drafted = agent_outreach._founder_draft(body, "Ada Lovelace")
 
     assert drafted.email_body == "Hi Maya,\n\nOne line.\n\nRegards,\nAda Lovelace"
+
+
+async def test_submit_returns_the_text_that_was_saved_opt_out_included(client, db_session):
+    user, goal, person = await _person(db_session, "optout@agents.test")
+
+    body = (
+        await client.post(
+            f"{_route(user, goal, person)}/submit", json=_answer(), headers=await cap_for(user)
+        )
+    ).json()
+
+    [email] = [
+        d
+        for d in await outreach_db.list_drafts(
+            db_session, user_id=user, person_id=person.id, goal_id=goal
+        )
+        if d.channel == "email"
+    ]
+    assert body["email_body"] == email.body

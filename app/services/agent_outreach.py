@@ -140,7 +140,7 @@ async def submit(
         drafted = render(answer, person_name=writing.person.name, sender_name=writing.sender_name)
     if reason is not None:
         raise _rejected(reason)
-    await outreach_service.save_message(
+    saved = await outreach_service.save_message(
         db,
         user_id=user_id,
         goal_id=goal_id,
@@ -149,9 +149,11 @@ async def submit(
         drafted=drafted,
         keep_sent=True,
     )
+    # The stored text, opt-out line and all: a card sends exactly what it shows.
+    email = next(d for d in saved if d.channel == OutreachChannel.email.value)
     return OutreachSubmitted(
         email_subject=drafted.email_subject,
-        email_body=drafted.email_body,
+        email_body=email.body,
         linkedin_message=drafted.linkedin_message,
         sending=await _sending(
             db,

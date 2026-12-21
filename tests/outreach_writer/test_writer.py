@@ -202,6 +202,24 @@ def test_claiming_past_work_the_sender_never_gave_is_caught():
 
 
 def test_past_work_the_sender_did_give_is_allowed():
-    message = MESSAGE + " I previously built a search system that improved results."
+    message = MESSAGE + " I previously built a search system for a small shop."
     known = "Summary: Built a search system for a small shop"
     assert checker.check(_answer(message=message), PACK, known=known) is None
+
+
+def test_a_present_tense_claim_about_the_sender_with_nothing_behind_it_is_caught():
+    message = MESSAGE + " I build search tools for a living."
+    reason = checker.check(_answer(message=message), PACK, known="Name: Sam\nSummary: ")
+    assert reason is not None and "sender" in reason
+
+
+def test_i_would_love_to_is_a_stock_phrase():
+    message = MESSAGE + " I would love to learn more."
+    assert "stock phrase" in (checker.check(_answer(message=message), PACK) or "")
+
+
+def test_a_result_the_sender_never_gave_is_caught_even_when_the_work_is_theirs():
+    known = "Summary: Built search services for a small shop"
+    message = MESSAGE + " I built search services in my last role, which improved results."
+    reason = checker.check(_answer(message=message), PACK, known=known)
+    assert reason is not None and "result" in reason

@@ -21,7 +21,7 @@ _CLICHE = re.compile(
     r"\b(?:i hope this (?:email |message )?finds you|reaching out|reach out"
     r"|passionate about|excited to|i(?:'ve| have) been following"
     r"|game-chang\w+|synerg\w+|leverag\w+|streamlin\w+|seamless\w*|unlock\w*"
-    r"|revolutioni[sz]\w+)\b",
+    r"|revolutioni[sz]\w+|i would love to)\b",
     re.IGNORECASE,
 )
 _UNSEEN_PRAISE = re.compile(
@@ -44,9 +44,15 @@ _ASK_FOR_JOB_OR_MONEY = re.compile(
 
 
 _SELF_CLAIM = re.compile(
-    r"\bI(?:'ve| have)?\s+(?:previously |recently |already )?(?:built|developed|led|launched"
-    r"|shipped|created|managed|improved|designed|scaled|founded|worked)\b"
+    r"\bI(?:'ve| have)?\s+(?:previously |recently |already |also )?(?:build|built|develop(?:ed)?"
+    r"|led?|launch(?:ed)?|shipped?|created?|manage[ds]?|improved?|designed?|scaled?|founded?"
+    r"|work(?:ed)?|maintain(?:ed)?)\b"
     r"|\bmy (?:experience|background)\b",
+    re.IGNORECASE,
+)
+_OUTCOME = re.compile(
+    r"\b(?:led to|resulted in|improv\w+|increas\w+|reduc\w+|boost\w+|doubl\w+|cut)\b"
+    r"|\b(?:my|our) (?:last|previous|former) (?:role|job|team|company)\b",
     re.IGNORECASE,
 )
 _SENTENCE = re.compile(r"(?<=[.?])\s+")
@@ -123,8 +129,13 @@ def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str |
         return f"it states {sorted(invented)[0]}, which is not in the facts"
     sender_words = {w for w in _words(known) if len(w) >= _MIN_SHARED_WORD_CHARS}
     for sentence in _SENTENCE.split(message):
-        if _SELF_CLAIM.search(sentence) and not sender_words & set(_words(sentence)):
+        if not _SELF_CLAIM.search(sentence):
+            continue
+        if not sender_words & set(_words(sentence)):
             return "it claims past work the sender details do not show; leave it out"
+        results = {m.group(0).lower() for m in _OUTCOME.finditer(sentence)}
+        if any(result not in known.lower() for result in results):
+            return "it adds a result or a past role the sender details do not give; leave it out"
     visible = [f.text for f in pack.facts if f.quotable]
     if _copies(message, visible):
         return "it pastes the page's words; put the fact in your own words"

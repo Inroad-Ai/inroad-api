@@ -15,6 +15,11 @@ class FollowUpCadence(StrEnum):
     aggressive = "aggressive"
 
 
+class SendingMode(StrEnum):
+    manual = "manual"
+    automatic = "automatic"
+
+
 # Follow-ups only; the initial draft (sequence_index 0) is not counted here.
 FOLLOW_UP_COUNTS: dict[FollowUpCadence, int] = {
     FollowUpCadence.light: 1,
@@ -30,6 +35,7 @@ class UserSettingsOut(BaseModel):
     max_sequence_index: int
     opportunity_alerts_enabled: bool
     daily_review_enabled: bool
+    sending_mode: SendingMode
 
 
 class UserSettingsUpdate(BaseModel):
@@ -38,3 +44,4 @@ class UserSettingsUpdate(BaseModel):
     follow_up_cadence: FollowUpCadence | None = None
     opportunity_alerts_enabled: bool | None = None
     daily_review_enabled: bool | None = None
+    sending_mode: SendingMode | None = None

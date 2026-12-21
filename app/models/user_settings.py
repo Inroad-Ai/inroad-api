@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
 CADENCE_VALUES = ("light", "standard", "aggressive")
+SENDING_MODE_VALUES = ("manual", "automatic")
 
 
 def _in_list(column: str, values: tuple[str, ...]) -> str:
@@ -43,6 +44,9 @@ class UserSettings(Base):
     daily_review_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # Who decides that a drafted first message goes out: the person each time
+    # (manual), or the rules in outreach_auto (automatic).
+    sending_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -54,5 +58,9 @@ class UserSettings(Base):
         CheckConstraint(
             _in_list("follow_up_cadence", CADENCE_VALUES),
             name="user_settings_follow_up_cadence_check",
+        ),
+        CheckConstraint(
+            _in_list("sending_mode", SENDING_MODE_VALUES),
+            name="user_settings_sending_mode_check",
         ),
     )

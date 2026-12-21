@@ -17,6 +17,7 @@ from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate
 from app.jobs import pipeline_job
 from app.journeys.founder import service as founder_service
+from app.models.do_not_contact import DoNotContact
 from app.models.person import Person
 from app.pipelines.meet_people.jobs import find_people as job_module
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -333,3 +334,48 @@ async def test_results_of_a_founder_goal_include_companies_agents_found(client, 
     body = (await client.get(f"{_base(user, goal.id)}/results", headers=await cap_for(user))).json()
 
     assert [i["name"] for i in body["items"]] == ["found.example"]
+
+
+def _found(name, org="Volt Grid", quote=None, url="https://voltgrid.example/about"):
+    return {
+        "name": name,
+        "org": org,
+        "quote": quote or f"{name} founded {org}.",
+        "url": url,
+    }
+
+
+async def test_found_people_pass_the_same_gates_as_a_search(client, db_session):
+    user = await make_user(db_session, "found-gates@journeys.test")
+    goal = await meet_goal(db_session, user)
+    db_session.add(DoNotContact(user_id=user, kind="domain", value="blocked.example"))
+    db_session.add(
+        Person(
+            user_id=user,
+            goal_id=goal.id,
+            name="Turned Down",
+            role_category="other",
+            stage="closed",
+            dedup_key="x",
+            org_name="Elsewhere",
+        )
+    )
+    await db_session.commit()
+    body = {
+        "people": [
+            # The quote never names the person: a page cannot vouch for a name it lacks.
+            _found("Ghost Writer", quote="A page about batteries and nothing else."),
+            # The user already turned this person down, under another organization.
+            _found("Turned Down", org="Volt Grid"),
+            {**_found("Block Listed", org="Blocked Co"), "org_domain": "blocked.example"},
+            _found("Real Person"),
+        ]
+    }
+
+    out = await client.post(
+        f"{_base(user, goal.id)}/people-found", json=body, headers=await cap_for(user)
+    )
+
+    assert out.json()["saved"] == 1, out.text
+    names = (await db_session.scalars(select(Person.name).where(Person.user_id == user))).all()
+    assert sorted(names) == ["Real Person", "Turned Down"]

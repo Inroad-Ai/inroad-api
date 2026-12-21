@@ -485,6 +485,9 @@ class FoundPerson(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     title: str | None = Field(default=None, max_length=160)
     org: str | None = Field(default=None, max_length=160)
+    org_domain: str | None = Field(
+        default=None, max_length=253, pattern=r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"
+    )
     why: str | None = Field(default=None, max_length=400)
     quote: str = Field(min_length=8, max_length=600)
     url: str = Field(min_length=8, max_length=600, pattern=r"^https?://")

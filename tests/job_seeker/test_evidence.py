@@ -239,8 +239,6 @@ async def test_with_nothing_from_the_index_a_discovery_failure_still_fails_the_r
 
 @pytest.mark.asyncio
 async def test_off_by_default_the_index_is_never_asked(db_session, monkeypatch, sourcing_backends):
-    # The developer's .env may turn it on; this is about the flag being off.
-    monkeypatch.setattr(api_settings, "job_seeker_evidence_enabled", False)
     owner = await make_user(db_session, "index-off@pipeline.test")
     sourcing = Index(Discovery([_candidate("acme.com", ["Backend Engineer"])]))
     _use(monkeypatch, sourcing)

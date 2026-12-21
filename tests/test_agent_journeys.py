@@ -1,0 +1,173 @@
+"""What agents needs to work every journey: the founder's product in the
+context, runs it can open and follow for founder and meet people goals, and
+one read of any goal's results that never carries an email address."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.db import pipeline_run as pipeline_run_db
+from app.goals import dispatch
+from app.jobs import pipeline_job
+from app.journeys.founder import service as founder_service
+from app.pipelines.meet_people.jobs import find_people as job_module
+from app.pipelines.meet_people.services import agent_stage
+from app.services import agent_handoff
+from tests import test_internal_agents as internal
+from tests.career_arc_builders import FakeRedis
+from tests.founder_customers.test_runs import _goal as founder_goal
+from tests.helpers import make_user
+from tests.meet_people.fakes import (
+    FakeModel,
+    FakeSourcing,
+    meet_goal,
+    use_model,
+    use_sessions,
+    use_sourcing,
+)
+
+# The same signed client and capability store as the other internal route tests.
+caps, client, cap_for = internal.caps, internal.client, internal.cap_for
+
+
+@pytest.fixture
+def queue(monkeypatch) -> FakeRedis:
+    fake = FakeRedis()
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: fake)
+    monkeypatch.setattr(agent_stage, "get_arq_pool", lambda: fake)
+    return fake
+
+
+def _base(user, goal) -> str:
+    return f"/internal/v1/users/{user}/goals/{goal}"
+
+
+async def _run_of(db_session, user, run_id):
+    return await pipeline_run_db.get_pipeline_run(db_session, user_id=user, run_id=run_id)
+
+
+async def test_a_founder_goals_product_reaches_the_context(client, db_session):
+    user = await make_user(db_session, "ctx-founder@journeys.test")
+    goal = await founder_goal(db_session, user)
+    # Reading the products moves the first one off the goal's intent.
+    await founder_service.list_products(db_session, user_id=user, goal_id=goal.id)
+
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
+
+    [found] = body["goals"]
+    assert found["intent"]["product"]["name"] == "LabSprint"
+    assert [t["name"] for t in found["intent"]["customer_types"]][0] == "Teams moving to containers"
+
+
+async def test_agents_opens_a_founder_run_and_gets_the_same_one_again(client, db_session, queue):
+    user = await make_user(db_session, "open-founder@journeys.test")
+    goal = await founder_goal(db_session, user)
+
+    first = await client.post(f"{_base(user, goal.id)}/founder/runs", headers=await cap_for(user))
+    again = await client.post(f"{_base(user, goal.id)}/founder/runs", headers=await cap_for(user))
+
+    assert first.status_code == 201, first.text
+    assert again.json()["run_id"] == first.json()["run_id"]
+    run = await _run_of(db_session, user, first.json()["run_id"])
+    assert (run.kind, run.status, run.handed_off_to) == (
+        "founder_customers",
+        "running",
+        "inroad-agents",
+    )
+    # Its own stages accept it, and the pipeline job was never queued.
+    assert queue.enqueued == []
+
+
+async def test_a_founder_product_that_is_not_filled_in_is_refused(client, db_session, queue):
+    user = await make_user(db_session, "empty-founder@journeys.test")
+    goal = await founder_goal(db_session, user, intent={})
+
+    response = await client.post(
+        f"{_base(user, goal.id)}/founder/runs", headers=await cap_for(user)
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "founder_product_incomplete"
+
+
+async def test_agents_runs_a_meet_people_search_as_a_stage(client, db_session, queue, monkeypatch):
+    use_sessions(monkeypatch, db_session)
+    use_model(monkeypatch, FakeModel())
+    use_sourcing(monkeypatch, FakeSourcing())
+    monkeypatch.setattr("app.services.connectors.enrichment.resolve_credentials", _no_credentials)
+    user = await make_user(db_session, "stage-meet@journeys.test")
+    goal = await meet_goal(db_session, user)
+    cap = await cap_for(user)
+
+    opened = await client.post(f"{_base(user, goal.id)}/meet-people/runs", headers=cap)
+    assert opened.status_code == 201, opened.text
+    run_id = opened.json()["run_id"]
+    stage = f"{_base(user, goal.id)}/meet-people/runs/{run_id}/stages/search"
+    queued = await client.post(stage, headers=cap)
+    assert queued.status_code == 202
+    assert queue.enqueued[-1][0] == "meet_people_agent_stage_job"
+
+    await agent_stage.run_stage(db_session, None, user_id=user, run_id=run_id)
+
+    status = (await client.get(stage, headers=cap)).json()
+    assert status["status"] == "done" and status["counts"]["people"] > 0
+    results = (await client.get(f"{_base(user, goal.id)}/results", headers=cap)).json()
+    assert results["run_id"] == run_id and results["items"]
+    person = results["items"][0]
+    assert person["name"] and person["url"] and person["has_email"] is False
+    assert "@" not in str(results)
+
+
+async def _no_credentials(db, *, user_id):
+    return {}
+
+
+async def test_a_queued_meet_people_job_is_handed_to_agents(db_session, queue, monkeypatch):
+    use_sessions(monkeypatch, db_session)
+    handed: list[dict] = []
+
+    async def hand_off(db, **kwargs):
+        handed.append(kwargs)
+        return pipeline_job.HANDED_OFF
+
+    monkeypatch.setattr(agent_handoff, "enabled", lambda: True)
+    monkeypatch.setattr(agent_handoff, "hand_off", hand_off)
+    user = await make_user(db_session, "handoff-meet@journeys.test")
+    goal = await meet_goal(db_session, user)
+    from app.journeys.meet_people import service as meet_service
+
+    started = await meet_service.start_run(db_session, user_id=user, goal_id=goal.id)
+
+    await job_module.find_people_job({}, str(started.run_id), str(user), str(goal.id))
+
+    assert handed[0]["journey"] == "meet_people" and handed[0]["kind"] == "meet_people_find"
+    run = await _run_of(db_session, user, started.run_id)
+    assert run.params["intent"]["who"]  # recorded before the hand-off
+
+
+async def test_results_of_a_goal_with_no_search_yet(client, db_session):
+    user = await make_user(db_session, "empty-results@journeys.test")
+    goal = await meet_goal(db_session, user)
+
+    body = (await client.get(f"{_base(user, goal.id)}/results", headers=await cap_for(user))).json()
+
+    assert body == {"status": "none", "run_id": None, "items": []}
+
+
+async def test_a_goal_made_in_chat_starts_its_first_search(client, db_session, queue):
+    user = await make_user(db_session, "chat-goal@journeys.test")
+
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals",
+        json={
+            "journey": "meet_people",
+            "title": "Meet climate founders",
+            "intent": {"who": "Climate founders"},
+        },
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 201, response.text
+    assert queue.enqueued[-1][0] == "find_people_job"

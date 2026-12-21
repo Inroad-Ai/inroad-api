@@ -15,8 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import FOUNDER_RUN_PER_USER
 from app.db import companies as companies_db
 from app.db import people as people_db
+from app.db import pipeline_run as pipeline_run_db
+from app.goals import service as goals_service
+from app.journeys.founder import service as founder_service
+from app.journeys.founder.schemas import FounderIntent
+from app.models.pipeline_run import PipelineRun
+from app.pipelines.founder_customers.core.errors import FounderProductIncomplete
 from app.pipelines.founder_customers.graph.find_buyers import find_buyers
 from app.pipelines.founder_customers.graph.find_emails import find_emails
 from app.pipelines.founder_customers.graph.send_search_brief import send_search_brief
@@ -36,11 +44,17 @@ from app.utils.domain import normalize_domain
 
 logger = logging.getLogger(__name__)
 
+AGENTS = "inroad-agents"
 STAGES = ("search", "buyers", "emails")
 JOB = "founder_agent_stage_job"
 # Longer than the run's own time limit; read only while the run goes.
 _TTL_SECONDS = 6 * 60 * 60
 _UNKNOWN_STAGE = AppError("unknown_founder_stage", "No such founder stage.", status_code=422)
+SEARCH_IN_PROGRESS = AppError(
+    "match_in_progress", "A search for this goal is already running.", status_code=409
+)
+_NOT_FOUNDER = AppError("not_a_founder_goal", "This is not a founder goal.", status_code=422)
+_NOT_ACTIVE = AppError("goal_not_active", "Resume this goal before running it.", status_code=422)
 _NOTHING_KEPT = AppError(
     "founder_result_missing", "Run the customer search stage first.", status_code=409
 )
@@ -77,6 +91,40 @@ async def kept(run_id: UUID) -> FounderResultBody | None:
 
 async def _set_status(run_id: UUID, stage: str, **fields: Any) -> None:
     await get_arq_pool().set(_status_key(run_id, stage), json.dumps(fields), ex=_TTL_SECONDS)
+
+
+async def open_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
+    """A customer search agents runs itself for the goal's product, already handed off."""
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.journey != "founder":
+        raise _NOT_FOUNDER
+    if goal.status != "active":
+        raise _NOT_ACTIVE
+    product = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
+    intent = FounderIntent.model_validate(product.intent if product else {})
+    if product is None or intent.missing():
+        raise FounderProductIncomplete(intent.missing())
+    subject = str(product.id)
+    active = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=founder_runs.KIND, subject=subject
+    )
+    if active is not None:
+        if active.handed_off_to == AGENTS and active.status == "running":
+            return active
+        raise SEARCH_IN_PROGRESS
+    await enforce(FOUNDER_RUN_PER_USER, str(user_id))
+    run = await pipeline_run_db.create_pipeline_run(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=founder_runs.KIND,
+        params={"profile": intent.to_profile().model_dump(mode="json")},
+        subject=subject,
+    )
+    await pipeline_run_db.claim_run(db, run_id=run.id)
+    await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run.id, to=AGENTS)
+    await db.refresh(run)
+    return run
 
 
 async def start(*, user_id: UUID, run_id: UUID, stage: str) -> None:

@@ -106,12 +106,22 @@ async def start_run(
         if running is not None and running != intent.model_dump(mode="json"):
             raise SEARCH_RUNNING
         return active
-    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
-    if find_more:
-        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    params = await run_params(
+        db, user_id=user_id, goal_id=goal_id, intent=intent, find_more=find_more
+    )
     return await goal_runs.start_goal_run(
         db, user_id=user_id, goal_id=goal_id, kind=KIND, params=params
     )
+
+
+async def run_params(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, intent: MeetPeopleIntent, find_more: bool
+) -> dict[str, Any]:
+    """What a new run records: its own copy of the words, and where Find more goes on from."""
+    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
+    if find_more:
+        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    return params
 
 
 async def load_start(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> RunStart:

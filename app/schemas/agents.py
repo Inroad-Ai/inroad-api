@@ -97,6 +97,32 @@ class JobSearchRunOut(BaseModel):
     run_id: UUID
 
 
+class AgentRunOut(BaseModel):
+    run_id: UUID
+
+
+class ResultItem(BaseModel):
+    """One result of a goal's search, as the person's screen shows it. Never an
+    email address: only whether one is held."""
+
+    name: str
+    detail: str | None = None
+    url: str | None = None
+    why: str | None = None
+    fit: int | None = None
+    stage: str | None = None
+    person: str | None = None
+    person_title: str | None = None
+    has_email: bool = False
+
+
+class GoalResults(BaseModel):
+    # none (never searched), pending, running, completed or failed.
+    status: str
+    run_id: UUID | None = None
+    items: list[ResultItem] = Field(default_factory=list)
+
+
 class SavedCompany(BaseModel):
     domain: str
     name: str | None

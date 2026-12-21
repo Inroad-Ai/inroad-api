@@ -23,8 +23,10 @@ from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.company import Company
+from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.pipelines.founder_customers.db import founder_products as founder_products_db
 from app.pipelines.job_seeker.schemas.readiness import QuestionAnswers
 from app.pipelines.job_seeker.services import readiness as readiness_service
 from app.pipelines.state import ProfileSnapshot
@@ -84,7 +86,7 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
     )
     return UserContext(
         profile=_profile_brief(snapshot) if snapshot else None,
-        goals=[GoalBrief.model_validate(g, from_attributes=True) for g in goals],
+        goals=[await _goal_brief(db, user_id=user_id, goal=g) for g in goals],
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
         ],
@@ -94,6 +96,20 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
             else None
         ),
     )
+
+
+async def _goal_brief(db: AsyncSession, *, user_id: UUID, goal: Goal) -> GoalBrief:
+    """A founder goal's intent is emptied once its products exist, so agents get
+    the product the search would use, read without changing anything."""
+    brief = GoalBrief.model_validate(goal, from_attributes=True)
+    if goal.journey != "founder" or brief.intent:
+        return brief
+    products = await founder_products_db.list_products(db, user_id=user_id, goal_id=goal.id)
+    if not products:
+        return brief
+    asked = [p for p in products if p.brief_requested_at is not None]
+    product = max(asked, key=lambda p: p.brief_requested_at) if asked else products[0]
+    return brief.model_copy(update={"intent": product.intent})
 
 
 def _profile_brief(snapshot: ProfileSnapshot) -> ProfileBrief:
@@ -177,7 +193,10 @@ async def key_rejected(db: AsyncSession, *, user_id: UUID, purpose: str) -> None
 async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> GoalBrief:
     goal = await goals_service.create_goal(db, user_id=user_id, body=body)
     await db.commit()
-    return GoalBrief.model_validate(goal, from_attributes=True)
+    # Built first: a lost start race rolls back and expires the goal.
+    created = GoalBrief.model_validate(goal, from_attributes=True)
+    await goal_runs.start_first_search(db, user_id=user_id, goal=goal)
+    return created
 
 
 async def update_goal(

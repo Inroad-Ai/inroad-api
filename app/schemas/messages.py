@@ -12,6 +12,8 @@ class MessageEmail(BaseModel):
     body: str
     sent_at: datetime | None = None
     scheduled_for: datetime | None = None
+    # Why a scheduled email did not go, or why its time moved.
+    send_error: str | None = None
     gmail_thread_id: str | None = None
 
 

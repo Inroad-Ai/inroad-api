@@ -6,7 +6,7 @@ drafts with an LLM - this one only moves an existing draft somewhere else.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -238,9 +238,12 @@ async def check_sendable(
     person_id: UUID,
     sequence_index: int = 0,
     allow_risky: bool = False,
+    send_at: datetime | None = None,
 ) -> None:
-    """Raises every refusal a send would give now, without sending. The person
-    row lock _resolve takes is released by the caller's next commit."""
+    """Raises every refusal already known for a send at `send_at`, without
+    sending. The daily cap and the gap are left to the send, which waits for
+    them. The person row lock _resolve takes is released by the caller's next
+    commit."""
     outgoing = await _resolve(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
@@ -251,4 +254,11 @@ async def check_sendable(
         body=outgoing.body,
         sequence_index=sequence_index,
         allow_risky=allow_risky,
+    )
+    await send_guard.check_recipient(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        email=outgoing.to,
+        now=send_at or datetime.now(UTC),
     )

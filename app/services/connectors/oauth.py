@@ -33,19 +33,20 @@ class OAuthTokens:
     expires_at: datetime
 
 
-def create_connect_state(user_id: UUID, *, provider: str, return_to: str = "integrations") -> str:
+def create_connect_state(
+    user_id: UUID, *, provider: str, return_to: str = "integrations", frontend: str | None = None
+) -> str:
     now = datetime.now(UTC)
-    return jwt.encode(
-        {
-            "type": f"{provider}_connect_state",
-            "sub": str(user_id),
-            "return_to": return_to,
-            "iat": now,
-            "exp": now + _CONNECT_STATE_TTL,
-        },
-        settings.jwt_secret,
-        algorithm="HS256",
-    )
+    claims = {
+        "type": f"{provider}_connect_state",
+        "sub": str(user_id),
+        "return_to": return_to,
+        "iat": now,
+        "exp": now + _CONNECT_STATE_TTL,
+    }
+    if frontend:
+        claims["frontend"] = frontend
+    return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
 def _decode_connect_state(state: str, *, provider: str) -> dict:
@@ -75,5 +76,15 @@ def connect_state_return_to(state: str | None, *, provider: str) -> str | None:
         return None
     try:
         return _decode_connect_state(state, provider=provider).get("return_to")
+    except AppError:
+        return None
+
+
+def connect_state_frontend(state: str | None, *, provider: str) -> str | None:
+    """The site the connect started on. None for a missing or bad state."""
+    if not state:
+        return None
+    try:
+        return _decode_connect_state(state, provider=provider).get("frontend")
     except AppError:
         return None

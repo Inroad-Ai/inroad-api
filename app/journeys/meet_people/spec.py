@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.journeys.spec import JourneySpec
+from app.outreach_writer.purpose import MEET_PEOPLE as PURPOSE
 
 SPEC = JourneySpec(
     key="meet_people",
@@ -12,4 +13,5 @@ SPEC = JourneySpec(
     pipelines={"meet_people_find": "find_people_job"},
     jobs=("app.pipelines.meet_people.jobs.find_people:find_people_job",),
     router="app.journeys.meet_people.routes:router",
+    outreach=PURPOSE,
 )

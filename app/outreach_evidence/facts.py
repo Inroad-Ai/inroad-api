@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from app.models.company import Company
 from app.models.person import Person
+from app.outreach_evidence.company_facts import company_facts
 from app.outreach_evidence.schemas import Fact, FactKind, Strength
 from app.outreach_evidence.strength import source_strength
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -27,7 +29,9 @@ def _fit_evidence(person: Person) -> list[str]:
     return [text for text in found if text][:_MAX_FIT_FACTS]
 
 
-def build_facts(person: Person, sources: list[PersonSource]) -> list[Fact]:
+def build_facts(
+    person: Person, sources: list[PersonSource], company: Company | None = None
+) -> list[Fact]:
     """Every sourced statement about the person, strongest first. Text that
     repeats an earlier fact is dropped."""
     facts = [_source_fact(i, s) for i, s in enumerate(sources)]
@@ -41,10 +45,11 @@ def build_facts(person: Person, sources: list[PersonSource]) -> list[Fact]:
                 strength=Strength.generic,
             )
         )
-    if person.headline:
-        facts.append(
-            Fact(id="headline", text=person.headline, kind=FactKind.bio, strength=Strength.generic)
-        )
+    if company is not None:
+        facts.extend(company_facts(company))
+    bio = person.headline or person.title
+    if bio:
+        facts.append(Fact(id="headline", text=bio, kind=FactKind.bio, strength=Strength.generic))
     if person.why:
         facts.append(
             Fact(

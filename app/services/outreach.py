@@ -23,14 +23,17 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.goals import db as goals_db
 from app.goals import runs as goal_runs
+from app.journeys.registry import get_journey
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
 from app.outreach_evidence import service as evidence_service
+from app.outreach_evidence.company_facts import company_facts
 from app.outreach_evidence.schemas import EvidenceStatus
 from app.outreach_writer.compose import compose_first_message
+from app.outreach_writer.purpose import GENERIC
 from app.schemas.career_arc import CareerArcDocument
 from app.schemas.dossier import CompanyProfile
 from app.schemas.outreach import (
@@ -90,48 +93,6 @@ _MAX_CAREER_STORIES = 3
 _MAX_PRINCIPLE_CHARS = 200
 _MAX_STRENGTHS_SHOWN = 3
 
-_PROMPT = (
-    "Write two outreach messages from the sender to the person below: one "
-    "email, one LinkedIn DM. Never imply the sender has experience their "
-    "background doesn't show.\n\n"
-    "Rules:\n"
-    "- Open on the strongest specific, true detail available, in this "
-    "order: why_reach_out_now, then biggest_challenge, then a specific "
-    "detail from tech_stack or the role itself. Never open with a generic "
-    "compliment about the mission or 'I've been following your work'. If "
-    "none of those fields are populated, use whatever single concrete "
-    "fact the input does give you rather than writing something "
-    "generic.\n"
-    "- Connect one concrete thing from the sender's background to "
-    "something this company actually needs (an open role, the tech stack, "
-    "the challenge listed). One connection made well, not a list of "
-    "everything the sender has done.\n"
-    "- If the sender's career stories are given, prefer them over the recent "
-    "work and projects: make the one that fits best the sender's concrete "
-    "connection, one sentence naming what they did and its result, in the "
-    "story's own words. Use at most one, and skip them only if none relates "
-    "to the company. Never add a detail or number the story does not "
-    "contain.\n"
-    "- Address the person by first name. Pitch to who they are: a founder "
-    "cares about the problem being solved, a recruiter cares about role "
-    "fit, an engineer cares about the work itself.\n"
-    "- Ask for one small, concrete next step: a short call, a reply, a "
-    "pointer to the right person. Never ask for a job outright.\n"
-    "- Write like one person emailing another. Direct and plain. No 'I "
-    "hope this finds you well,' 'I am reaching out because,' 'leverage,' "
-    "'synergy,' 'passionate about,' 'excited to,' 'game-changing.' No "
-    "exclamation points. No em-dashes.\n"
-    "- email_subject: under 60 characters, specific to this company. Not "
-    "'Application for...' and not clickbait.\n"
-    "- email_body: 60 to 90 words. Open with 'Hi <first name>,' on its "
-    "own line, then a blank line. Close with 'Regards,' on its own line, "
-    "the sender's full name directly after it, nothing more (no title, no "
-    "phone number, no links).\n"
-    f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
-    "subject line, no sign-off, since LinkedIn already shows who sent it. "
-    "Same hook as the email, shorter, not a copy of it.\n\n"
-    "{sections}"
-)
 
 _FOUNDER_PROMPT = (
     "Write two outreach messages from a founder to a possible customer: one "
@@ -468,28 +429,33 @@ async def _ensure_can_draft(
     return person, prior
 
 
-async def _meet_first_message(
+async def _first_message(
     db: AsyncSession,
     provider: BaseLLMProvider,
     *,
     user_id: UUID,
     goal_id: UUID,
     person: Person,
-    profile: Profile,
-    intent: dict[str, Any] | None,
+    journey: str | None,
+    sender_name: str,
+    sender_context: str,
 ) -> DraftedOutreach:
+    """The first message for any journey that has no writer of its own: from
+    the person's evidence pack, for what the journey says the message is for."""
     pack = await evidence_service.get_evidence_pack(
         db, user_id=user_id, goal_id=goal_id, person_id=person.id
     )
     if pack.status is EvidenceStatus.needs_context:
         raise outreach_meet.NO_PERSON_CONTEXT
+    spec = get_journey(journey) if journey else None
     return await compose_first_message(
         provider,
+        purpose=(spec.outreach if spec else None) or GENERIC,
         pack=pack,
         person_name=person.name,
         org=person.org_name,
-        sender_name=outreach_meet.sender_name(profile),
-        sender_context=outreach_meet.sender_sections(profile, intent),
+        sender_name=sender_name,
+        sender_context=sender_context,
     )
 
 
@@ -547,14 +513,15 @@ async def draft_outreach(
         # A meet people person has no company: written from their public page.
         intent = goal.intent if goal else None
         if sequence_index == 0:
-            drafted = await _meet_first_message(
+            drafted = await _first_message(
                 db,
                 provider,
                 user_id=user_id,
                 goal_id=goal_id,
                 person=person,
-                profile=profile,
-                intent=intent,
+                journey=goal.journey if goal else None,
+                sender_name=outreach_meet.sender_name(profile),
+                sender_context=outreach_meet.sender_sections(profile, intent),
             )
         else:
             prompt = _FOLLOW_UP_PROMPT.format(
@@ -574,18 +541,34 @@ async def draft_outreach(
 
             product = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
             intent = product.intent if product else intent
-        sections = (
-            _build_founder_sections(person=person, company=company, profile=profile, intent=intent)
-            if founder
-            else _build_sections(person=person, company=company, profile=profile)
-        )
-        prompt = (
-            (_FOUNDER_PROMPT if founder else _PROMPT).format(sections=sections)
-            if sequence_index == 0
-            else _FOLLOW_UP_PROMPT.format(
-                step=sequence_index, sections=sections + _prior_section(prior)
+        if sequence_index == 0 and not founder:
+            if not company_facts(company):
+                raise _NO_COMPANY_CONTEXT
+            drafted = await _first_message(
+                db,
+                provider,
+                user_id=user_id,
+                goal_id=goal_id,
+                person=person,
+                journey=goal.journey if goal else None,
+                sender_name=outreach_meet.sender_name(profile),
+                sender_context=_sender_section(profile, company),
             )
-        )
+        else:
+            sections = (
+                _build_founder_sections(
+                    person=person, company=company, profile=profile, intent=intent
+                )
+                if founder
+                else _build_sections(person=person, company=company, profile=profile)
+            )
+            prompt = (
+                _FOUNDER_PROMPT.format(sections=sections)
+                if founder and sequence_index == 0
+                else _FOLLOW_UP_PROMPT.format(
+                    step=sequence_index, sections=sections + _prior_section(prior)
+                )
+            )
     if drafted is None:
         drafted = await _generate(provider, prompt, facts, also_known)
 

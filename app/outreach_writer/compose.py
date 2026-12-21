@@ -6,6 +6,7 @@ from app.outreach_evidence.schemas import EvidencePack
 from app.outreach_writer import channels, checker
 from app.outreach_writer.angles import choose_angle
 from app.outreach_writer.prompt import build_prompt, facts_section
+from app.outreach_writer.purpose import Purpose
 from app.outreach_writer.schemas import WriterAnswer
 from app.schemas.outreach import DraftedOutreach
 
@@ -21,6 +22,7 @@ NOT_USABLE = AppError(
 async def compose_first_message(
     provider: BaseLLMProvider,
     *,
+    purpose: Purpose,
     pack: EvidencePack,
     person_name: str,
     org: str | None,
@@ -32,6 +34,7 @@ async def compose_first_message(
     returning a draft that breaks the rules."""
     first_name = person_name.split()[0] if person_name.split() else person_name
     base = build_prompt(
+        purpose=purpose,
         angle=choose_angle(pack),
         facts=facts_section(person_name, org, pack),
         sender=sender_context,

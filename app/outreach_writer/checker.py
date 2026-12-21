@@ -35,7 +35,8 @@ _NUMBER_WORDS = re.compile(
     re.IGNORECASE,
 )
 _ASK_FOR_JOB_OR_MONEY = re.compile(
-    r"\b(?:job|hire me|hiring me|referral|funding|invest\w*|loan|money)\b", re.IGNORECASE
+    r"\b(?:hire me|hiring me|give me a job|a referral|funding|invest\w*|loan|money)\b",
+    re.IGNORECASE,
 )
 
 

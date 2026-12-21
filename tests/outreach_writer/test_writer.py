@@ -11,6 +11,7 @@ from app.outreach_evidence.schemas import EvidencePack, EvidenceStatus, Fact, Fa
 from app.outreach_writer import channels, checker
 from app.outreach_writer.angles import choose_angle
 from app.outreach_writer.compose import MAX_TRIES, NOT_USABLE, compose_first_message
+from app.outreach_writer.purpose import GENERIC
 from app.outreach_writer.schemas import Angle, WriterAnswer
 
 PERSON = "00000000-0000-0000-0000-000000000001"
@@ -80,7 +81,7 @@ def test_a_good_answer_passes():
         ({"message": MESSAGE + " [Name]"}, "placeholders"),
         ({"message": MESSAGE + " See https://x.test"}, "web addresses"),
         ({"message": MESSAGE.replace("I noticed", "I was excited to see")}, "stock phrase"),
-        ({"message": MESSAGE + " Do you have a job?"}, "job"),
+        ({"message": MESSAGE + " Please hire me."}, "job"),
         ({"message": MESSAGE.replace("every day", "300 times a day")}, "300"),
         ({"message": MESSAGE.replace("I noticed", "I liked how clean")}, "praises"),
         ({"message": MESSAGE.replace("every day", "ninety eight thousand times")}, "in words"),
@@ -126,6 +127,7 @@ def test_channels_share_one_core():
 async def _compose(provider):
     return await compose_first_message(
         provider,
+        purpose=GENERIC,
         pack=PACK,
         person_name="Andrew Gallant",
         org="openai",
@@ -158,3 +160,28 @@ async def test_compose_gives_up_after_the_last_try():
         await _compose(provider)
     assert caught.value is NOT_USABLE
     assert len(provider.prompts) == MAX_TRIES
+
+
+def test_each_journey_says_what_its_message_is_for():
+    from app.journeys.registry import get_journey
+    from app.outreach_writer.purpose import JOB_SEEKER, MEET_PEOPLE
+
+    assert get_journey("job_seeker").outreach is JOB_SEEKER
+    assert get_journey("meet_people").outreach is MEET_PEOPLE
+    assert get_journey("founder").outreach is None
+
+
+async def test_the_purpose_reaches_the_prompt():
+    from app.outreach_writer.purpose import JOB_SEEKER
+
+    provider = ScriptedProvider(_answer())
+    await compose_first_message(
+        provider,
+        purpose=JOB_SEEKER,
+        pack=PACK,
+        person_name="Andrew Gallant",
+        org=None,
+        sender_name="Ada Byron",
+        sender_context="",
+    )
+    assert "looking for work" in provider.prompts[0]

@@ -163,3 +163,59 @@ async def test_other_users_person_is_not_found(db_session):
 def test_build_facts_ignores_non_dict_fit_checks():
     person = Person(name="Ada", fit_breakdown=["junk", {"evidence": "  "}, {"evidence": "Rust"}])
     assert [f.text for f in build_facts(person, [])] == ["Rust"]
+
+
+def test_company_facts_are_labelled_by_how_specific_they_are():
+    from app.models.company import Company
+    from app.outreach_evidence.company_facts import company_facts
+
+    company = Company(
+        domain="acme.test",
+        sample_roles=["Platform Engineer", "SRE"],
+        profile_json={
+            "what_it_does": "Builds rockets.",
+            "why_reach_out_now": "Closed a Series A.",
+            "biggest_challenge": "Launch cadence.",
+            "tech_stack": ["Python", "Postgres"],
+        },
+    )
+    by_id = {f.id: f for f in company_facts(company)}
+    assert by_id["company-now"].strength is Strength.specific
+    assert by_id["company-challenge"].strength is Strength.pointer
+    assert by_id["company-roles"].text == "Hiring for: Platform Engineer, SRE"
+    assert by_id["company-stack"].text == "Tech stack: Python, Postgres"
+    assert by_id["company-does"].strength is Strength.generic
+    assert all(f.source_url == "https://acme.test" for f in by_id.values())
+
+
+def test_a_company_with_nothing_researched_has_no_facts():
+    from app.models.company import Company
+    from app.outreach_evidence.company_facts import company_facts
+
+    assert company_facts(Company(domain="acme.test", sample_roles=[], profile_json=None)) == []
+
+
+async def test_pack_includes_the_persons_company(db_session):
+    from app.models.company import Company
+
+    user_id = await make_user(db_session, "company@evidence.test")
+    goal_id = await goal_id_for(db_session, user_id)
+    company = Company(
+        user_id=user_id,
+        goal_id=goal_id,
+        domain="acme.test",
+        profile_json={"why_reach_out_now": "Closed a Series A."},
+    )
+    db_session.add(company)
+    await db_session.flush()
+    person = _person(goal_id, user_id, title="Head of Engineering")
+    person.company_id = company.id
+    db_session.add(person)
+    await db_session.flush()
+
+    pack = await service.get_evidence_pack(
+        db_session, user_id=user_id, goal_id=goal_id, person_id=person.id
+    )
+
+    assert pack.status is EvidenceStatus.ready
+    assert [f.id for f in pack.facts] == ["company-now", "headline"]

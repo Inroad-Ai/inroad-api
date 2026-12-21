@@ -13,6 +13,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.services import founder_runs
+from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.services import runs as meet_runs
 from app.schemas.agents import GoalResults, ResultItem
 from app.schemas.company import CompanySort
@@ -43,6 +44,8 @@ async def results(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> GoalResu
         items = await _people(db, user_id=user_id, run=run)
     else:
         items = await _companies(db, user_id=user_id, goal_id=goal_id)
+        if goal.journey == "general":
+            items += await _found_people(db, user_id=user_id, goal_id=goal_id)
     return GoalResults(
         status=run.status if run else "none", run_id=run.id if run else None, items=items
     )
@@ -94,6 +97,24 @@ async def _people(db: AsyncSession, *, user_id: UUID, run: PipelineRun | None) -
             has_email=bool(p.email),
         )
         for p in found.people[:_LIMIT]
+    ]
+
+
+async def _found_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[ResultItem]:
+    found = await meet_db.goal_people(db, user_id=user_id, goal_id=goal_id)
+    return [
+        ResultItem(
+            name=person.name,
+            detail=person.org_name,
+            url=sources[0].url if sources else None,
+            why=person.why,
+            fit=person.fit_score,
+            stage=person.stage,
+            person=person.name,
+            person_title=person.title,
+            has_email=bool(person.email),
+        )
+        for person, sources in found[:_LIMIT]
     ]
 
 

@@ -502,3 +502,29 @@ class PeopleFoundIn(BaseModel):
 class PeopleFoundOut(BaseModel):
     # People new to the goal; ones it already held are left as they were.
     saved: int
+
+
+class PlanStatusOut(BaseModel):
+    # none, pending, running, completed, failed, or unavailable when agents is off.
+    status: str
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SuggestionOut(BaseModel):
+    """A next step the person can press. The objective stays on the server."""
+
+    label: str
+    reason: str
+
+
+class ResearchOut(BaseModel):
+    plan: PlanStatusOut
+    suggestions: list[SuggestionOut]
+    results: GoalResults
+
+
+class ResearchStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The position of one of the suggestions shown; none runs the goal's research again.
+    suggestion: int | None = Field(default=None, ge=0, le=9)

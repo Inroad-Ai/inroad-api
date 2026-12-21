@@ -20,6 +20,7 @@ from app.models.pipeline_run import PipelineRun
 from app.schemas.onboarding import OnboardingCompleteIn, OnboardingCompleteOut
 from app.schemas.pipeline import PipelineRunOut
 from app.schemas.profile import ProfileOut
+from app.services import goal_research
 from app.services import profile as profile_service
 from app.services.onboarding import drafts
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
@@ -81,6 +82,7 @@ async def complete(
         profile = await profile_service.get_profile(db, user_id=user_id)
     else:
         profile = await profile_service.save_profile(db, user_id=user_id, data=body.profile)
+    is_new = goal is None
     if goal is None:
         goal = await _create_goal(db, user_id=user_id, body=body)
     # Built before the run starts: a lost start race rolls back and expires these.
@@ -92,5 +94,7 @@ async def complete(
         else None
     )
     run_out = PipelineRunOut.model_validate(run) if run is not None else None
+    if start_search and is_new:
+        await goal_research.start_on_create(user_id=user_id, goal=goal_out)
     await drafts.discard(db, user_id=user_id)
     return OnboardingCompleteOut(profile=profile_out, goal=goal_out, run=run_out)

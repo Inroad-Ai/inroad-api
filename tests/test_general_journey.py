@@ -1,0 +1,180 @@
+"""A goal that fits none of the four paths: it is its own journey, worked by agents.
+Agents starts on it when it is made, and the person reads its research, picks one of its
+next steps to run, and sees what was found."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.core.security import create_access_token
+from app.core.settings import settings
+from app.services import agent_handoff, agents_client
+from tests import test_internal_agents as internal
+from tests.helpers import make_user
+
+caps, client, cap_for = internal.caps, internal.client, internal.cap_for
+
+
+def _auth(user) -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token(user)}"}
+
+
+class _Agents:
+    def __init__(self) -> None:
+        self.started: list[dict[str, Any]] = []
+        self.suggestions = [
+            {"label": "Look at funding", "reason": "Two firms raised", "objective": "Find funding"},
+            {"label": "Look at events", "reason": "A summit is near", "objective": "Find events"},
+        ]
+
+    async def start_goal_plan(self, **kwargs: Any) -> None:
+        self.started.append(kwargs)
+
+    async def goal_plan(self, *, user_id, goal_id) -> dict[str, Any]:
+        return {"status": "running", "steps": [{"label": "Planning", "state": "done"}]}
+
+    async def goal_suggestions(self, *, user_id, goal_id) -> list[dict[str, Any]]:
+        return self.suggestions
+
+
+@pytest.fixture
+def agents(monkeypatch) -> _Agents:
+    fake = _Agents()
+    monkeypatch.setattr(agent_handoff, "enabled", lambda: True)
+    monkeypatch.setattr(agents_client, "start_goal_plan", fake.start_goal_plan)
+    monkeypatch.setattr(agents_client, "goal_plan", fake.goal_plan)
+    monkeypatch.setattr(agents_client, "goal_suggestions", fake.goal_suggestions)
+    monkeypatch.setattr("app.services.agent_capability.mint", _mint)
+    return fake
+
+
+async def _mint(user_id, **kwargs) -> str:
+    return "cap"
+
+
+async def _make_goal(client, user, journey="general", **intent) -> dict[str, Any]:
+    body = {
+        "journey": journey,
+        "title": "Find freelance clients",
+        "intent": intent or {"what": "Find freelance design clients", "kind": "freelance clients"},
+    }
+    if journey == "explore":
+        body = {"journey": "explore", "title": "Batteries", "intent": {"industry": "Batteries"}}
+    response = await client.post("/api/goals", json=body, headers=_auth(user))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_a_general_goal_needs_to_say_what_it_is_for(client, db_session):
+    user = await make_user(db_session, "general-bad@journeys.test")
+
+    response = await client.post(
+        "/api/goals",
+        json={"journey": "general", "title": "Something", "intent": {}},
+        headers=_auth(user),
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("journey", ["general", "explore"])
+async def test_agents_starts_working_a_goal_that_has_no_search_of_its_own(
+    client, db_session, agents, journey
+):
+    user = await make_user(db_session, f"start-{journey}@journeys.test")
+
+    goal = await _make_goal(client, user, journey)
+
+    [started] = agents.started
+    assert str(started["goal_id"]) == goal["id"]
+    assert started["trigger"] == "goal_created" and started["request"] is None
+
+
+async def test_without_agents_a_general_goal_is_still_saved(client, db_session, monkeypatch):
+    monkeypatch.setattr(settings, "agents_enabled", False)
+    user = await make_user(db_session, "no-agents@journeys.test")
+
+    goal = await _make_goal(client, user)
+
+    assert goal["journey"] == "general"
+
+
+async def test_the_research_of_a_goal_is_its_plan_next_steps_and_results(
+    client, db_session, agents
+):
+    user = await make_user(db_session, "read-research@journeys.test")
+    goal = await _make_goal(client, user)
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+    other = await make_user(db_session, "other-research@journeys.test")
+    stranger = await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(other))
+
+    assert body["plan"]["status"] == "running"
+    assert [s["label"] for s in body["suggestions"]] == ["Look at funding", "Look at events"]
+    assert "objective" not in body["suggestions"][0] and body["results"]["items"] == []
+    assert stranger.status_code == 404
+
+
+async def test_pressing_a_next_step_starts_research_on_that_angle(client, db_session, agents):
+    user = await make_user(db_session, "press@journeys.test")
+    goal = await _make_goal(client, user)
+    agents.started.clear()
+
+    response = await client.post(
+        f"/api/goals/{goal['id']}/research", json={"suggestion": 1}, headers=_auth(user)
+    )
+    bad = await client.post(
+        f"/api/goals/{goal['id']}/research", json={"suggestion": 9}, headers=_auth(user)
+    )
+
+    assert response.status_code == 202, response.text
+    assert agents.started[0]["request"] == "Find events"
+    assert agents.started[0]["trigger"] == "suggestion"
+    assert bad.status_code == 422 and len(agents.started) == 1
+
+
+async def test_what_a_general_goal_found_includes_people_and_companies(client, db_session, agents):
+    from app.pipelines.meet_people.db import meet_people as meet_db
+    from app.pipelines.meet_people.schemas.meet import Candidate
+    from app.pipelines.meet_people.schemas.sourcing import SourcingPersonSource
+    from app.services import companies as companies_service
+
+    user = await make_user(db_session, "general-results@journeys.test")
+    goal = await _make_goal(client, user)
+    goal_id = __import__("uuid").UUID(goal["id"])
+    await companies_service.save_matched_company(
+        db_session,
+        user_id=user,
+        goal_id=goal_id,
+        domain="found.example",
+        matched_role_title=None,
+        matched_role_url=None,
+        matched_posted_text=None,
+        fit_reasons=["Found by research"],
+        verified_via="agents",
+        match_source="agents",
+    )
+    await meet_db.save_found(
+        db_session,
+        user_id=user,
+        goal_id=goal_id,
+        people=[
+            Candidate(
+                name="Ana Climate",
+                org="Volt Grid",
+                why="Founder",
+                sources=[
+                    SourcingPersonSource(
+                        url="https://v.example/", kind="web_page", quote="Ana Climate"
+                    )
+                ],
+            )
+        ],
+    )
+    await db_session.commit()
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+
+    assert sorted(i["name"] for i in body["results"]["items"]) == ["Ana Climate", "found.example"]

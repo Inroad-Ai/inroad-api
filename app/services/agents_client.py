@@ -120,6 +120,56 @@ async def start_plan(
         raise AGENTS_UNAVAILABLE
 
 
+async def start_goal_plan(
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    journey: str,
+    trigger: str,
+    capability: str,
+    request: str | None = None,
+) -> None:
+    """A plan for a goal that has no pipeline run of its own (explore and general)."""
+    response = await call(
+        "POST",
+        "/v1/plans",
+        scope="plans:write",
+        json={
+            "user_id": str(user_id),
+            "goal_id": str(goal_id),
+            "journey": journey,
+            "kind": "research",
+            "trigger": trigger,
+            "capability": capability,
+            "request": request,
+        },
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+
+
+async def goal_plan(*, user_id: UUID, goal_id: UUID) -> dict[str, Any]:
+    """{status, steps} of the goal's newest plan."""
+    response = await call(
+        "GET", f"/v1/goals/{goal_id}/plan", scope="plans:read", params={"user_id": str(user_id)}
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+    return dict(response.json())
+
+
+async def goal_suggestions(*, user_id: UUID, goal_id: UUID) -> list[dict[str, Any]]:
+    response = await call(
+        "GET",
+        f"/v1/goals/{goal_id}/suggestions",
+        scope="plans:read",
+        params={"user_id": str(user_id)},
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+    return list(response.json().get("suggestions", []))
+
+
 async def start_review(*, user_id: UUID, capability: str, delay_seconds: int = 0) -> None:
     response = await call(
         "POST",

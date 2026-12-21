@@ -561,6 +561,13 @@ async def test_gibberish_is_unreadable():
     assert (unreadable.value.code, unreadable.value.status_code) == ("unreadable", 422)
 
 
+def test_a_null_or_bare_string_list_still_reads():
+    read = understand._Extraction.model_validate_json(
+        '{"readable": true, "regions": null, "work_preference": "hybrid", "skills": ""}'
+    )
+    assert (read.regions, read.work_preference, read.skills) == ([], ["hybrid"], [])
+
+
 async def test_understand_prompt_forbids_sensitive_traits():
     provider = FakeProvider(extraction())
     await understand.understand(about="I am Ada", goal="", provider=provider)

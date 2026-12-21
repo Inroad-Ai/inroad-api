@@ -7,7 +7,7 @@ from typing import Any
 
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.sourcing import SourcingPeopleSearch
-from app.pipelines.meet_people.services import people_search, progress
+from app.pipelines.meet_people.services import people_search, preview, progress
 from app.pipelines.step_logging import logged_step
 
 
@@ -17,6 +17,9 @@ async def wait(state: MeetPeopleState) -> dict[str, Any]:
 
     async def keep_progress(read: SourcingPeopleSearch) -> None:
         await progress.store(state.redis, state.pipeline_run_id, read.progress)
+        found = read.people if read.is_terminal else read.partial_people
+        shown = preview.build(state.people, found)
+        await preview.store(state.redis, state.pipeline_run_id, shown)
 
     search = await people_search.wait(state.sourcing, state.search, on_read=keep_progress)
     await keep_progress(search)

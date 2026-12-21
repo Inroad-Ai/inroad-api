@@ -43,6 +43,7 @@ class Nudge(BaseModel):
 
     text: str
     action: Literal[
+        "add_where",
         "add_remote",
         "open_relocation",
         "pick_regions",

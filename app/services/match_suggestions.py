@@ -5,8 +5,9 @@ change to their own profile."""
 from __future__ import annotations
 
 from app.pipelines.state import ProfileSnapshot
-from app.services import role_widening
+from app.services import career_fields, role_widening
 from app.services.coach.core import Candidate
+from app.utils.countries import country_code
 
 MAX_SUGGESTIONS = 3
 _WRONG_ROLE = (
@@ -42,6 +43,12 @@ def _plural(count: int, one: str, many: str) -> str:
 def _location_line(profile: ProfileSnapshot, count: int) -> tuple[str, str] | None:
     preferences = {value.lower() for value in profile.work_preference}
     openings = _plural(count, "opening was", "openings were")
+    if not country_code(profile.location or "") or not preferences:
+        return (
+            f"{openings} could not be checked against where you can work. Add your country "
+            "and how you want to work.",
+            "add_where",
+        )
     if "relocation" not in preferences:
         return (
             f"{openings} not open where you can work. Turn on Open to relocation and pick "
@@ -54,7 +61,8 @@ def _location_line(profile: ProfileSnapshot, count: int) -> tuple[str, str] | No
             "so those roles are searched.",
             "pick_regions",
         )
-    if "remote" not in preferences:
+    field, _ = career_fields.field_of(profile)
+    if "remote" not in preferences and not (field and field.onsite):
         return (
             f"{openings} not open where you can work. Add Remote to how you want to work.",
             "add_remote",
@@ -89,7 +97,11 @@ def signals(profile: ProfileSnapshot, rejected: dict[str, int]) -> list[Candidat
         lines.append(
             Candidate(
                 f"{_plural(level, 'opening was', 'openings were')} the wrong level for your "
-                "experience. Check the dates on your work history.",
+                + (
+                    "experience. Check the dates on your work history."
+                    if profile.work_history
+                    else "experience. Check the years of experience on your profile."
+                ),
                 "check_history",
                 level,
             )

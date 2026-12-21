@@ -36,6 +36,7 @@ from app.routers import (
     industries,
     internal_agents,
     journey_recommendation,
+    messages,
     notifications,
     onboarding,
     outreach,
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
     app.include_router(discover_queries.router)
     _include_goal_scoped(today.router)
     _include_goal_scoped(review.router)
+    _include_goal_scoped(messages.router)
     app.include_router(do_not_contact.router)
     app.include_router(sender_domain.router)
     app.include_router(goals_routes.router)

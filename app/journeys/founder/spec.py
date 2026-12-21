@@ -20,4 +20,5 @@ SPEC = JourneySpec(
         "app.pipelines.founder_customers.jobs.read_product:read_product_job",
     ),
     router="app.journeys.founder.routes:router",
+    extra_routers=("app.journeys.founder.outreach_routes:router",),
 )

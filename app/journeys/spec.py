@@ -25,6 +25,7 @@ class JourneySpec:
     pipelines: Mapping[str, str]
     jobs: tuple[str, ...] = ()
     router: str | None = None
+    extra_routers: tuple[str, ...] = ()
     snapshot_builder: str | None = None
     # Title of the goal onboarding creates; the label when empty.
     default_title: str = ""

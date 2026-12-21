@@ -19,6 +19,7 @@ from app.pipelines.founder_customers.schemas.founder import (
     Customer,
     FounderProfile,
     FounderResultBody,
+    FoundWith,
     Removed,
     RunStats,
 )
@@ -87,10 +88,15 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         rank=found.rank,
         proof=found.proof,
         found_by=found.found_by,
+        found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
         address=found.address,
         phone=found.phone,
         contact=Contact(
-            route=found.contact.route, person=found.contact.person, link=found.contact.link
+            route=found.contact.route,
+            person=found.contact.person,
+            link=found.contact.link,
+            buyer_id=found.contact.buyer_id,
+            people_found=found.contact.people_found,
         ),
     )
 

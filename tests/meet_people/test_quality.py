@@ -5,8 +5,11 @@ more. Sourcing is a fake over httpx.MockTransport; the database is real."""
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
@@ -23,8 +26,12 @@ from app.pipelines.meet_people.graph import score as score_node
 from app.pipelines.meet_people.graph.save import removed_notes, team_page_notes
 from app.pipelines.meet_people.jobs import find_people as job_module
 from app.pipelines.meet_people.schemas.meet import Candidate
-from app.pipelines.meet_people.schemas.sourcing import SourcingPersonSource, SourcingPlan
-from app.pipelines.meet_people.services import runs, scoring
+from app.pipelines.meet_people.schemas.sourcing import (
+    SourcingFoundPerson,
+    SourcingPersonSource,
+    SourcingPlan,
+)
+from app.pipelines.meet_people.services import preview, runs, scoring
 from app.pipelines.meet_people.services.scoring import Check, Score, Scores
 from app.schemas.people import PersonOutcomeValue
 from app.services import person_outcomes
@@ -375,7 +382,7 @@ async def test_sourcings_progress_is_kept_and_read_with_the_run(db_session, setu
         ("plan", "done", "6 searches"),
         ("pages", "done", "7 people named"),
     ]
-    assert list(redis.values) == [f"meet-people:progress:{started.run_id}"]
+    assert f"meet-people:progress:{started.run_id}" in redis.values
 
 
 async def test_no_progress_reads_as_an_empty_list(db_session, setup, monkeypatch):  # noqa: F811
@@ -606,3 +613,62 @@ def test_a_check_the_page_does_not_answer_earns_between_nothing_and_a_partial(cr
     points = scoring.POINTS[criterion]
 
     assert points["no"] < points["unknown"] < points["partial"] < points["match"]
+
+
+# --- preview while sourcing runs ----------------------------------------------------
+
+
+def _found(name: str, quote: str | None = None, **extra) -> SourcingFoundPerson:
+    return SourcingFoundPerson(
+        name=name,
+        title="Product Manager",
+        org="Payfast",
+        sources=[SourcingPersonSource(url="https://lu.ma/x", kind="event", quote=quote or name)],
+        **extra,
+    )
+
+
+def test_a_preview_lists_kept_people_first_then_new_ones_once_each():
+    kept = [Candidate(name="Ayesha Khan", title="PM", org="Payfast")]
+    found = [
+        _found("Ayesha Khan"),
+        _found("Bilal Ahmed"),
+        _found("Omar Siddiqui", quote="Somebody else spoke."),
+    ]
+
+    shown = preview.build(kept, found)
+
+    assert [p.name for p in shown] == ["Ayesha Khan", "Bilal Ahmed"]
+    assert shown[1].source_url == "https://lu.ma/x"
+
+
+async def test_the_preview_is_stored_with_the_run_and_read_only_while_it_runs():
+    redis = FakeRedis()
+    run_id = uuid4()
+    await preview.store(redis, run_id, preview.build([], [_found("Bilal Ahmed")]))
+
+    running = SimpleNamespace(id=run_id, status="running")
+    done = SimpleNamespace(id=run_id, status="completed")
+    monkeypatch_pool = pytest.MonkeyPatch()
+    monkeypatch_pool.setattr(arq_pool, "get_arq_pool", lambda: redis)
+    try:
+        assert [p.name for p in await runs._preview(running)] == ["Bilal Ahmed"]
+        assert await runs._preview(done) == []
+    finally:
+        monkeypatch_pool.undo()
+
+
+async def test_sourcings_final_people_are_kept_as_the_preview(db_session, setup, monkeypatch):  # noqa: F811
+    redis = FakeRedis()
+    monkeypatch.setattr(arq_pool, "get_arq_pool", lambda: redis)
+    use_sourcing(monkeypatch, FakeSourcing({0: {"people": FIVE}}))
+    user_id = await make_user(db_session, "meet-preview@example.com")
+    goal = await meet_goal(db_session, user_id)
+    started = await meet_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+
+    await job_module.find_people_job(
+        {"redis": redis}, str(started.run_id), str(user_id), str(goal.id)
+    )
+
+    stored = json.loads(redis.values[f"meet-people:preview:{started.run_id}"])
+    assert [p["name"] for p in stored] == [p["name"] for p in FIVE]

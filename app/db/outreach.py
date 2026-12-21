@@ -252,6 +252,27 @@ async def list_waiting(
     return [(d, p, c) for d, p, c in result.all()]
 
 
+async def list_email_rows(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int = 600
+) -> list[tuple[OutreachDraft, Person, Company | None]]:
+    """Every email draft of the goal with its person and company, newest
+    first. Sent, scheduled and unsent ones alike. A meet people person has
+    no company."""
+    result = await db.execute(
+        select(OutreachDraft, Person, Company)
+        .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.goal_id == goal_id,
+            OutreachDraft.channel == "email",
+        )
+        .order_by(OutreachDraft.updated_at.desc())
+        .limit(limit)
+    )
+    return [(d, p, c) for d, p, c in result.all()]
+
+
 async def set_gmail_ids(
     db: AsyncSession,
     *,

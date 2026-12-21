@@ -108,6 +108,18 @@ async def test_a_user_without_a_profile_still_gets_their_saved_companies(db_sess
     assert profile.years_experience is None
 
 
+async def test_years_typed_in_readiness_cross_when_no_dated_job_gives_them(db_session):
+    user_id = await make_user(db_session, "typed-years@opps.test")
+    db_session.add(
+        Profile(user_id=user_id, first_name="A", last_name="B", email="a@b.test", stated_years=4.0)
+    )
+    await db_session.flush()
+    profile = await opportunity_sync.build_profile(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
+    assert profile.years_experience == 4.0
+
+
 # --- pushing snapshots ----------------------------------------------------------------
 
 

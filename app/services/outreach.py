@@ -40,7 +40,7 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import outreach_meet, people_records
+from app.services import outreach_founder, outreach_meet, people_records
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -393,7 +393,7 @@ async def draft_warnings(db: AsyncSession, *, user_id: UUID, draft: OutreachDraf
     return []
 
 
-def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
+def _validate(drafted: DraftedOutreach | outreach_founder.FounderDrafted) -> DraftedOutreach:
     """Structured output that parsed is not the same as output worth
     showing: a blank field validates against the schema and renders as an
     empty draft section."""
@@ -410,6 +410,27 @@ def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
             "Model returned an empty outreach field", details={"fields": empty}
         )
     return stripped
+
+
+async def _generate(
+    provider: BaseLLMProvider,
+    prompt: str,
+    facts: outreach_founder.FounderFacts | None,
+    also_known: str,
+) -> DraftedOutreach:
+    """A customer draft is checked in code and tried again with the reason. If
+    it still breaks the rules it fails and nothing is saved."""
+    if facts is None:
+        return _validate(await provider.generate_structured(prompt, DraftedOutreach))
+    note = ""
+    for _ in range(outreach_founder.MAX_TRIES):
+        answer = await provider.generate_structured(prompt + note, outreach_founder.FounderDrafted)
+        drafted = _validate(outreach_founder.tidy(answer))
+        reason = outreach_founder.check(drafted, facts, also_known=also_known)
+        if reason is None:
+            return drafted
+        note = outreach_founder.retry_note(reason)
+    raise outreach_founder.NOT_USABLE
 
 
 async def _ensure_can_draft(
@@ -469,7 +490,30 @@ async def draft_outreach(
 
     profile = await profile_service.get_profile(db, user_id=user_id)
     goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
-    if person.company_id is None:
+    founder = goal is not None and goal.journey == "founder"
+    facts = (
+        await outreach_founder.facts_for(
+            db, user_id=user_id, goal_id=goal_id, person=person, profile=profile
+        )
+        if founder
+        else None
+    )
+    also_known = ""
+    if facts is not None:
+        sections = outreach_founder.sections(facts)
+        also_known = _prior_section(prior)
+        prompt = (
+            outreach_founder.PROMPT.format(greeting=facts.greeting, sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index,
+                sections=f"{sections}\n\n## Greeting\nStart the email with exactly: "
+                f"{facts.greeting}\n\n{also_known}",
+            )
+        )
+    elif person.company_id is None:
+        if founder:
+            raise outreach_founder.NO_FOUNDER_CONTEXT
         # A meet people person has no company: written from their public page.
         sections = outreach_meet.build_sections(
             person=person, profile=profile, intent=goal.intent if goal else None
@@ -487,12 +531,15 @@ async def draft_outreach(
         )
         if company is None:
             raise _PERSON_NOT_FOUND
-        founder = goal is not None and goal.journey == "founder"
+        intent = goal.intent if goal else None
+        if founder:
+            from app.journeys.founder import service as founder_service
+
+            product = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
+            intent = product.intent if product else intent
         sections = (
-            _build_founder_sections(
-                person=person, company=company, profile=profile, intent=goal.intent
-            )
-            if founder and goal is not None
+            _build_founder_sections(person=person, company=company, profile=profile, intent=intent)
+            if founder
             else _build_sections(person=person, company=company, profile=profile)
         )
         prompt = (
@@ -502,7 +549,7 @@ async def draft_outreach(
                 step=sequence_index, sections=sections + _prior_section(prior)
             )
         )
-    drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
+    drafted = await _generate(provider, prompt, facts, also_known)
 
     person = await people_records.get_person(
         db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id

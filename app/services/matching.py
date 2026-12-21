@@ -39,6 +39,7 @@ _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_c
 async def start_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
     same run rather than queueing a duplicate."""
+    await job_seeker_service.refresh_if_default(db, user_id=user_id, goal_id=goal_id)
     return await goal_runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
 
 

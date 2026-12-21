@@ -43,18 +43,26 @@ answers 422 `founder_product_incomplete` and names the missing parts.
 
 ## How a person is named
 
-1. `services/buyers.py` takes the best 10 companies and places that have their
-   own website, and asks sourcing's people collector who each site lists. A
-   site read in the last 14 days is not read again.
-2. `services/buyer_match.py` compares titles with the founder's buyer titles:
-   the same title first, then whoever leads that team, then the boss. Board
-   members, advisors and junior staff are never picked.
+1. Sourcing already collected the people of every company and place it
+   checked (its step 6) and its one AI call chose the person to write to. It
+   returns only `buyer_id` and `people_found`: never a name or an email. This
+   service starts no people run.
+2. `services/buyers.py` takes the best 25 customers with `people_found` (two
+   at a time, sourcing allows 30 reads a minute) and reads their people back.
+   The person whose id is `buyer_id` is used. If there is no `buyer_id`, or
+   the person is gone, `services/buyer_match.py` chooses by the founder's
+   buyer titles: the same title first, then whoever leads that team, then the
+   boss. Board members, advisors and junior staff are never picked.
 3. The best route wins: the person's own email if the site shows it, their
    profile link, the company's general inbox, then what sourcing already found.
 
 A contact is a bonus. If a lookup fails or takes too long (150 seconds in
 all), the customer stays and a note says how many could not be checked. All
 limits are in `BuyerPolicy`.
+
+The result's `removed` counts include `over_the_limit`: good customers cut only
+because there were already 20 of their kind to show (default 0 in old results).
+
 
 ## How an email is found
 
@@ -73,6 +81,27 @@ named. An account that refuses (bad key, no credits) is asked once, and a
 note tells the founder. The limits are in `EmailPolicy`; a new email provider
 is one line in `PROVIDERS`.
 
+## How a founder writes to a customer
+
+| Call, under `/api/goals/{goal_id}/founder` | What it does |
+|---|---|
+| `POST /products/{product_id}/outreach` | Saves one customer of a run as a person to write to. Asking again returns the same one |
+| `GET /outreach` | Every customer the founder started to write to, with the message's status |
+| `PATCH /outreach/{person_id}` | An email address the founder typed, kept as unverified |
+
+1. `services/outreach_contacts.py` turns the customer into a `people` row and a
+   `founder_contacts` row, which keeps a copy of the customer, so a newer
+   search never takes the message's facts away.
+2. The shared outreach feature (`app/services/outreach.py`) does the drafting,
+   sending, follow-ups and reply tracking.
+3. `app/services/outreach_founder.py` puts the facts together: the product,
+   the customer's own home page (read once, kept in `founder_contacts.site`)
+   and what was found about them. It checks every draft in code: no pasted
+   lines, claims, adverts or numbers that are not in the facts. Three tries,
+   then it fails and nothing is saved.
+
+Nothing is sent by itself.
+
 ## What is in each folder
 
 | Folder | Holds |
@@ -80,7 +109,7 @@ is one line in `PROVIDERS`.
 | `services/` | Runs, the brief, and the client for the search (`search_client.py`) |
 | `graph/` | The LangGraph steps |
 | `jobs/` | The background job |
-| `models/`, `db/` | The products and results tables and the queries on them |
+| `models/`, `db/` | The products, results and contacts tables and the queries on them |
 | `schemas/` | `founder.py` is what the browser sends and gets, `sourcing.py` is what sourcing sends back |
 | `core/` | Error codes and messages |
 

@@ -1299,6 +1299,8 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
             "name": "WAIVS",
             "one_liner": "Agentic surgical journey platform",
             "description": "Automates pre-op and post-op patient communication.",
+            "category": "Patient communication",
+            "kind": "software",
         }
     }
     company = Company(

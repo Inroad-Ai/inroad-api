@@ -40,6 +40,8 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
     SourcingFundingRounds,
+    SourcingOpportunities,
+    SourcingOpportunityRequest,
     SourcingPeopleList,
     SourcingResearchDossier,
     SourcingResearchRequest,
@@ -72,6 +74,7 @@ _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 _DISABLED_CODES = frozenset(
     {
         "discovery_disabled",
+        "opportunity_index_disabled",
         "people_collection_disabled",
         "no_people_providers_enabled",
         "people_read_disabled",
@@ -269,6 +272,20 @@ class SourcingClient:
         if run.request_id != request.request_id:
             raise SourcingProtocolError("response names a different request_id")
         return run
+
+    async def search_opportunities(
+        self, request: SourcingOpportunityRequest
+    ) -> SourcingOpportunities:
+        """Companies sourcing's opportunity index holds evidence for. A read of
+        stored public data: nothing is fetched on the other side."""
+        response = await self._send(
+            "POST",
+            "/v1/opportunities/search",
+            scope=SCOPE_RESEARCH_READ,
+            json=request.model_dump(),
+            expected=(200,),
+        )
+        return self._parse(response, SourcingOpportunities, "opportunity search")
 
     async def get_discovery(self, run_id: UUID) -> SourcingDiscoveryRun:
         response = await self._send(

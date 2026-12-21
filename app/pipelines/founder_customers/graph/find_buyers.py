@@ -12,7 +12,5 @@ from app.pipelines.step_logging import logged_step
 @logged_step("find_buyers")
 async def find_buyers(state: FounderCustomersState) -> dict[str, Any]:
     assert state.result is not None
-    result = await buyers.add_buyers(
-        state.sourcing, state.result, state.profile, run_id=state.pipeline_run_id
-    )
+    result = await buyers.add_buyers(state.sourcing, state.result, state.profile)
     return {"result": result}

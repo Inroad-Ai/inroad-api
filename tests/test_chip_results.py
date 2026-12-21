@@ -23,7 +23,9 @@ from app.schemas.intelligence import IntelligenceProfile
 from app.schemas.sourcing import (
     SourcingDiscoveredCompany,
     SourcingDiscoveredPosting,
-    SourcingJobIndexResult,
+    SourcingOpportunities,
+    SourcingOpportunity,
+    SourcingOpportunityEvidence,
 )
 from app.services import chip_live_search as live
 from app.services import discover_queries as svc
@@ -179,16 +181,62 @@ def test_available_filters_list_what_the_results_hold():
     assert (out.date_range_start, out.date_range_end) == (date(2026, 5, 18), date(2026, 5, 20))
 
 
-def test_chip_filters_become_a_job_index_search():
-    params = svc.index_params(
-        {"role_keyword": ["backend", "java"], "country": "DE", "workplace": "remote", "days": 90},
+def test_chip_filters_become_an_opportunity_search():
+    request = svc.index_request(
+        {
+            "role_keyword": ["backend", "java"],
+            "keywords": "kafka",
+            "city": "berlin",
+            "country": "DE",
+            "workplace": "remote",
+            "days": 90,
+        },
         20,
     )
-    assert params["roles"] == ["backend", "java"]
-    assert params["country"] == ["DE"]
-    assert params["remote"] is True
-    assert params["max_results"] == 40
-    assert params["city"] is None
+    assert request.roles == ["backend", "java"]
+    assert request.keywords == ["kafka"]
+    assert request.locations == ["berlin", "Germany"]
+    assert request.remote is True
+    assert request.limit == 40
+
+
+def test_a_chip_without_a_role_searches_for_its_keywords():
+    assert svc.index_request({"keywords": "kafka"}, 20).roles == ["kafka"]
+
+
+def test_a_chip_with_only_a_place_does_not_search_the_index():
+    assert svc.index_request({"city": "berlin", "workplace": "remote"}, 20) is None
+
+
+def test_an_opportunity_shows_its_best_opening():
+    found = svc.opportunity_to_item(
+        opportunity(
+            "a.example",
+            evidence("funding", title="A raised a seed round"),
+            evidence("open_role", title="Old opening", url=None),
+            evidence(
+                "open_role",
+                title="Backend Engineer",
+                url="https://boards.example/a",
+                locations=["Berlin"],
+                countries=["DE"],
+                workplace_type="remote",
+                excerpt="Java and Kafka",
+                event_at=datetime(2026, 5, 18, tzinfo=UTC),
+            ),
+        )
+    )
+    assert found.title == "Backend Engineer"
+    assert found.url == "https://boards.example/a"
+    assert found.signal_type == "job_posting"
+    assert (found.posting_city, found.posting_country) == ("Berlin", "DE")
+    assert (found.workplace_type, found.excerpt) == ("remote", "Java and Kafka")
+    assert found.posting_date == date(2026, 5, 18)
+
+
+def test_a_company_with_no_opening_or_hiring_post_is_not_a_job_result():
+    only_funding = opportunity("a.example", evidence("funding", url="https://news.example/a"))
+    assert svc.opportunity_to_item(only_funding) is None
 
 
 # --- run_query ---------------------------------------------------------------
@@ -219,29 +267,48 @@ class FakeIntel:
 
 
 class FakeSourcing:
-    def __init__(self, jobs: list[SourcingJobIndexResult] | None = None, *, fail=False) -> None:
-        self.jobs, self.fail, self.params = jobs or [], fail, []
+    def __init__(self, jobs: list[SourcingOpportunity] | None = None, *, fail=False) -> None:
+        self.jobs, self.fail, self.requests = jobs or [], fail, []
 
     def __call__(self) -> FakeSourcing:
         return self
 
-    async def search_job_index(self, params):
-        self.params.append(params)
+    async def search_opportunities(self, request):
+        self.requests.append(request)
         if self.fail:
             raise svc.SourcingError("down")
-        return self.jobs
+        return SourcingOpportunities(items=self.jobs)
 
     async def aclose(self) -> None:
         return None
 
 
-def job(domain: str, title: str = "Backend Engineer", **fields: Any) -> SourcingJobIndexResult:
-    return SourcingJobIndexResult(
-        domain=domain,
-        title=title,
-        url=f"https://boards.example/{domain}",
-        posting_date=datetime.now(UTC).date(),
-        **fields,
+def evidence(kind: str, **fields: Any) -> SourcingOpportunityEvidence:
+    return SourcingOpportunityEvidence(
+        evidence_type=kind,
+        tier="open_role",
+        source="ats",
+        observed_at=datetime.now(UTC),
+        **{"title": "Backend Engineer", **fields},
+    )
+
+
+def opportunity(domain: str, *items: SourcingOpportunityEvidence) -> SourcingOpportunity:
+    return SourcingOpportunity(domain=domain, tier="open_role", score=1.0, evidence=list(items))
+
+
+def job(domain: str, title: str = "Backend Engineer", **fields: Any) -> SourcingOpportunity:
+    city, mode = fields.pop("city", None), fields.pop("workplace_type", None)
+    return opportunity(
+        domain,
+        evidence(
+            "open_role",
+            title=title,
+            url=f"https://boards.example/{domain}",
+            event_at=datetime.now(UTC),
+            locations=[city] if city else [],
+            workplace_type=mode,
+        ),
     )
 
 

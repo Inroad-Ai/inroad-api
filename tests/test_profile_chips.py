@@ -387,7 +387,7 @@ async def test_running_a_profile_chip_sends_its_filters_and_skips_the_catalog():
 
     def sourcing(request: httpx.Request) -> httpx.Response:
         sourcing_paths.append(request.url.path)
-        return httpx.Response(200, json={"results": []})
+        return httpx.Response(200, json={"items": []})
 
     def sourcing_client() -> sc.SourcingClient:
         return sc.SourcingClient(
@@ -410,7 +410,7 @@ async def test_running_a_profile_chip_sends_its_filters_and_skips_the_catalog():
         ),
     )
     assert out.matched == 0
-    assert sourcing_paths == ["/v1/job-index/search"]
+    assert sourcing_paths == ["/v1/opportunities/search"]
     assert seen == [{"user_id": str(user), "filters": {"role_keyword": "backend"}, "limit": 40}]
 
 

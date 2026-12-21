@@ -18,15 +18,18 @@ from app.schemas.discover import DiscoverResultItem, FilterValue, LiveSearchOut
 from app.schemas.intelligence import IntelligenceProfile
 from app.schemas.sourcing import SourcingDiscoveredCompany, SourcingDiscoveryRequest
 from app.services import match_discovery
-from app.services.discover_queries import SourcingClient, SourcingError, as_list, score_items
-from app.utils.countries import country_name
+from app.services.discover_queries import (
+    SourcingClient,
+    SourcingError,
+    score_items,
+    search_terms,
+)
 
 logger = logging.getLogger(__name__)
 
 JOB_NAME = "chip_live_search_job"
 STATE_TTL_SECONDS = 3600
 MAX_CANDIDATES = 15
-MAX_ROLES = 4
 
 
 def state_key(run_id: UUID | str) -> str:
@@ -37,23 +40,15 @@ def discovery_request(
     run_id: UUID, filters: dict[str, FilterValue]
 ) -> SourcingDiscoveryRequest | None:
     """The chip as a discovery request, or None when it names no role or keyword."""
-    keywords = match_discovery.generic(as_list(filters.get("keywords")), limit=6, max_chars=40)
-    roles = match_discovery.generic(
-        as_list(filters.get("role_keyword")), limit=MAX_ROLES, max_chars=80
-    )
-    roles = roles or keywords[:MAX_ROLES]
-    if not roles:
+    terms = search_terms(filters)
+    if not terms.roles:
         return None
-    city = as_list(filters.get("city"))[:1]
-    country = [
-        (country_name(c) or c) if len(c) == 2 else c for c in as_list(filters.get("country"))[:1]
-    ]
     return SourcingDiscoveryRequest(
         request_id=f"chips:{run_id}",
-        roles=roles,
-        keywords=keywords,
-        locations=match_discovery.generic(city + country, limit=2, max_chars=60),
-        remote=filters.get("workplace") == "remote",
+        roles=terms.roles,
+        keywords=terms.keywords,
+        locations=terms.locations,
+        remote=terms.remote,
         max_candidates=MAX_CANDIDATES,
     )
 

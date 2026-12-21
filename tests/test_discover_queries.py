@@ -120,11 +120,11 @@ class Upstreams:
         scope = request.headers["authorization"].removeprefix("Bearer ")
         self.sourcing_seen.append((request.method, request.url.raw_path.decode(), scope))
         path = request.url.path
-        if path == "/v1/job-index/search":
+        if path == "/v1/opportunities/search":
             self.index_bodies.append(json.loads(request.content))
             if self.index_down:
                 return httpx.Response(503, json={"error": {"code": "unavailable"}})
-            return httpx.Response(200, json={"results": self.jobs})
+            return httpx.Response(200, json={"items": self.jobs})
         if self.sourcing_down:
             return httpx.Response(503, json={"error": {"code": "unavailable"}})
         if path == "/v1/domain-queries":

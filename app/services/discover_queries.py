@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -34,13 +35,14 @@ from app.schemas.discover import (
     SaveResultsOut,
 )
 from app.schemas.intelligence import IntelligenceProfile
-from app.schemas.sourcing import SourcingJobIndexResult
-from app.services import ai_chips, match_scoring, profile_chips, research_jobs
+from app.schemas.sourcing import SourcingOpportunity, SourcingOpportunityRequest
+from app.services import ai_chips, match_discovery, match_scoring, profile_chips, research_jobs
 from app.services import companies as companies_service
 from app.services.intelligence_client import IntelligenceClient, IntelligenceError
 from app.services.opportunity_sync import build_profile
 from app.services.profile_chips import PROFILE_PREFIX
 from app.services.sourcing_client import SourcingClient, SourcingError, SourcingRunNotFound
+from app.utils.countries import country_name
 from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
@@ -48,7 +50,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_LIMIT = 20
 MAX_INTEL_LIMIT = 50
 MAX_INDEX_RESULTS = 50
-INDEX_MAX_AGE_DAYS = 7
+MAX_ROLES = 4
+# Sourcing's evidence types that are something to apply to, as result signals.
+_SIGNAL_OF_EVIDENCE = {"open_role": "job_posting", "hiring_post": "hiring_post"}
 _local = TTLCache(ttl_seconds=settings.chip_results_cache_ttl_seconds)
 
 
@@ -127,36 +131,71 @@ def as_list(value: FilterValue | None) -> list[str]:
     return [str(value)] if str(value).strip() else []
 
 
-def index_params(filters: dict[str, FilterValue], limit: int) -> dict[str, object]:
-    """A chip's filters as a job index search. Filters it cannot read are dropped."""
-    city = as_list(filters.get("city"))
-    countries = as_list(filters.get("country"))
-    return {
-        "roles": as_list(filters.get("role_keyword")),
-        "keywords": as_list(filters.get("keywords")),
-        "city": city[0] if city else None,
-        "country": countries or None,
-        "remote": True if filters.get("workplace") == "remote" else None,
-        "max_results": min(limit * 2, MAX_INDEX_RESULTS),
-        "max_age_days": INDEX_MAX_AGE_DAYS,
-    }
+@dataclass(frozen=True)
+class SearchTerms:
+    """A chip's filters as search words: only generic ones, safe to send out."""
+
+    roles: list[str]
+    keywords: list[str]
+    locations: list[str]
+    remote: bool
 
 
-def job_to_item(job: SourcingJobIndexResult) -> DiscoverResultItem:
+def search_terms(filters: dict[str, FilterValue]) -> SearchTerms:
+    """Keywords stand in when a chip names no role."""
+    keywords = match_discovery.generic(as_list(filters.get("keywords")), limit=6, max_chars=40)
+    roles = match_discovery.generic(
+        as_list(filters.get("role_keyword")), limit=MAX_ROLES, max_chars=80
+    )
+    city = as_list(filters.get("city"))[:1]
+    country = [
+        (country_name(c) or c) if len(c) == 2 else c for c in as_list(filters.get("country"))[:1]
+    ]
+    return SearchTerms(
+        roles=roles or keywords[:MAX_ROLES],
+        keywords=keywords,
+        locations=match_discovery.generic(city + country, limit=2, max_chars=60),
+        remote=filters.get("workplace") == "remote",
+    )
+
+
+def index_request(filters: dict[str, FilterValue], limit: int) -> SourcingOpportunityRequest | None:
+    """The chip as an opportunity index search, or None when it names no role or keyword."""
+    terms = search_terms(filters)
+    if not terms.roles:
+        return None
+    return SourcingOpportunityRequest(
+        roles=terms.roles,
+        keywords=terms.keywords,
+        locations=terms.locations,
+        remote=terms.remote,
+        limit=min(limit * 2, MAX_INDEX_RESULTS),
+    )
+
+
+def opportunity_to_item(found: SourcingOpportunity) -> DiscoverResultItem | None:
+    """The company's best opening as a result; sourcing orders its evidence best
+    first. None when it holds only funding news, which is not a job result."""
+    best = next(
+        (e for e in found.evidence if e.url and e.evidence_type in _SIGNAL_OF_EVIDENCE), None
+    )
+    if best is None or best.url is None:
+        return None
+    countries = best.countries or found.countries
     return DiscoverResultItem(
-        domain=job.domain,
-        signal_id=uuid5(NAMESPACE_URL, job.url),
-        signal_type="job_posting",
-        title=job.title,
-        url=job.url,
-        excerpt=job.description_snippet,
+        domain=found.domain,
+        signal_id=uuid5(NAMESPACE_URL, best.url),
+        signal_type=_SIGNAL_OF_EVIDENCE[best.evidence_type],
+        title=best.title,
+        url=best.url,
+        excerpt=best.excerpt,
         score=0.0,
         reasons=[],
         signal_count=1,
-        posting_city=job.city,
-        posting_country=job.country,
-        workplace_type=job.workplace_type,
-        posting_date=job.posting_date,
+        posting_city=best.locations[0] if best.locations else None,
+        posting_country=countries[0] if countries else None,
+        workplace_type=best.workplace_type,
+        posting_date=best.event_at.date() if best.event_at else None,
     )
 
 
@@ -287,13 +326,13 @@ async def _query_intelligence(
 
 
 async def _query_index(
-    params: dict[str, object], factory: Callable[[], SourcingClient]
-) -> list[SourcingJobIndexResult]:
-    if not (params["roles"] or params["keywords"] or params["city"] or params["country"]):
+    request: SourcingOpportunityRequest | None, factory: Callable[[], SourcingClient]
+) -> list[SourcingOpportunity]:
+    if request is None:
         return []
     client = factory()
     try:
-        return await client.search_job_index(params)
+        return (await client.search_opportunities(request)).items
     finally:
         await client.aclose()
 
@@ -333,7 +372,7 @@ async def run_query(
         _query_intelligence(
             user_id, filters, min(limit * 2, MAX_INTEL_LIMIT), profile, intelligence_factory
         ),
-        _query_index(index_params(filters, limit), sourcing_factory),
+        _query_index(index_request(filters, limit), sourcing_factory),
         return_exceptions=True,
     )
     failed = [r for r in (intel, jobs) if isinstance(r, BaseException)]
@@ -343,7 +382,8 @@ async def run_query(
     if len(failed) == 2:
         raise _unavailable(failed[0])  # type: ignore[arg-type]
     intel_items = [] if isinstance(intel, BaseException) else intel.items
-    index_items = [] if isinstance(jobs, BaseException) else [job_to_item(j) for j in jobs]
+    found = [] if isinstance(jobs, BaseException) else jobs
+    index_items = [i for o in found if (i := opportunity_to_item(o)) is not None]
     for err in failed:
         logger.warning("discover.partial", extra={"extra_fields": {"error": type(err).__name__}})
     if profile is not None:

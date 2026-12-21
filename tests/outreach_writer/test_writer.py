@@ -193,3 +193,15 @@ async def test_the_purpose_reaches_the_prompt():
         sender_context="",
     )
     assert "looking for work" in provider.prompts[0]
+
+
+def test_claiming_past_work_the_sender_never_gave_is_caught():
+    message = MESSAGE + " I previously built a search system that improved results."
+    reason = checker.check(_answer(message=message), PACK, known="Name: Sam\nSummary: ")
+    assert reason is not None and "sender" in reason
+
+
+def test_past_work_the_sender_did_give_is_allowed():
+    message = MESSAGE + " I previously built a search system that improved results."
+    known = "Summary: Built a search system for a small shop"
+    assert checker.check(_answer(message=message), PACK, known=known) is None

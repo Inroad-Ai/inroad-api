@@ -43,6 +43,15 @@ _ASK_FOR_JOB_OR_MONEY = re.compile(
 )
 
 
+_SELF_CLAIM = re.compile(
+    r"\bI(?:'ve| have)?\s+(?:previously |recently |already )?(?:built|developed|led|launched"
+    r"|shipped|created|managed|improved|designed|scaled|founded|worked)\b"
+    r"|\bmy (?:experience|background)\b",
+    re.IGNORECASE,
+)
+_SENTENCE = re.compile(r"(?<=[.?])\s+")
+
+
 def tidy(answer: WriterAnswer) -> WriterAnswer:
     return answer.model_copy(
         update={
@@ -112,6 +121,10 @@ def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str |
     invented = _numbers(message) - allowed
     if invented:
         return f"it states {sorted(invented)[0]}, which is not in the facts"
+    sender_words = {w for w in _words(known) if len(w) >= _MIN_SHARED_WORD_CHARS}
+    for sentence in _SENTENCE.split(message):
+        if _SELF_CLAIM.search(sentence) and not sender_words & set(_words(sentence)):
+            return "it claims past work the sender details do not show; leave it out"
     visible = [f.text for f in pack.facts if f.quotable]
     if _copies(message, visible):
         return "it pastes the page's words; put the fact in your own words"

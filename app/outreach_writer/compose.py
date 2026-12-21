@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
 from app.outreach_evidence.schemas import EvidencePack
@@ -9,6 +11,8 @@ from app.outreach_writer.prompt import build_prompt, facts_section
 from app.outreach_writer.purpose import Purpose
 from app.outreach_writer.schemas import WriterAnswer
 from app.schemas.outreach import DraftedOutreach
+
+logger = logging.getLogger(__name__)
 
 MAX_TRIES = 3
 
@@ -54,5 +58,6 @@ async def compose_first_message(
                     first_name=first_name, message=answer.message
                 ),
             )
+        logger.warning("outreach draft rejected: %s", reason)
         note = checker.retry_note(reason)
     raise NOT_USABLE

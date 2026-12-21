@@ -56,6 +56,7 @@ from app.services import contacts as contacts_service
 from app.services import matching as matching_service
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
+from app.services import settings as settings_service
 from app.services import today as today_service
 from app.services.connectors import connections as connections_service
 from app.services.connectors import enrichment
@@ -92,6 +93,7 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
         ],
+        nightly_drafts=(await settings_service.get_settings(db, user_id=user_id)).routine.enabled,
         readiness=(
             await _readiness(db, user_id=user_id)
             if any(g.journey == _RESEARCHED_JOURNEY for g in goals)

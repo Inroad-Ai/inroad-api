@@ -196,6 +196,8 @@ class UserContext(BaseModel):
     saved_companies: list[SavedCompany]
     # None when the readiness check is off or the person has no job search.
     readiness: ReadinessBrief | None = None
+    # The nightly routine drafts first messages; agents' daily review then leaves them to it.
+    nightly_drafts: bool = False
 
 
 class LLMChoiceOut(BaseModel):
@@ -449,7 +451,8 @@ class QuietThreadOut(BaseModel):
     person_id: UUID
     person_name: str
     person_title: str | None = None
-    domain: str
+    # None for a person with no company (met people, hand-written customers).
+    domain: str | None = None
     company_name: str | None = None
     last_subject: str
     last_body: str
@@ -465,7 +468,8 @@ class FreshContactOut(BaseModel):
     person_id: UUID
     person_name: str
     person_title: str | None = None
-    domain: str
+    # None for a person with no company (met people, hand-written customers).
+    domain: str | None = None
     company_name: str | None = None
 
 

@@ -18,7 +18,9 @@ from app.jobs import pipeline_job
 from app.journeys.founder import service as founder_service
 from app.pipelines.meet_people.jobs import find_people as job_module
 from app.pipelines.meet_people.services import agent_stage
+from app.schemas.settings import RoutineUpdate
 from app.services import agent_handoff
+from app.services import settings as settings_service
 from tests import test_internal_agents as internal
 from tests.career_arc_builders import FakeRedis
 from tests.founder_customers.test_runs import _goal as founder_goal
@@ -256,3 +258,16 @@ async def test_the_generic_run_route_charges_the_meet_people_quota(
 
     assert response.status_code == 429, response.text
     assert queue.enqueued == []
+
+
+async def test_the_context_says_when_nightly_drafting_is_on(client, db_session):
+    user = await make_user(db_session, "nightly@journeys.test")
+    await settings_service.update_settings(
+        db_session, user_id=user, routine=RoutineUpdate(enabled=True)
+    )
+
+    body = (
+        await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
+    ).json()
+
+    assert body["nightly_drafts"] is True

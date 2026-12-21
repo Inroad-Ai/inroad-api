@@ -23,6 +23,7 @@ from app.goals import service as goals_service
 from app.journeys.founder import service as founder_service
 from app.journeys.founder.schemas import FounderIntent
 from app.models.pipeline_run import PipelineRun
+from app.outreach_evidence import db as evidence_db
 from app.pipelines.founder_customers.core.errors import FounderProductIncomplete
 from app.pipelines.founder_customers.graph.find_buyers import find_buyers
 from app.pipelines.founder_customers.graph.find_emails import find_emails
@@ -49,6 +50,7 @@ STAGES = ("search", "buyers", "emails")
 JOB = "founder_agent_stage_job"
 # Longer than the run's own time limit; read only while the run goes.
 _TTL_SECONDS = 6 * 60 * 60
+_MAX_QUOTES = 3
 _UNKNOWN_STAGE = AppError("unknown_founder_stage", "No such founder stage.", status_code=422)
 SEARCH_IN_PROGRESS = AppError(
     "match_in_progress", "A search for this goal is already running.", status_code=409
@@ -245,6 +247,12 @@ async def _add_contacts(
                 company_id=company.id,
                 values={"primary_contact_id": buyer},
                 goal_id=goal_id,
+            )
+            await evidence_db.add_company_quotes(
+                db,
+                user_id=user_id,
+                person_id=buyer,
+                quotes=[(p.quote, p.url) for p in customer.proof[:_MAX_QUOTES]],
             )
         have.add(domain)
     await db.commit()

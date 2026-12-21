@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import outreach as outreach_db
+from app.goals import db as goals_db
+from app.journeys.loader import load
+from app.journeys.registry import get_journey
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -48,7 +51,7 @@ class QuietThread:
     person_id: UUID
     person_name: str
     person_title: str | None
-    domain: str
+    domain: str | None
     company_name: str | None
     last_subject: str
     last_body: str
@@ -107,14 +110,14 @@ async def quiet_threads(
     rows = await db.execute(
         select(OutreachDraft, Person, Company)
         .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
-        .join(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
+        .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
         .where(
             OutreachDraft.user_id == user_id,
             OutreachDraft.goal_id == goal_id,
             OutreachDraft.channel == "email",
         )
     )
-    by_person: dict[UUID, list[tuple[OutreachDraft, Person, Company]]] = {}
+    by_person: dict[UUID, list[tuple[OutreachDraft, Person, Company | None]]] = {}
     for draft, person, company in rows.all():
         by_person.setdefault(person.id, []).append((draft, person, company))
     now = datetime.now(UTC)
@@ -128,7 +131,8 @@ async def quiet_threads(
             continue
         facts = build_facts(person, sources.get(person.id, []), company)
         decision = next_step(
-            replied=company.stage in _ANSWERED or person.stage == PersonStage.replied.value,
+            replied=(company is not None and company.stage in _ANSWERED)
+            or person.stage == PersonStage.replied.value,
             closed=person.stage == PersonStage.closed.value,
             bounced=person.outcome == PersonOutcomeValue.bounced.value,
             follow_ups_sent=sum(1 for d, _, _ in steps if d.sent_at and d.sequence_index > 0),
@@ -146,8 +150,8 @@ async def quiet_threads(
                 person_id=person.id,
                 person_name=person.name,
                 person_title=person.title,
-                domain=company.domain,
-                company_name=company.homepage_title,
+                domain=company.domain if company else None,
+                company_name=company.homepage_title if company else person.org_name,
                 last_subject=last.subject or "",
                 last_body=last.body,
                 days_quiet=(now - last.sent_at).days,
@@ -162,15 +166,21 @@ class FreshContact:
     person_id: UUID
     person_name: str
     person_title: str | None
-    domain: str
+    domain: str | None
     company_name: str | None
 
 
 async def fresh_contacts(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
 ) -> list[FreshContact]:
-    """The goal's chosen contacts with an email and no message of any kind
-    yet, best fit first: who a first message could go to today."""
+    """Who a first message could go to today: the journey's own candidates when
+    it names them, else the goal's chosen company contacts with an email and no
+    message of any kind yet, best fit first."""
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    path = get_journey(goal.journey).draft_candidates if goal else ""
+    if path:
+        ids = await load(path)(db, user_id=user_id, goal_id=goal_id, limit=limit)
+        return await _people_contacts(db, user_id=user_id, person_ids=ids)
     written = select(OutreachDraft.person_id).where(
         OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
     )
@@ -197,4 +207,23 @@ async def fresh_contacts(
             company_name=company.homepage_title,
         )
         for person, company in rows.all()
+    ]
+
+
+async def _people_contacts(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> list[FreshContact]:
+    rows = await db.scalars(
+        select(Person).where(Person.user_id == user_id, Person.id.in_(person_ids))
+    )
+    people = {p.id: p for p in rows}
+    return [
+        FreshContact(
+            person_id=person.id,
+            person_name=person.name,
+            person_title=person.title,
+            domain=None,
+            company_name=person.org_name,
+        )
+        for person in (people[i] for i in person_ids if i in people)
     ]

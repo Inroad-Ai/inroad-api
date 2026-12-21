@@ -11,6 +11,7 @@ import pytest
 from app.db import people as people_db
 from app.models.company import Company
 from app.schemas.dossier import EmailStatus, Person, PersonRole
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -37,7 +38,11 @@ def _jane(**fields) -> Person:
 
 async def _upsert(db_session, owner, company, person):
     [row] = await people_db.upsert_people(
-        db_session, user_id=owner, company_id=company.id, people=[person]
+        db_session,
+        user_id=owner,
+        company_id=company.id,
+        people=[person],
+        goal_id=await goal_id_for(db_session, owner),
     )
     return row
 
@@ -206,7 +211,11 @@ async def test_a_bounced_address_is_not_put_back_but_a_new_one_replaces_it(db_se
     company = await _company(db_session, owner)
     row = await _upsert(db_session, owner, company, _jane(email="jane@acme.com"))
     await people_db.update_person(
-        db_session, user_id=owner, person_id=row.id, values={"email_status": "bounced"}
+        db_session,
+        user_id=owner,
+        person_id=row.id,
+        values={"email_status": "bounced"},
+        goal_id=await goal_id_for(db_session, owner),
     )
 
     again = await _upsert(db_session, owner, company, _jane(email="jane@acme.com"))

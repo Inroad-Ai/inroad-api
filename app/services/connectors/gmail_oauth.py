@@ -24,8 +24,11 @@ _TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 # gmail.compose covers both halves of what this connector does: gmail.send
 # can only send, so it cannot create the draft, while compose does both.
-# Neither scope can read existing mail.
-_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
+# gmail.metadata reads headers only, never bodies: enough to see that someone
+# replied in a thread we sent, so follow-ups stop.
+_SCOPE = (
+    "https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.metadata"
+)
 
 _OAUTH_FAILED = AppError("gmail_oauth_failed", "Could not connect your Gmail", status_code=502)
 

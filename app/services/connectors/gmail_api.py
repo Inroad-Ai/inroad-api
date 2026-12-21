@@ -10,12 +10,14 @@ import base64
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.errors import AppError
+from app.utils import mail_headers
 from app.utils.email_html import to_html
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 _DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 _SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 _PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+_THREAD_URL = "https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}"
 
 _DRAFT_FAILED = AppError("gmail_draft_failed", "Gmail would not accept the draft", status_code=502)
 _SEND_FAILED = AppError("gmail_send_failed", "Gmail would not send the message", status_code=502)
@@ -55,6 +58,12 @@ class GmailSend:
 class GmailDraft:
     draft_id: str
     message_id: str
+
+
+@dataclass
+class ThreadActivity:
+    replied: bool = False
+    bounced: bool = False
 
 
 def draft_url(message_id: str, account_email: str | None) -> str:
@@ -150,7 +159,9 @@ async def create_draft(access_token: str, *, to: str, subject: str, body: str) -
     return GmailDraft(draft_id=draft_id, message_id=message_id)
 
 
-async def send_message(access_token: str, *, to: str, subject: str, body: str) -> GmailSend:
+async def send_message(
+    access_token: str, *, to: str, subject: str, body: str, thread_id: str | None = None
+) -> GmailSend:
     """Irreversible the moment Gmail accepts it. Gmail's own "Undo Send" is a
     delay in its web client, not a server feature, so there is nothing to
     call to take this back - the confirm step in the UI is the only guard."""
@@ -161,7 +172,8 @@ async def send_message(access_token: str, *, to: str, subject: str, body: str) -
             response = await client.post(
                 _SEND_URL,
                 headers={"Authorization": f"Bearer {access_token}"},
-                json={"raw": raw},
+                # A follow-up joins the first message's thread in the sender's mailbox.
+                json={"raw": raw, **({"threadId": thread_id} if thread_id else {})},
             )
         except httpx.HTTPError as exc:
             raise _UNREACHABLE from exc
@@ -199,3 +211,40 @@ async def mailbox_address(access_token: str) -> str | None:
         logger.warning("gmail profile lookup failed: %s", response.status_code)
         return None
     return response.json().get("emailAddress")
+
+
+async def thread_activity(
+    access_token: str, *, thread_id: str, own_address: str, recipient: str | None, since: datetime
+) -> ThreadActivity | None:
+    """What came back in a thread since `since`, read from headers only
+    (utils/mail_headers.py). None when it can't be told: a mailbox connected
+    before reply tracking has no metadata permission, and a failure is not an
+    answer."""
+    params = [("format", "metadata"), *(("metadataHeaders", h) for h in mail_headers.WANTED)]
+    async with _client() as client:
+        try:
+            response = await client.get(
+                _THREAD_URL.format(thread_id=thread_id),
+                headers={"Authorization": f"Bearer {access_token}"},
+                params=params,
+            )
+        except httpx.HTTPError:
+            return None
+    if response.status_code != 200:
+        return None
+    activity = ThreadActivity()
+    earliest = since.timestamp() * 1000
+    for message in response.json().get("messages", []):
+        stamp = message.get("internalDate")
+        if stamp is not None and int(stamp) < earliest:
+            continue
+        headers = {
+            h.get("name", "").lower(): h.get("value", "")
+            for h in (message.get("payload") or {}).get("headers") or []
+        }
+        kind = mail_headers.classify(headers, own_address=own_address)
+        if kind == "reply":
+            activity.replied = True
+        elif kind == "bounce" and mail_headers.bounced_for(headers, recipient):
+            activity.bounced = True
+    return activity

@@ -8,6 +8,7 @@ client cannot be built from settings without a service key."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -35,10 +36,13 @@ from app.schemas.discover import DiscoverQueryOut
 from app.schemas.sourcing import (
     SourcingCollectionRun,
     SourcingCompanyBackersList,
+    SourcingCompanyProfile,
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
     SourcingFundingRounds,
     SourcingJobIndexResult,
+    SourcingOpportunities,
+    SourcingOpportunityRequest,
     SourcingPeopleList,
     SourcingResearchDossier,
     SourcingResearchRequest,
@@ -72,6 +76,7 @@ _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 _DISABLED_CODES = frozenset(
     {
         "discovery_disabled",
+        "opportunity_index_disabled",
         "people_collection_disabled",
         "no_people_providers_enabled",
         "people_read_disabled",
@@ -270,6 +275,20 @@ class SourcingClient:
             raise SourcingProtocolError("response names a different request_id")
         return run
 
+    async def search_opportunities(
+        self, request: SourcingOpportunityRequest
+    ) -> SourcingOpportunities:
+        """Companies sourcing's opportunity index holds evidence for. A read of
+        stored public data: nothing is fetched on the other side."""
+        response = await self._send(
+            "POST",
+            "/v1/opportunities/search",
+            scope=SCOPE_RESEARCH_READ,
+            json=request.model_dump(),
+            expected=(200,),
+        )
+        return self._parse(response, SourcingOpportunities, "opportunity search")
+
     async def get_discovery(self, run_id: UUID) -> SourcingDiscoveryRun:
         response = await self._send(
             "GET", f"/v1/company-discovery/{run_id}", scope=SCOPE_RESEARCH_READ, expected=(200,)
@@ -329,6 +348,20 @@ class SourcingClient:
             expected=(200,),
         )
         return self._parse(response, SourcingSignalList, "signal list")
+
+    async def company_profile(self, domain: str) -> SourcingCompanyProfile:
+        """Name and description read from the company's own homepage. Only a
+        domain crosses; SourcingRunNotFound means the site could not be read."""
+        normalized = normalize_domain(domain)
+        if not is_valid_domain(normalized):
+            raise SourcingRequestRejected("invalid_domain")
+        response = await self._send(
+            "GET",
+            f"/v1/company-profile?{urlencode({'domain': normalized})}",
+            scope=SCOPE_RESEARCH_READ,
+            expected=(200,),
+        )
+        return self._parse(response, SourcingCompanyProfile, "company profile")
 
     async def list_funding_rounds(self, *, since: date, limit: int = 100) -> SourcingFundingRounds:
         query = urlencode({"since": since.isoformat(), "limit": limit})
@@ -469,7 +502,7 @@ class SourcingClient:
         max_interval: float,
         timeout: float,
         clock: Callable[[], float],
-        on_read: Callable[[_Run], None] | None = None,
+        on_read: Callable[[_Run], Awaitable[None] | None] | None = None,
     ) -> _Run:
         """Reads until terminal, waiting POLL_START_SECONDS first and doubling
         up to max_interval."""
@@ -478,7 +511,9 @@ class SourcingClient:
         while True:
             run = await read()
             if on_read is not None:
-                on_read(run)
+                seen = on_read(run)
+                if inspect.isawaitable(seen):
+                    await seen
             if run.is_terminal:
                 return run
             if clock() + interval > deadline:

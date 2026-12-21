@@ -329,11 +329,20 @@ async def test_only_the_sourcing_research_service_imports_the_client():
     ]
     assert sorted(importers) == [
         "pipelines/discover_candidates.py",
+        "pipelines/founder_customers/services/buyers.py",
+        "pipelines/founder_customers/services/founder_search.py",
+        "pipelines/founder_customers/services/search_client.py",
+        "pipelines/job_seeker/services/evidence.py",
+        "pipelines/meet_people/services/people_search.py",
+        "pipelines/meet_people/services/search_client.py",
+        "pipelines/meet_people/services/team_pages.py",
         "services/company_backers.py",
         "services/company_funding.py",
         "services/discover_queries.py",
         "services/funded_companies.py",
         "services/match_discovery.py",
+        "services/onboarding/lookup.py",
+        "services/onboarding/sources/domain_site.py",
         "services/sourcing_research.py",
     ]
 

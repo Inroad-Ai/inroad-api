@@ -19,6 +19,8 @@ from app.services import research_jobs as rj
 
 pytestmark = pytest.mark.asyncio
 
+GOAL = uuid4()
+
 
 class FakeRedis:
     def __init__(self):
@@ -71,7 +73,7 @@ def stubs(monkeypatch):
         on_progress({"type": "phase", "phase": "creating_brief"})
         return CompanyDossier(domain=domain, research_backend="sourcing")
 
-    async def fake_save(_db, *, user_id, dossier):
+    async def fake_save(_db, *, user_id, goal_id, dossier):
         saved.append((user_id, dossier.domain))
         return SimpleNamespace(id=f"company-of-{user_id}")
 
@@ -93,9 +95,9 @@ async def _collect(redis, ticket):
 
 async def test_the_worker_saves_and_any_stream_replays_to_completion(stubs):
     redis, user = FakeRedis(), uuid4()
-    ticket = await rj.start(redis, user_id=user, domain="acme.com")
+    ticket = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     assert ticket.created
-    await _run_job(redis, rj.job_id(user, "acme.com", ticket.request_id))
+    await _run_job(redis, rj.job_id(user, GOAL, "acme.com", ticket.request_id))
 
     events = await _collect(redis, ticket)
     assert events[0] == {"type": "phase", "phase": "gathering"}
@@ -106,13 +108,13 @@ async def test_the_worker_saves_and_any_stream_replays_to_completion(stubs):
     assert stubs.saved == [(user, "acme.com")]
 
     # A new API process (after a restart) re-attaches: no second job, same end.
-    again = await rj.start(redis, user_id=user, domain="acme.com")
+    again = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     assert not again.created and again.request_id == ticket.request_id
     assert (await _collect(redis, again))[-1]["type"] == "complete"
     assert len(redis.jobs) == 1
     assert len(stubs.saved) == 1
 
-    state = await rj.status(redis, user_id=user, domain="acme.com")
+    state = await rj.status(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     assert state["status"] == "complete"
     assert state["sourcing_run_id"] == "sourcing-run-1"
     assert state["company_id"] == f"company-of-{user}"
@@ -120,37 +122,37 @@ async def test_the_worker_saves_and_any_stream_replays_to_completion(stubs):
 
 async def test_users_never_share_progress_or_results(stubs):
     redis, alice, bob = FakeRedis(), uuid4(), uuid4()
-    a = await rj.start(redis, user_id=alice, domain="acme.com")
-    b = await rj.start(redis, user_id=bob, domain="acme.com")
+    a = await rj.start(redis, user_id=alice, domain="acme.com", goal_id=GOAL)
+    b = await rj.start(redis, user_id=bob, domain="acme.com", goal_id=GOAL)
     assert a.created and b.created and a.events_key != b.events_key
-    await _run_job(redis, rj.job_id(alice, "acme.com", a.request_id))
+    await _run_job(redis, rj.job_id(alice, GOAL, "acme.com", a.request_id))
 
-    assert await rj.status(redis, user_id=bob, domain="acme.com") == {
+    assert await rj.status(redis, user_id=bob, domain="acme.com", goal_id=GOAL) == {
         "status": "queued",
         "request_id": b.request_id,
     }
     assert stubs.saved == [(alice, "acme.com")]
     # Shared public research: both jobs ask sourcing under the same request id.
-    await _run_job(redis, rj.job_id(bob, "acme.com", b.request_id))
+    await _run_job(redis, rj.job_id(bob, GOAL, "acme.com", b.request_id))
     assert {c["request_id"] for c in stubs.calls} == {a.request_id}
 
 
 async def test_a_forced_refresh_is_its_own_job(stubs):
     redis, user = FakeRedis(), uuid4()
-    normal = await rj.start(redis, user_id=user, domain="acme.com")
-    fresh = await rj.start(redis, user_id=user, domain="acme.com", refresh=True)
+    normal = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
+    fresh = await rj.start(redis, user_id=user, domain="acme.com", refresh=True, goal_id=GOAL)
     assert fresh.created and fresh.request_id != normal.request_id
     assert ":refresh:" in fresh.request_id
-    await _run_job(redis, rj.job_id(user, "acme.com", fresh.request_id))
+    await _run_job(redis, rj.job_id(user, GOAL, "acme.com", fresh.request_id))
     assert stubs.calls[0]["refresh"] is True
 
 
 async def test_a_reconnect_after_the_request_bucket_rolls_over_reattaches(stubs, monkeypatch):
     redis, user = FakeRedis(), uuid4()
-    ticket = await rj.start(redis, user_id=user, domain="acme.com")
+    ticket = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     # The next hour's request id would be different; the active job's wins.
     monkeypatch.setattr(rj, "request_id_for", lambda domain, refresh=False: "next-bucket")
-    again = await rj.start(redis, user_id=user, domain="acme.com")
+    again = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     assert not again.created and again.request_id == ticket.request_id
     assert len(redis.jobs) == 1
 
@@ -161,12 +163,14 @@ async def test_a_cancelled_job_still_ends_the_stream(stubs, monkeypatch):
 
     monkeypatch.setattr(rj, "research_via_sourcing", cancelled)
     redis, user = FakeRedis(), uuid4()
-    ticket = await rj.start(redis, user_id=user, domain="acme.com")
+    ticket = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
     with pytest.raises(asyncio.CancelledError):
-        await _run_job(redis, rj.job_id(user, "acme.com", ticket.request_id))
+        await _run_job(redis, rj.job_id(user, GOAL, "acme.com", ticket.request_id))
     events = await _collect(redis, ticket)
     assert events[-1] == {"type": "error", "message": "Research could not complete."}
-    assert (await rj.status(redis, user_id=user, domain="acme.com"))["status"] == "failed"
+    assert (await rj.status(redis, user_id=user, domain="acme.com", goal_id=GOAL))[
+        "status"
+    ] == "failed"
 
 
 async def test_the_worker_outlasts_a_full_research_wait():
@@ -181,12 +185,14 @@ async def test_a_failure_is_a_terminal_event_not_a_hang(stubs, monkeypatch):
 
     monkeypatch.setattr(rj, "research_via_sourcing", broken)
     redis, user = FakeRedis(), uuid4()
-    ticket = await rj.start(redis, user_id=user, domain="acme.com")
-    await _run_job(redis, rj.job_id(user, "acme.com", ticket.request_id))
+    ticket = await rj.start(redis, user_id=user, domain="acme.com", goal_id=GOAL)
+    await _run_job(redis, rj.job_id(user, GOAL, "acme.com", ticket.request_id))
     events = await _collect(redis, ticket)
     assert events[-1] == {"type": "error", "message": "Research could not complete."}
     assert "sourcing said no" not in json.dumps(events)
-    assert (await rj.status(redis, user_id=user, domain="acme.com"))["status"] == "failed"
+    assert (await rj.status(redis, user_id=user, domain="acme.com", goal_id=GOAL))[
+        "status"
+    ] == "failed"
     assert stubs.saved == []
 
 
@@ -203,7 +209,11 @@ async def test_the_stream_route_hands_research_to_the_worker(stubs, monkeypatch)
 
     monkeypatch.setattr(rj.asyncio, "sleep", finish_soon)
     response = await companies.stream_research_domain(
-        domain="https://www.Acme.com/about", refresh=False, user_id=user, provider=None
+        domain="https://www.Acme.com/about",
+        refresh=False,
+        user_id=user,
+        goal_id=GOAL,
+        provider=None,
     )
     frames = [frame async for frame in response.body_iterator]
     events = [json.loads(f.removeprefix("data: ")) for f in frames if f.startswith("data: ")]

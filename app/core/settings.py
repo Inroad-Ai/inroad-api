@@ -60,16 +60,153 @@ class Settings(BaseSettings):
     match_discovery_backend: Literal["legacy", "sourcing"] = Field(
         default="sourcing", validation_alias="INROAD_MATCH_DISCOVERY_BACKEND"
     )
+    # How many matched companies are researched at once. Each one starts its own
+    # people run, and sourcing runs only a few of those at a time.
+    # A scan that finds fewer than this many fitting companies searches again with
+    # the adjacent roles the person's target accepts. 0 turns that off.
+    match_widen_below: int = Field(
+        default=1, ge=0, le=5, validation_alias="INROAD_MATCH_WIDEN_BELOW"
+    )
+    # Goals a person can have running at once; a paused or finished goal frees a slot.
+    goals_max_active: int = Field(
+        default=3, ge=1, le=20, validation_alias="INROAD_GOALS_MAX_ACTIVE"
+    )
+    # The same address is not emailed from a second goal inside this window.
+    contact_window_days: int = Field(
+        default=30, ge=0, le=365, validation_alias="INROAD_CONTACT_WINDOW_DAYS"
+    )
+    # The signup lookup: reads public facts about a verified address. Off
+    # leaves the draft empty and the person fills it in themselves.
+    onboarding_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_LOOKUP_ENABLED"
+    )
+    # Looks the verified address up on Gravatar (by hash) and GitHub (public email).
+    onboarding_person_lookup_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
+    )
+    onboarding_lookup_timeout_seconds: float = Field(
+        default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
+    )
+    # Unconfirmed lookup data is deleted after this long.
+    onboarding_draft_ttl_hours: int = Field(
+        default=24, ge=1, le=168, validation_alias="INROAD_ONBOARDING_DRAFT_TTL_HOURS"
+    )
+    # Emails one person may send in any rolling 24 hours, across all goals.
+    send_daily_cap: int = Field(default=30, ge=1, le=500, validation_alias="INROAD_SEND_DAILY_CAP")
+    # Sender protection (services/send_guard.py). The trust gate refuses
+    # guessed and bounced addresses, and risky ones unless the user insists.
+    send_trust_gate_enabled: bool = Field(
+        default=True, validation_alias="INROAD_SEND_TRUST_GATE_ENABLED"
+    )
+    # Seconds between two sends from one user.
+    send_min_gap_seconds: int = Field(
+        default=120, ge=0, le=3600, validation_alias="INROAD_SEND_MIN_GAP_SECONDS"
+    )
+    # A new sender's slow start: under 7 days up to 10 a day, under 14 up to 20,
+    # then send_daily_cap. Days count from the user's first send.
+    send_ramp_days: tuple[int, int] = Field(
+        default=(7, 14), validation_alias="INROAD_SEND_RAMP_DAYS"
+    )
+    send_ramp_caps: tuple[int, int] = Field(
+        default=(10, 20), validation_alias="INROAD_SEND_RAMP_CAPS"
+    )
+    # Sending pauses when this many of the last send_bounce_window sends
+    # bounced within send_bounce_days.
+    send_bounce_window: int = Field(
+        default=20, ge=1, le=500, validation_alias="INROAD_SEND_BOUNCE_WINDOW"
+    )
+    send_bounce_limit: int = Field(
+        default=2, ge=1, le=100, validation_alias="INROAD_SEND_BOUNCE_LIMIT"
+    )
+    send_bounce_days: int = Field(
+        default=7, ge=1, le=90, validation_alias="INROAD_SEND_BOUNCE_DAYS"
+    )
+    # Follow-ups after the first email, at most, whatever the person's cadence
+    # says. The cadence options (1, 2, 3) sit at or under it.
+    followups_max: int = Field(default=3, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
+    # Goal runs working at once for one person, across all their goals. Extra
+    # runs stay pending until the dispatcher cron finds a free slot.
+    max_concurrent_runs_per_user: int = Field(
+        default=2, ge=1, le=10, validation_alias="INROAD_MAX_CONCURRENT_RUNS_PER_USER"
+    )
+    # The first scan starts on the server when a profile is saved for the first
+    # time, so it runs even if the browser closes. The browser then finds that
+    # run instead of starting another.
+    match_start_on_profile_save: bool = Field(
+        default=True, validation_alias="INROAD_MATCH_START_ON_PROFILE_SAVE"
+    )
+    # One email when a person's first scan has researched companies for them.
+    match_ready_email_enabled: bool = Field(
+        default=True, validation_alias="INROAD_MATCH_READY_EMAIL_ENABLED"
+    )
+    match_research_concurrency: int = Field(
+        default=2, ge=1, le=5, validation_alias="INROAD_MATCH_RESEARCH_CONCURRENCY"
+    )
     sourcing_discovery_timeout_seconds: float = Field(
         default=180.0, gt=0, validation_alias="INROAD_SOURCING_DISCOVERY_TIMEOUT_SECONDS"
     )
     sourcing_research_timeout_seconds: float = Field(
         default=420.0, gt=0, validation_alias="INROAD_SOURCING_RESEARCH_TIMEOUT_SECONDS"
     )
+    # Sourcing's customer search deadline (600 s) plus room for the queue.
+    sourcing_customer_search_timeout_seconds: float = Field(
+        default=720.0, gt=0, validation_alias="INROAD_SOURCING_CUSTOMER_SEARCH_TIMEOUT_SECONDS"
+    )
+    # Sourcing's people search deadline (180 s) plus room for the queue.
+    sourcing_people_search_timeout_seconds: float = Field(
+        default=240.0, gt=0, validation_alias="INROAD_SOURCING_PEOPLE_SEARCH_TIMEOUT_SECONDS"
+    )
 
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
+    # inroad-agents: the super agent and Ask Inroad. Off means goal runs use the
+    # journeys' fixed pipelines and Ask Inroad answers 503.
+    agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
+    agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    # The job seeker readiness check: how complete the profile is for a search,
+    # and the few questions that make the first search better. Off: its routes
+    # answer 404 and nothing else changes.
+    job_seeker_readiness_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_READINESS_ENABLED"
+    )
+    # Matching also asks sourcing's opportunity index (open roles, hiring
+    # posts) beside discovery; what it returns goes through the same fit check.
+    # Off: matching is unchanged. Needs OPPORTUNITY_INDEX_ENABLED in sourcing.
+    job_seeker_evidence_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_ENABLED"
+    )
+    job_seeker_evidence_timeout_seconds: float = Field(
+        default=8.0, gt=0, le=30, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_TIMEOUT_SECONDS"
+    )
+    # The daily review: each user who opted in and has an active goal is handed to
+    # agents once a day (new matches when stale, the day's drafts). Off like the
+    # other crons.
+    agents_daily_review_enabled: bool = Field(
+        default=False, validation_alias="INROAD_AGENTS_DAILY_REVIEW_ENABLED"
+    )
+    # At most this many reviews are started per run, spread over this many seconds,
+    # so a large user base is a steady trickle rather than one burst of model calls.
+    agents_daily_review_max_users: int = Field(
+        default=500, ge=1, validation_alias="INROAD_AGENTS_DAILY_REVIEW_MAX_USERS"
+    )
+    agents_daily_review_spread_seconds: int = Field(
+        default=3600, ge=0, le=3600, validation_alias="INROAD_AGENTS_DAILY_REVIEW_SPREAD_SECONDS"
+    )
+    agents_daily_review_hour_utc: int = Field(
+        default=6, ge=0, le=23, validation_alias="INROAD_AGENTS_DAILY_REVIEW_HOUR_UTC"
+    )
+    agents_timeout_seconds: float = Field(
+        default=15.0, gt=0, validation_alias="INROAD_AGENTS_TIMEOUT_SECONDS"
+    )
+    # A-03 for calls INTO this API from inroad-agents: its public key only, and the
+    # callers allowed on /internal/v1. Empty means every internal route answers 503.
+    agents_trusted_issuers: str = Field(
+        default="", validation_alias="INROAD_AGENTS_TRUSTED_ISSUERS"
+    )
+    agents_callers: list[str] = Field(
+        default_factory=list, validation_alias="INROAD_AGENTS_CALLERS"
+    )
     intelligence_timeout_seconds: float = Field(
         default=10.0, gt=0, validation_alias="INROAD_INTELLIGENCE_TIMEOUT_SECONDS"
     )
@@ -93,6 +230,11 @@ class Settings(BaseSettings):
 
     # Request limits (core/rate_limit_policies.py), counted in Redis.
     rate_limit_enabled: bool = Field(default=True, validation_alias="INROAD_RATE_LIMIT_ENABLED")
+    # Meet people searches one person may start per 24 hours. Each search can
+    # spend about 200 Olostep credits, so raise it knowingly.
+    meet_people_runs_per_day: int = Field(
+        default=50, ge=1, le=1000, validation_alias="INROAD_MEET_PEOPLE_RUNS_PER_DAY"
+    )
     # How many reverse proxies in front of this API append to X-Forwarded-For.
     # 0 trusts no header and uses the socket address; set it to the real hop
     # count when deployed, or every user shares the proxy's address.

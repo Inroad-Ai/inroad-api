@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,9 @@ _RESUME_FIELDS = {
     "summary",
 }
 
+# Columns a caller may leave out to keep what is saved.
+_KEPT_WHEN_OMITTED = ("stated_years", "career_field", "specialties", "shifts")
+
 
 async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:
     """404s rather than returning None: the frontend routes on "no profile
@@ -46,7 +50,13 @@ def snapshot(profile: Profile) -> ProfileSnapshot:
         skills=resume.get("skills") or [],
         work_history=resume.get("work_history") or [],
         projects=resume.get("projects") or [],
+        education=resume.get("education") or [],
         summary=resume.get("summary"),
+        stated_years=profile.stated_years,
+        stated_years_at=profile.stated_years_at,
+        career_field=profile.career_field,
+        specialties=profile.specialties,
+        shifts=profile.shifts,
     )
 
 
@@ -61,6 +71,23 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
     values["regions"] = list(dict.fromkeys(option.value for option in data.regions))
     if data.excluded_places is None:
         values.pop("excluded_places")
+    for column in _KEPT_WHEN_OMITTED:
+        if column not in data.model_fields_set:
+            values.pop(column)
+    for column in ("specialties", "shifts"):
+        # A list is cleared with [], never null: null means "leave it".
+        if values.get(column, []) is None:
+            values.pop(column)
+    if data.shifts is not None:
+        values["shifts"] = [shift.value for shift in data.shifts]
+    if "stated_years" in values:
+        # The answer is aged from when it changed, so re-saving the same
+        # number from the form must not restart the clock.
+        stored = await profiles_db.get_profile_by_user_id(db, user_id=user_id)
+        if stored is not None and stored.stated_years == data.stated_years:
+            values.pop("stated_years")
+        else:
+            values["stated_years_at"] = datetime.now(UTC) if data.stated_years is not None else None
 
     provided_resume_fields = _RESUME_FIELDS.intersection(data.model_fields_set)
     if provided_resume_fields:
@@ -85,3 +112,7 @@ async def save_profile(db: AsyncSession, *, user_id: UUID, data: ProfileUpsert) 
         )
 
     return await profiles_db.upsert_profile(db, user_id=user_id, values=values)
+
+
+async def has_profile(db: AsyncSession, *, user_id: UUID) -> bool:
+    return await profiles_db.get_profile_by_user_id(db, user_id=user_id) is not None

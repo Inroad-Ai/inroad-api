@@ -8,19 +8,34 @@ project-overview.md phase 16."""
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Awaitable
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.core.config import settings
 from app.core.settings import settings as api_settings
+from app.pipelines.job_seeker.services import evidence as job_seeker_evidence
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
-from app.services import match_discovery, match_ratings
+from app.schemas.sourcing import (
+    SourcingDiscoveredCompany,
+    SourcingDiscoveryRequest,
+    SourcingDiscoveryRun,
+)
+from app.services import match_discovery, match_ratings, match_suggestions, role_widening
 from app.services import matching as matching_service
+from app.services.coach import registry as coach
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
 from app.utils.domain import is_valid_domain, normalize_domain
 from app.utils.timing import StageTimings
+
+logger = logging.getLogger(__name__)
+
+DISCOVERY_FAILED_WARNING = "The live company search failed; these come from saved openings only."
+WIDER_SEARCH_FAILED_WARNING = "The search for related roles failed; showing what was found."
 
 # Search results on these are never the company's own site - skip them both
 # when resolving "{company_name} official website" and when deciding
@@ -138,33 +153,187 @@ async def _resolve_domain(posting: ExtractedPosting) -> str | None:
     return None
 
 
-async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
-    existing = await matching_service.list_existing_company_domains(state.db, user_id=state.user_id)
-    wanted = settings.match_default_company_count
+@dataclass(frozen=True)
+class _Pass:
+    ranked: match_discovery.Ranked
+    # Prefixed by where each was left out: "sourcing.<why>" and "fit.<why>".
+    rejected: dict[str, int]
+    warnings: list[str]
+    timings: list[dict[str, Any]]
+    domains: set[str]
+
+
+def _add(totals: dict[str, int], more: dict[str, int]) -> dict[str, int]:
+    return {key: totals.get(key, 0) + more.get(key, 0) for key in [*totals, *more]}
+
+
+async def _no_index() -> tuple[job_seeker_evidence.Converted, list[str]]:
+    return job_seeker_evidence.EMPTY, []
+
+
+async def _discover_with_index(
+    client: SourcingClient,
+    request: SourcingDiscoveryRequest,
+    index: Awaitable[tuple[job_seeker_evidence.Converted, list[str]]],
+) -> tuple[SourcingDiscoveryRun | None, job_seeker_evidence.Converted, list[str]]:
+    """Discovery and the index side by side. When discovery fails but the
+    index found companies, those are still offered (with a warning) rather
+    than failing the run; with nothing from either, discovery's error stands."""
+    discovered, from_index = await asyncio.gather(
+        match_discovery.discover(client, request), index, return_exceptions=True
+    )
+    if isinstance(from_index, BaseException):
+        # index_candidates catches every Exception; anything left is a
+        # cancellation and must propagate.
+        raise from_index
+    indexed, warnings = from_index
+    if isinstance(discovered, BaseException):
+        if not isinstance(discovered, Exception) or not indexed.companies:
+            raise discovered
+        logger.warning("discovery failed, using the index only: %s", type(discovered).__name__)
+        return None, indexed, [*warnings, DISCOVERY_FAILED_WARNING]
+    return discovered, indexed, warnings
+
+
+def _merge_index(
+    discovered: list[SourcingDiscoveredCompany], indexed: list[SourcingDiscoveredCompany]
+) -> list[SourcingDiscoveredCompany]:
+    """A company both found keeps discovery's record, with the index's postings
+    added as alternatives: rank() tries each, so a fitting index posting is not
+    lost behind discovery's own (say, a hybrid role when the remote one fits)."""
+    by_domain = {c.domain: c for c in indexed}
+    merged: list[SourcingDiscoveredCompany] = []
+    for company in discovered:
+        extra = by_domain.pop(company.domain, None)
+        if extra is not None and company.posting is None:
+            company = extra  # a proven open role beats an unverified lead
+        elif extra is not None and extra.posting is not None and company.posting is not None:
+            have = {p.url for p in [company.posting, *company.alternatives]}
+            more = [p for p in [extra.posting, *extra.alternatives] if p.url not in have]
+            company = company.model_copy(update={"alternatives": [*company.alternatives, *more]})
+        merged.append(company)
+    return merged + list(by_domain.values())
+
+
+def _with_evidence(
+    ranked: match_discovery.Ranked, notes: dict[str, list[str]]
+) -> match_discovery.Ranked:
+    """The evidence line goes first among a match's reasons: it is the proof."""
+    if not notes:
+        return ranked
+
+    def noted(c: MatchCandidate) -> MatchCandidate:
+        lines = notes.get(c.domain)
+        if not lines:
+            return c
+        return c.model_copy(update={"fit_reasons": [*lines[:2], *c.fit_reasons][:4]})
+
+    return match_discovery.Ranked(
+        [noted(c) for c in ranked.candidates], [noted(c) for c in ranked.spares], ranked.rejected
+    )
+
+
+async def _discover_pass(
+    state: CompanyMatchState,
+    client: SourcingClient,
+    *,
+    wanted: int,
+    saved: set[str],
+    skip: set[str],
+    search_roles: list[str] | None = None,
+    pass_name: str = "",
+) -> _Pass | None:
     request = match_discovery.discovery_request(
-        state.profile, run_id=state.pipeline_run_id, wanted=wanted
+        state.profile,
+        run_id=state.pipeline_run_id,
+        wanted=wanted,
+        search_roles=search_roles,
+        pass_name=pass_name,
     )
     if not request.roles:
-        return {"candidates": []}
+        return None
     timings = StageTimings()
-    client = SourcingClient.from_settings()
-    try:
-        with timings.stage("sourcing_discovery"):
-            run = await match_discovery.discover(client, request)
-    finally:
-        await client.aclose()
-    fresh = [c for c in run.candidates if c.domain not in existing]
-    taught = await match_ratings.taught(state.db, user_id=state.user_id)
+    with timings.stage(f"sourcing_discovery{pass_name}"):
+        # The first pass also reads the job seeker's opportunity index, at the
+        # same time; it is off unless INROAD_JOB_SEEKER_EVIDENCE_ENABLED.
+        index = (
+            job_seeker_evidence.index_candidates(client, request, limit=wanted * 3)
+            if not pass_name
+            else _no_index()
+        )
+        outcome, indexed, index_warnings = await _discover_with_index(client, request, index)
+    found = _merge_index(outcome.candidates if outcome else [], indexed.companies)
+    fresh = [c for c in found if c.domain not in skip]
+    taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
     ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
-    already_saved = len(run.candidates) - len(fresh)
-    return {
-        "candidates": ranked.candidates,
-        "rejected": {f"sourcing.{k}": v for k, v in run.rejected.items()}
+    ranked = _with_evidence(ranked, indexed.notes)
+    # Only the person's own companies: the wider pass also skips what the first one saw.
+    already_saved = sum(1 for c in found if c.domain in saved)
+    return _Pass(
+        ranked=ranked,
+        rejected={f"sourcing.{k}": v for k, v in (outcome.rejected if outcome else {}).items()}
         | {f"fit.{k}": v for k, v in ranked.rejected.items()}
         | ({"already_saved": already_saved} if already_saved else {}),
-        "search_warnings": list(run.warnings),
-        "timings": timings.stages + match_discovery.sourcing_timings(run),
+        warnings=[*(outcome.warnings if outcome else []), *index_warnings],
+        timings=timings.stages + (match_discovery.sourcing_timings(outcome) if outcome else []),
+        domains={c.domain for c in found},
+    )
+
+
+async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
+    existing = await matching_service.list_existing_company_domains(
+        state.db, user_id=state.user_id, goal_id=state.goal_id
+    )
+    wanted = settings.match_default_company_count
+    client = SourcingClient.from_settings()
+    try:
+        first = await _discover_pass(state, client, wanted=wanted, saved=existing, skip=existing)
+        if first is None:
+            return {"candidates": []}
+        passes = [first]
+        wider = role_widening.adjacent_roles(state.profile.target_roles)
+        if wider and len(first.ranked.candidates) < api_settings.match_widen_below:
+            try:
+                second = await _discover_pass(
+                    state,
+                    client,
+                    wanted=wanted,
+                    saved=existing,
+                    skip=existing | first.domains,
+                    search_roles=wider,
+                    pass_name=".widened",
+                )
+            except match_discovery.DiscoveryFailed:
+                # Only a wider look failed: the matches already found stand.
+                if not first.ranked.candidates:
+                    raise
+                second = None
+                first = replace(first, warnings=[*first.warnings, WIDER_SEARCH_FAILED_WARNING])
+                passes = [first]
+            if second is not None:
+                passes.append(second)
+    finally:
+        await client.aclose()
+
+    ranked = passes[0].ranked
+    rejected = passes[0].rejected
+    for extra in passes[1:]:
+        ranked = match_discovery.merge_ranked(ranked, extra.ranked, wanted=wanted)
+        rejected = _add(rejected, extra.rejected)
+    result: dict[str, Any] = {
+        "candidates": ranked.candidates,
+        "spare_candidates": ranked.spares,
+        "rejected": rejected,
+        "search_warnings": list(dict.fromkeys(w for p in passes for w in p.warnings)),
+        "timings": [t for p in passes for t in p.timings],
     }
+    if not ranked.candidates:
+        result["suggestions"] = match_suggestions.suggest(state.profile, rejected)
+    result["nudges"] = [
+        {"text": c.text, "action": c.action}
+        for c in coach.nudges_for("matching", state.profile, rejected)
+    ]
+    return result
 
 
 @logged_step("discover_candidates")
@@ -196,7 +365,7 @@ async def discover_candidates(state: CompanyMatchState) -> dict[str, Any]:
     resolved_domains = await asyncio.gather(*(_resolve_domain(posting) for posting in attempted))
 
     existing_domains = await matching_service.list_existing_company_domains(
-        state.db, user_id=state.user_id
+        state.db, user_id=state.user_id, goal_id=state.goal_id
     )
     seen_this_run: set[str] = set()
     candidates: list[MatchCandidate] = []

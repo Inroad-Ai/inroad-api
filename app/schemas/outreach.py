@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.pipeline import PipelineRunOut
+from app.schemas.pipeline import PipelineRunOut, RunStep
 
 
 class OutreachChannel(StrEnum):
@@ -40,8 +40,15 @@ class OutreachDraftOut(BaseModel):
     body: str
     # Set on a successful send, cleared by any edit or redraft.
     sent_at: datetime | None = None
+    # When the user asked for it to go out; cleared by a send, edit or cancel.
+    scheduled_for: datetime | None = None
+    # Why a scheduled email did not go, or why its time moved.
+    send_error: str | None = None
     created_at: datetime
     updated_at: datetime
+    # Saved anyway. "message_too_similar": this email reads almost like one
+    # already sent, which mail filters notice.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class OutreachDraftRunResult(PipelineRunOut):
@@ -49,6 +56,8 @@ class OutreachDraftRunResult(PipelineRunOut):
     # Empty until the run completes; a completed draft run always carries
     # both channel rows at the sequence position it drafted.
     drafts: list[OutreachDraftOut] = Field(default_factory=list)
+    # What the job is doing, so the page can show it while it waits.
+    steps: list[RunStep] = Field(default_factory=list)
 
 
 class OutreachDraftEdit(BaseModel):
@@ -78,3 +87,27 @@ class GmailDraftOut(BaseModel):
 class GmailSendOut(BaseModel):
     message_id: str
     thread_id: str
+
+
+class WaitingDraft(BaseModel):
+    """A draft waiting for the person in Review: who, where, and what it says."""
+
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    # None for a person a meet people search found.
+    company_id: UUID | None = None
+    company_domain: str | None = None
+    company_name: str | None = None
+    sequence_index: int
+    subject: str | None = None
+    body: str
+    created_at: datetime
+
+
+class ReviewQueue(BaseModel):
+    items: list[WaitingDraft]
+
+
+class ScheduleSendIn(BaseModel):
+    send_at: datetime

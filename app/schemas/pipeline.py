@@ -38,6 +38,31 @@ class LeftOut(BaseModel):
     count: int
 
 
+class Nudge(BaseModel):
+    """One profile change that would open more up, and the page action for it."""
+
+    text: str
+    action: Literal[
+        "add_where",
+        "add_remote",
+        "open_relocation",
+        "pick_regions",
+        "add_role",
+        "check_history",
+        "add_skills",
+        "add_history",
+        "add_projects",
+    ]
+
+
+class RunStep(BaseModel):
+    """One thing inroad-agents did or is doing for a handed-off run."""
+
+    label: str
+    state: Literal["running", "done", "failed"]
+    detail: str | None = None
+
+
 class MatchRunResult(PipelineRunOut):
     # Filled as soon as the matches are saved, while their research is still
     # running; empty on a run that matched nothing, which is a valid, honest
@@ -52,6 +77,12 @@ class MatchRunResult(PipelineRunOut):
     # Why the list may be incomplete, in words for the user (searches that did
     # not answer): an empty result must not read as "nothing fits you".
     notes: list[str] = Field(default_factory=list)
+    # What to change on the profile when nothing fit, from why the openings
+    # were left out: a way forward, never a lowered bar.
+    suggestions: list[str] = Field(default_factory=list)
+    # The same changes as suggestions, kept even when matches were found, each with
+    # the profile action that does it.
+    nudges: list[Nudge] = Field(default_factory=list)
     # Where the scan is, for a progress line: "searching" until the job-board
     # search and checks are done, "ranking" until the matches are saved,
     # "researching" while their reports are written, "done" when it ended.
@@ -60,6 +91,8 @@ class MatchRunResult(PipelineRunOut):
     # matches but an earlier run did: that earlier run's id, so the page can
     # still show its matches. Null otherwise.
     last_with_matches: UUID | None = None
+    # Set only on GET /match/latest while inroad-agents is working on the run.
+    steps: list[RunStep] = Field(default_factory=list)
 
 
 class MatchRunListResponse(BaseModel):

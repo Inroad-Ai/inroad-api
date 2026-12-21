@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import MATCH_PER_USER
+from app.db.session import get_db
+from app.goals import runs, service
+from app.goals.schemas import (
+    GoalCreate,
+    GoalListOut,
+    GoalOrder,
+    GoalOut,
+    GoalUpdate,
+    RunCreate,
+)
+from app.schemas.pipeline import PipelineRunOut
+
+router = APIRouter(prefix="/api/goals", tags=["goals"])
+
+
+@router.get("", response_model=GoalListOut)
+async def list_goals(
+    user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalListOut:
+    return await service.list_goals(db, user_id=user_id)
+
+
+@router.post("", response_model=GoalOut, status_code=status.HTTP_201_CREATED)
+async def create_goal(
+    body: GoalCreate, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalOut:
+    goal = await service.create_goal(db, user_id=user_id, body=body)
+    # Built first: a lost start race rolls back and expires the goal.
+    created = GoalOut.model_validate(goal)
+    await runs.start_first_search(db, user_id=user_id, goal=goal)
+    return created
+
+
+@router.post("/order", response_model=GoalListOut)
+async def reorder_goals(
+    body: GoalOrder, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalListOut:
+    return await service.reorder_goals(db, user_id=user_id, body=body)
+
+
+@router.get("/{goal_id}", response_model=GoalOut)
+async def get_goal(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalOut:
+    return GoalOut.model_validate(await service.get_goal(db, user_id=user_id, goal_id=goal_id))
+
+
+@router.patch("/{goal_id}", response_model=GoalOut)
+async def update_goal(
+    goal_id: UUID,
+    body: GoalUpdate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> GoalOut:
+    return GoalOut.model_validate(
+        await runs.edit_goal(db, user_id=user_id, goal_id=goal_id, body=body)
+    )
+
+
+@router.post("/{goal_id}/pause", response_model=GoalOut)
+async def pause_goal(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalOut:
+    return GoalOut.model_validate(await service.pause_goal(db, user_id=user_id, goal_id=goal_id))
+
+
+@router.post("/{goal_id}/resume", response_model=GoalOut)
+async def resume_goal(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalOut:
+    return GoalOut.model_validate(await service.resume_goal(db, user_id=user_id, goal_id=goal_id))
+
+
+@router.post("/{goal_id}/done", response_model=GoalOut)
+async def finish_goal(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> GoalOut:
+    return GoalOut.model_validate(await service.finish_goal(db, user_id=user_id, goal_id=goal_id))
+
+
+@router.delete("/{goal_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_goal(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> None:
+    await service.delete_goal(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.post(
+    "/{goal_id}/runs",
+    response_model=PipelineRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
+)
+async def start_run(
+    goal_id: UUID,
+    body: RunCreate,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/runs/latest", response_model=PipelineRunOut)
+async def latest_run(
+    goal_id: UUID,
+    kind: str,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.get_latest_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/runs/{run_id}", response_model=PipelineRunOut)
+async def get_run(
+    goal_id: UUID,
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    run = await runs.get_goal_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return PipelineRunOut.model_validate(run)

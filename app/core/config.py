@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,8 +26,25 @@ def _float_env(name: str, default: float) -> float:
         return default
 
 
+_ORIGIN = re.compile(r"https?://[^/\s,*]+")
+
+
+def _origins_env(name: str, default: str) -> tuple[str, ...]:
+    # Browsers never send a trailing slash, and a bad entry would never match, so fail at startup.
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        raw = default
+    origins = tuple(dict.fromkeys(o.strip().rstrip("/") for o in raw.split(",") if o.strip()))
+    for origin in origins:
+        if not _ORIGIN.fullmatch(origin):
+            raise ValueError(f"{name}: '{origin}' is not an origin like https://app.example.com")
+    return origins or (default,)
+
+
 # A match run never lists more companies than this, whatever the env says.
 MAX_MATCHED_COMPANIES = 10
+# A first scan researches this many in full; a handful done properly beats ten half-filled.
+DEFAULT_MATCHED_COMPANIES = 3
 
 
 def _int_env(name: str, default: int) -> int:
@@ -67,7 +85,7 @@ class Settings:
 
     cache_ttl_seconds: float
     history_limit: int
-    allowed_origin: str
+    allowed_origins: tuple[str, ...]
 
     olostep_api_key: str
     olostep_base_url: str
@@ -144,7 +162,7 @@ class Settings:
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             cache_ttl_seconds=_float_env("CACHE_TTL_SECONDS", 3600.0),
             history_limit=_int_env("HISTORY_LIMIT", 20),
-            allowed_origin=os.getenv("ALLOWED_ORIGIN", "http://localhost:3000"),
+            allowed_origins=_origins_env("ALLOWED_ORIGIN", "http://localhost:3000"),
             olostep_api_key=os.getenv("OLOSTEP_API_KEY", ""),
             olostep_base_url=os.getenv("OLOSTEP_BASE_URL", "https://api.olostep.com/v1"),
             olostep_timeout=_float_env("OLOSTEP_TIMEOUT_SECONDS", 15.0),
@@ -160,7 +178,7 @@ class Settings:
             match_default_company_count=max(
                 1,
                 min(
-                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", MAX_MATCHED_COMPANIES),
+                    _int_env("MATCH_DEFAULT_COMPANY_COUNT", DEFAULT_MATCHED_COMPANIES),
                     MAX_MATCHED_COMPANIES,
                 ),
             ),

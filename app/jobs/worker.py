@@ -3,38 +3,77 @@ own process alongside the FastAPI app - not started by it."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from arq import func
 from arq.connections import RedisSettings
 
+from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
+from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
+from app.jobs.check_replies import check_user_replies_job
+from app.jobs.check_replies import cron_job as check_replies_cron
 from app.jobs.chip_live_search import chip_live_search_job
+from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
-from app.jobs.match_companies import match_companies
+from app.jobs.onboarding_lookup import onboarding_lookup_job
 from app.jobs.parse_career_arc import parse_career_arc_job
+from app.jobs.research_agent_matches import (
+    TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
+)
+from app.jobs.research_agent_matches import research_agent_matches
+from app.jobs.send_scheduled import cron_job as send_scheduled_cron
+from app.jobs.send_scheduled import send_user_due_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
 from app.jobs.sync_opportunities import sync_opportunities
 from app.jobs.sync_ratings import sync_ratings
 from app.jobs.timeouts import (
     CAREER_ARC_PARSE_TIMEOUT_SECONDS,
     JOB_TIMEOUT_SECONDS,
+    ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS,
     OUTREACH_DRAFT_TIMEOUT_SECONDS,
 )
+from app.journeys.loader import worker_functions
 from app.services.research_jobs import complete_company_research
+
+
+async def _on_startup(ctx: dict[str, Any]) -> None:
+    # Jobs and crons that queue work (the pending-runs dispatcher above all) use the shared pool.
+    await startup_arq_pool()
+
+
+async def _on_shutdown(ctx: dict[str, Any]) -> None:
+    await shutdown_arq_pool()
 
 
 class WorkerSettings:
     functions = [
-        match_companies,
         chip_live_search_job,
         complete_company_research,
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.
         func(sync_ratings, keep_result=0),
         func(draft_outreach_job, timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
+        func(onboarding_lookup_job, timeout=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS),
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
+        func(research_agent_matches, timeout=RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS),
+        # Never retried: an email that may have gone out must not go twice. No kept
+        # result: the same job id must be free for the next minute.
+        func(send_user_due_job, max_tries=1, keep_result=0),
+        func(check_user_replies_job, timeout=300),
+        *worker_functions(),
     ]
-    cron_jobs = [sync_opportunities_cron(), expire_stale_runs_cron()]
+    cron_jobs = [
+        sync_opportunities_cron(),
+        expire_stale_runs_cron(),
+        dispatch_pending_runs_cron(),
+        agents_daily_review_cron(),
+        check_replies_cron(),
+        send_scheduled_cron(),
+    ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     job_timeout = JOB_TIMEOUT_SECONDS
+    on_startup = _on_startup
+    on_shutdown = _on_shutdown

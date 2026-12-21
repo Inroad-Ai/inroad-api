@@ -65,35 +65,44 @@ def _to_out(row: Notification) -> NotificationOut:
 
 
 async def list_notifications(
-    db: AsyncSession, *, user_id: UUID, cursor: str | None, limit: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, cursor: str | None, limit: int
 ) -> NotificationPage:
     before = decode_cursor(cursor) if cursor else None
-    rows = await notifications_db.list_page(db, user_id=user_id, before=before, limit=limit)
+    rows = await notifications_db.list_page(
+        db, user_id=user_id, before=before, limit=limit, goal_id=goal_id
+    )
     last = rows[-1] if len(rows) == limit else None
     return NotificationPage(
         items=[_to_out(row) for row in rows],
         next_cursor=encode_cursor(last.created_at, last.id) if last else None,
-        unread_count=await notifications_db.unread_count(db, user_id=user_id),
+        unread_count=await notifications_db.unread_count(db, user_id=user_id, goal_id=goal_id),
     )
 
 
-async def unread_count(db: AsyncSession, *, user_id: UUID) -> UnreadCount:
-    return UnreadCount(unread_count=await notifications_db.unread_count(db, user_id=user_id))
+async def unread_count(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> UnreadCount:
+    return UnreadCount(
+        unread_count=await notifications_db.unread_count(db, user_id=user_id, goal_id=goal_id)
+    )
 
 
-async def mark_all_seen(db: AsyncSession, *, user_id: UUID) -> UnreadCount:
-    await notifications_db.mark_all_seen(db, user_id=user_id)
+async def mark_all_seen(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> UnreadCount:
+    await notifications_db.mark_all_seen(db, user_id=user_id, goal_id=goal_id)
     await db.commit()
-    return await unread_count(db, user_id=user_id)
+    return await unread_count(db, user_id=user_id, goal_id=goal_id)
 
 
 async def record_action(
-    db: AsyncSession, *, user_id: UUID, notification_id: UUID, action: NotificationAction
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    notification_id: UUID,
+    action: NotificationAction,
 ) -> None:
     """Also marks it seen. Forwarded to inroad-intelligence by the next sync,
     where a dismissal stops that company being matched for this user."""
     found = await notifications_db.record_action(
-        db, user_id=user_id, notification_id=notification_id, action=action.value
+        db, user_id=user_id, notification_id=notification_id, action=action.value, goal_id=goal_id
     )
     if not found:
         raise _NOT_FOUND

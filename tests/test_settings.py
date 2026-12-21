@@ -3,6 +3,7 @@ update round trip, and that it's scoped per user."""
 
 from __future__ import annotations
 
+from app.core.settings import settings as app_settings
 from app.schemas.settings import FollowUpCadence
 from app.services import settings as settings_service
 from tests.helpers import make_user
@@ -14,7 +15,7 @@ async def test_a_fresh_account_reads_as_the_default_cadence(db_session):
     settings = await settings_service.get_settings(db_session, user_id=user_id)
 
     assert settings.follow_up_cadence == FollowUpCadence.standard
-    assert settings.max_sequence_index == 5
+    assert settings.max_sequence_index == 2
 
 
 async def test_updating_persists_and_is_read_back(db_session):
@@ -24,11 +25,11 @@ async def test_updating_persists_and_is_read_back(db_session):
         db_session, user_id=user_id, follow_up_cadence=FollowUpCadence.aggressive
     )
     assert updated.follow_up_cadence == FollowUpCadence.aggressive
-    assert updated.max_sequence_index == 6
+    assert updated.max_sequence_index == 3
 
     reread = await settings_service.get_settings(db_session, user_id=user_id)
     assert reread.follow_up_cadence == FollowUpCadence.aggressive
-    assert reread.max_sequence_index == 6
+    assert reread.max_sequence_index == 3
 
 
 async def test_light_cadence_has_the_smallest_limit(db_session):
@@ -38,7 +39,18 @@ async def test_light_cadence_has_the_smallest_limit(db_session):
         db_session, user_id=user_id, follow_up_cadence=FollowUpCadence.light
     )
 
-    assert updated.max_sequence_index == 3
+    assert updated.max_sequence_index == 1
+
+
+async def test_a_cadence_never_offers_more_than_the_send_limit(db_session, monkeypatch):
+    monkeypatch.setattr(app_settings, "followups_max", 2)
+    user_id = await make_user(db_session, "clamp@settings.test")
+
+    updated = await settings_service.update_settings(
+        db_session, user_id=user_id, follow_up_cadence=FollowUpCadence.aggressive
+    )
+
+    assert updated.max_sequence_index == 2
 
 
 async def test_updating_twice_replaces_rather_than_duplicates(db_session):

@@ -7,11 +7,12 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
+from app.models.research_run import ResearchRun
 from app.schemas.company import CompanySort
 
 _SORT_TO_COLUMN = {
@@ -37,28 +38,40 @@ def _like_pattern(search: str) -> str:
     return f"%{escaped}%"
 
 
-async def list_domains(db: AsyncSession, *, user_id: UUID) -> set[str]:
+async def list_domains(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> set[str]:
     """Every domain this user already has saved - the company-match
     pipeline's dedup check against re-surfacing a company they already
     have."""
-    result = await db.execute(select(Company.domain).where(Company.user_id == user_id))
+    result = await db.execute(
+        select(Company.domain).where(Company.user_id == user_id, Company.goal_id == goal_id)
+    )
     return set(result.scalars().all())
 
 
-async def ids_by_domain(db: AsyncSession, *, user_id: UUID) -> dict[str, tuple[UUID, str]]:
+async def ids_by_domain(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> dict[str, tuple[UUID, str]]:
     """This user's companies by domain: (company id, stage)."""
     result = await db.execute(
-        select(Company.domain, Company.id, Company.stage).where(Company.user_id == user_id)
+        select(Company.domain, Company.id, Company.stage).where(
+            Company.user_id == user_id, Company.goal_id == goal_id
+        )
     )
     return {domain: (company_id, stage) for domain, company_id, stage in result.all()}
 
 
-async def followed_domains(db: AsyncSession, *, user_id: UUID, limit: int) -> list[str]:
+async def followed_domains(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> list[str]:
     """The user's saved companies still in play: closed and rejected ones are
     not followed for opportunity alerts."""
     result = await db.execute(
         select(Company.domain)
-        .where(Company.user_id == user_id, Company.stage.not_in(("closed", "rejected")))
+        .where(
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            Company.stage.not_in(("closed", "rejected")),
+        )
         .distinct()
         .order_by(Company.domain)
         .limit(limit)
@@ -70,6 +83,7 @@ async def list_companies(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     search: str | None,
     stage: str | None,
     sort: CompanySort,
@@ -77,7 +91,7 @@ async def list_companies(
     page_size: int,
 ) -> tuple[list[Company], int]:
     """Returns (rows, total_count) for one page of the caller's companies."""
-    filters = [Company.user_id == user_id]
+    filters = [Company.user_id == user_id, Company.goal_id == goal_id]
     if search:
         filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
     if stage:
@@ -95,17 +109,21 @@ async def list_companies(
     return list(result.scalars().all()), total or 0
 
 
-async def get_company(db: AsyncSession, *, user_id: UUID, company_id: UUID) -> Company | None:
+async def get_company(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> Company | None:
     """None whether the row is missing or just someone else's: a guessed id
     must not confirm another user's data exists."""
     result = await db.execute(
-        select(Company).where(Company.id == company_id, Company.user_id == user_id)
+        select(Company).where(
+            Company.id == company_id, Company.user_id == user_id, Company.goal_id == goal_id
+        )
     )
     return result.scalar_one_or_none()
 
 
 async def upsert_company(
-    db: AsyncSession, *, user_id: UUID, domain: str, values: dict[str, Any]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, domain: str, values: dict[str, Any]
 ) -> Company:
     """`values` excludes stage/contacted_at/notes, and the DO UPDATE arm only
     writes the keys it's given, so re-researching can't reset pipeline state.
@@ -113,15 +131,15 @@ async def upsert_company(
     Does not commit: the caller pairs this with a research_runs insert and
     commits both together, so a company is never saved without its run.
     """
-    # ON CONFLICT targets (user_id, domain), which is also what scopes the
+    # ON CONFLICT targets (user_id, goal_id, domain), which is also what scopes the
     # update - a caller can only ever land on their own row.
     # updated_at is set by hand because onupdate=now() never fires on the DO
     # UPDATE arm of an upsert.
     statement = (
         insert(Company)
-        .values(user_id=user_id, domain=domain, **values)
+        .values(user_id=user_id, goal_id=goal_id, domain=domain, **values)
         .on_conflict_do_update(
-            index_elements=[Company.user_id, Company.domain],
+            index_elements=[Company.user_id, Company.goal_id, Company.domain],
             set_={**values, "updated_at": func.now()},
         )
         .returning(Company)
@@ -132,15 +150,32 @@ async def upsert_company(
     return result.scalar_one()
 
 
+async def delete_if_unresearched(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+) -> bool:
+    """Removes a saved match nothing was ever researched for. A company with
+    any research run stays, whoever saved it."""
+    researched = select(ResearchRun.id).where(ResearchRun.company_id == Company.id).exists()
+    result = await db.execute(
+        delete(Company).where(
+            Company.id == company_id,
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            ~researched,
+        )
+    )
+    return result.rowcount > 0
+
+
 async def update_company(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, values: dict[str, Any]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, values: dict[str, Any]
 ) -> Company | None:
     """None rather than raising when the row isn't the caller's, so callers
     can phrase their own 404. user_id is in the WHERE clause, not just checked
     beforehand, so the write itself can't cross accounts."""
     statement = (
         update(Company)
-        .where(Company.id == company_id, Company.user_id == user_id)
+        .where(Company.id == company_id, Company.user_id == user_id, Company.goal_id == goal_id)
         .values(**values, updated_at=func.now())
         .returning(Company)
     )
@@ -153,13 +188,13 @@ async def update_company(
 
 
 async def list_stage_rows_for_overview(
-    db: AsyncSession, *, user_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
 ) -> list[tuple[str, datetime | None, datetime]]:
     """Every row's stage/contacted_at/created_at in one round trip; the
     service aggregates in memory rather than one count query per bucket."""
     result = await db.execute(
         select(Company.stage, Company.contacted_at, Company.created_at).where(
-            Company.user_id == user_id
+            Company.user_id == user_id, Company.goal_id == goal_id
         )
     )
     return [tuple(row) for row in result.all()]

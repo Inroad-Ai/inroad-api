@@ -15,7 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -27,6 +27,8 @@ ROLE_VALUES = (
     "hr",
     "recruiter",
     "employee",
+    # A meet people person: no company role.
+    "other",
 )
 
 STAGE_VALUES = (
@@ -64,8 +66,12 @@ class Person(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    company_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
+    # Null for a meet people person an event or article names: no company row.
+    company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=True
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     role_category: Mapped[str] = mapped_column(Text, nullable=False)
@@ -100,6 +106,21 @@ class Person(Base):
         Boolean, nullable=False, server_default=text("false")
     )
     stage: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'found'"))
+    # Meet people (pipelines/meet_people/): the organization as the page names
+    # it, the person's links, which sources found them, and the fit.
+    org_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    org_domain: Mapped[str | None] = mapped_column(Text, nullable=True)
+    headline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    links: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    found_by: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
+    fit_score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    why: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The checks behind fit_score: [{criterion, result, evidence, points}].
+    fit_breakdown: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True
+    )
     # First transition into 'contacted' only, same rule as companies.contacted_at.
     contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -110,6 +131,7 @@ class Person(Base):
     )
 
     __table_args__ = (
+        Index("people_user_goal_idx", "user_id", "goal_id"),
         UniqueConstraint("company_id", "dedup_key", name="people_company_dedup_key_key"),
         CheckConstraint(_in_list("role_category", ROLE_VALUES), name="people_role_category_check"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="people_stage_check"),
@@ -121,4 +143,12 @@ class Person(Base):
             f"outcome is null or {_in_list('outcome', OUTCOME_VALUES)}", name="people_outcome_check"
         ),
         Index("people_user_company_idx", "user_id", "company_id"),
+        # sha1(goal_id:name:org)[:16] for people without a company.
+        Index(
+            "people_goal_dedup_no_company_key",
+            "goal_id",
+            "dedup_key",
+            unique=True,
+            postgresql_where=text("company_id IS NULL"),
+        ),
     )

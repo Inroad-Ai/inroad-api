@@ -1,0 +1,322 @@
+"""Request and response shapes for /internal/v1 (inroad-agents' tools) and
+/api/ask (Ask Inroad)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
+
+from app.schemas.profile import (
+    RegionOption,
+    WorkPreferenceOption,
+    anywhere_stands_alone,
+    known_places,
+)
+
+
+class GoalBrief(BaseModel):
+    id: UUID
+    journey: str
+    title: str
+    intent: dict[str, Any]
+    intent_version: int
+    status: str
+    priority: int
+
+
+class ProfileBrief(BaseModel):
+    """The minimum an agent needs: never resume text, history, name or contact details."""
+
+    target_roles: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    location: str | None = None
+    work_preference: list[str] = Field(default_factory=list)
+    regions: list[str] = Field(default_factory=list)
+    excluded_places: list[str] = Field(default_factory=list)
+    # match_fit.experience_years: a number, never the work history it comes from.
+    experience_years: float | None = None
+
+
+class SavedCompany(BaseModel):
+    domain: str
+    name: str | None
+    stage: str | None
+    goal_id: UUID | None
+
+
+class UserContext(BaseModel):
+    profile: ProfileBrief | None
+    goals: list[GoalBrief]
+    saved_companies: list[SavedCompany]
+
+
+class LLMChoiceOut(BaseModel):
+    source: Literal["platform", "user"]
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+
+
+class GoalCreateIn(BaseModel):
+    journey: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=120)
+    intent: dict[str, Any] = Field(default_factory=dict)
+
+
+class MatchIn(BaseModel):
+    domain: str = Field(min_length=3, max_length=253)
+    matched_role_title: str | None = Field(default=None, max_length=300)
+    matched_role_url: str | None = Field(default=None, max_length=2000)
+    fit_score: int | None = Field(default=None, ge=0, le=100)
+    fit_reasons: list[str] = Field(default_factory=list, max_length=10)
+    match_source: str = Field(default="agents", max_length=40)
+
+    @field_validator("matched_role_url")
+    @classmethod
+    def _http_only(cls, value: str | None) -> str | None:
+        # Shown as a link in the web app: anything but http(s) could run script.
+        if value is not None and not value.lower().startswith(("http://", "https://")):
+            raise PydanticCustomError("url_scheme", "matched_role_url must be an http(s) URL")
+        return value
+
+
+class MatchesIn(BaseModel):
+    run_id: UUID | None = None
+    matches: list[MatchIn] = Field(max_length=50)
+
+
+class SavedIds(BaseModel):
+    company_ids: list[UUID]
+
+
+class DraftsIn(BaseModel):
+    # Each draft is a model call on the user's or the platform's key: a few a day,
+    # or one per company of a project the person asked for.
+    limit: int = Field(default=3, ge=1, le=20)
+    domains: list[str] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def _few_without_a_project(self) -> DraftsIn:
+        if self.domains is None and self.limit > 5:
+            raise PydanticCustomError(
+                "drafts_limit", "limit is at most 5 without a list of companies"
+            )
+        return self
+
+
+class CompanyStatus(BaseModel):
+    domain: str
+    researched: bool
+    has_contact: bool
+    # none (never asked), queued, done or failed: a project waits only on queued.
+    research: str = "none"
+
+
+class PeopleIn(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=20)
+
+
+class ResearchQueued(BaseModel):
+    queued: list[str]
+
+
+class PeopleOutcome(BaseModel):
+    domain: str
+    # had_contact, found, no_one, no_key (Hunter not connected), cap_reached,
+    # not_researched or failed: what the project tells the person.
+    outcome: str
+
+
+class PeopleOutcomes(BaseModel):
+    items: list[PeopleOutcome]
+
+
+class CompanyStatusList(BaseModel):
+    items: list[CompanyStatus]
+
+
+class DraftStarted(BaseModel):
+    domain: str
+    kind: Literal["reach_out", "follow_up"]
+    sequence_index: int
+
+
+class DraftsStarted(BaseModel):
+    started: list[DraftStarted]
+
+
+class RunFinishIn(BaseModel):
+    user_id: UUID
+    status: Literal["completed", "failed"]
+    error_code: str | None = Field(default=None, max_length=60)
+
+
+class GoalUpdateIn(BaseModel):
+    """A change to a goal that already exists: its title, and for a job search
+    the roles it looks for."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    target_roles: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
+        default=None, min_length=1, max_length=6
+    )
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> GoalUpdateIn:
+        if self.title is None and self.target_roles is None:
+            raise ValueError("send a title or target_roles")
+        return self
+
+
+class SearchPreferencesIn(BaseModel):
+    """The saved search preferences, each field only when it changes."""
+
+    work_preference: list[WorkPreferenceOption] | None = Field(default=None, max_length=4)
+    regions: list[RegionOption] | None = Field(default=None, max_length=9)
+    excluded_places: list[str] | None = Field(default=None, max_length=60)
+    location: str | None = Field(default=None, max_length=200)
+
+    @field_validator("regions")
+    @classmethod
+    def _anywhere(cls, values: list[RegionOption] | None) -> list[RegionOption] | None:
+        return None if values is None else anywhere_stands_alone(values)
+
+    @field_validator("excluded_places")
+    @classmethod
+    def _places(cls, values: list[str] | None) -> list[str] | None:
+        return known_places(values)
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> SearchPreferencesIn:
+        if not self.model_fields_set:
+            raise ValueError("send at least one preference")
+        return self
+
+
+class SearchPreferencesOut(BaseModel):
+    work_preference: list[str]
+    regions: list[str]
+    excluded_places: list[str]
+    location: str | None
+
+
+class GoalOrderIn(BaseModel):
+    goal_ids: list[UUID] = Field(min_length=1, max_length=20)
+
+
+class AskMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    goal_id: UUID | None = None
+
+
+class AskResumeIn(BaseModel):
+    approval_id: str = Field(min_length=1, max_length=100)
+    decision: Literal["approve", "reject"]
+    edits: dict[str, Any] | None = None
+
+
+class ProjectIn(BaseModel):
+    goal_id: UUID
+    request: str = Field(min_length=2, max_length=500)
+
+
+class ReachOutDomain(BaseModel):
+    domain: str = Field(min_length=3, max_length=253)
+
+
+class ResearchStarted(BaseModel):
+    domain: str
+    created: bool
+
+
+class ResearchProgress(BaseModel):
+    domain: str
+    # none, queued, running, complete or failed (services/research_jobs.py).
+    status: str
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BriefFact(BaseModel):
+    kind: str
+    text: str
+    source: str | None = None
+
+
+class BriefNews(BaseModel):
+    title: str
+    link: str | None = None
+    published: str | None = None
+
+
+class BriefPerson(BaseModel):
+    id: UUID
+    name: str
+    title: str | None = None
+    role: str
+    # 1 is who to write to first; None when not picked.
+    pick_rank: int | None = None
+    why: str | None = None
+    has_email: bool = False
+    linkedin_url: str | None = None
+    source_url: str | None = None
+
+
+class CompanyBrief(BaseModel):
+    """What research found about one company, with sources, and who to contact."""
+
+    domain: str
+    researched: bool
+    name: str | None = None
+    profile: dict[str, Any] = Field(default_factory=dict)
+    facts: list[BriefFact] = Field(default_factory=list)
+    news: list[BriefNews] = Field(default_factory=list)
+    open_roles: int | None = None
+    people: list[BriefPerson] = Field(default_factory=list)
+
+
+class DraftIn(BaseModel):
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=6000)
+
+
+class SendIn(BaseModel):
+    """The text the person approved, sent word for word."""
+
+    sequence_index: int = Field(ge=0, le=5)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=6000)
+
+
+class SentOut(BaseModel):
+    message_id: str
+    thread_id: str
+
+
+class QuietThreadOut(BaseModel):
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    domain: str
+    company_name: str | None = None
+    last_subject: str
+    last_body: str
+    days_quiet: int
+    next_sequence: int
+
+
+class QuietThreads(BaseModel):
+    items: list[QuietThreadOut]
+
+
+class FreshContactOut(BaseModel):
+    person_id: UUID
+    person_name: str
+    person_title: str | None = None
+    domain: str
+    company_name: str | None = None
+
+
+class FreshContacts(BaseModel):
+    items: list[FreshContactOut]

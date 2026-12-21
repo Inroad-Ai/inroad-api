@@ -22,6 +22,7 @@ from app.core.settings import settings
 from app.db import companies as companies_db
 from app.db import profiles as profiles_db
 from app.db.cache import TTLCache
+from app.journeys.job_seeker import service as job_seeker_service
 from app.schemas.discover import (
     AvailableFilters,
     ChipsOut,
@@ -110,8 +111,12 @@ async def profile_chip_filters(
 
 
 async def profile_for(db: AsyncSession, user_id: UUID) -> IntelligenceProfile | None:
-    """The snapshot to rank with. Alerts consent gates the sync, not ranking."""
-    return await build_profile(db, user_id=user_id)
+    """The snapshot to rank with, from the person's default job search. Alerts
+    consent gates the sync, not ranking."""
+    goal = await job_seeker_service.current_default_goal(db, user_id=user_id)
+    if goal is None:
+        return None
+    return await build_profile(db, user_id=user_id, goal_id=goal.id)
 
 
 def as_list(value: FilterValue | None) -> list[str]:
@@ -368,7 +373,8 @@ async def save_results(
     db: AsyncSession, user_id: UUID, body: SaveResultsIn, *, redis: Any | None = None
 ) -> SaveResultsOut:
     """Saves each new company, then queues research for just those when asked."""
-    saved = await companies_db.list_domains(db, user_id=user_id)
+    goal = await job_seeker_service.default_goal(db, user_id=user_id)
+    saved = await companies_db.list_domains(db, user_id=user_id, goal_id=goal.id)
     fresh: list[str] = []
     for item in body.items:
         domain = normalize_domain(item.domain)
@@ -377,6 +383,7 @@ async def save_results(
         await companies_service.save_matched_company(
             db,
             user_id=user_id,
+            goal_id=goal.id,
             domain=domain,
             matched_role_title=item.title,
             matched_role_url=item.url,
@@ -393,7 +400,7 @@ async def save_results(
     if researching:
         pool = redis if redis is not None else get_arq_pool()
         for domain in fresh:
-            await research_jobs.start(pool, user_id=user_id, domain=domain)
+            await research_jobs.start(pool, user_id=user_id, goal_id=goal.id, domain=domain)
     return SaveResultsOut(
         saved=len(fresh), already_saved=len(body.items) - len(fresh), researching=researching
     )

@@ -28,6 +28,7 @@ from app.services import opportunity_sync
 from app.services import settings as settings_service
 from app.services.intelligence_client import IntelligenceClient
 from tests.fake_intelligence import BASE, FakeIntelligence, same_session
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 
@@ -47,6 +48,7 @@ async def opted_in_user(db, email: str, **profile: Any) -> uuid.UUID:  # type: i
         )
     )
     await db.flush()
+    await goal_id_for(db, user_id)
     await settings_service.update_settings(db, user_id=user_id, opportunity_alerts_enabled=True)
     return user_id
 
@@ -80,7 +82,9 @@ async def test_the_snapshot_holds_only_roles_skills_location_preference_domains_
     )
     await db_session.flush()
 
-    profile = await opportunity_sync.build_profile(db_session, user_id=user_id)
+    profile = await opportunity_sync.build_profile(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
 
     assert profile.model_dump() == {
         "target_roles": ["Backend Engineer"],
@@ -97,9 +101,23 @@ async def test_a_user_without_a_profile_still_gets_their_saved_companies(db_sess
     user_id = await make_user(db_session, "bare@opps.test")
     db_session.add(Company(user_id=user_id, domain="acme.com"))
     await db_session.flush()
-    profile = await opportunity_sync.build_profile(db_session, user_id=user_id)
+    profile = await opportunity_sync.build_profile(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     assert (profile.target_roles, profile.followed_domains) == ([], ["acme.com"])
     assert profile.years_experience is None
+
+
+async def test_years_typed_in_readiness_cross_when_no_dated_job_gives_them(db_session):
+    user_id = await make_user(db_session, "typed-years@opps.test")
+    db_session.add(
+        Profile(user_id=user_id, first_name="A", last_name="B", email="a@b.test", stated_years=4.0)
+    )
+    await db_session.flush()
+    profile = await opportunity_sync.build_profile(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
+    assert profile.years_experience == 4.0
 
 
 # --- pushing snapshots ----------------------------------------------------------------
@@ -119,6 +137,25 @@ async def test_opted_in_users_are_pushed_once_until_their_profile_changes(db_ses
     assert (first["pushed"], again["pushed"], changed["pushed"]) == (1, 0, 1)
     assert list(fake.profiles) == [str(user_id)]
     assert fake.profiles[str(user_id)]["followed_domains"] == ["new.com"]
+
+
+async def test_a_user_whose_goal_cannot_be_made_does_not_stop_the_others(db_session, monkeypatch):
+    fake = FakeIntelligence()
+    stuck = await opted_in_user(db_session, "stuck@opps.test")
+    fine = await opted_in_user(db_session, "fine@opps.test")
+    original = opportunity_sync.job_seeker_service.current_default_goal
+
+    async def default_goal(db, *, user_id):
+        if user_id == stuck:
+            raise AppError("goal_limit_reached", "full", status_code=409)
+        return await original(db, user_id=user_id)
+
+    monkeypatch.setattr(opportunity_sync.job_seeker_service, "current_default_goal", default_goal)
+
+    out = await sync(db_session, fake)
+
+    assert out["pushed"] == 1
+    assert list(fake.profiles) == [str(fine)]
 
 
 async def test_opting_out_deletes_the_copy_in_intelligence(db_session):
@@ -168,7 +205,11 @@ async def test_matches_become_notifications_for_users_still_opted_in(db_session,
     pulls = [r for r in fake.requests if r == "GET /v1/matches"]
     assert len(pulls) == 4  # two pages, then resumed from the stored cursor
     page = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=None, limit=20
+        db_session,
+        user_id=user_id,
+        cursor=None,
+        limit=20,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert page.unread_count == 4
     first = page.items[0]
@@ -192,7 +233,11 @@ async def test_a_match_keeps_its_companys_hiring_evidence(db_session):
     await sync(db_session, fake)
 
     page = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=None, limit=20
+        db_session,
+        user_id=user_id,
+        cursor=None,
+        limit=20,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     (item,) = page.items
     assert item.intent == 0.88
@@ -207,7 +252,11 @@ async def test_a_match_from_before_evidence_reads_with_none(db_session):
     fake.add_match(user_id)
     await sync(db_session, fake)
     page = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=None, limit=20
+        db_session,
+        user_id=user_id,
+        cursor=None,
+        limit=20,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert (page.items[0].intent, page.items[0].evidence) == (None, [])
 
@@ -233,17 +282,29 @@ async def test_every_action_reaches_intelligence_and_a_quiet_run_sends_nothing(d
     await sync(db_session, fake)
     (item,) = (
         await notifications_service.list_notifications(
-            db_session, user_id=user_id, cursor=None, limit=20
+            db_session,
+            user_id=user_id,
+            cursor=None,
+            limit=20,
+            goal_id=await goal_id_for(db_session, user_id),
         )
     ).items
 
     await notifications_service.record_action(
-        db_session, user_id=user_id, notification_id=item.id, action=NotificationAction.opened
+        db_session,
+        user_id=user_id,
+        notification_id=item.id,
+        action=NotificationAction.opened,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     opened = await sync(db_session, fake)
     quiet = await sync(db_session, fake)
     await notifications_service.record_action(
-        db_session, user_id=user_id, notification_id=item.id, action=NotificationAction.dismissed
+        db_session,
+        user_id=user_id,
+        notification_id=item.id,
+        action=NotificationAction.dismissed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     await sync(db_session, fake)
 
@@ -256,7 +317,9 @@ async def test_feedback_for_a_match_intelligence_no_longer_has_is_settled(db_ses
     user_id = await opted_in_user(db_session, "gone@opps.test")
     match_id = fake.add_match(user_id)
     await sync(db_session, fake)
-    await notifications_service.mark_all_seen(db_session, user_id=user_id)
+    await notifications_service.mark_all_seen(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     fake.missing.add(match_id)
 
     first = await sync(db_session, fake)
@@ -350,17 +413,33 @@ async def test_notifications_page_newest_first_and_leave_out_dismissed(db_sessio
     user_id = await opted_in_user(db_session, "page@opps.test")
     ids = await stored(db_session, user_id, 5)
     await notifications_service.record_action(
-        db_session, user_id=user_id, notification_id=ids[1], action=NotificationAction.dismissed
+        db_session,
+        user_id=user_id,
+        notification_id=ids[1],
+        action=NotificationAction.dismissed,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     first = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=None, limit=2
+        db_session,
+        user_id=user_id,
+        cursor=None,
+        limit=2,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     second = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=first.next_cursor, limit=2
+        db_session,
+        user_id=user_id,
+        cursor=first.next_cursor,
+        limit=2,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     third = await notifications_service.list_notifications(
-        db_session, user_id=user_id, cursor=second.next_cursor, limit=2
+        db_session,
+        user_id=user_id,
+        cursor=second.next_cursor,
+        limit=2,
+        goal_id=await goal_id_for(db_session, user_id),
     )
 
     assert [i.id for i in first.items + second.items] == [ids[0], ids[2], ids[3], ids[4]]
@@ -371,8 +450,14 @@ async def test_notifications_page_newest_first_and_leave_out_dismissed(db_sessio
 async def test_marking_all_seen_clears_the_unread_count(db_session):
     user_id = await opted_in_user(db_session, "seen@opps.test")
     await stored(db_session, user_id, 2)
-    assert (await notifications_service.unread_count(db_session, user_id=user_id)).unread_count == 2
-    after = await notifications_service.mark_all_seen(db_session, user_id=user_id)
+    assert (
+        await notifications_service.unread_count(
+            db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+        )
+    ).unread_count == 2
+    after = await notifications_service.mark_all_seen(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     assert after.unread_count == 0
 
 
@@ -386,10 +471,15 @@ async def test_another_users_notification_is_not_found(db_session):
             user_id=stranger,
             notification_id=notification_id,
             action=NotificationAction.dismissed,
+            goal_id=await goal_id_for(db_session, stranger),
         )
     assert error.value.code == "notification_not_found"
     page = await notifications_service.list_notifications(
-        db_session, user_id=stranger, cursor=None, limit=20
+        db_session,
+        user_id=stranger,
+        cursor=None,
+        limit=20,
+        goal_id=await goal_id_for(db_session, stranger),
     )
     assert page.items == []
 
@@ -399,7 +489,11 @@ async def test_a_cursor_this_api_did_not_issue_is_rejected(db_session, cursor):
     user_id = await make_user(db_session, "cursor@opps.test")
     with pytest.raises(AppError) as error:
         await notifications_service.list_notifications(
-            db_session, user_id=user_id, cursor=cursor, limit=20
+            db_session,
+            user_id=user_id,
+            cursor=cursor,
+            limit=20,
+            goal_id=await goal_id_for(db_session, user_id),
         )
     assert error.value.status_code == 422
 
@@ -433,5 +527,7 @@ async def test_places_left_out_cross_as_country_codes(db_session):
     )
     profile.excluded_places = ["IN", "north_america"]
     await db_session.flush()
-    built = await opportunity_sync.build_profile(db_session, user_id=user_id)
+    built = await opportunity_sync.build_profile(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
     assert built.excluded_countries == ["CA", "IN", "US"]

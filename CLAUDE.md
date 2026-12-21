@@ -82,7 +82,13 @@ silently is not.
 - `services/` — business logic. Should not know it's running behind FastAPI.
 - `pipelines/` — LangGraph graph definitions and nodes for the research and
   outreach agents. A node calls a service or the shared LLM provider
-  interface, never Postgres or Olostep directly.
+  interface, never Postgres or Olostep directly. A user journey has its own
+  folder, `pipelines/<journey>/`, with the same layers inside it. Code only
+  that journey uses stays there; code others use too stays in the layers here
+  and is imported. One journey never imports from another. The first is
+  `pipelines/founder_customers/` (see its README), plugged in by
+  `journeys/founder/`. The second is `pipelines/meet_people/`, plugged in by
+  `journeys/meet_people/`.
 - `schemas/` — every request/response gets a Pydantic model here. Nothing
   crosses a router boundary without one.
 - `db/` — the only layer allowed to touch Postgres directly. Services call
@@ -224,9 +230,12 @@ By default this repo does not crawl or extract company data itself:
 
 ## Email
 
-- Gmail API via OAuth with the `gmail.send` scope. Never SMTP with app
-  passwords, that path is explicitly rejected, see `inroad-docs`'s
-  `project-overview.md` for why.
+- Gmail API via OAuth. Never SMTP with app passwords, that path is
+  explicitly rejected, see `inroad-docs`'s `project-overview.md` for why.
+- Scopes: the dedicated sender for auth mail uses `gmail.send`. A person's
+  own mailbox uses `gmail.compose` (draft and send) and `gmail.metadata`
+  (message headers only, to notice replies; never bodies). Nothing is sent
+  without the person approving it.
 
 ## API client
 

@@ -1,0 +1,96 @@
+"""Finishing onboarding: one call saves the profile, creates the goal for the
+chosen journey, starts its first search if it has one, and drops the draft.
+Safe to send twice: a second call finds what the first made."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.goals import db as goals_db
+from app.goals import service as goals_service
+from app.goals.runs import STARTABLE_BY_GOAL, start_goal_run
+from app.goals.schemas import GoalCreate, GoalOut
+from app.journeys.registry import get_journey
+from app.models.goal import Goal
+from app.models.pipeline_run import PipelineRun
+from app.schemas.onboarding import OnboardingCompleteIn, OnboardingCompleteOut
+from app.schemas.pipeline import PipelineRunOut
+from app.schemas.profile import ProfileOut
+from app.services import profile as profile_service
+from app.services.onboarding import drafts
+from app.services.pipeline_runs import QUEUE_UNAVAILABLE
+
+logger = logging.getLogger(__name__)
+
+
+async def _existing_goal(db: AsyncSession, *, user_id: UUID, journey: str) -> Goal | None:
+    goals = await goals_db.list_goals(db, user_id=user_id)
+    return next((g for g in goals if g.journey == journey and g.status != "done"), None)
+
+
+async def _create_goal(db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn) -> Goal:
+    spec = get_journey(body.journey)
+    try:
+        return await goals_service.create_goal(
+            db,
+            user_id=user_id,
+            body=GoalCreate(
+                journey=body.journey,
+                title=body.title.strip() or spec.default_title or spec.label,
+                intent=body.intent,
+            ),
+        )
+    except AppError as exc:
+        # A parallel submit made it first.
+        goal = await _existing_goal(db, user_id=user_id, journey=body.journey)
+        if exc.code != "goal_duplicate" or goal is None:
+            raise
+        return goal
+
+
+async def _start_first_search(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, journey: str
+) -> PipelineRun | None:
+    kinds = [k for k in get_journey(journey).run_kinds if k in STARTABLE_BY_GOAL]
+    if not kinds:
+        return None
+    try:
+        return await start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kinds[0])
+    except AppError as exc:
+        # The profile and goal are saved; the dashboard can start the search.
+        if exc.code != QUEUE_UNAVAILABLE.code:
+            raise
+        logger.warning("first search was not started for user %s", user_id)
+        return None
+
+
+async def complete(
+    db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn, start_search: bool = True
+) -> OnboardingCompleteOut:
+    # Checked first so a bad answer saves nothing.
+    goals_service.validate_intent(body.journey, body.intent)
+
+    goal = await _existing_goal(db, user_id=user_id, journey=body.journey)
+    onboarded = bool(await goals_db.list_goals(db, user_id=user_id))
+    if onboarded and await profile_service.has_profile(db, user_id=user_id):
+        # Already onboarded, on any journey: keep the stored profile.
+        profile = await profile_service.get_profile(db, user_id=user_id)
+    else:
+        profile = await profile_service.save_profile(db, user_id=user_id, data=body.profile)
+    if goal is None:
+        goal = await _create_goal(db, user_id=user_id, body=body)
+    # Built before the run starts: a lost start race rolls back and expires these.
+    profile_out = ProfileOut.from_profile(profile)
+    goal_out = GoalOut.model_validate(goal)
+    run = (
+        await _start_first_search(db, user_id=user_id, goal_id=goal.id, journey=goal.journey)
+        if start_search
+        else None
+    )
+    run_out = PipelineRunOut.model_validate(run) if run is not None else None
+    await drafts.discard(db, user_id=user_id)
+    return OnboardingCompleteOut(profile=profile_out, goal=goal_out, run=run_out)

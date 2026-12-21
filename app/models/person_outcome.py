@@ -37,6 +37,9 @@ class PersonOutcome(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     outcome: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -54,6 +57,7 @@ class PersonOutcome(Base):
     was_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
+        Index("person_outcomes_user_goal_idx", "user_id", "goal_id"),
         CheckConstraint(in_list("outcome", OUTCOME_VALUES), name="person_outcomes_outcome_check"),
         Index("person_outcomes_person_idx", "person_id", "created_at"),
         Index("person_outcomes_user_idx", "user_id"),

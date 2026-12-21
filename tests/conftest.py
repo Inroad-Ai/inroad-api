@@ -27,6 +27,7 @@ from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
 from app.services import research as research_service
 from app.services.connectors import enrichment as enrichment_service
+from tests import goal_defaults  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +111,9 @@ def no_paid_providers(monkeypatch):
 
     company_funding.clear_cache()
     monkeypatch.setattr(pg_settings, "intelligence_base_url", "")
+    # No test hands a run to inroad-agents unless it turns this on itself.
+    monkeypatch.setattr(pg_settings, "agents_enabled", False)
+    monkeypatch.setattr(pg_settings, "agents_base_url", "")
     # The shared object, not the module attribute: modules hold a reference.
     monkeypatch.setattr(research_config.settings, "olostep_api_key", "")
 

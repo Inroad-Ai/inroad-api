@@ -5,6 +5,7 @@ one account or inbox; per-user limits cap paid work (LLM, Olostep, Hunter)."""
 from __future__ import annotations
 
 from app.core.rate_limit import RateLimit
+from app.core.settings import settings
 
 _MINUTE = 60
 _HOUR = 60 * _MINUTE
@@ -25,12 +26,23 @@ CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_sec
 
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
-RESEARCH_PER_USER = RateLimit("research:user", limit=30, window_seconds=_HOUR)
-MATCH_PER_USER = RateLimit("match:user", limit=10, window_seconds=_HOUR)
+# Research and match also draw on sourcing's shared hourly quota (30 research
+# runs, 20 discovery runs for the whole service), so these two are sized so
+# one person cannot use it all: 10 research runs is a third of it, and a scan
+# (one discovery plus up to three researches) 5 times is a quarter of discovery.
+RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
+MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
+# Ask Inroad turns: each can spend model calls and sourcing searches.
+ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 CHIP_LIVE_SEARCH_PER_USER = RateLimit("chip-live-search:user", limit=20, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
+FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_HOUR)
+# Each meet people search spends up to about 200 Olostep credits.
+MEET_PEOPLE_RUN_PER_USER = RateLimit(
+    "meet-people-run:user", limit=settings.meet_people_runs_per_day, window_seconds=24 * _HOUR
+)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.
@@ -39,3 +51,13 @@ PERSON_OUTCOME_PER_USER = RateLimit("person-outcome:user", limit=120, window_sec
 # Saving a key calls the provider to check it: unlimited, the save route is a
 # free oracle for testing stolen keys.
 KEY_SAVE_PER_USER = RateLimit("key-save:user", limit=10, window_seconds=_HOUR)
+
+# The signup lookup rerun and the free-text read each cost a fetch or a model call.
+ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
+    "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR
+)
+ONBOARDING_LINK_PER_USER = RateLimit("onboarding-link:user", limit=30, window_seconds=_HOUR)
+ONBOARDING_COMPLETE_PER_USER = RateLimit("onboarding-complete:user", limit=10, window_seconds=_HOUR)
+ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
+    "onboarding-understand:user", limit=20, window_seconds=_HOUR
+)

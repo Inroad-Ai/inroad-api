@@ -6,7 +6,7 @@ drafts with an LLM - this one only moves an existing draft somewhere else.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.schemas.outreach import OutreachChannel
-from app.services import people_records
+from app.services import people_records, send_guard
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
 from app.services.connectors.gmail_api import GmailSend
@@ -55,10 +55,14 @@ class _Outgoing:
     subject: str
     body: str
     sent_at: datetime | None
+    # The earlier sent step's thread, so a follow-up lands in it.
+    thread_id: str | None = None
+    # How far the address is trusted (services/email_trust.py).
+    email_status: str | None = None
 
 
 async def _resolve(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> _Outgoing:
     """Everything both paths need, and every reason either refuses. Shared so
     a send can't end up with a looser precondition than a draft.
@@ -73,7 +77,9 @@ async def _resolve(
     locked: a refresh commits (connections_service.save_oauth_connection),
     and committing while holding the person's FOR UPDATE lock would release
     it early, reopening the double-send window the lock exists to close."""
-    precheck = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    precheck = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
     people_records.ensure_outreach_open(precheck)
     if not precheck.email:
         raise _NO_RECIPIENT
@@ -85,13 +91,15 @@ async def _resolve(
         raise _GMAIL_NOT_CONNECTED
 
     person = await people_records.get_person(
-        db, user_id=user_id, person_id=person_id, for_update=True
+        db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
     if not person.email:
         raise _NO_RECIPIENT
 
-    drafts = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+    drafts = await outreach_db.list_drafts(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
     email_draft = next(
         (
             draft
@@ -104,21 +112,30 @@ async def _resolve(
     if email_draft is None:
         raise _NO_EMAIL_DRAFT
 
+    earlier = [
+        d.gmail_thread_id
+        for d in drafts
+        if d.channel == OutreachChannel.email.value
+        and d.sequence_index < sequence_index
+        and d.gmail_thread_id
+    ]
     return _Outgoing(
         access_token=access_token,
         to=person.email,
         subject=email_draft.subject or "",
         body=email_draft.body,
         sent_at=email_draft.sent_at,
+        thread_id=earlier[-1] if earlier else None,
+        email_status=person.email_status,
     )
 
 
 async def create_gmail_draft(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> CreatedDraft:
     """Creates a draft, never sends."""
     outgoing = await _resolve(
-        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
     draft = await gmail_api.create_draft(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
@@ -132,20 +149,37 @@ async def create_gmail_draft(
 
 
 async def send_outreach_email(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = 0,
+    allow_risky: bool = False,
 ) -> GmailSend:
     """Sends the saved draft, as the user, from their own mailbox. The
     person's stage is deliberately left alone: moving the pipeline is a
     decision the user makes on the board, not a side effect of this call
     (see project-overview.md, Gmail connection, drafts, and sending)."""
     outgoing = await _resolve(
-        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
     # The client disables Send after a success, but that state dies with a
     # page reload and a sent email cannot be recalled, so the refusal lives
     # here rather than in the UI.
     if outgoing.sent_at is not None:
         raise _ALREADY_SENT
+
+    ledger_id = await send_guard.check_and_record(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        email=outgoing.to,
+        email_status=outgoing.email_status,
+        body=outgoing.body,
+        sequence_index=sequence_index,
+        allow_risky=allow_risky,
+    )
 
     # Marked before the call, not after. If the response is lost in transit
     # the message may still have gone out, and a retry would put a second
@@ -159,15 +193,30 @@ async def send_outreach_email(
         channel=OutreachChannel.email.value,
         sequence_index=sequence_index,
         commit=False,
+        goal_id=goal_id,
     )
     try:
         sent = await gmail_api.send_message(
-            outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
+            outgoing.access_token,
+            to=outgoing.to,
+            subject=outgoing.subject,
+            body=outgoing.body,
+            thread_id=outgoing.thread_id,
+        )
+        await outreach_db.set_gmail_ids(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            person_id=person_id,
+            sequence_index=sequence_index,
+            thread_id=sent.thread_id,
+            message_id=sent.message_id,
         )
         await db.commit()
         return sent
     except AppError as exc:
         if exc.code != "gmail_unreachable":
+            await send_guard.release(db, user_id=user_id, ledger_id=ledger_id)
             await outreach_db.clear_sent(
                 db,
                 user_id=user_id,
@@ -175,6 +224,41 @@ async def send_outreach_email(
                 channel=OutreachChannel.email.value,
                 sequence_index=sequence_index,
                 commit=False,
+                goal_id=goal_id,
             )
         await db.commit()
         raise
+
+
+async def check_sendable(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = 0,
+    allow_risky: bool = False,
+    send_at: datetime | None = None,
+) -> None:
+    """Raises every refusal already known for a send at `send_at`, without
+    sending. The daily cap and the gap are left to the send, which waits for
+    them. The person row lock _resolve takes is released by the caller's next
+    commit."""
+    outgoing = await _resolve(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
+    )
+    if outgoing.sent_at is not None:
+        raise _ALREADY_SENT
+    send_guard.check_message(
+        email_status=outgoing.email_status,
+        body=outgoing.body,
+        sequence_index=sequence_index,
+        allow_risky=allow_risky,
+    )
+    await send_guard.check_recipient(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        email=outgoing.to,
+        now=send_at or datetime.now(UTC),
+    )

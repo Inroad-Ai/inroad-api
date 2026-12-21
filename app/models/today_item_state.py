@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,9 @@ class TodayItemState(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    goal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("goals.id", ondelete="CASCADE"), nullable=False
+    )
     company_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
     )
@@ -40,9 +43,14 @@ class TodayItemState(Base):
     )
 
     __table_args__ = (
+        Index("today_item_states_user_goal_idx", "user_id", "goal_id"),
         # One row per item; the unique index also serves "this user's rows".
         UniqueConstraint(
-            "user_id", "company_id", "kind", name="today_item_states_user_company_kind_key"
+            "user_id",
+            "goal_id",
+            "company_id",
+            "kind",
+            name="today_item_states_user_goal_company_kind_key",
         ),
         CheckConstraint(in_list("kind", TODAY_KIND_VALUES), name="today_item_states_kind_check"),
         # A row records a snooze or a done, never neither.

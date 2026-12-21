@@ -8,3 +8,5 @@ c028e639f788a4eca321735e7df6ad871b41a667:tests/test_oauth_state.py:generic-api-k
 06fdd786c9c1e5aba1e3d651dbd22f4a1203e33d:tests/test_google_oauth.py:generic-api-key:30
 # A made-up role key in a test (match ratings), not a credential.
 a1dfd650567d8c8157816074574af2956ba9ab8f:tests/test_match_ratings.py:generic-api-key:137
+# A fake JWT secret in a test fixture, not a credential.
+14e0b6a49425188fda49e7f2a7d06f444d28d4b6:tests/test_google_return_to.py:generic-api-key:20

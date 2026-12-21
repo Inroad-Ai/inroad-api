@@ -29,8 +29,13 @@ def failure_of(exc: Exception) -> tuple[str, str]:
     return _INTERNAL_ERROR_CODE, _INTERNAL_ERROR_MESSAGE
 
 
+# Returned by a job's work when it handed the run to inroad-agents: the run
+# stays `running` and agents finishes it through /internal/v1/runs/{id}/finish.
+HANDED_OFF = object()
+
+
 async def run_pipeline_job(
-    job_name: str, run_id: UUID, work: Callable[[AsyncSession], Awaitable[None]]
+    job_name: str, run_id: UUID, work: Callable[[AsyncSession], Awaitable[object]]
 ) -> None:
     """Takes the pipeline_runs id the router already created, so an arq retry
     of the same job finds the run claimed and does nothing (see claim_run)."""
@@ -39,7 +44,7 @@ async def run_pipeline_job(
             return
 
         try:
-            await work(db)
+            outcome = await work(db)
         except Exception as exc:  # noqa: BLE001 - recorded on the run, then re-raised
             logger.exception("%s failed for run %s", job_name, run_id)
             code, message = failure_of(exc)
@@ -52,4 +57,6 @@ async def run_pipeline_job(
                 )
             raise
 
+        if outcome is HANDED_OFF:
+            return
         await pipeline_run_db.mark_finished(db, run_id=run_id, status="completed")

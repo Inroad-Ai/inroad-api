@@ -368,9 +368,12 @@ async def test_the_profile_is_sent_to_intelligence_when_given(upstreams):
 
 async def test_a_profile_is_sent_whether_or_not_alerts_are_on(db_session):
     from app.services import settings as settings_service
+    from tests.goal_helpers import goal_id_for
     from tests.helpers import make_user
 
     user_id = await make_user(db_session, "disc@profile.test")
+    assert await svc.profile_for(db_session, user_id) is None  # no goal yet
+    await goal_id_for(db_session, user_id)
     profile = await svc.profile_for(db_session, user_id)
     assert profile is not None and profile.target_roles == []
 

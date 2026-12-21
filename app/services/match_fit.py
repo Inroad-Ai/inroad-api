@@ -3,7 +3,9 @@ seniority, and their role. Personal, so it lives here and never in sourcing.
 Pure: the profile snapshot and sourcing's posting facts in, a verdict with a
 one-line reason out.
 
-Location, per work preference (matching v2 design, section 4):
+Location, per work preference (matching v2 design, section 4). An unknown
+country passes remote postings with a reason that asks for it; an unknown
+preference with a known country counts as remote or in that country:
 - onsite / hybrid: the posting is in the person's country;
 - remote: a remote posting open to the person's country - it names that
   country, or a region or "worldwide" that includes it. A remote posting
@@ -24,6 +26,7 @@ from datetime import UTC, datetime
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
+from app.services import career_fields
 from app.utils.countries import country_code, country_name
 from app.utils.skills import skill_key
 
@@ -96,6 +99,7 @@ _MONTHS = {
 # Training roles count at this share of a month: a fellowship is not a job.
 _TRAINING = re.compile(r"\b(intern|internship|fellow|fellowship|trainee|apprentice)\b", re.I)
 _TRAINING_WEIGHT = 0.5
+_GRADUATE_WINDOW_YEARS = 2
 _STATED_YEARS = re.compile(r"\b(\d{1,2})(?:\.\d)?\+?\s*(?:years?|yrs?)\b", re.I)
 _PRESENT = re.compile(r"\b(present|current|now|today)\b", re.I)
 
@@ -164,6 +168,99 @@ _HEADS = re.compile(
 )
 
 
+# Targets outside the families above (nurse, accountant, teacher, civil
+# engineer) match on the words of the title instead. "Engineer" alone reads
+# as software unless another discipline qualifies it.
+_SOFTWARE_WORDS = re.compile(r"\b(software|developer|programmer|engineer|engineering|swe)\b", re.I)
+_OTHER_ENGINEERING = re.compile(
+    r"\b(civil|mechanical|electrical|chemical|structural|process|manufacturing|biomedical|"
+    r"petroleum|environmental|industrial|aerospace|automotive|marine|mining|geotechnical|"
+    r"sound|audio|maintenance|field service|quality control)\b",
+    re.I,
+)
+# Words that grade or qualify a role without changing what the job is.
+_MODIFIERS = frozenset(
+    {
+        "senior",
+        "sr",
+        "junior",
+        "jr",
+        "lead",
+        "principal",
+        "staff",
+        "head",
+        "chief",
+        "associate",
+        "assistant",
+        "registered",
+        "certified",
+        "licensed",
+        "general",
+        "entry",
+        "level",
+        "mid",
+        "i",
+        "ii",
+        "iii",
+        "iv",
+        "of",
+        "and",
+        "the",
+        "a",
+        "an",
+        "to",
+        "for",
+        "in",
+        "at",
+        "with",
+        "remote",
+        "hybrid",
+        "onsite",
+        "full",
+        "time",
+        "part",
+        "contract",
+        "temporary",
+    }
+)
+_WORD = re.compile(r"[a-z][a-z+#&.]*", re.I)
+
+
+def _content_words(text: str) -> set[str]:
+    return {w.lower().rstrip("s") for w in _WORD.findall(text)} - _MODIFIERS
+
+
+_SOFTWARE_FIELDS = frozenset({"software", "data"})
+
+
+def _field_key(text: str) -> str | None:
+    field = career_fields.detect([text])
+    return field.key if field else None
+
+
+def _generic_software(role: str) -> bool:
+    """ "Engineer" alone reads as software; "Site Engineer" or "HVAC
+    Engineer" name another field and match on their own words."""
+    if not _SOFTWARE_WORDS.search(role) or _OTHER_ENGINEERING.search(role):
+        return False
+    return _field_key(role) in (None, *_SOFTWARE_FIELDS)
+
+
+def _family_target(role: str) -> bool:
+    return bool(_families(role)) or _generic_software(role)
+
+
+def _words_match(role: str, title: str) -> bool:
+    """Every word of the target in the title, and the title not naming a
+    different field: "Architect" does not take "Software Architect", nor
+    "Nurse" a "Nurse Recruiter"."""
+    wanted = _content_words(role)
+    if not wanted or not wanted <= _content_words(title):
+        return False
+    target, posting = _field_key(role), _field_key(title)
+    return target is None or posting is None or target == posting
+
+
 # Below this, a posting's named skills are too thin to rule it out.
 _MIN_NAMED_SKILLS = 3
 
@@ -205,6 +302,12 @@ def location_fit(
     excluded = excluded_countries(profile.excluded_places)
     if countries and countries <= excluded:
         return Fit(False, f"{place} is a place you left out")
+    # What the person has not told us yet is unknown, not "no": a first scan
+    # right after onboarding still shows remote openings, saying what to add.
+    if not home and remote and (not preferences or "remote" in preferences):
+        return Fit(True, f"Remote ({place}). Add your country to confirm it is open to you")
+    if not preferences and home:
+        preferences = {"remote", "onsite", "hybrid"}
     in_home = bool(home) and home in countries
     if preferences & {"onsite", "hybrid"} and in_home and posting.workplace_type != "remote":
         return Fit(True, f"{_mode(posting)} in {place}")
@@ -241,6 +344,12 @@ def seniority_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) 
 
 
 def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+    # Targets outside software are matched on their words first: the
+    # management and stack rules below read software titles ("Store Manager,
+    # Lahore" is not a management step, nor "Go-To-Market" a Go stack).
+    others = [role for role in profile.target_roles if not _family_target(role)]
+    if any(_words_match(role, posting.title) for role in others):
+        return Fit(True, "")
     # Managing people is a different job from doing the work ("Senior
     # Engineering Manager, Grafana Frontend" for a Frontend Engineer, 2026-11-14).
     if _MANAGES.search(posting.title) and not any(
@@ -251,13 +360,16 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
     known = " ".join(profile.skills).lower()
     if stack and not any(re.search(rf"(?<![\w+#.]){re.escape(s)}(?![\w+#])", known) for s in stack):
         return Fit(False, "different stack")
+    family_roles = [role for role in profile.target_roles if _family_target(role)]
+    if not family_roles:
+        return Fit(False, "different role")
     title_families = _families(posting.title)
     target_families: set[str] = set()
     generic_target = False
-    for role in profile.target_roles:
+    for role in family_roles:
         families = _families(role)
         target_families |= families
-        generic_target = generic_target or (not families and bool(_HEADS.search(role)))
+        generic_target = generic_target or (not families and _generic_software(role))
     allowed = set(target_families)
     for family in target_families:
         allowed |= _COMPATIBLE.get(family, set())
@@ -271,8 +383,11 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
     # general software target, not a specialist one (machine learning, data).
     if not (generic_target or target_families & _GENERIC_SOFTWARE):
         return Fit(False, "generic role for a specialist target")
+    # "Site Engineer" shares the head word with a software target.
+    if _field_key(posting.title) not in (None, *_SOFTWARE_FIELDS):
+        return Fit(False, "different field")
     title_heads = {h.lower() for h in _HEADS.findall(posting.title)}
-    target_heads = {h.lower() for role in profile.target_roles for h in _HEADS.findall(role)}
+    target_heads = {h.lower() for role in family_roles for h in _HEADS.findall(role)}
     if title_heads & target_heads:
         return Fit(True, "")
     return Fit(False, "different role")
@@ -281,8 +396,9 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
 def experience_years(profile: ProfileSnapshot, *, now: datetime | None = None) -> float | None:
     """Months actually worked, in years to one decimal: jobs that overlap
     count once, gaps between jobs not at all, and internships and fellowships
-    at half. Without a dated job, what the summary says ("3 years of
-    experience"); a summary goes stale, dated jobs do not."""
+    at half. Without a dated job, the years the person typed, then what the
+    summary says ("3 years of experience"); a summary goes stale, dated jobs
+    do not."""
     today = now or datetime.now(UTC)
     worked: dict[int, float] = {}
     for entry in profile.work_history:
@@ -295,8 +411,36 @@ def experience_years(profile: ProfileSnapshot, *, now: datetime | None = None) -
             worked[month] = max(worked.get(month, 0.0), weight)
     if worked:
         return round(sum(worked.values()) / 12, 1)
+    if profile.stated_years is not None:
+        return round(profile.stated_years + _years_since(profile.stated_years_at, today), 1)
     stated = _STATED_YEARS.search(profile.summary or "")
-    return float(stated.group(1)) if stated else None
+    if stated:
+        return float(stated.group(1))
+    return _years_since_graduating(profile, today)
+
+
+def _years_since(moment: datetime | None, today: datetime) -> float:
+    if moment is None:
+        return 0.0
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max((today - moment).days, 0) / 365.25
+
+
+def _years_since_graduating(profile: ProfileSnapshot, today: datetime) -> float | None:
+    """A recent graduate with no dated job is early in their career, not unknown:
+    without this a fresh graduate is offered senior roles. An older degree says
+    nothing about experience, so only the last two years count."""
+    now = today.year * 12 + today.month - 1
+    ends = [
+        _month(entry.get("end_date"), today=today, end=True)
+        for entry in profile.education
+        if str(entry.get("end_date") or "").strip()
+    ]
+    since = [(now - end) / 12 for end in ends if end is not None]
+    if not since or min(since) > _GRADUATE_WINDOW_YEARS:
+        return None
+    return round(max(0.0, min(since)), 1)
 
 
 def _month(value: object, *, today: datetime, end: bool) -> int | None:

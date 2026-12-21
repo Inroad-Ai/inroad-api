@@ -1,0 +1,125 @@
+"""The founder search's calls to inroad-sourcing: send the product brief,
+wait for its competitors and customers, and turn the answer into the result
+this service stores and returns."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from app.core.settings import settings
+from app.pipelines.founder_customers.core.errors import (
+    FounderSearchFailed,
+    FounderSearchUnavailable,
+)
+from app.pipelines.founder_customers.schemas.founder import (
+    Contact,
+    Customer,
+    FounderProfile,
+    FounderResultBody,
+    FoundWith,
+    Removed,
+    RunStats,
+)
+from app.pipelines.founder_customers.schemas.sourcing import (
+    SourcingCustomerSearch,
+    SourcingCustomerSearchRequest,
+    SourcingFoundCustomer,
+)
+from app.pipelines.founder_customers.services.search_client import CustomerSearchClient
+from app.services.sourcing_client import SourcingNotConfigured
+
+
+def open_client() -> CustomerSearchClient:
+    try:
+        return CustomerSearchClient.from_settings()
+    except SourcingNotConfigured:
+        raise FounderSearchUnavailable() from None
+
+
+def search_request(profile: FounderProfile, *, run_id: UUID) -> SourcingCustomerSearchRequest:
+    """The run id is sourcing's idempotency key, so a retried job finds the
+    same search instead of starting a second one."""
+    return SourcingCustomerSearchRequest(
+        request_id=str(run_id),
+        product=profile.product,
+        customer_types=profile.customer_types,
+        where=profile.where,
+        exclude=profile.exclude,
+    )
+
+
+async def start_search(
+    client: CustomerSearchClient, profile: FounderProfile, *, run_id: UUID
+) -> SourcingCustomerSearch:
+    return await client.submit_customer_search(search_request(profile, run_id=run_id))
+
+
+async def wait_for_search(
+    client: CustomerSearchClient,
+    search: SourcingCustomerSearch,
+    on_progress: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
+) -> SourcingCustomerSearch:
+    async def relay(read: SourcingCustomerSearch) -> None:
+        if on_progress is not None and read.progress:
+            await on_progress(read.progress)
+
+    if not search.is_terminal:
+        search = await client.wait_for_customer_search(
+            search.id, timeout=settings.sourcing_customer_search_timeout_seconds, on_read=relay
+        )
+    if search.status.value == "failed":
+        error = search.error
+        raise FounderSearchFailed(
+            error.code if error else "unknown", error.message if error else ""
+        )
+    return search
+
+
+def _customer(found: SourcingFoundCustomer) -> Customer:
+    return Customer(
+        kind=found.kind,
+        name=found.name,
+        url=found.url,
+        customer_type=found.customer_type,
+        why=found.why,
+        rank=found.rank,
+        proof=found.proof,
+        found_by=found.found_by,
+        found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
+        address=found.address,
+        phone=found.phone,
+        contact=Contact(
+            route=found.contact.route,
+            person=found.contact.person,
+            link=found.contact.link,
+            buyer_id=found.contact.buyer_id,
+            people_found=found.contact.people_found,
+        ),
+    )
+
+
+def _seconds(started: datetime | None, finished: datetime | None) -> int | None:
+    if started is None or finished is None:
+        return None
+    return round((finished - started).total_seconds())
+
+
+def to_result(search: SourcingCustomerSearch) -> FounderResultBody:
+    usage = search.usage or {}
+    return FounderResultBody(
+        competitors=search.competitors,
+        customers=[_customer(found) for found in search.customers],
+        stats=RunStats(
+            candidates=search.candidates_seen,
+            removed=Removed(
+                **{k: v for k, v in search.removed.items() if k in Removed.model_fields}
+            ),
+            seconds=_seconds(search.started_at, search.completed_at),
+            olostep_credits=int(usage.get("olostep_credits", 0)),
+            llm_calls=int(usage.get("llm_calls", 0)),
+        ),
+        notes=search.notes,
+    )

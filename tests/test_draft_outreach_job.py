@@ -18,6 +18,7 @@ from app.jobs import draft_outreach as draft_outreach_module
 from app.jobs import pipeline_job
 from app.services import llm_resolver
 from app.services import outreach as outreach_service
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 from tests.test_outreach import DRAFTED, FakeProvider, _make_company, _make_person, _setup
 
@@ -36,6 +37,7 @@ async def _new_run(db_session, user_id, person_id, sequence_index=0):
     return await pipeline_run_db.create_pipeline_run(
         db_session,
         user_id=user_id,
+        goal_id=await goal_id_for(db_session, user_id),
         kind="outreach_draft",
         params={"person_id": str(person_id), "sequence_index": sequence_index},
     )
@@ -54,9 +56,19 @@ async def test_job_no_ops_when_run_is_not_pending(db_session, monkeypatch):
 
     monkeypatch.setattr(llm_resolver, "get_llm_provider", unreachable_provider)
 
-    await draft_outreach_module.draft_outreach_job({}, str(run.id), str(user_id), str(person.id), 0)
+    await draft_outreach_module.draft_outreach_job(
+        {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
+    )
 
-    assert await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id) == []
+    assert (
+        await outreach_db.list_drafts(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
+        == []
+    )
 
 
 async def test_job_records_the_error_on_the_run_and_reraises(db_session, monkeypatch):
@@ -70,7 +82,7 @@ async def test_job_records_the_error_on_the_run_and_reraises(db_session, monkeyp
 
     with pytest.raises(AppError):
         await draft_outreach_module.draft_outreach_job(
-            {}, str(run.id), str(user_id), str(person.id), 0
+            {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
         )
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
@@ -86,13 +98,20 @@ async def test_job_persists_drafts_and_step_output_on_success(db_session, monkey
 
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider(DRAFTED))
 
-    await draft_outreach_module.draft_outreach_job({}, str(run.id), str(user_id), str(person.id), 0)
+    await draft_outreach_module.draft_outreach_job(
+        {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
+    )
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
     assert fetched.status == "completed"
     assert fetched.error is None
 
-    drafts = await outreach_db.list_drafts(db_session, user_id=user_id, person_id=person.id)
+    drafts = await outreach_db.list_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        goal_id=await goal_id_for(db_session, user_id),
+    )
     assert len(drafts) == 2
 
     step = await pipeline_step_db.get_latest_step(
@@ -109,10 +128,16 @@ async def test_job_result_is_pollable_through_the_service(db_session, monkeypatc
     run = await _new_run(db_session, user_id, person.id)
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: FakeProvider(DRAFTED))
 
-    await draft_outreach_module.draft_outreach_job({}, str(run.id), str(user_id), str(person.id), 0)
+    await draft_outreach_module.draft_outreach_job(
+        {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
+    )
 
     result = await outreach_service.get_outreach_draft_run(
-        db_session, user_id=user_id, person_id=person.id, run_id=run.id
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        run_id=run.id,
+        goal_id=await goal_id_for(db_session, user_id),
     )
     assert result.status.value == "completed"
     assert len(result.drafts) == 2
@@ -167,7 +192,9 @@ async def test_job_drafts_with_the_users_own_key_and_closes_it(db_session, monke
 
     monkeypatch.setattr(llm_resolver, "get_llm_provider", platform_provider)
 
-    await draft_outreach_module.draft_outreach_job({}, str(run.id), str(user_id), str(person.id), 0)
+    await draft_outreach_module.draft_outreach_job(
+        {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
+    )
 
     assert (built["provider"], built["api_key"], built["model"]) == ("openai", "sk-user", "gpt-x")
     assert UserProvider.closed is True
@@ -190,7 +217,7 @@ async def test_a_rejected_user_key_fails_the_run_with_its_own_code(
 
     with pytest.raises(AppError):
         await draft_outreach_module.draft_outreach_job(
-            {}, str(run.id), str(user_id), str(person.id), 0
+            {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
         )
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
@@ -210,7 +237,7 @@ async def test_an_unexpected_failure_is_recorded_without_its_internals(db_sessio
 
     with pytest.raises(RuntimeError):
         await draft_outreach_module.draft_outreach_job(
-            {}, str(run.id), str(user_id), str(person.id), 0
+            {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
         )
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
@@ -234,7 +261,7 @@ async def test_a_platform_misconfiguration_keeps_its_code_but_not_its_message(
 
     with pytest.raises(LLMAuthenticationError):
         await draft_outreach_module.draft_outreach_job(
-            {}, str(run.id), str(user_id), str(person.id), 0
+            {}, str(run.id), str(user_id), str(await goal_id_for(db_session, user_id))
         )
 
     fetched = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)

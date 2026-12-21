@@ -12,6 +12,7 @@ from app.core.settings import settings
 from app.models.company import Company
 from app.routers import companies
 from app.schemas.company import CompanyOut, ResearchBatchIn
+from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
 
 pytestmark = pytest.mark.asyncio
@@ -61,11 +62,12 @@ async def test_each_saved_domain_gets_its_own_job(db_session, redis):
     out = await companies.research_batch(
         ResearchBatchIn(domains=["a.com", "https://B.com/jobs", "c.com"]),
         user_id=user,
+        goal_id=await goal_id_for(db_session, user),
         db=db_session,
     )
 
     assert out.started == 3 and out.skipped == []
-    assert sorted(args[1] for _, args in redis.jobs) == ["a.com", "b.com", "c.com"]
+    assert sorted(args[2] for _, args in redis.jobs) == ["a.com", "b.com", "c.com"]
     assert len(redis.jobs) == 3
 
 
@@ -78,12 +80,13 @@ async def test_unsaved_and_repeated_domains_do_not_start_research(db_session, re
     out = await companies.research_batch(
         ResearchBatchIn(domains=["mine.com", "mine.com", "theirs.com", "random.io"]),
         user_id=user,
+        goal_id=await goal_id_for(db_session, user),
         db=db_session,
     )
 
     assert out.started == 1
     assert out.skipped == ["theirs.com", "random.io"]
-    assert [args[1] for _, args in redis.jobs] == ["mine.com"]
+    assert [args[2] for _, args in redis.jobs] == ["mine.com"]
 
 
 async def test_the_batch_needs_the_sourcing_job_backend(db_session, redis, monkeypatch):

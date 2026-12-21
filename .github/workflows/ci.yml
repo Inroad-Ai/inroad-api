@@ -37,14 +37,14 @@ jobs:
           fetch-depth: 0
       - name: Scan for committed secrets
         run: |
-          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             detect --source=/repo -v --redact
 
   backend:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: inroad
           POSTGRES_PASSWORD: inroad
@@ -59,7 +59,7 @@ jobs:
       # The app opens an arq pool on startup, so every test that builds the
       # FastAPI app needs a reachable Redis, not just the match-pipeline ones.
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -95,3 +95,47 @@ jobs:
 
       - name: Run tests
         run: uv run pytest
+
+  # Runs only for a push to main, after the jobs above pass. Off until the
+  # repository variable AWS_DEPLOY_ROLE_ARN is set.
+  deploy:
+    needs: [malware-scan, gitleaks, backend]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: Deploy on the server
+        env:
+          INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          id=$(aws ssm send-command --document-name Inroad-Deploy \
+            --instance-ids "$INSTANCE_ID" --parameters "service=api,commit=$COMMIT" \
+            --comment "deploy api" --query Command.CommandId --output text)
+          echo "Command $id"
+          status=Pending
+          for try in $(seq 1 250); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in
+              Pending | InProgress | Delayed | Cancelling) ;;
+              *) break ;;
+            esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          echo "Result: $status"
+          [ "$status" = Success ]

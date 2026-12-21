@@ -9,6 +9,7 @@ get_outreach_draft_run for the result.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,8 @@ from app.db import companies as companies_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
+from app.goals import db as goals_db
+from app.goals import runs as goal_runs
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -33,10 +36,11 @@ from app.schemas.outreach import (
     OutreachDraftEdit,
     OutreachDraftOut,
     OutreachDraftRunResult,
+    WaitingDraft,
 )
+from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import people_records
-from app.services import pipeline_runs as pipeline_runs_service
+from app.services import outreach_founder, outreach_meet, people_records
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -66,6 +70,10 @@ _PREVIOUS_FOLLOW_UP_MISSING = AppError(
 )
 
 _LINKEDIN_MAX_CHARS = 600
+# Added to an AI-drafted email that lacks it; the user may delete it.
+OPT_OUT_LINE = "If this is not relevant, tell me and I won't write again."
+_SIMILAR_AT = 0.9
+_SIMILAR_TO_LAST = 10
 
 # Enough of the sender's history to ground one specific connection, not the
 # whole resume: a longer prompt buys nothing here and the model picks worse
@@ -119,6 +127,32 @@ _PROMPT = (
     f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
     "subject line, no sign-off, since LinkedIn already shows who sent it. "
     "Same hook as the email, shorter, not a copy of it.\n\n"
+    "{sections}"
+)
+
+_FOUNDER_PROMPT = (
+    "Write two outreach messages from a founder to a possible customer: one "
+    "email, one LinkedIn DM. The founder sells the product below; the "
+    "person may buy it or point to who would. Never claim a customer, a "
+    "result or a feature the product section does not state.\n\n"
+    "Rules:\n"
+    "- Open on one specific, true detail about their company from the "
+    "input (what they do, a challenge, a recent change). Never open with a "
+    "generic compliment.\n"
+    "- In one or two sentences, connect what the product does to that "
+    "detail: the problem it would take off their plate.\n"
+    "- Ask for one small, concrete next step: a 15-minute call, a reply, "
+    "or a pointer to whoever owns this. Never a hard sell.\n"
+    "- Write like one person emailing another. Direct and plain. No 'I "
+    "hope this finds you well,' 'I am reaching out because,' 'leverage,' "
+    "'synergy,' 'game-changing,' 'revolutionize.' No exclamation points. "
+    "No em-dashes.\n"
+    "- email_subject: under 60 characters, specific to this company.\n"
+    "- email_body: 60 to 100 words. Open with 'Hi <first name>,' on its "
+    "own line, then a blank line. Close with 'Regards,' on its own line, "
+    "the sender's full name directly after it, nothing more.\n"
+    f"- linkedin_message: under {_LINKEDIN_MAX_CHARS} characters, no "
+    "subject line, no sign-off. Same hook as the email, shorter.\n\n"
     "{sections}"
 )
 
@@ -289,6 +323,24 @@ def _build_sections(*, person: Person, company: Company, profile: Profile) -> st
     ).strip()
 
 
+def _build_founder_sections(
+    *, person: Person, company: Company, profile: Profile, intent: dict[str, Any] | None
+) -> str:
+    """A founder sells a product: the product goes in, the sender's CV does not."""
+    product = (intent or {}).get("product") or {}
+    features = [str(f) for f in product.get("features") or []][:5]
+    body = (
+        _line("Name", product.get("name"))
+        + _line("One line", product.get("one_liner"))
+        + _line("What it does", str(product.get("description") or "")[:_MAX_DESCRIPTION_CHARS])
+        + _line("Features", ", ".join(features) if features else None)
+        + _line("Sender's name", " ".join(filter(None, [profile.first_name, profile.last_name])))
+    )
+    return (
+        _company_section(company) + _person_section(person) + _section("Product", body.strip())
+    ).strip()
+
+
 def _prior_section(prior: list[OutreachDraft]) -> str:
     """Every earlier step in the sequence, oldest first, both channels
     together - what the follow-up prompt escalates from."""
@@ -310,7 +362,38 @@ def _prior_section(prior: list[OutreachDraft]) -> str:
     return "".join(parts)
 
 
-def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
+def with_opt_out(body: str) -> str:
+    if "won't write again" in body.lower() or "will not write again" in body.lower():
+        return body
+    return f"{body.rstrip()}\n\n{OPT_OUT_LINE}"
+
+
+def _shingles(text: str) -> set[tuple[str, ...]]:
+    words = re.findall(r"[^\W_]+", text.lower())
+    return {tuple(words[i : i + 5]) for i in range(len(words) - 4)}
+
+
+def similarity(a: str, b: str) -> float:
+    """Jaccard similarity of word 5-grams."""
+    left, right = _shingles(a), _shingles(b)
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+async def draft_warnings(db: AsyncSession, *, user_id: UUID, draft: OutreachDraft) -> list[str]:
+    """A warning only: an email that reads almost like one already sent."""
+    if draft.channel != OutreachChannel.email.value:
+        return []
+    sent = await outreach_db.recent_sent_bodies(
+        db, user_id=user_id, exclude_id=draft.id, limit=_SIMILAR_TO_LAST
+    )
+    if any(similarity(draft.body, body) >= _SIMILAR_AT for body in sent):
+        return ["message_too_similar"]
+    return []
+
+
+def _validate(drafted: DraftedOutreach | outreach_founder.FounderDrafted) -> DraftedOutreach:
     """Structured output that parsed is not the same as output worth
     showing: a blank field validates against the schema and renders as an
     empty draft section."""
@@ -329,15 +412,38 @@ def _validate(drafted: DraftedOutreach) -> DraftedOutreach:
     return stripped
 
 
+async def _generate(
+    provider: BaseLLMProvider,
+    prompt: str,
+    facts: outreach_founder.FounderFacts | None,
+    also_known: str,
+) -> DraftedOutreach:
+    """A customer draft is checked in code and tried again with the reason. If
+    it still breaks the rules it fails and nothing is saved."""
+    if facts is None:
+        return _validate(await provider.generate_structured(prompt, DraftedOutreach))
+    note = ""
+    for _ in range(outreach_founder.MAX_TRIES):
+        answer = await provider.generate_structured(prompt + note, outreach_founder.FounderDrafted)
+        drafted = _validate(outreach_founder.tidy(answer))
+        reason = outreach_founder.check(drafted, facts, also_known=also_known)
+        if reason is None:
+            return drafted
+        note = outreach_founder.retry_note(reason)
+    raise outreach_founder.NOT_USABLE
+
+
 async def _ensure_can_draft(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int
 ) -> tuple[Person, list[OutreachDraft]]:
     """The cheap, non-model preconditions: the person exists and is open to
     outreach, and a follow-up is only draftable once the step before it
     exists for both channels. Returns the person and the earlier drafts a
     follow-up builds on. Runs at enqueue time (for an immediate error) and
     again in the job."""
-    person = await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
     people_records.ensure_outreach_open(person)
 
     if sequence_index == 0:
@@ -346,7 +452,9 @@ async def _ensure_can_draft(
     user_settings = await settings_service.get_settings(db, user_id=user_id)
     if sequence_index > user_settings.max_sequence_index:
         raise _FOLLOW_UP_LIMIT_REACHED
-    existing = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+    existing = await outreach_db.list_drafts(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
     prior = [draft for draft in existing if draft.sequence_index < sequence_index]
     previous_step_channels = {
         draft.channel for draft in prior if draft.sequence_index == sequence_index - 1
@@ -361,6 +469,7 @@ async def draft_outreach(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     provider: BaseLLMProvider,
     sequence_index: int = 0,
@@ -376,26 +485,74 @@ async def draft_outreach(
     order, one at a time, on demand.
     """
     person, prior = await _ensure_can_draft(
-        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
 
-    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
-    if company is None:
-        raise _PERSON_NOT_FOUND
     profile = await profile_service.get_profile(db, user_id=user_id)
-
-    sections = _build_sections(person=person, company=company, profile=profile)
-    prompt = (
-        _PROMPT.format(sections=sections)
-        if sequence_index == 0
-        else _FOLLOW_UP_PROMPT.format(
-            step=sequence_index, sections=sections + _prior_section(prior)
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    founder = goal is not None and goal.journey == "founder"
+    facts = (
+        await outreach_founder.facts_for(
+            db, user_id=user_id, goal_id=goal_id, person=person, profile=profile
         )
+        if founder
+        else None
     )
-    drafted = _validate(await provider.generate_structured(prompt, DraftedOutreach))
+    also_known = ""
+    if facts is not None:
+        sections = outreach_founder.sections(facts)
+        also_known = _prior_section(prior)
+        prompt = (
+            outreach_founder.PROMPT.format(greeting=facts.greeting, sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index,
+                sections=f"{sections}\n\n## Greeting\nStart the email with exactly: "
+                f"{facts.greeting}\n\n{also_known}",
+            )
+        )
+    elif person.company_id is None:
+        if founder:
+            raise outreach_founder.NO_FOUNDER_CONTEXT
+        # A meet people person has no company: written from their public page.
+        sections = outreach_meet.build_sections(
+            person=person, profile=profile, intent=goal.intent if goal else None
+        )
+        prompt = (
+            outreach_meet.PROMPT.format(sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index, sections=sections + _prior_section(prior)
+            )
+        )
+    else:
+        company = await companies_db.get_company(
+            db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+        )
+        if company is None:
+            raise _PERSON_NOT_FOUND
+        intent = goal.intent if goal else None
+        if founder:
+            from app.journeys.founder import service as founder_service
+
+            product = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
+            intent = product.intent if product else intent
+        sections = (
+            _build_founder_sections(person=person, company=company, profile=profile, intent=intent)
+            if founder
+            else _build_sections(person=person, company=company, profile=profile)
+        )
+        prompt = (
+            (_FOUNDER_PROMPT if founder else _PROMPT).format(sections=sections)
+            if sequence_index == 0
+            else _FOLLOW_UP_PROMPT.format(
+                step=sequence_index, sections=sections + _prior_section(prior)
+            )
+        )
+    drafted = await _generate(provider, prompt, facts, also_known)
 
     person = await people_records.get_person(
-        db, user_id=user_id, person_id=person_id, for_update=True
+        db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
 
@@ -408,7 +565,7 @@ async def draft_outreach(
                 "channel": OutreachChannel.email.value,
                 "sequence_index": sequence_index,
                 "subject": drafted.email_subject,
-                "body": drafted.email_body,
+                "body": with_opt_out(drafted.email_body),
             },
             {
                 "channel": OutreachChannel.linkedin.value,
@@ -417,6 +574,7 @@ async def draft_outreach(
                 "body": drafted.linkedin_message,
             },
         ],
+        goal_id=goal_id,
     )
 
 
@@ -425,25 +583,27 @@ def _run_params(person_id: UUID, sequence_index: int) -> dict[str, Any]:
 
 
 async def start_outreach_draft_run(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, sequence_index: int = 0
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int = 0
 ) -> PipelineRun:
     """Checks the cheap preconditions now, so a bad request fails with an
     immediate 404/409/400, then hands the model call to the worker. A second
     click for the same person and position gets the run already in flight,
     so the model is never called twice for one draft."""
-    await _ensure_can_draft(db, user_id=user_id, person_id=person_id, sequence_index=sequence_index)
-    return await pipeline_runs_service.start_run(
+    await _ensure_can_draft(
+        db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
+    )
+    return await goal_runs.start_goal_run(
         db,
         user_id=user_id,
+        goal_id=goal_id,
         kind=_DRAFT_KIND,
-        job_name="draft_outreach_job",
-        job_args=(str(user_id), str(person_id), sequence_index),
         params=_run_params(person_id, sequence_index),
+        subject=f"{person_id}:{sequence_index}",
     )
 
 
 async def _run_result(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, run: PipelineRun
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, run: PipelineRun
 ) -> OutreachDraftRunResult:
     drafts: list[OutreachDraft] = []
     if run.status == "completed":
@@ -451,20 +611,54 @@ async def _run_result(
             db, pipeline_run_id=run.id, step_name=DRAFT_STEP_NAME
         )
         draft_ids = set((step.output or {}).get("draft_ids", [])) if step else set()
-        rows = await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+        rows = await outreach_db.list_drafts(
+            db, user_id=user_id, person_id=person_id, goal_id=goal_id
+        )
         drafts = [row for row in rows if str(row.id) in draft_ids]
     return OutreachDraftRunResult.model_validate(run).model_copy(
         update={
             "sequence_index": (run.params or {}).get("sequence_index", 0),
             "drafts": [OutreachDraftOut.model_validate(row) for row in drafts],
+            "steps": await _run_steps(
+                db, user_id=user_id, goal_id=goal_id, person_id=person_id, run=run
+            ),
         }
     )
 
 
+async def _run_steps(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, run: PipelineRun
+) -> list[RunStep]:
+    """Read from the run and its step row: what the draft job has done so far."""
+    step = await pipeline_step_db.get_latest_step(
+        db, pipeline_run_id=run.id, step_name=DRAFT_STEP_NAME
+    )
+    if step is None:
+        if run.status in ("pending", "running"):
+            return [RunStep(label="Waiting for a free worker", state="running")]
+        return []
+    person = await people_records.get_person(
+        db, user_id=user_id, person_id=person_id, goal_id=goal_id
+    )
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+    )
+    who = ", ".join(filter(None, [person.name, person.title]))
+    if company is not None:
+        who = f"{who} at {company.homepage_title or company.domain}"
+    state = {"completed": "done", "failed": "failed"}.get(run.status, "running")
+    return [
+        RunStep(label="Reading what we know about them", state="done", detail=who),
+        RunStep(label="Writing the email and LinkedIn message", state=state),
+    ]
+
+
 async def get_outreach_draft_run(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, run_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, run_id: UUID
 ) -> OutreachDraftRunResult:
-    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    run = await pipeline_run_db.get_pipeline_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
+    )
     # The run must be a draft run for this person, not just one of this
     # user's runs: otherwise a match run's id would read back as drafts.
     if (
@@ -473,30 +667,36 @@ async def get_outreach_draft_run(
         or (run.params or {}).get("person_id") != str(person_id)
     ):
         raise _RUN_NOT_FOUND
-    return await _run_result(db, user_id=user_id, person_id=person_id, run=run)
+    return await _run_result(db, user_id=user_id, person_id=person_id, run=run, goal_id=goal_id)
 
 
 async def list_active_draft_runs(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
 ) -> list[OutreachDraftRunResult]:
     """Draft runs still in flight for this person, so a page opened (or
     reloaded) mid-draft can pick up where the last one left off."""
-    await people_records.get_person(db, user_id=user_id, person_id=person_id)
+    await people_records.get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
     runs = await pipeline_run_db.list_active_runs(
-        db, user_id=user_id, kind=_DRAFT_KIND, params={"person_id": str(person_id)}
+        db, user_id=user_id, goal_id=goal_id, kind=_DRAFT_KIND, params={"person_id": str(person_id)}
     )
-    return [await _run_result(db, user_id=user_id, person_id=person_id, run=run) for run in runs]
+    return [
+        await _run_result(db, user_id=user_id, person_id=person_id, run=run, goal_id=goal_id)
+        for run in runs
+    ]
 
 
-async def list_drafts(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> list[OutreachDraft]:
-    await people_records.get_person(db, user_id=user_id, person_id=person_id)
-    return await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id)
+async def list_drafts(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
+) -> list[OutreachDraft]:
+    await people_records.get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
+    return await outreach_db.list_drafts(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
 
 
 async def save_draft_edit(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     person_id: UUID,
     channel: OutreachChannel,
     edit: OutreachDraftEdit,
@@ -505,7 +705,7 @@ async def save_draft_edit(
     """Only the fields the request actually carried are written: a PATCH
     that sends a body alone must not blank the subject it never mentioned."""
     person = await people_records.get_person(
-        db, user_id=user_id, person_id=person_id, for_update=True
+        db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
     values: dict[str, object] = dict(edit.model_dump(exclude_unset=True))
@@ -516,6 +716,10 @@ async def save_draft_edit(
     # An edit makes this a different email from the one that was sent, so
     # the send guard resets with it.
     values["sent_at"] = None
+    # A scheduled send was for the text as it was; an edit takes it back.
+    values["scheduled_for"] = None
+    values["send_error"] = None
+    values["send_claimed_at"] = None
 
     draft = await outreach_db.update_draft(
         db,
@@ -524,7 +728,29 @@ async def save_draft_edit(
         channel=channel.value,
         sequence_index=sequence_index,
         values=values,
+        goal_id=goal_id,
     )
     if draft is None:
         raise _DRAFT_NOT_FOUND
     return draft
+
+
+async def waiting_for_review(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> list[WaitingDraft]:
+    rows = await outreach_db.list_waiting(db, user_id=user_id, goal_id=goal_id)
+    return [
+        WaitingDraft(
+            person_id=person.id,
+            person_name=person.name,
+            person_title=person.title,
+            company_id=company.id if company else None,
+            company_domain=company.domain if company else None,
+            company_name=company.homepage_title if company else None,
+            sequence_index=draft.sequence_index,
+            subject=draft.subject,
+            body=draft.body,
+            created_at=draft.created_at,
+        )
+        for draft, person, company in rows
+    ]

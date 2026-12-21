@@ -6,7 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -16,20 +16,38 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.config import settings
 from app.core.errors import AppError, error_body
+from app.core.inbound_auth.service_auth import install_service_auth
+from app.core.inbound_auth.service_auth_keys import build_binding
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.settings import settings as api_settings
+from app.goals import routes as goals_routes
+from app.journeys import loader as journey_loader
 from app.routers import (
+    ask,
     auth,
     career_arc,
     companies,
+    companies_match,
     connections,
     discover_queries,
+    do_not_contact,
+    founder_brief,
     health,
+    industries,
+    internal_agents,
+    journey_recommendation,
+    messages,
     notifications,
+    onboarding,
     outreach,
     people,
     profile,
+    projects,
     research,
     resume,
+    review,
+    sender_domain,
+    tailor,
     today,
 )
 from app.routers import settings as settings_router
@@ -46,7 +64,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     await startup_http_client()
     await startup_arq_pool()
+    install_service_auth(build_binding(api_settings.agents_trusted_issuers))
     yield
+    install_service_auth(None)
     await shutdown_arq_pool()
     await shutdown_http_client()
 
@@ -62,7 +82,7 @@ def create_app() -> FastAPI:
     # For the separately-hosted frontend; the bundled UI is same-origin.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.allowed_origin],
+        allow_origins=list(settings.allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
@@ -72,20 +92,40 @@ def create_app() -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
+    def _include_goal_scoped(router: APIRouter) -> None:
+        app.include_router(router, prefix="/api")
+        app.include_router(router, prefix="/api/goals/{goal_id}/job-seeker")
+
     app.include_router(health.router)
     app.include_router(research.router)
-    app.include_router(companies.router)
-    app.include_router(people.router)
-    app.include_router(outreach.router)
+    app.include_router(companies_match.router)
+    _include_goal_scoped(companies.router)
+    _include_goal_scoped(people.router)
+    _include_goal_scoped(outreach.router)
     app.include_router(auth.router)
+    app.include_router(onboarding.router)
     app.include_router(profile.router)
     app.include_router(resume.router)
     app.include_router(career_arc.router)
     app.include_router(connections.router)
     app.include_router(settings_router.router)
-    app.include_router(notifications.router)
+    _include_goal_scoped(notifications.router)
     app.include_router(discover_queries.router)
-    app.include_router(today.router)
+    _include_goal_scoped(today.router)
+    _include_goal_scoped(review.router)
+    _include_goal_scoped(messages.router)
+    app.include_router(do_not_contact.router)
+    app.include_router(sender_domain.router)
+    app.include_router(goals_routes.router)
+    app.include_router(ask.router)
+    app.include_router(projects.router)
+    app.include_router(tailor.router)
+    app.include_router(founder_brief.router)
+    app.include_router(industries.router)
+    app.include_router(journey_recommendation.router)
+    app.include_router(internal_agents.router)
+    for journey_router in journey_loader.routers():
+        app.include_router(journey_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

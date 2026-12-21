@@ -17,6 +17,7 @@ async def insert_research_run(
     db: AsyncSession,
     *,
     user_id: UUID,
+    goal_id: UUID,
     company_id: UUID,
     raw_response: dict[str, Any],
     partial: bool,
@@ -27,6 +28,7 @@ async def insert_research_run(
     commits both together."""
     run = ResearchRun(
         user_id=user_id,
+        goal_id=goal_id,
         company_id=company_id,
         raw_response=raw_response,
         partial=partial,
@@ -39,10 +41,14 @@ async def insert_research_run(
 
 
 async def list_research_runs(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, limit: int
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, limit: int
 ) -> tuple[list[ResearchRun], int]:
     """Newest first, capped at `limit`, plus the total count for the company."""
-    filters = [ResearchRun.company_id == company_id, ResearchRun.user_id == user_id]
+    filters = [
+        ResearchRun.company_id == company_id,
+        ResearchRun.user_id == user_id,
+        ResearchRun.goal_id == goal_id,
+    ]
 
     total = await db.scalar(select(func.count()).select_from(ResearchRun).where(*filters))
 
@@ -53,14 +59,18 @@ async def list_research_runs(
 
 
 async def latest_raw_by_company(
-    db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_ids: list[UUID]
 ) -> dict[UUID, dict]:
     """Each company's newest research_runs.raw_response, for the caller only."""
     if not company_ids:
         return {}
     rows = await db.execute(
         select(ResearchRun.company_id, ResearchRun.raw_response)
-        .where(ResearchRun.user_id == user_id, ResearchRun.company_id.in_(company_ids))
+        .where(
+            ResearchRun.user_id == user_id,
+            ResearchRun.goal_id == goal_id,
+            ResearchRun.company_id.in_(company_ids),
+        )
         .order_by(ResearchRun.company_id, ResearchRun.created_at.desc())
         .ext(distinct_on(ResearchRun.company_id))
     )

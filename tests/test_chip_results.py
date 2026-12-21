@@ -426,7 +426,7 @@ async def test_save_adds_new_companies_and_skips_saved_ones(db_session, monkeypa
     user = await make_user(db_session, "save@chips.test")
     started: list[str] = []
 
-    async def start(pool, *, user_id, domain, refresh=False):
+    async def start(pool, *, user_id, goal_id, domain, refresh=False):
         started.append(domain)
 
     monkeypatch.setattr(svc.research_jobs, "start", start)
@@ -438,7 +438,9 @@ async def test_save_adds_new_companies_and_skips_saved_ones(db_session, monkeypa
     )
     assert (first.saved, first.already_saved, first.researching) == (2, 0, True)
     assert started == ["a.example", "b.example"]
-    assert await companies_db.list_domains(db_session, user_id=user) >= {"a.example", "b.example"}
+    goal = await svc.job_seeker_service.find_default_goal(db_session, user_id=user)
+    saved = await companies_db.list_domains(db_session, user_id=user, goal_id=goal.id)
+    assert saved >= {"a.example", "b.example"}
 
     again = await svc.save_results(
         db_session, user, save_body("a.example", "c.example", research=True), redis=object()

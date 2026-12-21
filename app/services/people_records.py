@@ -42,12 +42,12 @@ def _should_set_contacted_at(current_contacted_at: datetime | None, new_stage: s
 
 
 async def get_person(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, for_update: bool = False
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, for_update: bool = False
 ) -> PersonModel:
     """Return one owned contact, optionally holding its row lock until the
     current transaction completes."""
     person = await people_db.get_person(
-        db, user_id=user_id, person_id=person_id, for_update=for_update
+        db, user_id=user_id, person_id=person_id, for_update=for_update, goal_id=goal_id
     )
     if person is None:
         raise _PERSON_NOT_FOUND
@@ -61,7 +61,13 @@ def ensure_outreach_open(person: PersonModel) -> None:
 
 
 async def list_people(
-    db: AsyncSession, *, user_id: UUID, stage: PersonStage | None, page: int, page_size: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    stage: PersonStage | None,
+    page: int,
+    page_size: int,
 ) -> PersonListResponse:
     rows, total = await people_db.list_people(
         db,
@@ -69,6 +75,7 @@ async def list_people(
         stage=stage.value if stage else None,
         page=page,
         page_size=page_size,
+        goal_id=goal_id,
     )
     items = [
         PersonListItem(**PersonOut.model_validate(person).model_dump(), company_domain=domain)
@@ -77,12 +84,16 @@ async def list_people(
     return PersonListResponse(items=items, page=page, page_size=page_size, total=total)
 
 
-async def get_person_detail(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> PersonDetail:
+async def get_person_detail(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
+) -> PersonDetail:
     """The person's own row plus enough about their company to show context
     and link back to it - the contacts board's profile view, same "derived
     onto the detail shape" treatment CompanyDetail gives latest_research."""
-    person = await get_person(db, user_id=user_id, person_id=person_id)
-    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
+    person = await get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
+    company = await companies_db.get_company(
+        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+    )
     if company is None:
         raise _PERSON_NOT_FOUND
     return PersonDetail(
@@ -93,15 +104,17 @@ async def get_person_detail(db: AsyncSession, *, user_id: UUID, person_id: UUID)
 
 
 async def update_person_stage(
-    db: AsyncSession, *, user_id: UUID, person_id: UUID, new_stage: PersonStage
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, new_stage: PersonStage
 ) -> PersonModel:
-    current = await get_person(db, user_id=user_id, person_id=person_id)
+    current = await get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
 
     values: dict[str, object] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
         values["contacted_at"] = datetime.now(UTC)
 
-    updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
+    updated = await people_db.update_person(
+        db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id
+    )
     if updated is None:
         raise _PERSON_NOT_FOUND
     return updated
@@ -113,7 +126,9 @@ class EnrichResult:
     found: bool
 
 
-async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> EnrichResult:
+async def enrich_person(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
+) -> EnrichResult:
     """On-demand, one person at a time - the person profile page's own
     "Find contact info" action, distinct from the automatic pass every
     research run makes over everyone still missing an email right after
@@ -123,17 +138,24 @@ async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> 
     email/linkedin_url is never overwritten (a bounced email counts as a
     gap, but the same address is never put back). If nothing connected has
     anything new the person comes back unchanged with found=False."""
-    person = await get_person(db, user_id=user_id, person_id=person_id)
-    company = await companies_db.get_company(db, user_id=user_id, company_id=person.company_id)
-    if company is None:
-        raise _PERSON_NOT_FOUND
+    person = await get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
+    if person.company_id is None:
+        # Someone a meet people search found: the organization is what their page said.
+        organization_name, domain = person.org_name, person.org_domain
+    else:
+        company = await companies_db.get_company(
+            db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+        )
+        if company is None:
+            raise _PERSON_NOT_FOUND
+        organization_name, domain = company.homepage_title, company.domain
 
     match, provider = await find_contact_info(
         db,
         user_id=user_id,
         name=person.name,
-        organization_name=company.homepage_title,
-        domain=company.domain,
+        organization_name=organization_name,
+        domain=domain,
     )
 
     values: dict[str, object] = {}
@@ -153,25 +175,33 @@ async def enrich_person(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> 
         return EnrichResult(person=person, found=False)
 
     values["source"] = f"{person.source}+{provider}" if person.source else provider
-    updated = await people_db.update_person(db, user_id=user_id, person_id=person_id, values=values)
+    updated = await people_db.update_person(
+        db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id
+    )
     if updated is None:
         raise _PERSON_NOT_FOUND
     return EnrichResult(person=updated, found=True)
 
 
 async def set_primary_contact(
-    db: AsyncSession, *, user_id: UUID, company_id: UUID, person_id: UUID | None
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID, person_id: UUID | None
 ) -> Company:
     """person_id=None clears the primary contact. A given id must belong to
     this company - a guessed id must not point a company's outreach target
     at someone else's data."""
     if person_id is not None:
-        person = await people_db.get_person(db, user_id=user_id, person_id=person_id)
+        person = await people_db.get_person(
+            db, user_id=user_id, person_id=person_id, goal_id=goal_id
+        )
         if person is None or person.company_id != company_id:
             raise _PERSON_NOT_FOUND
 
     updated = await companies_db.update_company(
-        db, user_id=user_id, company_id=company_id, values={"primary_contact_id": person_id}
+        db,
+        user_id=user_id,
+        company_id=company_id,
+        values={"primary_contact_id": person_id},
+        goal_id=goal_id,
     )
     if updated is None:
         raise _COMPANY_NOT_FOUND

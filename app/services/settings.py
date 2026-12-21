@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.settings import settings
 from app.db import settings as settings_db
 from app.models.user_settings import UserSettings
 from app.schemas.settings import FOLLOW_UP_COUNTS, FollowUpCadence, UserSettingsOut
@@ -16,8 +17,9 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
     cadence = FollowUpCadence(row.follow_up_cadence) if row else _DEFAULT_CADENCE
     return UserSettingsOut(
         follow_up_cadence=cadence,
-        max_sequence_index=FOLLOW_UP_COUNTS[cadence],
+        max_sequence_index=min(FOLLOW_UP_COUNTS[cadence], settings.followups_max),
         opportunity_alerts_enabled=row.opportunity_alerts_enabled if row else False,
+        daily_review_enabled=row.daily_review_enabled if row else True,
     )
 
 
@@ -34,6 +36,7 @@ async def update_settings(
     user_id: UUID,
     follow_up_cadence: FollowUpCadence | None = None,
     opportunity_alerts_enabled: bool | None = None,
+    daily_review_enabled: bool | None = None,
 ) -> UserSettingsOut:
     """Changes only what is given. Turning opportunity alerts on or off takes
     effect at the next opportunity sync (jobs/sync_opportunities.py)."""
@@ -42,6 +45,8 @@ async def update_settings(
         values["follow_up_cadence"] = follow_up_cadence.value
     if opportunity_alerts_enabled is not None:
         values["opportunity_alerts_enabled"] = opportunity_alerts_enabled
+    if daily_review_enabled is not None:
+        values["daily_review_enabled"] = daily_review_enabled
     if not values:
         return await get_settings(db, user_id=user_id)
     return _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))

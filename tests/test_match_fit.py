@@ -10,7 +10,7 @@ import pytest
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
-from app.services.match_fit import experience_years, fit, role_fit, skills_fit
+from app.services.match_fit import experience_years, fit, role_fit, seniority_fit, skills_fit
 
 PK_REMOTE = ProfileSnapshot(
     target_roles=["Frontend Engineer"],
@@ -137,6 +137,24 @@ def test_experience_from_free_text_dates():
     )
     assert experience_years(profile, now=datetime(2026, 10, 31, tzinfo=UTC)) == 5.3
     assert experience_years(ProfileSnapshot()) is None
+
+
+def test_recent_graduate_with_no_job_is_early_career():
+    now = datetime(2026, 10, 31, tzinfo=UTC)
+    fresh = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "Jun 2026"}])
+    assert experience_years(fresh, now=now) == 0.3
+    studying = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "Present"}])
+    assert experience_years(studying, now=now) == 0.0
+    old = ProfileSnapshot(education=[{"degree": "BSc", "end_date": "2012"}])
+    assert experience_years(old, now=now) is None
+    undated = ProfileSnapshot(education=[{"degree": "BSc"}])
+    assert experience_years(undated, now=now) is None
+
+
+def test_graduate_is_not_offered_senior_roles():
+    graduate = ProfileSnapshot(education=[{"end_date": "Jun 2026"}])
+    assert seniority_fit(graduate, _posting("Senior Backend Engineer")).ok is False
+    assert seniority_fit(graduate, _posting("Backend Engineer")).ok is True
 
 
 def test_experience_counts_months_worked_not_the_span():
@@ -372,3 +390,113 @@ def test_a_company_page_role_keeps_its_relocation_offer():
     )
     # Before 2026-11-14 the company page dropped the offer and said no role fit.
     assert [f.title for f in fitting_roles(moving, [role])] == [role.title]
+
+
+@pytest.mark.parametrize(
+    ("profile", "posting", "ok"),
+    [
+        # Nothing known yet (right after onboarding): remote openings show,
+        # saying what to add; an onsite one somewhere is still a guess.
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"]),
+            _posting(country="US", workplace_type="remote"),
+            True,
+        ),
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"]),
+            _posting(locations=["Berlin"], country="DE", workplace_type="onsite"),
+            False,
+        ),
+        # Remote chosen, country unknown: still shown, still asking.
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"], work_preference=["remote"]),
+            _posting(locations=["Remote"]),
+            True,
+        ),
+        # Onsite only and no country: nothing to check against.
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"], work_preference=["onsite"]),
+            _posting(locations=["Remote"]),
+            False,
+        ),
+        # Country known, preference unknown: either way, in that country.
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"], location="Dubai, UAE"),
+            _posting(locations=["Dubai"], country="AE", workplace_type="onsite"),
+            True,
+        ),
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"], location="Dubai, UAE"),
+            _posting(locations=["London"], country="GB", workplace_type="onsite"),
+            False,
+        ),
+        # A place the person left out stays out.
+        (
+            ProfileSnapshot(target_roles=["Frontend Engineer"], excluded_places=["US"]),
+            _posting(country="US", workplace_type="remote"),
+            False,
+        ),
+    ],
+)
+def test_what_the_person_has_not_said_is_unknown_not_no(profile, posting, ok):
+    verdict = fit(profile, posting)
+    assert verdict.ok is ok
+    if ok and not profile.location:
+        assert "Add your country" in verdict.reason
+
+
+@pytest.mark.parametrize(
+    ("target", "title", "ok"),
+    [
+        # Any kind of job, not only software: the words of the role decide.
+        ("Registered Nurse", "ICU Nurse", True),
+        ("Registered Nurse", "Nursing Assistant", False),
+        ("Accountant", "Senior Accountant", True),
+        ("Accountant", "Backend Engineer", False),
+        ("Teacher", "Math Teacher", True),
+        ("Marketing Manager", "Product Marketing Manager", True),
+        ("Marketing Manager", "Office Manager", False),
+        # A manager or analyst target is not a software target.
+        ("Marketing Manager", "Frontend Engineer", False),
+        ("Financial Analyst", "Financial Analyst II", True),
+        ("Financial Analyst", "Data Analyst", False),
+        # Another engineering discipline is not software engineering.
+        ("Civil Engineer", "Senior Civil Engineer", True),
+        ("Civil Engineer", "Software Engineer", False),
+        ("Electrical Engineer", "Electrical Design Engineer", True),
+        ("Electrical Engineer", "Frontend Engineer", False),
+        ("Mechanical Engineer", "Mechanical Engineer II", True),
+        ("Mechanical Engineer", "Electrical Engineer", False),
+        # Software targets keep the family rules.
+        ("Product Engineer", "Full Stack Engineer", True),
+        ("Sales Manager", "Account Executive", True),
+    ],
+)
+def test_roles_outside_software_match_on_their_own_words(target, title, ok):
+    person = ProfileSnapshot(target_roles=[target])
+    assert role_fit(person, _posting(title)).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("target", "title", "ok"),
+    [
+        # Engineers outside software are not offered software work.
+        ("Site Engineer", "Frontend Engineer", False),
+        ("Project Engineer", "Backend Engineer", False),
+        ("HVAC Engineer", "Full Stack Engineer", False),
+        ("Design Engineer", "Software Engineer", False),
+        ("Engineer", "Site Engineer", False),
+        # A title that adds a word naming another job is that other job.
+        ("Architect", "Software Architect", False),
+        ("Nurse", "Nurse Recruiter", False),
+        ("Accountant", "Accountant Recruiter", False),
+        # Software rules do not trip roles outside software.
+        ("Store Manager", "Store Manager, Lahore", True),
+        ("Marketing Manager", "Marketing Manager, EMEA", True),
+        ("Accountant", "SAP Accountant", True),
+        ("Site Engineer", "Senior Site Engineer", True),
+        ("Frontend Engineer", "Engineering Manager, Frontend", False),
+    ],
+)
+def test_fields_are_kept_apart(target, title, ok):
+    assert role_fit(ProfileSnapshot(target_roles=[target]), _posting(title)).ok is ok

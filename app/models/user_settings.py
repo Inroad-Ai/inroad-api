@@ -38,6 +38,11 @@ class UserSettings(Base):
     opportunity_alerts_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # The daily review (drafts, follow-ups, news). On unless turned off; it
+    # never sends without approval and only reaches people who signed in lately.
+    daily_review_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

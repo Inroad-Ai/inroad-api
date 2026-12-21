@@ -46,7 +46,7 @@ async def test_research_stream_reports_progress_then_saved_company(monkeypatch):
         on_progress({"type": "phase", "phase": "creating_brief"})
         return object()
 
-    async def fake_save(_db, *, user_id, dossier):
+    async def fake_save(_db, *, user_id, goal_id, dossier):
         return SimpleNamespace(id=company_id)
 
     monkeypatch.setattr(companies, "async_session_factory", FakeSession)

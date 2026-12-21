@@ -7,17 +7,19 @@ at the BaseLLMProvider boundary, same as test_synthesis.py.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import AppError
-from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError, SchemaT
+from app.core.llm.base import BaseLLMProvider, SchemaT
 from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.goals import dispatch
 from app.models.company import Company
+from app.outreach_writer.schemas import WriterAnswer
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
 from app.schemas.people import PersonStage
@@ -40,6 +42,19 @@ DRAFTED = DraftedOutreach(
     linkedin_message="Saw the raise - I have shipped the same ingest problem twice.",
 )
 
+ANSWER = WriterAnswer(
+    fact_id="company-now",
+    noticed="They closed a round and are hiring platform engineers.",
+    ask="A short call about how they handle launch cadence.",
+    subject=DRAFTED.email_subject,
+    message=(
+        "I saw that you closed your Series A and are now hiring platform engineers. I have "
+        "built ingest pipelines in Python and shipped the same ingest problem twice, so I know "
+        "how launch cadence strains a platform after a raise. Could we have a short call so I "
+        "can ask how your team is handling it?"
+    ),
+)
+
 PROFILE_JSON = {
     "what_it_does": "Builds reusable rockets.",
     "biggest_challenge": "Scaling launch cadence after the raise.",
@@ -57,6 +72,8 @@ class FakeProvider(BaseLLMProvider):
         self.prompts.append(prompt)
         if isinstance(self._result, Exception):
             raise self._result
+        if schema is WriterAnswer and isinstance(self._result, DraftedOutreach):
+            return ANSWER.model_copy(update={"subject": self._result.email_subject})
         return self._result
 
 
@@ -146,13 +163,14 @@ async def test_drafting_persists_one_row_per_channel(db_session):
     by_channel = {draft.channel: draft for draft in drafts}
     assert set(by_channel) == {OutreachChannel.email.value, OutreachChannel.linkedin.value}
     assert by_channel["email"].subject == DRAFTED.email_subject
-    # The opt-out line is added to an AI draft that lacks it.
-    assert by_channel["email"].body == outreach_service.with_opt_out(DRAFTED.email_body)
+    # Both channels are rendered from one message, and the opt-out line is
+    # added to the email.
+    assert by_channel["email"].body.startswith("Hi Jane,\n\n" + ANSWER.message)
     assert by_channel["email"].body.endswith(outreach_service.OPT_OUT_LINE)
     # A DM has no subject line, so the row carries none rather than a copy
     # of the email's.
     assert by_channel["linkedin"].subject is None
-    assert by_channel["linkedin"].body == DRAFTED.linkedin_message
+    assert by_channel["linkedin"].body == f"Hi Jane, {ANSWER.message}"
 
 
 async def test_prompt_carries_company_person_and_sender_context(db_session):
@@ -234,9 +252,9 @@ async def test_company_with_nothing_researched_is_refused(db_session):
 
 async def test_blank_field_from_the_model_is_rejected(db_session):
     user_id, person = await _setup(db_session, email="blank@outreach.test")
-    blank = DRAFTED.model_copy(update={"linkedin_message": "   "})
+    blank = ANSWER.model_copy(update={"subject": "   "})
 
-    with pytest.raises(LLMInvalidResponseError):
+    with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
             db_session,
             user_id=user_id,
@@ -244,6 +262,7 @@ async def test_blank_field_from_the_model_is_rejected(db_session):
             provider=FakeProvider(blank),
             goal_id=await goal_id_for(db_session, user_id),
         )
+    assert exc_info.value.code == "draft_not_usable"
 
     assert (
         await outreach_db.list_drafts(
@@ -642,8 +661,7 @@ async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
     prompt = provider.prompts[0]
     assert "follow-up #1" in prompt.lower()
     assert DRAFTED.email_subject in prompt
-    assert DRAFTED.email_body in prompt
-    assert DRAFTED.linkedin_message in prompt
+    assert ANSWER.message in prompt
 
 
 async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
@@ -1071,16 +1089,19 @@ async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_ses
 
 
 async def _prompt_with_arc(db_session, arc, *, email, **company_overrides):
+    """The prompt the writer sent. A company the fake answer's fact does not
+    exist for gets an unusable draft, which these tests do not look at."""
     user_id, person = await _setup(db_session, email=email, **company_overrides)
     await career_arc_service.save_career_arc(db_session, user_id=user_id, document=arc)
     provider = FakeProvider(DRAFTED)
-    await outreach_service.draft_outreach(
-        db_session,
-        user_id=user_id,
-        person_id=person.id,
-        provider=provider,
-        goal_id=await goal_id_for(db_session, user_id),
-    )
+    with contextlib.suppress(AppError):
+        await outreach_service.draft_outreach(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=provider,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
     return provider.prompts[0]
 
 
@@ -1284,7 +1305,7 @@ async def test_career_stories_come_before_the_resume_work_so_the_model_reads_the
     prompt = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
 
     assert prompt.index("## Sender's career stories") < prompt.index("## Sender's recent work")
-    assert "prefer them over the recent work" in prompt
+    assert "prefer them over recent work" in prompt
 
 
 async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):

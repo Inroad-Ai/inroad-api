@@ -17,28 +17,9 @@ from app.models.person import Person
 from app.schemas.outreach import OutreachChannel, OutreachDraftEdit
 from app.services import outreach as outreach_service
 from app.services import outreach_scheduling, send_guard
-from app.services.connectors.gmail_api import GmailSend
 from tests.goal_helpers import goal_id_for
 from tests.test_agent_sending import _contact
 from tests.test_contacts import _owner
-
-
-@pytest.fixture
-def mail(monkeypatch) -> list[str]:
-    """A connected Gmail that records who it was asked to send to."""
-    sent: list[str] = []
-
-    async def token(db, *, user_id, provider):
-        return "token"
-
-    async def send(access_token, *, to, subject, body, thread_id=None):
-        sent.append(to)
-        return GmailSend(message_id=f"m{len(sent)}", thread_id=f"t{len(sent)}")
-
-    gmail = outreach_scheduling.outreach_gmail
-    monkeypatch.setattr(gmail.connections_service, "get_valid_oauth_access_token", token)
-    monkeypatch.setattr(gmail.gmail_api, "send_message", send)
-    return sent
 
 
 async def _drafted(db, owner, domain, *, sequence_index=0):

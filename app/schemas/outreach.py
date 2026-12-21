@@ -111,3 +111,26 @@ class ReviewQueue(BaseModel):
 
 class ScheduleSendIn(BaseModel):
     send_at: datetime
+
+
+class BatchApproveIn(BaseModel):
+    person_ids: list[UUID] = Field(min_length=1, max_length=50)
+    sequence_index: int = Field(default=0, ge=0)
+    # The first send goes out no sooner than this; omitted means as soon as allowed.
+    start_at: datetime | None = None
+
+
+class BatchSlot(BaseModel):
+    person_id: UUID
+    send_at: datetime
+
+
+class BatchSkipped(BaseModel):
+    person_id: UUID
+    code: str
+    message: str
+
+
+class BatchApproveOut(BaseModel):
+    scheduled: list[BatchSlot]
+    skipped: list[BatchSkipped]

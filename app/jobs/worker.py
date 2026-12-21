@@ -22,6 +22,7 @@ from app.jobs.research_agent_matches import (
     TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
 )
 from app.jobs.research_agent_matches import research_agent_matches
+from app.jobs.run_routines import cron_job as run_routines_cron
 from app.jobs.send_scheduled import cron_job as send_scheduled_cron
 from app.jobs.send_scheduled import send_user_due_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
@@ -69,6 +70,7 @@ class WorkerSettings:
         agents_daily_review_cron(),
         check_replies_cron(),
         send_scheduled_cron(),
+        run_routines_cron(),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

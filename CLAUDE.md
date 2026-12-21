@@ -235,7 +235,8 @@ By default this repo does not crawl or extract company data itself:
 - Scopes: the dedicated sender for auth mail uses `gmail.send`. A person's
   own mailbox uses `gmail.compose` (draft and send) and `gmail.metadata`
   (message headers only, to notice replies; never bodies). Nothing is sent
-  without the person approving it.
+  unless the person chose a sending mode that allows it. Manual, where they
+  approve each message, is the default.
 
 ## API client
 

@@ -1,6 +1,6 @@
 """What agents may do with sending: send a message the person approved in
 Ask, word for word, through the one Gmail send path, and list the sent
-messages that went quiet so agents can ask whether to follow up."""
+messages that went quiet and are worth a follow-up, as the governor decides."""
 
 from __future__ import annotations
 
@@ -12,12 +12,18 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import outreach as outreach_db
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
+from app.outreach_evidence import db as evidence_db
+from app.outreach_evidence.facts import build_facts
+from app.outreach_evidence.schemas import Strength
+from app.outreach_governor import service as governor_service
+from app.outreach_governor.rules import Action, next_step
 from app.schemas.company import CompanyStage
-from app.schemas.people import PersonStage
+from app.schemas.people import PersonOutcomeValue, PersonStage
 from app.services import outreach_gmail, people_records
 from app.services import settings as settings_service
 from app.services.connectors.gmail_api import GmailSend
@@ -95,9 +101,8 @@ async def send_approved(
 async def quiet_threads(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, quiet_for: timedelta
 ) -> list[QuietThread]:
-    """People whose last sent email is older than `quiet_for`, with no reply
-    marked, no next step drafted yet, and room for one more under the
-    person's follow-up limit. Longest quiet first."""
+    """People whose last sent email is older than `quiet_for` and for whom the
+    governor says the next follow-up is due. Longest quiet first."""
     limit = (await settings_service.get_settings(db, user_id=user_id)).max_sequence_index
     rows = await db.execute(
         select(OutreachDraft, Person, Company)
@@ -113,18 +118,28 @@ async def quiet_threads(
     for draft, person, company in rows.all():
         by_person.setdefault(person.id, []).append((draft, person, company))
     now = datetime.now(UTC)
+    mailbox = await governor_service.mailbox_health(db, user_id=user_id, now=now)
+    sources = await evidence_db.sources_by_person(db, user_id=user_id, person_ids=list(by_person))
     found = []
     for steps in by_person.values():
         steps.sort(key=lambda s: s[0].sequence_index)
         last, person, company = steps[-1]
         if last.sent_at is None or now - last.sent_at < quiet_for:
             continue
-        if company.stage in _ANSWERED or person.stage in (
-            PersonStage.replied.value,
-            PersonStage.closed.value,
-        ):
-            continue
-        if last.sequence_index + 1 > limit:
+        facts = build_facts(person, sources.get(person.id, []), company)
+        decision = next_step(
+            replied=company.stage in _ANSWERED or person.stage == PersonStage.replied.value,
+            closed=person.stage == PersonStage.closed.value,
+            bounced=person.outcome == PersonOutcomeValue.bounced.value,
+            follow_ups_sent=sum(1 for d, _, _ in steps if d.sent_at and d.sequence_index > 0),
+            last_sent_at=last.sent_at,
+            strong_facts=sum(1 for f in facts if f.quotable and f.strength >= Strength.pointer),
+            user_limit=limit,
+            ceiling=settings.followups_max,
+            mailbox=mailbox,
+            now=now,
+        )
+        if decision.action is not Action.draft:
             continue
         found.append(
             QuietThread(

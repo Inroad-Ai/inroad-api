@@ -33,6 +33,20 @@ async def _contact(db, owner, domain: str, stage: CompanyStage | None = None):
     return person_id
 
 
+async def _give_material(db, owner, domain: str) -> None:
+    """Two things worth saying, so a follow-up has something new to say."""
+    await db.execute(
+        update(Company)
+        .where(Company.user_id == owner, Company.domain == domain)
+        .values(
+            profile_json={
+                "why_reach_out_now": "Closed a Series A.",
+                "biggest_challenge": "Scaling launch cadence.",
+            }
+        )
+    )
+
+
 async def _sent(db, owner, goal_id, person_id, sequence: int, days_ago: int) -> None:
     await outreach_db.upsert_drafts(
         db,
@@ -115,13 +129,14 @@ async def test_no_follow_up_before_the_first_message_and_no_second_send(db_sessi
     assert twice.value.code == "outreach_already_sent"
 
 
-async def test_quiet_threads_are_sent_messages_with_no_reply_and_room_for_one_more(db_session):
+async def test_quiet_threads_are_sent_messages_the_governor_says_are_due(db_session):
     owner = await _owner(db_session, "quiet@agents.test")
     goal_id = await goal_id_for(db_session, owner)
     quiet = await _contact(db_session, owner, "quiet.com")
     recent = await _contact(db_session, owner, "recent.com")
     replied = await _contact(db_session, owner, "replied.com", CompanyStage.responded)
     drafted = await _contact(db_session, owner, "drafted.com")
+    await _give_material(db_session, owner, "quiet.com")
     for person_id in (quiet, replied, drafted):
         await _sent(db_session, owner, goal_id, person_id, 0, days_ago=8)
     await _sent(db_session, owner, goal_id, recent, 0, days_ago=2)

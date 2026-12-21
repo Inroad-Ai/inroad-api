@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.journeys.job_seeker.schemas import JobSeekerIntent
 from app.journeys.spec import JourneySpec
+from app.outreach_writer.purpose import JOB_SEEKER as PURPOSE
 
 SPEC = JourneySpec(
     key="job_seeker",
@@ -16,4 +17,5 @@ SPEC = JourneySpec(
     ),
     router="app.journeys.job_seeker.routes:router",
     default_title="Job search",
+    outreach=PURPOSE,
 )

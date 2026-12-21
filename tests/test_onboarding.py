@@ -553,6 +553,15 @@ async def test_understand_marks_missing_values_and_skips_the_confirm_off_the_job
     assert out.confirm is None
 
 
+async def test_the_read_back_shows_their_own_words_when_nothing_was_picked_out():
+    out = await understand.understand(
+        about="x",
+        goal="  I want to meet climate founders  ",
+        provider=FakeProvider(extraction(looking_for=None, target_roles=[])),
+    )
+    assert out.goal[0].value == "I want to meet climate founders"
+
+
 async def test_gibberish_is_unreadable():
     with pytest.raises(AppError) as unreadable:
         await understand.understand(

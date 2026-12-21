@@ -278,6 +278,7 @@ async def score(
     plan: SourcingPlan | None,
     removed: Counter[str],
     notes: list[str],
+    keep_all: bool = False,
 ) -> list[Candidate]:
     """The best 25 by code's checks are scored; best first, only fits of 60 or more.
     When nobody reaches 60, up to 5 people whose role fits and whose fit is 40 or
@@ -306,7 +307,7 @@ async def score(
             checks = {c: checked(getattr(given, c), person) for c in CRITERIA}
             person.why = checked_why(given.why, person)
         person.fit, person.fit_breakdown = fit_from(checks, active)
-        if person.fit < MIN_FIT:
+        if person.fit < MIN_FIT and not keep_all:
             logger.info(
                 "meet people low fit",
                 extra={"fit": person.fit, **{c: checks[c].result for c in CRITERIA}},

@@ -402,10 +402,10 @@ async def test_people_are_saved_before_scoring_without_a_fit(db_session, setup, 
     seen: list[list[tuple[str, int | None]]] = []
     real_score = score_node.scoring.score
 
-    async def spy(llm, intent, people, plan, removed, notes):
+    async def spy(llm, intent, people, plan, removed, notes, **options):
         rows = (await db_session.execute(select(Person.name, Person.fit_score))).all()
         seen.append(sorted((r[0], r[1]) for r in rows))
-        return await real_score(llm, intent, people, plan, removed, notes)
+        return await real_score(llm, intent, people, plan, removed, notes, **options)
 
     monkeypatch.setattr(score_node.scoring, "score", spy)
 

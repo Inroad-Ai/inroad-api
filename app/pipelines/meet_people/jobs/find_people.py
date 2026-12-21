@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import pipeline_run as pipeline_run_db
 from app.jobs.pipeline_job import run_pipeline_job
 from app.pipelines.meet_people.graph.build import build_meet_people_graph
 from app.pipelines.meet_people.graph.state import MeetPeopleState
@@ -16,6 +17,13 @@ async def find_people_job(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
 
     async def work(db: AsyncSession) -> object:
         start = await runs.load_start(db, user_id=user_uuid, run_id=run_uuid)
+        # A run started from the goal alone records the words it searches for.
+        await pipeline_run_db.merge_params(
+            db,
+            user_id=user_uuid,
+            run_id=run_uuid,
+            values={"intent": start.intent.model_dump(mode="json")},
+        )
         sourcing = people_search.open_client()
         try:
             state = MeetPeopleState(

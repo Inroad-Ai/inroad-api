@@ -41,6 +41,15 @@ async def get_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUI
     return await runs.read_run(db, user_id=user_id, run=run)
 
 
+async def stop_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID, keep: bool
+) -> MeetPeopleRun:
+    await _meet_goal(db, user_id=user_id, goal_id=goal_id)
+    run = await goal_runs.get_goal_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    await runs.stop_run(db, user_id=user_id, run=run, keep=keep)
+    return await runs.read_run(db, user_id=user_id, run=run)
+
+
 async def get_latest_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> MeetPeopleRun:
     await _meet_goal(db, user_id=user_id, goal_id=goal_id)
     run = await goal_runs.get_latest_goal_run(db, user_id=user_id, goal_id=goal_id, kind=runs.KIND)

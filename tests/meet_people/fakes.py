@@ -129,6 +129,8 @@ class FakeSourcing:
         self.sent: list[dict] = []
         self.searches: dict[str, dict] = {}
         self.read_domains: list[str] = []
+        # The search ids sourcing was asked to stop.
+        self.cancelled: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -140,6 +142,12 @@ class FakeSourcing:
                 answer = self.rounds.get(body["round"], {"people": []})
                 self.searches[rid] = search_body(rid, **answer)
             return httpx.Response(202, json=self.searches[rid])
+        if path.startswith("/v1/people-searches/") and path.endswith("/cancel"):
+            search_id = path.split("/")[-2]
+            self.cancelled.append(search_id)
+            found = next(s for s in self.searches.values() if s["id"] == search_id)
+            found["status"] = "completed"
+            return httpx.Response(202, json=found)
         if path.startswith("/v1/people-searches/"):
             if self.fail_gets:
                 self.fail_gets -= 1

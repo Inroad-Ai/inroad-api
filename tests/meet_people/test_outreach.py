@@ -7,14 +7,28 @@ import pytest
 from sqlalchemy import update
 
 from app.models.person import Person
+from app.outreach_writer.schemas import WriterAnswer
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.schemas.meet import Candidate
 from app.services import outreach as outreach_service
 from tests.helpers import make_user
 from tests.meet_people.fakes import meet_goal
-from tests.test_outreach import DRAFTED, FakeProvider, _make_profile
+from tests.test_outreach import FakeProvider, _make_profile
 
 pytestmark = pytest.mark.asyncio
+
+ANSWER = WriterAnswer(
+    fact_id="source-0",
+    noticed="He built ripgrep and keeps it fast.",
+    ask="One question about what he leaves out.",
+    subject="A question about ripgrep",
+    message=(
+        "I use ripgrep every day to search code, and I noticed it stays fast while "
+        "other tools keep adding features. I am learning Rust and want to understand how "
+        "a tool like that is kept simple. Could I ask you one question about how you "
+        "decide what stays out?"
+    ),
+)
 
 
 async def _meet_person(db_session, email: str, **changes):
@@ -76,7 +90,7 @@ async def _run_id(db_session, user_id, goal_id):
 
 async def test_a_meet_person_is_written_to_from_their_page_and_the_senders_wish(db_session):
     user_id, goal, person = await _meet_person(db_session, "meet-draft@example.com")
-    provider = FakeProvider(DRAFTED)
+    provider = FakeProvider(ANSWER)
 
     drafts = await outreach_service.draft_outreach(
         db_session, user_id=user_id, goal_id=goal.id, person_id=person.id, provider=provider
@@ -87,14 +101,20 @@ async def test_a_meet_person_is_written_to_from_their_page_and_the_senders_wish(
     assert "Maintains ripgrep" in prompt and "ripgrep maintainer" in prompt
     assert "Why they want to meet them: To learn" in prompt
     assert "github.com/BurntSushi" in prompt
+    email = next(d for d in drafts if d.channel == "email")
+    assert email.body.startswith("Hi Andrew,\n\n") and "ripgrep" in email.body
 
 
 async def test_a_meet_person_with_nothing_known_is_refused(db_session):
+    from sqlalchemy import delete
+
     from app.core.errors import AppError
+    from app.pipelines.meet_people.models.meet_people import PersonSource
 
     user_id, goal, person = await _meet_person(
         db_session, "meet-empty@example.com", why=None, fit_breakdown=None
     )
+    await db_session.execute(delete(PersonSource).where(PersonSource.person_id == person.id))
 
     with pytest.raises(AppError) as caught:
         await outreach_service.draft_outreach(
@@ -102,7 +122,7 @@ async def test_a_meet_person_with_nothing_known_is_refused(db_session):
             user_id=user_id,
             goal_id=goal.id,
             person_id=person.id,
-            provider=FakeProvider(DRAFTED),
+            provider=FakeProvider(ANSWER),
         )
 
     assert caught.value.code == "person_context_missing"
@@ -115,7 +135,7 @@ async def test_a_meet_persons_draft_shows_in_the_review_queue(db_session):
         user_id=user_id,
         goal_id=goal.id,
         person_id=person.id,
-        provider=FakeProvider(DRAFTED),
+        provider=FakeProvider(ANSWER),
     )
 
     waiting = await outreach_service.waiting_for_review(

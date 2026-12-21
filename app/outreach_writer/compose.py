@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+from app.core.errors import AppError
+from app.core.llm.base import BaseLLMProvider
+from app.outreach_evidence.schemas import EvidencePack
+from app.outreach_writer import channels, checker
+from app.outreach_writer.angles import choose_angle
+from app.outreach_writer.prompt import build_prompt, facts_section
+from app.outreach_writer.schemas import WriterAnswer
+from app.schemas.outreach import DraftedOutreach
+
+MAX_TRIES = 3
+
+NOT_USABLE = AppError(
+    "draft_not_usable",
+    "We could not write a message that sticks to what we know about this person. Try again.",
+    status_code=422,
+)
+
+
+async def compose_first_message(
+    provider: BaseLLMProvider,
+    *,
+    pack: EvidencePack,
+    person_name: str,
+    org: str | None,
+    sender_name: str,
+    sender_context: str,
+) -> DraftedOutreach:
+    """One message core, checked in code and repaired with the reason up to
+    MAX_TRIES times, then rendered for each channel. Raises rather than
+    returning a draft that breaks the rules."""
+    first_name = person_name.split()[0] if person_name.split() else person_name
+    base = build_prompt(
+        angle=choose_angle(pack),
+        facts=facts_section(person_name, org, pack),
+        sender=sender_context,
+    )
+    note = ""
+    for _ in range(MAX_TRIES):
+        answer = checker.tidy(await provider.generate_structured(base + note, WriterAnswer))
+        reason = checker.check(answer, pack, known=sender_context)
+        if reason is None:
+            return DraftedOutreach(
+                email_subject=answer.subject,
+                email_body=channels.email_body(
+                    first_name=first_name, sender_name=sender_name, message=answer.message
+                ),
+                linkedin_message=channels.linkedin_message(
+                    first_name=first_name, message=answer.message
+                ),
+            )
+        note = checker.retry_note(reason)
+    raise NOT_USABLE

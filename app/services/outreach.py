@@ -28,6 +28,9 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.outreach_evidence import service as evidence_service
+from app.outreach_evidence.schemas import EvidenceStatus
+from app.outreach_writer.compose import compose_first_message
 from app.schemas.career_arc import CareerArcDocument
 from app.schemas.dossier import CompanyProfile
 from app.schemas.outreach import (
@@ -465,6 +468,31 @@ async def _ensure_can_draft(
     return person, prior
 
 
+async def _meet_first_message(
+    db: AsyncSession,
+    provider: BaseLLMProvider,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person: Person,
+    profile: Profile,
+    intent: dict[str, Any] | None,
+) -> DraftedOutreach:
+    pack = await evidence_service.get_evidence_pack(
+        db, user_id=user_id, goal_id=goal_id, person_id=person.id
+    )
+    if pack.status is EvidenceStatus.needs_context:
+        raise outreach_meet.NO_PERSON_CONTEXT
+    return await compose_first_message(
+        provider,
+        pack=pack,
+        person_name=person.name,
+        org=person.org_name,
+        sender_name=outreach_meet.sender_name(profile),
+        sender_context=outreach_meet.sender_sections(profile, intent),
+    )
+
+
 async def draft_outreach(
     db: AsyncSession,
     *,
@@ -499,6 +527,8 @@ async def draft_outreach(
         else None
     )
     also_known = ""
+    prompt = ""
+    drafted: DraftedOutreach | None = None
     if facts is not None:
         sections = outreach_founder.sections(facts)
         also_known = _prior_section(prior)
@@ -515,16 +545,23 @@ async def draft_outreach(
         if founder:
             raise outreach_founder.NO_FOUNDER_CONTEXT
         # A meet people person has no company: written from their public page.
-        sections = outreach_meet.build_sections(
-            person=person, profile=profile, intent=goal.intent if goal else None
-        )
-        prompt = (
-            outreach_meet.PROMPT.format(sections=sections)
-            if sequence_index == 0
-            else _FOLLOW_UP_PROMPT.format(
-                step=sequence_index, sections=sections + _prior_section(prior)
+        intent = goal.intent if goal else None
+        if sequence_index == 0:
+            drafted = await _meet_first_message(
+                db,
+                provider,
+                user_id=user_id,
+                goal_id=goal_id,
+                person=person,
+                profile=profile,
+                intent=intent,
             )
-        )
+        else:
+            prompt = _FOLLOW_UP_PROMPT.format(
+                step=sequence_index,
+                sections=outreach_meet.build_sections(person=person, profile=profile, intent=intent)
+                + _prior_section(prior),
+            )
     else:
         company = await companies_db.get_company(
             db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
@@ -549,7 +586,8 @@ async def draft_outreach(
                 step=sequence_index, sections=sections + _prior_section(prior)
             )
         )
-    drafted = await _generate(provider, prompt, facts, also_known)
+    if drafted is None:
+        drafted = await _generate(provider, prompt, facts, also_known)
 
     person = await people_records.get_person(
         db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id

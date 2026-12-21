@@ -272,3 +272,27 @@ async def goal_people(
 ) -> list[tuple[Person, list[PersonSource]]]:
     """Every person this goal's searches found, best fit first."""
     return await _people_with_sources(db, user_id=user_id, goal_id=goal_id, run_id=None)
+
+
+async def draft_candidates(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> list[UUID]:
+    """Scored people with an email and nothing written to them yet, best fit first."""
+    written = select(OutreachDraft.person_id).where(
+        OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
+    )
+    rows = await db.scalars(
+        select(Person.id)
+        .where(
+            Person.user_id == user_id,
+            Person.goal_id == goal_id,
+            Person.stage == STARTING_STAGE,
+            Person.outcome.is_(None),
+            Person.email.is_not(None),
+            Person.fit_score.is_not(None),
+            Person.id.not_in(written),
+        )
+        .order_by(Person.fit_score.desc(), Person.name)
+        .limit(limit)
+    )
+    return list(rows)

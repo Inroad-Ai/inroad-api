@@ -118,7 +118,8 @@ async def understand(*, about: str, goal: str, provider: BaseLLMProvider) -> Und
             _row("Location", read.location),
         ],
         goal=[
-            _row("Looking for", read.looking_for or ", ".join(roles)),
+            # Their own words when nothing was picked out, so the read-back is never empty.
+            _row("Looking for", read.looking_for or ", ".join(roles) or goal.strip()[:200]),
             _row("Not looking for", read.not_looking_for),
             _row("Timeline", read.timeline),
         ],

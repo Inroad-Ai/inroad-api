@@ -40,7 +40,6 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
     SourcingFundingRounds,
-    SourcingJobIndexResult,
     SourcingOpportunities,
     SourcingOpportunityRequest,
     SourcingPeopleList,
@@ -55,7 +54,6 @@ from app.utils.domain import is_valid_domain, normalize_domain
 logger = logging.getLogger(__name__)
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 _CARDS = TypeAdapter(list[DiscoverQueryOut])
-_JOBS = TypeAdapter(list[SourcingJobIndexResult])
 _Run = TypeVar("_Run", SourcingResearchRun, SourcingCollectionRun, SourcingDiscoveryRun)
 
 SOURCING_AUDIENCE = "inroad-sourcing"
@@ -394,20 +392,6 @@ class SourcingClient:
             expected=(200,),
         )  # fmt: skip
         return self._parse(response, DiscoverQueryOut, "domain query")
-
-    async def search_job_index(self, params: dict[str, Any]) -> list[SourcingJobIndexResult]:
-        """Postings already in the job index that fit a chip's filters."""
-        response = await self._send(
-            "POST",
-            "/v1/job-index/search",
-            scope=SCOPE_RESEARCH_READ,
-            json=params,
-            expected=(200,),
-        )
-        try:
-            return _JOBS.validate_python(response.json()["results"])
-        except (ValueError, KeyError, TypeError, ValidationError):
-            raise SourcingProtocolError("response is not job index results") from None
 
     async def submit_people(self, domain: str, request_id: str) -> SourcingCollectionRun:
         return await self._submit_collection(

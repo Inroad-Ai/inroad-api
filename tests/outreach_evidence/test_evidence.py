@@ -224,7 +224,11 @@ async def test_pack_includes_the_persons_company(db_session):
 def test_of_two_facts_with_the_same_text_the_stronger_is_kept():
     from app.models.company import Company
 
-    company = Company(domain="acme.test", profile_json={"why_reach_out_now": "Closed a Series A."})
+    company = Company(
+        domain="acme.test",
+        sample_roles=[],
+        profile_json={"why_reach_out_now": "Closed a Series A."},
+    )
     person = Person(name="Ada", fit_breakdown=[{"evidence": "Closed a Series A."}])
     [fact] = build_facts(person, [], company)
     assert fact.id == "company-now" and fact.strength is Strength.specific

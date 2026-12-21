@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.schemas.profile import (
@@ -475,3 +475,27 @@ class FreshContactOut(BaseModel):
 
 class FreshContacts(BaseModel):
     items: list[FreshContactOut]
+
+
+class FoundPerson(BaseModel):
+    """A person a research session read about, with the words that name them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=120)
+    title: str | None = Field(default=None, max_length=160)
+    org: str | None = Field(default=None, max_length=160)
+    why: str | None = Field(default=None, max_length=400)
+    quote: str = Field(min_length=8, max_length=600)
+    url: str = Field(min_length=8, max_length=600, pattern=r"^https?://")
+
+
+class PeopleFoundIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    people: list[FoundPerson] = Field(min_length=1, max_length=20)
+
+
+class PeopleFoundOut(BaseModel):
+    # People new to the goal; ones it already held are left as they were.
+    saved: int

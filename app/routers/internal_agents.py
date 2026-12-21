@@ -41,6 +41,8 @@ from app.schemas.agents import (
     OutreachStartIn,
     OutreachSubmitIn,
     OutreachSubmitted,
+    PeopleFoundIn,
+    PeopleFoundOut,
     PeopleIn,
     PeopleOutcomes,
     ProfileBrief,
@@ -65,6 +67,7 @@ from app.services import (
     agent_capability,
     agent_founder_brief,
     agent_outreach,
+    agent_people,
     agent_reach_out,
     agent_research,
     agent_results,
@@ -592,6 +595,18 @@ async def meet_people_stage_status(
 ) -> dict[str, Any]:
     await _meet_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
     return await meet_stage.status(run_id=run_id)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people-found",
+    response_model=PeopleFoundOut,
+    dependencies=_write,
+)
+async def people_found(
+    user_id: UUID, goal_id: UUID, body: PeopleFoundIn, db: AsyncSession = Depends(get_db)
+) -> PeopleFoundOut:
+    saved = await agent_people.save_found(db, user_id=user_id, goal_id=goal_id, body=body)
+    return PeopleFoundOut(saved=saved)
 
 
 @router.get(

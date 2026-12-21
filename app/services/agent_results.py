@@ -37,6 +37,8 @@ async def results(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> GoalResu
     )
     if goal.journey == "founder":
         items = await _customers(db, user_id=user_id, goal_id=goal_id, run=run)
+        # A founder goal holds no companies of its own: these are ones agents found.
+        items += await _companies(db, user_id=user_id, goal_id=goal_id)
     elif goal.journey == "meet_people":
         items = await _people(db, user_id=user_id, run=run)
     else:

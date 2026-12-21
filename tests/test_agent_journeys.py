@@ -5,6 +5,7 @@ one read of any goal's results that never carries an email address."""
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from app.core.rate_limit_policies import RateLimit
 from app.core.security import create_access_token
@@ -16,10 +17,13 @@ from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate
 from app.jobs import pipeline_job
 from app.journeys.founder import service as founder_service
+from app.models.person import Person
 from app.pipelines.meet_people.jobs import find_people as job_module
+from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.pipelines.meet_people.services import agent_stage
 from app.schemas.settings import RoutineUpdate
 from app.services import agent_handoff
+from app.services import companies as companies_service
 from app.services import settings as settings_service
 from tests import test_internal_agents as internal
 from tests.career_arc_builders import FakeRedis
@@ -271,3 +275,61 @@ async def test_the_context_says_when_nightly_drafting_is_on(client, db_session):
     ).json()
 
     assert body["nightly_drafts"] is True
+
+
+async def test_people_a_research_session_finds_are_saved_with_their_quote(client, db_session):
+    user = await make_user(db_session, "found-people@journeys.test")
+    goal = await meet_goal(db_session, user)
+    body = {
+        "people": [
+            {
+                "name": "Ana Climate",
+                "title": "Founder",
+                "org": "Volt Grid",
+                "why": "Builds batteries in Berlin",
+                "quote": "Ana Climate founded Volt Grid.",
+                "url": "https://voltgrid.example/about",
+            }
+        ]
+    }
+
+    first = await client.post(
+        f"{_base(user, goal.id)}/people-found", json=body, headers=await cap_for(user)
+    )
+    again = await client.post(
+        f"{_base(user, goal.id)}/people-found", json=body, headers=await cap_for(user)
+    )
+
+    assert first.status_code == 200, first.text
+    assert (first.json()["saved"], again.json()["saved"]) == (1, 0)
+    person = await db_session.scalar(select(Person).where(Person.user_id == user))
+    assert (person.name, person.company_id, person.why) == (
+        "Ana Climate",
+        None,
+        "Builds batteries in Berlin",
+    )
+    quote = await db_session.scalar(select(PersonSource.quote))
+    assert quote == "Ana Climate founded Volt Grid."
+
+
+async def test_results_of_a_founder_goal_include_companies_agents_found(client, db_session, queue):
+    user = await make_user(db_session, "founder-companies@journeys.test")
+    goal = await founder_goal(db_session, user)
+    await companies_service.save_matched_company(
+        db_session,
+        user_id=user,
+        goal_id=goal.id,
+        domain="found.example",
+        matched_role_title=None,
+        matched_role_url=None,
+        matched_posted_text=None,
+        fit_score=None,
+        fit_reasons=["Found by research"],
+        verified_via="agents",
+        match_source="agents",
+    )
+    await db_session.commit()
+
+    body = (await client.get(f"{_base(user, goal.id)}/results", headers=await cap_for(user))).json()
+
+    assert [i["name"] for i in body["items"]] == ["found.example"]

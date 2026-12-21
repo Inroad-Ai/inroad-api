@@ -21,7 +21,7 @@ from app.services import settings as settings_service
 from tests.goal_helpers import goal_id_for
 from tests.test_agent_sending import _contact, _sent
 from tests.test_contacts import _owner
-from tests.test_outreach_scheduling import _drafted, mail  # noqa: F401
+from tests.test_outreach_scheduling import _drafted
 
 GITHUB_QUOTE = "Ada Lovelace. Builds compilers. Repositories: engine (Rust, 4.2k stars)."
 

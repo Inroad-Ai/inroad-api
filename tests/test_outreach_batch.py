@@ -16,7 +16,7 @@ from app.services import outreach_batch
 from tests.goal_helpers import goal_id_for
 from tests.test_agent_sending import _contact
 from tests.test_contacts import _owner
-from tests.test_outreach_scheduling import _drafted, mail  # noqa: F401
+from tests.test_outreach_scheduling import _drafted
 
 
 def test_slots_are_at_least_the_send_gap_apart_and_vary():

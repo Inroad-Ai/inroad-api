@@ -18,6 +18,7 @@ from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.pipelines.founder_customers.services import agent_stages
+from app.pipelines.job_seeker.services import agent_search
 from app.schemas.agents import (
     CompanyBrief,
     CompanyStatusList,
@@ -30,11 +31,14 @@ from app.schemas.agents import (
     GoalCreateIn,
     GoalOrderIn,
     GoalUpdateIn,
+    JobSearchRunOut,
     LLMChoiceOut,
     MatchesIn,
     OutreachStartIn,
     PeopleIn,
     PeopleOutcomes,
+    ProfileBrief,
+    ProfileDetailsIn,
     QuietThreadOut,
     QuietThreads,
     ReachOutDomain,
@@ -145,6 +149,14 @@ async def update_search_preferences(
     user_id: UUID, body: SearchPreferencesIn, db: AsyncSession = Depends(get_db)
 ) -> SearchPreferencesOut:
     return await agent_tools.update_search_preferences(db, user_id=user_id, body=body)
+
+
+@router.patch("/users/{user_id}/profile-details", response_model=ProfileBrief, dependencies=_write)
+async def update_profile_details(
+    user_id: UUID, body: ProfileDetailsIn, db: AsyncSession = Depends(get_db)
+) -> ProfileBrief:
+    """Field details the person approved in chat."""
+    return await agent_tools.update_profile_details(db, user_id=user_id, body=body)
 
 
 @router.post(
@@ -466,3 +478,47 @@ async def founder_brief_input(
     user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
     return await agent_founder_brief.brief_input(db, user_id=user_id, goal_id=goal_id)
+
+
+async def _job_search_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID) -> None:
+    run = await agent_tools.handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.goal_id != goal_id or run.kind != agent_search.KIND:
+        raise agent_tools.RUN_NOT_HANDED_OFF
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs",
+    response_model=JobSearchRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_write,
+)
+async def open_job_search_run(
+    user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
+) -> JobSearchRunOut:
+    """A match run agents works on itself, for a search it was asked to start."""
+    run = await agent_search.open_run(db, user_id=user_id, goal_id=goal_id)
+    return JobSearchRunOut(run_id=run.id)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=_write,
+)
+async def start_job_search_stage(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
+    await _job_search_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    await agent_search.start(user_id=user_id, run_id=run_id, stage=stage)
+    return {"stage": stage, "status": "queued"}
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+    dependencies=_read,
+)
+async def job_search_stage_status(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    await _job_search_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return await agent_search.status(run_id=run_id, stage=stage)

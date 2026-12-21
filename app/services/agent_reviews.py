@@ -22,14 +22,15 @@ from app.services import agent_capability, agents_client
 
 logger = logging.getLogger(__name__)
 
-# Long enough for the review's own search plan, which runs up to 15 minutes.
-CAPABILITY_TTL_SECONDS = 30 * 60
 # Nobody who stopped using Inroad keeps getting drafts written and searches run.
 ACTIVE_WITHIN = timedelta(days=14)
 
 
 async def start_review_for(db: AsyncSession, *, user_id: UUID, delay_seconds: int = 0) -> None:
-    capability = await agent_capability.mint(user_id, ttl_seconds=CAPABILITY_TTL_SECONDS)
+    # The review starts after its delay, so the capability has to last that long too.
+    capability = await agent_capability.mint(
+        user_id, ttl_seconds=delay_seconds + agent_capability.AGENT_RUN_TTL_SECONDS
+    )
     await agents_client.start_review(
         user_id=user_id, capability=capability, delay_seconds=delay_seconds
     )

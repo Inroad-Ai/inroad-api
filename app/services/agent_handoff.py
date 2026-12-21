@@ -24,7 +24,9 @@ async def hand_off(
     db: AsyncSession, *, run_id: UUID, user_id: UUID, goal_id: UUID, journey: str, kind: str
 ) -> object:
     await pipeline_run_db.mark_handed_off(db, user_id=user_id, run_id=run_id, to=AGENTS)
-    capability = await agent_capability.mint(user_id, ttl_seconds=JOB_TIMEOUT_SECONDS)
+    capability = await agent_capability.mint(
+        user_id, ttl_seconds=max(JOB_TIMEOUT_SECONDS, agent_capability.AGENT_RUN_TTL_SECONDS)
+    )
     await agents_client.start_plan(
         user_id=user_id,
         goal_id=goal_id,

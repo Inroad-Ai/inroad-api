@@ -10,12 +10,14 @@ import base64
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.errors import AppError
+from app.utils import mail_headers
 from app.utils.email_html import to_html
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,12 @@ class GmailSend:
 class GmailDraft:
     draft_id: str
     message_id: str
+
+
+@dataclass
+class ThreadActivity:
+    replied: bool = False
+    bounced: bool = False
 
 
 def draft_url(message_id: str, account_email: str | None) -> str:
@@ -205,25 +213,38 @@ async def mailbox_address(access_token: str) -> str | None:
     return response.json().get("emailAddress")
 
 
-async def thread_replied(access_token: str, *, thread_id: str, own_address: str) -> bool | None:
-    """Whether anyone but the sender wrote in the thread, read from the From
-    headers only. None when it can't be told: a mailbox connected before
-    reply tracking has no metadata permission, and a failure is not an answer."""
+async def thread_activity(
+    access_token: str, *, thread_id: str, own_address: str, recipient: str | None, since: datetime
+) -> ThreadActivity | None:
+    """What came back in a thread since `since`, read from headers only
+    (utils/mail_headers.py). None when it can't be told: a mailbox connected
+    before reply tracking has no metadata permission, and a failure is not an
+    answer."""
+    params = [("format", "metadata"), *(("metadataHeaders", h) for h in mail_headers.WANTED)]
     async with _client() as client:
         try:
             response = await client.get(
                 _THREAD_URL.format(thread_id=thread_id),
                 headers={"Authorization": f"Bearer {access_token}"},
-                params={"format": "metadata", "metadataHeaders": "From"},
+                params=params,
             )
         except httpx.HTTPError:
             return None
     if response.status_code != 200:
         return None
-    own = own_address.strip().lower()
+    activity = ThreadActivity()
+    earliest = since.timestamp() * 1000
     for message in response.json().get("messages", []):
-        headers = (message.get("payload") or {}).get("headers") or []
-        sender = next((h.get("value", "") for h in headers if h.get("name") == "From"), "")
-        if sender and own not in sender.lower():
-            return True
-    return False
+        stamp = message.get("internalDate")
+        if stamp is not None and int(stamp) < earliest:
+            continue
+        headers = {
+            h.get("name", "").lower(): h.get("value", "")
+            for h in (message.get("payload") or {}).get("headers") or []
+        }
+        kind = mail_headers.classify(headers, own_address=own_address)
+        if kind == "reply":
+            activity.replied = True
+        elif kind == "bounce" and mail_headers.bounced_for(headers, recipient):
+            activity.bounced = True
+    return activity

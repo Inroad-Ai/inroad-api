@@ -34,6 +34,7 @@ async def message_list(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Mes
                 body=draft.body,
                 sent_at=draft.sent_at,
                 scheduled_for=draft.scheduled_for,
+                send_error=draft.send_error,
                 gmail_thread_id=draft.gmail_thread_id,
             )
         )

@@ -1,38 +1,50 @@
-"""arq job: sends a draft at the time the user scheduled it."""
+"""arq cron: every minute, hands each user with a scheduled email that is due
+to their own job. The times live in the database, so nothing depends on a
+job queued hours earlier still being there."""
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from app.core.errors import AppError
+from arq import cron
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.arq_pool import get_arq_pool
 from app.db.session import async_session_factory
 from app.services import outreach_scheduling
 
 logger = logging.getLogger(__name__)
 
+JOB_ID = "api-send-scheduled"
 
-async def send_scheduled_job(
-    ctx: dict[str, Any],
-    user_id: str,
-    goal_id: str,
-    person_id: str,
-    sequence_index: int,
-    planned: str,
-) -> bool:
+
+async def fan_out(db: AsyncSession) -> int:
+    queued = 0
+    for user_id in await outreach_scheduling.users_due(db):
+        # One job id per user: their sends never run side by side.
+        await get_arq_pool().enqueue_job(
+            "send_user_due_job", str(user_id), _job_id=f"send-due:{user_id}"
+        )
+        queued += 1
+    return queued
+
+
+async def send_scheduled(ctx: dict[str, Any]) -> int:
+    async with async_session_factory() as db:
+        return await fan_out(db)
+
+
+async def send_user_due_job(ctx: dict[str, Any], user_id: str) -> bool:
     async with async_session_factory() as db:
         try:
-            return await outreach_scheduling.send_due(
-                db,
-                user_id=UUID(user_id),
-                goal_id=UUID(goal_id),
-                person_id=UUID(person_id),
-                sequence_index=sequence_index,
-                planned=datetime.fromisoformat(planned),
-            )
-        except AppError as exc:
-            # Never retried: a send that was refused stays a draft in Review.
-            logger.warning("scheduled send refused: %s", exc.code)
+            return await outreach_scheduling.send_due(db, user_id=UUID(user_id))
+        except Exception:  # noqa: BLE001 - the claim stays, and is reported as unconfirmed
+            logger.warning("scheduled send failed", exc_info=True)
+            await db.rollback()
             return False
+
+
+def cron_job() -> Any:
+    return cron(send_scheduled, second={15}, job_id=JOB_ID, unique=True, timeout=50)

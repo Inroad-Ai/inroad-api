@@ -70,5 +70,6 @@ async def run_due(db_: AsyncSession, *, now: datetime | None = None) -> int:
                 db_, user_id=routine.user_id, daily_limit=routine.daily_limit
             )
         except Exception:
+            await db_.rollback()
             logger.exception("routine failed for a user")
     return total

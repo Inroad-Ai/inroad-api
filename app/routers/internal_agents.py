@@ -48,6 +48,8 @@ from app.schemas.agents import (
     SentOut,
     UserContext,
 )
+from app.schemas.outreach import OutreachDraftRunResult
+from app.schemas.pipeline import PipelineRunOut
 from app.services import (
     agent_capability,
     agent_founder_brief,
@@ -57,6 +59,7 @@ from app.services import (
     agent_tailor,
     agent_tools,
 )
+from app.services import outreach as outreach_service
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
@@ -297,6 +300,48 @@ async def finish_run(
         db, user_id=body.user_id, run_id=run_id, status=body.status, error_code=body.error_code
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{sequence_index}",
+    response_model=PipelineRunOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=_write,
+)
+async def start_outreach_draft(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = Path(ge=0, le=5),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    """Starts the same draft run a person starts from the app, so the agents get
+    the evidence pack, the checker and the journey's writer instead of their own prompt."""
+    run = await outreach_service.start_outreach_draft_run(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+    )
+    return PipelineRunOut.model_validate(run)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/runs/{run_id}",
+    response_model=OutreachDraftRunResult,
+    dependencies=_read,
+)
+async def outreach_draft_run(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> OutreachDraftRunResult:
+    return await outreach_service.get_outreach_draft_run(
+        db, user_id=user_id, person_id=person_id, run_id=run_id, goal_id=goal_id
+    )
 
 
 @router.post(

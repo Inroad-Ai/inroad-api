@@ -32,8 +32,8 @@ def _fit_evidence(person: Person) -> list[str]:
 def build_facts(
     person: Person, sources: list[PersonSource], company: Company | None = None
 ) -> list[Fact]:
-    """Every sourced statement about the person, strongest first. Text that
-    repeats an earlier fact is dropped."""
+    """Every sourced statement about the person, strongest first. Of two facts
+    with the same text, the stronger is kept."""
     facts = [_source_fact(i, s) for i, s in enumerate(sources)]
     for i, text in enumerate(_fit_evidence(person)):
         facts.append(
@@ -62,5 +62,7 @@ def build_facts(
         )
     unique: dict[str, Fact] = {}
     for fact in facts:
-        unique.setdefault(fact.text.casefold(), fact)
+        key = fact.text.casefold()
+        if key not in unique or fact.strength > unique[key].strength:
+            unique[key] = fact
     return sorted(unique.values(), key=lambda f: f.strength, reverse=True)

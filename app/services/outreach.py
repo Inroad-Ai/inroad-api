@@ -541,10 +541,14 @@ async def draft_outreach(
     )
 
 
-def _run_params(person_id: UUID, sequence_index: int, angle: str = "") -> dict[str, Any]:
+def _run_params(
+    person_id: UUID, sequence_index: int, angle: str = "", hold: bool = False
+) -> dict[str, Any]:
     params: dict[str, Any] = {"person_id": str(person_id), "sequence_index": sequence_index}
     if angle:
         params["angle"] = angle
+    if hold:
+        params["hold"] = True
     return params
 
 
@@ -560,6 +564,7 @@ async def start_outreach_draft_run(
     person_id: UUID,
     sequence_index: int = 0,
     angle: str = "",
+    hold: bool = False,
 ) -> PipelineRun:
     """Checks the cheap preconditions now, so a bad request fails with an
     immediate 404/409/400, then hands the model call to the worker. A second
@@ -573,7 +578,7 @@ async def start_outreach_draft_run(
         user_id=user_id,
         goal_id=goal_id,
         kind=_DRAFT_KIND,
-        params=_run_params(person_id, sequence_index, angle),
+        params=_run_params(person_id, sequence_index, angle, hold),
         subject=f"{person_id}:{sequence_index}",
     )
 

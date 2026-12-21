@@ -34,6 +34,11 @@ async def _consider_automatic_send(
         logger.exception("automatic send check failed for person %s", person_id)
 
 
+def should_consider_sending(sequence_index: int, params: dict[str, Any]) -> bool:
+    """Only a first message, and never one someone is shown a Send card for."""
+    return sequence_index == 0 and not params.get("hold")
+
+
 async def draft_outreach_job(ctx: dict[str, Any], run_id: str, user_id: str, goal_id: str) -> None:
     async def work(db: AsyncSession) -> None:
         run = await pipeline_run_db.get_pipeline_run(
@@ -68,7 +73,7 @@ async def draft_outreach_job(ctx: dict[str, Any], run_id: str, user_id: str, goa
                     "draft_ids": [str(draft.id) for draft in drafts],
                 },
             )
-            if sequence_index == 0:
+            if should_consider_sending(sequence_index, params):
                 await _consider_automatic_send(
                     db, user_id=UUID(user_id), goal_id=UUID(goal_id), person_id=person_id
                 )

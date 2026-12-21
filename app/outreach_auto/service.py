@@ -40,12 +40,13 @@ async def consider_first_message(
     goal_id: UUID,
     person_id: UUID,
     rng: random.Random | None = None,
-) -> None:
+) -> str:
     """Schedules the saved first email if the user chose automatic sending and
-    the rules allow it; otherwise leaves it for them and says why."""
+    the rules allow it; otherwise leaves it for them and says why. Returns
+    "scheduled", "manual" or the reason it was left."""
     user_settings = await settings_service.get_settings(session, user_id=user_id)
     if user_settings.sending_mode is not SendingMode.automatic:
-        return
+        return "manual"
     person = await people_records.get_person(
         session, user_id=user_id, goal_id=goal_id, person_id=person_id
     )
@@ -60,7 +61,7 @@ async def consider_first_message(
         None,
     )
     if email is None:
-        return
+        return "manual"
     own_approvals = max(
         await db.sent_email_count(session, user_id=user_id)
         - await db.auto_sent_count(session, user_id=user_id),
@@ -83,7 +84,7 @@ async def consider_first_message(
             action="skipped",
             reason=reason,
         )
-        return
+        return reason
     slot = _next_slot(
         await db.last_scheduled_for(session, user_id=user_id),
         datetime.now(UTC),
@@ -108,7 +109,7 @@ async def consider_first_message(
             action="skipped",
             reason=exc.code,
         )
-        return
+        return exc.code
     await db.add_log(
         session,
         user_id=user_id,
@@ -119,3 +120,4 @@ async def consider_first_message(
         reason="rules_allowed_it",
         send_at=scheduled.scheduled_for,
     )
+    return "scheduled"

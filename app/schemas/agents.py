@@ -97,6 +97,66 @@ class JobSearchRunOut(BaseModel):
     run_id: UUID
 
 
+class OutreachFact(BaseModel):
+    id: str
+    text: str
+    strength: int
+    quotable: bool
+    source_url: str | None = None
+
+
+class OutreachRecipient(BaseModel):
+    name: str
+    first_name: str
+    title: str | None = None
+    org: str | None = None
+
+
+class EarlierMessage(BaseModel):
+    sequence_index: int
+    subject: str | None
+    body: str
+
+
+class OutreachBrief(BaseModel):
+    """What one message may be written from. The sender is described without
+    name, email or phone. Used for that one call, never stored by agents."""
+
+    # message: greeting and sign-off are added for the writer. founder: the
+    # writer writes the email from the greeting on, and a LinkedIn message.
+    format: Literal["message", "founder"]
+    journey: str | None
+    recipient: OutreachRecipient
+    purpose_intro: str
+    ask_rules: str
+    facts: list[OutreachFact] = Field(default_factory=list)
+    sender: str
+    style: str = ""
+    greeting: str | None = None
+    earlier: list[EarlierMessage] = Field(default_factory=list)
+    min_words: int
+    max_words: int
+    max_subject_chars: int
+
+
+class OutreachSubmitIn(BaseModel):
+    fact_id: str = Field(default="", max_length=60)
+    subject: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=3000)
+    linkedin_message: str | None = Field(default=None, max_length=1000)
+    angle: str = Field(default="", max_length=500)
+    # True when the person is shown a Send card: it is never scheduled by itself.
+    hold: bool = False
+
+
+class OutreachSubmitted(BaseModel):
+    email_subject: str
+    email_body: str
+    linkedin_message: str
+    # held (a card decides), scheduled, manual, or why automatic sending left it.
+    sending: str
+
+
 class AgentRunOut(BaseModel):
     run_id: UUID
 

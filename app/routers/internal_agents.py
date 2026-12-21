@@ -37,7 +37,10 @@ from app.schemas.agents import (
     JobSearchRunOut,
     LLMChoiceOut,
     MatchesIn,
+    OutreachBrief,
     OutreachStartIn,
+    OutreachSubmitIn,
+    OutreachSubmitted,
     PeopleIn,
     PeopleOutcomes,
     ProfileBrief,
@@ -61,6 +64,7 @@ from app.schemas.pipeline import PipelineRunOut
 from app.services import (
     agent_capability,
     agent_founder_brief,
+    agent_outreach,
     agent_reach_out,
     agent_research,
     agent_results,
@@ -342,6 +346,8 @@ async def start_outreach_draft(
         person_id=person_id,
         sequence_index=sequence_index,
         angle=body.angle if body else "",
+        # This route serves Ask's card: the person decides whether it goes.
+        hold=True,
     )
     return PipelineRunOut.model_validate(run)
 
@@ -595,3 +601,50 @@ async def goal_results(
     user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> GoalResults:
     return await agent_results.results(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{sequence_index}/brief",
+    response_model=OutreachBrief,
+    dependencies=_read,
+)
+async def outreach_brief(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = Path(ge=0, le=5),
+    angle: str = Query(default="", max_length=500),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachBrief:
+    return await agent_outreach.brief(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        angle=angle,
+    )
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{sequence_index}/submit",
+    response_model=OutreachSubmitted,
+    dependencies=_write,
+)
+async def submit_outreach(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    body: OutreachSubmitIn,
+    sequence_index: int = Path(ge=0, le=5),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachSubmitted:
+    """422 draft_rejected names the rule broken, so the writer can fix it."""
+    return await agent_outreach.submit(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        body=body,
+    )

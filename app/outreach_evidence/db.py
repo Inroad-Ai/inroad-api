@@ -15,3 +15,17 @@ async def person_sources(db: AsyncSession, *, user_id: UUID, person_id: UUID) ->
         .order_by(PersonSource.created_at, PersonSource.id)
     )
     return list(result.scalars())
+
+
+async def sources_by_person(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, list[PersonSource]]:
+    result = await db.execute(
+        select(PersonSource)
+        .where(PersonSource.user_id == user_id, PersonSource.person_id.in_(person_ids))
+        .order_by(PersonSource.created_at, PersonSource.id)
+    )
+    grouped: dict[UUID, list[PersonSource]] = {}
+    for source in result.scalars():
+        grouped.setdefault(source.person_id, []).append(source)
+    return grouped

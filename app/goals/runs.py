@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
-from app.core.rate_limit_policies import MATCH_PER_USER
+from app.core.rate_limit_policies import MATCH_PER_USER, MEET_PEOPLE_RUN_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import dispatch
 from app.goals import service as goals_service
@@ -18,7 +18,8 @@ from app.goals.schemas import GoalUpdate
 from app.journeys.registry import get_journey, job_for
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
-from app.services import agents_client
+from app.pipelines.job_seeker.services import readiness
+from app.services import agents_client, goal_research
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 # Kinds a person can start with only a goal. Others need params (a draft needs a
@@ -84,6 +85,16 @@ async def start_goal_run(
     return run
 
 
+async def start_requested_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kind: str
+) -> PipelineRun:
+    """A run started from the goal alone. A meet people search spends its daily
+    quota on whichever of these paths starts it; its own route charges it itself."""
+    if kind == "meet_people_find":
+        await enforce(MEET_PEOPLE_RUN_PER_USER, str(user_id))
+    return await start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=kind)
+
+
 async def get_goal_run(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID
 ) -> PipelineRun:
@@ -113,13 +124,16 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
     searches for, a new search starts, so results follow the goal."""
     before = (await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)).intent_version
     goal = await goals_service.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
-    if goal.intent_version == before or goal.status != "active" or not agents_client.available():
+    if goal.intent_version == before or goal.status != "active":
+        return goal
+    await goal_research.restart_on_edit(user_id=user_id, goal=goal)
+    if not agents_client.available():
         return goal
     for kind in sorted(STARTABLE_BY_GOAL & set(get_journey(goal.journey).run_kinds)):
         try:
             # The same quota as the find-matches button, so edits can't start searches past it.
             await enforce(MATCH_PER_USER, str(user_id))
-            await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
+            await start_requested_run(db, user_id=user_id, goal_id=goal.id, kind=kind)
         except AppError as exc:  # the edit is saved; the person can start the search again
             logger.warning("search after a goal edit did not start: %s", exc.code)
     return goal
@@ -129,11 +143,21 @@ async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> 
     """Starts the goal's first search when its journey has one that goes by
     itself. The goal is already saved: a search that cannot start is logged,
     never raised, and the goal page offers the button."""
-    kinds = sorted(FIRST_SEARCH_ON_CREATE & set(get_journey(goal.journey).run_kinds))
+    first = set(FIRST_SEARCH_ON_CREATE)
+    if goal.journey == "job_seeker" and goal.status == "active":
+        # A job search without its required facts (roles, how and where to work) finds
+        # nothing useful: the readiness banner asks for them and the button starts it later.
+        ready = await readiness.get_readiness(db, user_id=user_id)
+        if ready.level != "not_ready":
+            first.add("company_match")
+    kinds = sorted(first & set(get_journey(goal.journey).run_kinds))
     if not kinds or goal.status != "active":
         return None
     try:
-        return await start_goal_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
+        if kinds[0] == "company_match":
+            # The find-matches allowance: making goals must not start searches past it.
+            await enforce(MATCH_PER_USER, str(user_id))
+        return await start_requested_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
     except AppError as exc:
         logger.warning("first search did not start for user %s: %s", user_id, exc.code)
         return None

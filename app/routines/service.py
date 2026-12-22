@@ -14,9 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import users as users_db
 from app.goals import db as goals_db
-from app.journeys.loader import load
-from app.journeys.registry import get_journey
-from app.models.goal import Goal
 from app.routines import db
 from app.routines.schedule import is_due
 from app.services import agent_sending
@@ -29,16 +26,6 @@ logger = logging.getLogger(__name__)
 ACTIVE_WITHIN = timedelta(days=14)
 
 
-async def _candidates(db_: AsyncSession, *, user_id: UUID, goal: Goal, limit: int) -> list[UUID]:
-    path = get_journey(goal.journey).draft_candidates
-    if path:
-        return await load(path)(db_, user_id=user_id, goal_id=goal.id, limit=limit)
-    contacts = await agent_sending.fresh_contacts(
-        db_, user_id=user_id, goal_id=goal.id, limit=limit
-    )
-    return [contact.person_id for contact in contacts]
-
-
 async def run_for_user(db_: AsyncSession, *, user_id: UUID, daily_limit: int) -> int:
     """Starts a draft for each of the user's best contacts without a message,
     across their active goals, at most `daily_limit`. Returns how many."""
@@ -46,11 +33,13 @@ async def run_for_user(db_: AsyncSession, *, user_id: UUID, daily_limit: int) ->
     for goal in await goals_db.list_goals(db_, user_id=user_id):
         if goal.status != "active" or started >= daily_limit:
             continue
-        person_ids = await _candidates(db_, user_id=user_id, goal=goal, limit=daily_limit - started)
-        for person_id in person_ids:
+        contacts = await agent_sending.fresh_contacts(
+            db_, user_id=user_id, goal_id=goal.id, limit=daily_limit - started
+        )
+        for contact in contacts:
             try:
                 await outreach_service.start_outreach_draft_run(
-                    db_, user_id=user_id, goal_id=goal.id, person_id=person_id
+                    db_, user_id=user_id, goal_id=goal.id, person_id=contact.person_id
                 )
             except AppError as exc:  # one contact's refusal must not stop the rest
                 logger.warning("routine draft not started: %s", exc.code)

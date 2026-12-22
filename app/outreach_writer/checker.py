@@ -9,7 +9,7 @@ from app.outreach_writer.schemas import WriterAnswer
 MIN_WORDS = 30
 MAX_WORDS = 75
 _GREETING_ALLOWANCE = 40
-_SUBJECT_MAX_CHARS = 60
+SUBJECT_MAX_CHARS = 60
 _COPIED_WORDS = 12
 _MIN_SHARED_WORD_CHARS = 5
 
@@ -102,8 +102,8 @@ def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str |
         return f"the message is {count} words; it must be {MIN_WORDS} to {MAX_WORDS}"
     if len(message) + _GREETING_ALLOWANCE > LINKEDIN_MAX_CHARS:
         return "the message is too long for a LinkedIn note"
-    if not answer.subject or len(answer.subject) > _SUBJECT_MAX_CHARS:
-        return f"the subject must be there and under {_SUBJECT_MAX_CHARS} characters"
+    if not answer.subject or len(answer.subject) > SUBJECT_MAX_CHARS:
+        return f"the subject must be there and under {SUBJECT_MAX_CHARS} characters"
     for text in (message, answer.subject):
         if "!" in text:
             return "no exclamation points"

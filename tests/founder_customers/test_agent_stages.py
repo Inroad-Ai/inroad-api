@@ -16,9 +16,11 @@ from app.pipelines.founder_customers.schemas.founder import (
     ContactPerson,
     Customer,
     FounderResultBody,
+    Proof,
 )
 from app.pipelines.founder_customers.services import agent_stages
 from app.pipelines.founder_customers.services.search_client import CustomerSearchClient
+from app.pipelines.meet_people.models.meet_people import PersonSource
 from tests.career_arc_builders import FakeRedis
 from tests.founder_customers.test_runs import _start
 from tests.helpers import make_user
@@ -152,11 +154,16 @@ async def test_saving_adds_customers_with_a_buyer_email_to_the_goal_to_write_to(
         goal_id=goal.id,
         dossier=agent_stages.CompanyDossier(domain="known.com"),
     )
+    proven = _customer("Acme", person=True, email=True).model_copy(
+        update={
+            "proof": [Proof(quote="Acme is hiring Docker engineers.", url="https://acme.com/jobs")]
+        }
+    )
     await agent_stages.keep(
         run.id,
         FounderResultBody(
             customers=[
-                _customer("Acme", person=True, email=True),
+                proven,
                 _customer("Beta", person=True),
                 _customer("Known", person=True, email=True),
             ]
@@ -178,6 +185,11 @@ async def test_saving_adds_customers_with_a_buyer_email_to_the_goal_to_write_to(
         .where(Company.user_id == owner, Company.domain == "acme.com")
     )
     assert email == "ana@x.com"
+    # What showed they fit, kept where the writer reads facts.
+    quote = await db_session.scalar(
+        select(PersonSource.quote).join(Person, Person.id == PersonSource.person_id)
+    )
+    assert quote == "Acme is hiring Docker engineers."
     assert known.primary_contact_id is None  # a company already on the goal is left as it was
 
 

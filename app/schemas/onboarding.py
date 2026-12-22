@@ -14,7 +14,7 @@ from app.schemas.profile import (
     WorkPreferenceOption,
 )
 
-JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people"]
+JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people", "general"]
 RowKey = Literal[
     "company", "role", "location", "linkedin", "github", "website", "youtube", "x", "threads"
 ]

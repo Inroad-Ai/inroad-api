@@ -701,3 +701,32 @@ async def test_enrich_person_stores_the_providers_verdict_with_the_email(db_sess
         result.person.email_confidence,
         result.person.email_provider,
     ) == ("accept_all", 61, "hunter")
+
+
+async def test_a_people_list_says_how_much_can_be_said_to_each_person(db_session):
+    from app.pipelines.meet_people.models.meet_people import PersonSource
+
+    owner = await make_user(db_session, "chips@people.test")
+    company = await _make_company(db_session, owner, "chips.com")
+    goal_id = await goal_id_for(db_session, owner)
+    [jane, john] = await people_db.upsert_people(
+        db_session, user_id=owner, company_id=company.id, people=[JANE, JOHN], goal_id=goal_id
+    )
+    db_session.add(
+        PersonSource(
+            user_id=owner,
+            person_id=jane.id,
+            kind="github",
+            url="https://g.example/jane",
+            quote="Jane. Builds things. Repositories: engine (Rust, 4k stars).",
+        )
+    )
+    await db_session.commit()
+
+    listed = await people_records_service.list_people(
+        db_session, user_id=owner, stage=None, page=1, page_size=25, goal_id=goal_id
+    )
+
+    by_name = {item.name: item.evidence for item in listed.items}
+    assert by_name[jane.name].status == "ready" and by_name[jane.name].strength == 3
+    assert by_name[john.name].status in ("thin", "needs_context")

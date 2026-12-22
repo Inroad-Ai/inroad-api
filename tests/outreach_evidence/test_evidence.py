@@ -232,3 +232,48 @@ def test_of_two_facts_with_the_same_text_the_stronger_is_kept():
     person = Person(name="Ada", fit_breakdown=[{"evidence": "Closed a Series A."}])
     [fact] = build_facts(person, [], company)
     assert fact.id == "company-now" and fact.strength is Strength.specific
+
+
+# --- the chip on a people list --------------------------------------------------
+
+
+def test_the_badge_is_the_strongest_thing_that_can_be_said_about_the_person():
+    from app.outreach_evidence.badge import badge_for
+
+    specific = PersonSource(kind="github", url="https://g.example/a", quote=GITHUB_QUOTE)
+    generic = PersonSource(kind="company_page", url="https://c.example/", quote="Makes batteries")
+    person = _person(uuid.uuid4(), uuid.uuid4())
+
+    strong = badge_for(person, [specific, generic], None)
+    thin = badge_for(person, [generic], None)
+    nothing = badge_for(person, [], None)
+
+    assert (strong.status, strong.strength) == (EvidenceStatus.ready, Strength.specific)
+    assert (thin.status, thin.strength) == (EvidenceStatus.thin, Strength.generic)
+    assert (nothing.status, nothing.strength) == (EvidenceStatus.needs_context, None)
+
+
+async def test_a_batch_of_people_gets_their_badges_in_one_read(db_session):
+    from app.outreach_evidence import badge
+
+    user_id = await make_user(db_session, "badges@example.com")
+    goal_id = await goal_id_for(db_session, user_id)
+    rich = _person(goal_id, user_id, name="Rich")
+    bare = _person(goal_id, user_id, name="Bare")
+    db_session.add_all([rich, bare])
+    await db_session.flush()
+    db_session.add(
+        PersonSource(
+            user_id=user_id,
+            person_id=rich.id,
+            kind="github",
+            url="https://g.example/r",
+            quote=GITHUB_QUOTE,
+        )
+    )
+    await db_session.commit()
+
+    found = await badge.badges(db_session, user_id=user_id, goal_id=goal_id, people=[rich, bare])
+
+    assert found[rich.id].status is EvidenceStatus.ready
+    assert found[bare.id].status is EvidenceStatus.needs_context

@@ -12,3 +12,5 @@ a1dfd650567d8c8157816074574af2956ba9ab8f:tests/test_match_ratings.py:generic-api
 14e0b6a49425188fda49e7f2a7d06f444d28d4b6:tests/test_google_return_to.py:generic-api-key:20
 # A made-up JWT secret in a test, not a credential.
 57ee8ab5d0640923a6af4440cdbd4154e0a4ef03:tests/test_connect_return_to.py:generic-api-key:25
+# The same made-up JWT secret in a test, seen under the release merge commit.
+05896c7976dafad35edb1fb846b32bf02665ccbf:tests/test_connect_return_to.py:generic-api-key:25

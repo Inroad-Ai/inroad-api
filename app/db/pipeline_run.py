@@ -93,6 +93,34 @@ async def create_pipeline_run(
     return run
 
 
+async def create_handed_off_run(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    kind: str,
+    to: str,
+    params: dict[str, Any] | None = None,
+    subject: str = "",
+) -> PipelineRun:
+    """A run already running and handed off, in one commit, so a slot check
+    made under lock_user_runs still holds when it is written."""
+    run = PipelineRun(
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=kind,
+        params=params,
+        subject=subject,
+        status="running",
+        started_at=datetime.now(UTC),
+        handed_off_to=to,
+    )
+    db.add(run)
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
 async def get_pipeline_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: GoalScope = ANY_GOAL
 ) -> PipelineRun | None:
@@ -292,6 +320,19 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+async def take_back(db: AsyncSession, *, user_id: UUID, run_id: UUID, pending: bool) -> None:
+    """The run is this service's again: still running, or pending for another job."""
+    values: dict[str, Any] = {"handed_off_to": None}
+    if pending:
+        values |= {"status": "pending", "started_at": None, "enqueued_at": None}
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.id == run_id)
+        .values(**values)
+    )
+    await db.commit()
 
 
 async def mark_handed_off(db: AsyncSession, *, user_id: UUID, run_id: UUID, to: str) -> None:

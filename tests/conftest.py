@@ -46,6 +46,13 @@ def reset_state():
     history.clear()
 
 
+@pytest.fixture(autouse=True)
+def optional_features_off(monkeypatch):
+    """A developer's .env may turn these on; tests start from the defaults."""
+    monkeypatch.setattr(pg_settings, "job_seeker_readiness_enabled", False)
+    monkeypatch.setattr(pg_settings, "job_seeker_evidence_enabled", False)
+
+
 class MemoryCounterStore:
     """Stands in for Redis so request limits never carry over between tests
     or test runs. Windows never expire here; tests that need expiry set it."""

@@ -56,6 +56,11 @@ class UserSettings(Base):
     # Who decides that a drafted first message goes out: the person each time
     # (manual), or the rules in outreach_auto (automatic).
     sending_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    # In automatic mode, also schedule the follow-ups the governor says are due, under the
+    # same rules. Off unless the person turns it on; does nothing in manual mode.
+    auto_follow_ups: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     # The nightly routine: drafts for the day's best contacts at the person's
     # own hour. Opt-in; the daily limit is its standing rule.
     routine_enabled: Mapped[bool] = mapped_column(

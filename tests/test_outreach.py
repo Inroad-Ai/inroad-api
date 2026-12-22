@@ -55,6 +55,17 @@ ANSWER = WriterAnswer(
     ),
 )
 
+# A founder's message: no claims about a CV the writer is never given.
+FOUNDER_ANSWER = ANSWER.model_copy(
+    update={
+        "message": (
+            "You closed a Series A and are hiring platform engineers. I am building WAIVS, "
+            "which handles the patient messages around surgery so staff do not chase them by "
+            "hand. Is that a problem your clinic has, and would a short call be useful?"
+        ),
+    }
+)
+
 PROFILE_JSON = {
     "what_it_does": "Builds reusable rockets.",
     "biggest_challenge": "Scaling launch cadence after the raise.",
@@ -1347,7 +1358,7 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
         ],
         goal_id=founder.id,
     )
-    provider = FakeProvider(DRAFTED)
+    provider = FakeProvider(FOUNDER_ANSWER)
 
     await outreach_service.draft_outreach(
         db_session, user_id=user_id, person_id=rows[0].id, provider=provider, goal_id=founder.id
@@ -1355,7 +1366,8 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
 
     prompt = provider.prompts[0]
     assert "WAIVS" in prompt and "Automates pre-op" in prompt and "Ana Buyer" in prompt
-    assert "Never ask for a job" not in prompt and "pgqueue" not in prompt
+    assert "The sender is building the product" in prompt
+    assert "looking for work" not in prompt and "pgqueue" not in prompt
     assert job_for("founder", "outreach_draft") == "draft_outreach_job"
 
 
@@ -1390,3 +1402,73 @@ async def test_a_draft_run_says_what_it_is_doing(db_session, monkeypatch):
     await pipeline_step_db.finish_step(db_session, step_id=step.id, status="succeeded", output={})
     await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
     assert (await steps())[-1] == ("Writing the email and LinkedIn message", "done", None)
+
+
+class _Sequence(BaseLLMProvider):
+    """Gives each answer once, in order, and keeps the prompts it was asked."""
+
+    def __init__(self, *answers: WriterAnswer) -> None:
+        self._answers = list(answers)
+        self.prompts: list[str] = []
+
+    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        self.prompts.append(prompt)
+        return self._answers.pop(0)
+
+
+async def _first_draft(db_session, email: str):
+    user_id, person = await _setup(db_session, email=email)
+    goal_id = await goal_id_for(db_session, user_id)
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=goal_id,
+    )
+    return user_id, person, goal_id
+
+
+async def test_a_follow_up_that_invents_a_number_is_written_again(db_session):
+    user_id, person, goal_id = await _first_draft(db_session, "followcheck@outreach.test")
+    invented = ANSWER.model_copy(
+        update={"message": ANSWER.message.replace("twice", "for 40 clients")}
+    )
+    provider = _Sequence(invented, ANSWER)
+
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        sequence_index=1,
+        goal_id=goal_id,
+    )
+
+    assert len(provider.prompts) == 2 and "40" in provider.prompts[1]
+    email = next(d for d in drafts if d.channel == "email")
+    assert "40 clients" not in email.body
+
+
+async def test_a_follow_up_only_needs_an_earlier_email(db_session):
+    """Threads agents wrote before only saved the email."""
+    user_id, person = await _setup(db_session, email="emailonly@outreach.test")
+    goal_id = await goal_id_for(db_session, user_id)
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        drafts=[{"channel": "email", "sequence_index": 0, "subject": "Hello", "body": "Hi"}],
+        goal_id=goal_id,
+    )
+
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=_Sequence(ANSWER),
+        sequence_index=1,
+        goal_id=goal_id,
+    )
+
+    assert {d.sequence_index for d in drafts} == {1}

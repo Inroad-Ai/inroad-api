@@ -18,6 +18,7 @@ from app.goals.schemas import GoalUpdate
 from app.journeys.registry import get_journey, job_for
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
+from app.pipelines.job_seeker.services import readiness
 from app.services import agents_client, goal_research
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
@@ -142,7 +143,14 @@ async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> 
     """Starts the goal's first search when its journey has one that goes by
     itself. The goal is already saved: a search that cannot start is logged,
     never raised, and the goal page offers the button."""
-    kinds = sorted(FIRST_SEARCH_ON_CREATE & set(get_journey(goal.journey).run_kinds))
+    first = set(FIRST_SEARCH_ON_CREATE)
+    if goal.journey == "job_seeker" and goal.status == "active":
+        # A job search without its required facts (roles, how and where to work) finds
+        # nothing useful: the readiness banner asks for them and the button starts it later.
+        ready = await readiness.get_readiness(db, user_id=user_id)
+        if ready.level != "not_ready":
+            first.add("company_match")
+    kinds = sorted(first & set(get_journey(goal.journey).run_kinds))
     if not kinds or goal.status != "active":
         return None
     try:

@@ -221,3 +221,23 @@ async def test_other_journeys_do_not_start_a_search_when_the_goal_is_created(db_
 
     assert await runs.start_first_search(db_session, user_id=user, goal=goal) is None
     assert pool.enqueued == []
+
+
+@pytest.mark.parametrize(("level", "starts"), [("good", True), ("not_ready", False)])
+async def test_a_new_job_search_goal_starts_searching_once_the_profile_is_ready(
+    db_session, pool, monkeypatch, level, starts
+):
+    from types import SimpleNamespace
+
+    from app.pipelines.job_seeker.services import readiness
+
+    async def _ready(db, *, user_id):
+        return SimpleNamespace(level=level)
+
+    monkeypatch.setattr(readiness, "get_readiness", _ready)
+    user = await make_user(db_session, f"ready-{level}@example.com")
+    goal = await _goal(db_session, user, "Backend")
+
+    run = await runs.start_first_search(db_session, user_id=user, goal=goal)
+
+    assert (run is not None and run.kind == "company_match") is starts

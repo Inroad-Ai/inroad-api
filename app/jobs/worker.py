@@ -3,6 +3,7 @@ own process alongside the FastAPI app - not started by it."""
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Any
 
 from arq import func
@@ -48,6 +49,8 @@ async def _on_shutdown(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
+    # Cron hours are UTC (INROAD_AGENTS_DAILY_REVIEW_HOUR_UTC); arq otherwise uses the system zone.
+    timezone = UTC
     functions = [
         complete_company_research,
         sync_opportunities,

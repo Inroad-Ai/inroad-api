@@ -528,3 +528,5 @@ class ResearchStart(BaseModel):
 
     # The position of one of the suggestions shown; none runs the goal's research again.
     suggestion: int | None = Field(default=None, ge=0, le=9)
+    # The label that was shown at that position: a list that changed since is refused.
+    label: str | None = Field(default=None, max_length=200)

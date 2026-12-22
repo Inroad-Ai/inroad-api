@@ -150,5 +150,7 @@ async def run_goal_research(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
-    await goal_research.run(db, user_id=user_id, goal_id=goal_id, suggestion=body.suggestion)
+    await goal_research.run(
+        db, user_id=user_id, goal_id=goal_id, suggestion=body.suggestion, label=body.label
+    )
     return {"status": "started"}

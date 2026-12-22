@@ -1,6 +1,6 @@
-"""Research on a goal that has no search of its own (explore and general): agents plans
-and runs it. It starts when the goal is made, and a person can run it again or press one
-of the next steps it suggested."""
+"""Agents research on a goal. For explore and general, which have no search of their own,
+it starts when the goal is made and again when what it is about changes. On every journey
+a person can run it again or press one of the next steps it suggested."""
 
 from __future__ import annotations
 
@@ -51,10 +51,20 @@ async def start_on_create(*, user_id: UUID, goal: Goal | GoalOut) -> None:
         logger.warning("goal research not started for user %s: %s", user_id, exc.code)
 
 
+async def restart_on_edit(*, user_id: UUID, goal: Goal) -> None:
+    """Never raises: the edit is saved, and the goal page can run the research."""
+    if goal.journey not in AGENT_ONLY or goal.status != "active" or not agent_handoff.enabled():
+        return
+    try:
+        await _start(user_id=user_id, goal=goal, trigger="goal_changed", request=None)
+    except AppError as exc:
+        logger.warning("goal research not restarted for user %s: %s", user_id, exc.code)
+
+
 async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> ResearchOut:
-    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     results = await agent_results.results(db, user_id=user_id, goal_id=goal_id)
-    if goal.journey not in AGENT_ONLY or not agent_handoff.enabled():
+    if not agent_handoff.enabled():
         return ResearchOut(
             plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
         )
@@ -74,14 +84,21 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
     )
 
 
-async def run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, suggestion: int | None) -> None:
+async def run(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    suggestion: int | None,
+    label: str | None = None,
+) -> None:
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
-    if goal.journey not in AGENT_ONLY or not agent_handoff.enabled():
+    if not agent_handoff.enabled():
         raise agents_client.AGENTS_UNAVAILABLE
     request = None
     if suggestion is not None:
         found = await agents_client.goal_suggestions(user_id=user_id, goal_id=goal_id)
-        if suggestion >= len(found):
+        if suggestion >= len(found) or (label is not None and found[suggestion]["label"] != label):
             raise _NO_SUCH_STEP
         request = str(found[suggestion]["objective"])
     await _start(user_id=user_id, goal=goal, trigger="suggestion", request=request)

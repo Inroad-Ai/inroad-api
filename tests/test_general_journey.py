@@ -197,3 +197,62 @@ async def test_starting_research_automatically_spends_the_same_allowance(
 
     # The goal is saved either way; no plan was started and a press is told to wait.
     assert agents.started == [] and pressed.status_code == 429
+
+
+async def test_a_next_step_that_moved_since_the_page_loaded_is_refused(client, db_session, agents):
+    user = await make_user(db_session, "moved@journeys.test")
+    goal = await _make_goal(client, user)
+    agents.started.clear()
+
+    moved = await client.post(
+        f"/api/goals/{goal['id']}/research",
+        json={"suggestion": 0, "label": "Look at events"},
+        headers=_auth(user),
+    )
+    same = await client.post(
+        f"/api/goals/{goal['id']}/research",
+        json={"suggestion": 1, "label": "Look at events"},
+        headers=_auth(user),
+    )
+
+    assert moved.status_code == 422
+    assert same.status_code == 202 and agents.started[0]["request"] == "Find events"
+
+
+async def test_every_journey_shows_and_runs_its_next_steps(client, db_session, agents):
+    user = await make_user(db_session, "seeker-steps@journeys.test")
+    response = await client.post(
+        "/api/goals",
+        json={"journey": "job_seeker", "title": "Backend roles", "intent": {}},
+        headers=_auth(user),
+    )
+    goal = response.json()
+    agents.started.clear()
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+    pressed = await client.post(
+        f"/api/goals/{goal['id']}/research", json={"suggestion": 0}, headers=_auth(user)
+    )
+
+    assert [s["label"] for s in body["suggestions"]] == ["Look at funding", "Look at events"]
+    assert pressed.status_code == 202, pressed.text
+    assert agents.started[0]["request"] == "Find funding"
+
+
+async def test_editing_what_a_research_goal_is_about_plans_it_again(client, db_session, agents):
+    user = await make_user(db_session, "edit-research@journeys.test")
+    goal = await _make_goal(client, user, "explore")
+    agents.started.clear()
+
+    response = await client.patch(
+        f"/api/goals/{goal['id']}",
+        json={"intent": {"industry": "Solar"}},
+        headers=_auth(user),
+    )
+    renamed = await client.patch(
+        f"/api/goals/{goal['id']}", json={"title": "Solar power"}, headers=_auth(user)
+    )
+
+    assert response.status_code == 200 and renamed.status_code == 200
+    [started] = agents.started
+    assert started["trigger"] == "goal_changed" and started["request"] is None

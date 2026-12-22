@@ -18,7 +18,7 @@ from app.goals.schemas import GoalUpdate
 from app.journeys.registry import get_journey, job_for
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
-from app.services import agents_client
+from app.services import agents_client, goal_research
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 # Kinds a person can start with only a goal. Others need params (a draft needs a
@@ -123,7 +123,10 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
     searches for, a new search starts, so results follow the goal."""
     before = (await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)).intent_version
     goal = await goals_service.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
-    if goal.intent_version == before or goal.status != "active" or not agents_client.available():
+    if goal.intent_version == before or goal.status != "active":
+        return goal
+    await goal_research.restart_on_edit(user_id=user_id, goal=goal)
+    if not agents_client.available():
         return goal
     for kind in sorted(STARTABLE_BY_GOAL & set(get_journey(goal.journey).run_kinds)):
         try:

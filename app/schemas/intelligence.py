@@ -1,5 +1,5 @@
 """inroad-intelligence's opportunity contract, as this service reads it
-(inroad-docs docs/architecture/opportunity-feed.md section 3)."""
+(inroad-docs docs/architecture/services/intelligence.md)."""
 
 from __future__ import annotations
 

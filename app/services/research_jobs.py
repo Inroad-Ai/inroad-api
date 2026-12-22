@@ -1,7 +1,7 @@
 """Durable sourcing-backed research: the API worker waits on sourcing and
 saves, appending progress to a per-user Redis list that any stream (or a
 reconnect after an API restart) replays to its terminal event. Design:
-inroad-docs docs/architecture/sourcing-migration.md, "Research jobs"."""
+inroad-docs docs/architecture/services/sourcing.md."""
 
 from __future__ import annotations
 

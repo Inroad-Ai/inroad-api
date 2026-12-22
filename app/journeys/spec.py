@@ -34,6 +34,9 @@ class JourneySpec:
     schedules: tuple[str, ...] = field(default_factory=tuple)
     # What this journey's first outreach message is for. None: the generic one.
     outreach: Purpose | None = None
+    # "module:name" of async (db, *, user_id, goal_id, limit) returning the person ids the
+    # daily drafting may write to. Empty: the contacts chosen for the goal's companies.
+    draft_candidates: str = ""
 
     def job_names(self) -> frozenset[str]:
         return frozenset(path.partition(":")[2] for path in self.jobs)

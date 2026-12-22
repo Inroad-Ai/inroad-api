@@ -1,5 +1,5 @@
 """Apollo's OAuth 2.0 flow - authorize URL, code exchange, token refresh.
-Design rationale in project-overview.md, "Enrichment connectors"."""
+Design rationale in inroad-docs docs/architecture/services/api.md."""
 
 from __future__ import annotations
 

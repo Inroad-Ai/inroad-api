@@ -1,6 +1,6 @@
-# Mirrors inroad-docs/docker-compose.yml exactly, for anyone who only
-# cloned this repo. inroad-docs's copy is canonical: if you change one
-# (Postgres version, a new shared service, etc.), change both.
+# Local development only. Ports are bound to 127.0.0.1 so the database and
+# Redis are not reachable from other machines. The credentials below are
+# throwaway values: never reuse them anywhere that is not your own laptop.
 services:
   postgres:
     image: postgres:15
@@ -11,7 +11,7 @@ services:
       POSTGRES_PASSWORD: inroad
       POSTGRES_DB: inroad
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -20,7 +20,7 @@ services:
     container_name: inroad-ai-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
 

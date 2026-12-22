@@ -35,7 +35,7 @@ or significant change to the existing flow.
 - [ ] No `.env`, secret, or credential staged
 - [ ] No leftover `print()` statements
 - [ ] `/openapi.json` still reflects reality if a router or schema changed (frontend's typed client is generated from it)
-- [ ] `inroad-docs`'s `docs/project-overview.md` updated if this makes an architectural decision (new table, new API shape, a new library, a decision reversal)
+- [ ] `inroad-docs` architecture docs and `docs/decisions/` updated if this makes an architectural decision (new table, new API shape, a new library, a decision reversal)
 
 ## Notes
 

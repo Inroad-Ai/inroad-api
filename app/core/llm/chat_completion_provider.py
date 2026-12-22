@@ -125,7 +125,7 @@ class ChatCompletionProvider(BaseLLMProvider):
             # json_object plus the schema described in the prompt gets the
             # full extraction; Pydantic validation below is what actually
             # enforces the shape, not the response mode. See
-            # project-overview.md, "The LLM provider layer," for the reading
+            # inroad-docs docs/architecture/llm-providers.md for the reading
             # on OpenAI's own strict mode, which hasn't been separately
             # measured yet.
             response_format={"type": "json_object"},

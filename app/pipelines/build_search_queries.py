@@ -1,7 +1,7 @@
 """Node: the whole profile in, up to MATCH_MAX_TARGET_ROLES grounded search
 queries out. A bare "role + location" string finds generic openings, not
 ones that match this person's actual level and stack - see
-project-overview.md phase 16 for why this node exists as its own step."""
+inroad-docs docs/architecture/services/api.md for why this node exists as its own step."""
 
 from __future__ import annotations
 

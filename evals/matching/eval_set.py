@@ -2,7 +2,7 @@
 the companies those matches returned. Committed profiles are synthetic;
 `private/` (gitignored) holds copies of real profiles and their marks.
 
-Design: inroad-docs docs/proposals/matching-v2-2026-10-31.md section 5.2."""
+Design: inroad-docs docs/architecture/services/intelligence.md."""
 
 from __future__ import annotations
 

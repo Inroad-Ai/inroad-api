@@ -154,6 +154,9 @@ async def start_first_search(db: AsyncSession, *, user_id: UUID, goal: Goal) -> 
     if not kinds or goal.status != "active":
         return None
     try:
+        if kinds[0] == "company_match":
+            # The find-matches allowance: making goals must not start searches past it.
+            await enforce(MATCH_PER_USER, str(user_id))
         return await start_requested_run(db, user_id=user_id, goal_id=goal.id, kind=kinds[0])
     except AppError as exc:
         logger.warning("first search did not start for user %s: %s", user_id, exc.code)

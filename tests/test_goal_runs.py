@@ -241,3 +241,28 @@ async def test_a_new_job_search_goal_starts_searching_once_the_profile_is_ready(
     run = await runs.start_first_search(db_session, user_id=user, goal=goal)
 
     assert (run is not None and run.kind == "company_match") is starts
+
+
+async def test_a_new_job_search_goal_spends_the_find_matches_allowance(
+    db_session, pool, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.pipelines.job_seeker.services import readiness
+
+    async def _ready(db, *, user_id):
+        return SimpleNamespace(level="good")
+
+    charged: list[str] = []
+
+    async def _enforce(policy, key):
+        charged.append(policy.name)
+        raise AppError("rate_limited", "Slow down.", status_code=429)
+
+    monkeypatch.setattr(readiness, "get_readiness", _ready)
+    monkeypatch.setattr(runs, "enforce", _enforce)
+    user = await make_user(db_session, "quota-first@example.com")
+    goal = await _goal(db_session, user, "Backend")
+
+    assert await runs.start_first_search(db_session, user_id=user, goal=goal) is None
+    assert charged and pool.enqueued == []

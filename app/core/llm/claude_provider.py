@@ -128,7 +128,7 @@ class ClaudeProvider(BaseLLMProvider):
             # does for the other three - Claude's real structured-output
             # feature is output_config's json_schema mode, a separate,
             # first-party mechanism that hasn't been measured against these
-            # schemas yet (see project-overview.md). Plain prompting plus
+            # schemas yet (see inroad-docs docs/architecture/llm-providers.md). Plain prompting plus
             # Pydantic validation below is the same choice already made for
             # the other providers, kept consistent rather than assumed safe
             # to switch.

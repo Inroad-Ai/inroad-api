@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -325,6 +325,24 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    @model_validator(mode="after")
+    def _require_secrets_outside_development(self) -> Settings:
+        # An empty JWT_SECRET would let anyone forge access tokens, and an empty
+        # FERNET_KEY cannot protect stored credentials. Fail at startup instead.
+        if self.env.lower() in {"development", "dev", "local", "test", "testing"}:
+            return self
+        missing = [
+            name
+            for name, value in (("JWT_SECRET", self.jwt_secret), ("FERNET_KEY", self.fernet_key))
+            if not value.strip()
+        ]
+        if missing:
+            raise ValueError(
+                f"{' and '.join(missing)} must be set when ENV={self.env!r}. "
+                "Only ENV=development may run without them."
+            )
+        return self
 
 
 settings = Settings()

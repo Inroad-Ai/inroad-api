@@ -3,7 +3,7 @@
 Jobs is a shared pool, not scoped by user_id like every other table in this
 schema: it holds public job-posting data surfaced by any user's research,
 deduped across everyone on (domain, title) rather than owned by whoever
-researched it first. See docs/project-overview.md for the reasoning.
+researched it first. See inroad-docs docs/architecture/async-jobs.md for the reasoning.
 
 Revision ID: e28459b60721
 Revises: d4a8e2f6b913

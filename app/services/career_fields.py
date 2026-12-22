@@ -8,7 +8,7 @@ explainable; when nothing matches the person picks their field in one tap.
 
 Lists follow public sources where one exists: O*NET-SOC titles, NCEES PE
 disciplines, ANCC/AACN nursing specialties, ABMS boards. See
-inroad-docs docs/proposals/job-seeker-every-field-2026-12-19.md.
+inroad-docs docs/architecture/services/api.md.
 """
 
 from __future__ import annotations

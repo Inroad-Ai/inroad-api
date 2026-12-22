@@ -1,5 +1,5 @@
 """Keeps inroad-intelligence's copy of opted-in users current and copies its
-matches in as notifications (inroad-docs opportunity-feed.md section 5).
+matches in as notifications (inroad-docs docs/architecture/services/intelligence.md).
 Each step commits as it goes, so a failure part-way keeps what was done and
 the next run carries on from there."""
 

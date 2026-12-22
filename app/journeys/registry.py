@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.core.errors import AppError
 from app.journeys.explore.spec import SPEC as EXPLORE
 from app.journeys.founder.spec import SPEC as FOUNDER
+from app.journeys.general.spec import SPEC as GENERAL
 from app.journeys.job_seeker.spec import SPEC as JOB_SEEKER
 from app.journeys.meet_people.spec import SPEC as MEET_PEOPLE
 from app.journeys.spec import JourneySpec
@@ -12,6 +13,7 @@ JOURNEYS: dict[str, JourneySpec] = {
     FOUNDER.key: FOUNDER,
     EXPLORE.key: EXPLORE,
     MEET_PEOPLE.key: MEET_PEOPLE,
+    GENERAL.key: GENERAL,
 }
 
 

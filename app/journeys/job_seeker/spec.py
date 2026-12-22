@@ -13,6 +13,7 @@ SPEC = JourneySpec(
     pipelines={"company_match": "match_companies", "outreach_draft": "draft_outreach_job"},
     jobs=(
         "app.jobs.match_companies:match_companies",
+        "app.jobs.match_companies:job_seeker_agent_stage_job",
         "app.jobs.draft_outreach:draft_outreach_job",
     ),
     router="app.journeys.job_seeker.routes:router",

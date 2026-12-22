@@ -17,6 +17,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
+from app.outreach_evidence import badge as evidence_badge
 from app.schemas.dossier import EmailStatus
 from app.schemas.people import (
     PersonDetail,
@@ -77,8 +78,15 @@ async def list_people(
         page_size=page_size,
         goal_id=goal_id,
     )
+    evidence = await evidence_badge.badges(
+        db, user_id=user_id, goal_id=goal_id, people=[person for person, _ in rows]
+    )
     items = [
-        PersonListItem(**PersonOut.model_validate(person).model_dump(), company_domain=domain)
+        PersonListItem(
+            **PersonOut.model_validate(person).model_dump(),
+            company_domain=domain,
+            evidence=evidence[person.id],
+        )
         for person, domain in rows
     ]
     return PersonListResponse(items=items, page=page, page_size=page_size, total=total)

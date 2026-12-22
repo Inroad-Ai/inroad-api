@@ -1,0 +1,104 @@
+"""Agents research on a goal. For explore and general, which have no search of their own,
+it starts when the goal is made and again when what it is about changes. On every journey
+a person can run it again or press one of the next steps it suggested."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import GOAL_RESEARCH_PER_USER
+from app.goals import service as goals_service
+from app.goals.schemas import GoalOut
+from app.models.goal import Goal
+from app.schemas.agents import PlanStatusOut, ResearchOut, SuggestionOut
+from app.services import agent_capability, agent_handoff, agent_results, agents_client
+
+logger = logging.getLogger(__name__)
+
+# Journeys whose work is only agents': no run of inroad-api's own.
+AGENT_ONLY = frozenset({"explore", "general"})
+_NO_SUCH_STEP = AppError("no_such_step", "That next step is no longer there.", status_code=422)
+
+
+async def _start(*, user_id: UUID, goal: Goal | GoalOut, trigger: str, request: str | None) -> None:
+    # Every way a run starts, the goal being made included, spends the same allowance.
+    await enforce(GOAL_RESEARCH_PER_USER, str(user_id))
+    capability = await agent_capability.mint(
+        user_id, ttl_seconds=agent_capability.AGENT_RUN_TTL_SECONDS
+    )
+    await agents_client.start_goal_plan(
+        user_id=user_id,
+        goal_id=goal.id,
+        journey=goal.journey,
+        trigger=trigger,
+        capability=capability,
+        request=request,
+    )
+
+
+async def start_on_create(*, user_id: UUID, goal: Goal | GoalOut) -> None:
+    """Never raises: the goal is saved, and the goal page can run the research."""
+    if goal.journey not in AGENT_ONLY or goal.status != "active" or not agent_handoff.enabled():
+        return
+    try:
+        await _start(user_id=user_id, goal=goal, trigger="goal_created", request=None)
+    except AppError as exc:
+        logger.warning("goal research not started for user %s: %s", user_id, exc.code)
+
+
+async def restart_on_edit(*, user_id: UUID, goal: Goal) -> None:
+    """Never raises: the edit is saved, and the goal page can run the research."""
+    if goal.journey not in AGENT_ONLY or goal.status != "active" or not agent_handoff.enabled():
+        return
+    try:
+        await _start(user_id=user_id, goal=goal, trigger="goal_changed", request=None)
+    except AppError as exc:
+        logger.warning("goal research not restarted for user %s: %s", user_id, exc.code)
+
+
+async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> ResearchOut:
+    await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    results = await agent_results.results(db, user_id=user_id, goal_id=goal_id)
+    if not agent_handoff.enabled():
+        return ResearchOut(
+            plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
+        )
+    try:
+        plan = PlanStatusOut.model_validate(
+            await agents_client.goal_plan(user_id=user_id, goal_id=goal_id)
+        )
+        found = await agents_client.goal_suggestions(user_id=user_id, goal_id=goal_id)
+    except AppError:
+        return ResearchOut(
+            plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
+        )
+    return ResearchOut(
+        plan=plan,
+        suggestions=[SuggestionOut(label=s["label"], reason=s["reason"]) for s in found],
+        results=results,
+    )
+
+
+async def run(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    suggestion: int | None,
+    label: str | None = None,
+) -> None:
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if not agent_handoff.enabled():
+        raise agents_client.AGENTS_UNAVAILABLE
+    request = None
+    if suggestion is not None:
+        found = await agents_client.goal_suggestions(user_id=user_id, goal_id=goal_id)
+        if suggestion >= len(found) or (label is not None and found[suggestion]["label"] != label):
+            raise _NO_SUCH_STEP
+        request = str(found[suggestion]["objective"])
+    await _start(user_id=user_id, goal=goal, trigger="suggestion", request=request)

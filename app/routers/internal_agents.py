@@ -18,7 +18,10 @@ from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.pipelines.founder_customers.services import agent_stages
+from app.pipelines.job_seeker.services import agent_search
+from app.pipelines.meet_people.services import agent_stage as meet_stage
 from app.schemas.agents import (
+    AgentRunOut,
     CompanyBrief,
     CompanyStatusList,
     DraftIn,
@@ -29,12 +32,21 @@ from app.schemas.agents import (
     GoalBrief,
     GoalCreateIn,
     GoalOrderIn,
+    GoalResults,
     GoalUpdateIn,
+    JobSearchRunOut,
     LLMChoiceOut,
     MatchesIn,
+    OutreachBrief,
     OutreachStartIn,
+    OutreachSubmitIn,
+    OutreachSubmitted,
+    PeopleFoundIn,
+    PeopleFoundOut,
     PeopleIn,
     PeopleOutcomes,
+    ProfileBrief,
+    ProfileDetailsIn,
     QuietThreadOut,
     QuietThreads,
     ReachOutDomain,
@@ -54,8 +66,11 @@ from app.schemas.pipeline import PipelineRunOut
 from app.services import (
     agent_capability,
     agent_founder_brief,
+    agent_outreach,
+    agent_people,
     agent_reach_out,
     agent_research,
+    agent_results,
     agent_sending,
     agent_tailor,
     agent_tools,
@@ -145,6 +160,14 @@ async def update_search_preferences(
     user_id: UUID, body: SearchPreferencesIn, db: AsyncSession = Depends(get_db)
 ) -> SearchPreferencesOut:
     return await agent_tools.update_search_preferences(db, user_id=user_id, body=body)
+
+
+@router.patch("/users/{user_id}/profile-details", response_model=ProfileBrief, dependencies=_write)
+async def update_profile_details(
+    user_id: UUID, body: ProfileDetailsIn, db: AsyncSession = Depends(get_db)
+) -> ProfileBrief:
+    """Field details the person approved in chat."""
+    return await agent_tools.update_profile_details(db, user_id=user_id, body=body)
 
 
 @router.post(
@@ -326,6 +349,8 @@ async def start_outreach_draft(
         person_id=person_id,
         sequence_index=sequence_index,
         angle=body.angle if body else "",
+        # This route serves Ask's card: the person decides whether it goes.
+        hold=True,
     )
     return PipelineRunOut.model_validate(run)
 
@@ -466,3 +491,175 @@ async def founder_brief_input(
     user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
     return await agent_founder_brief.brief_input(db, user_id=user_id, goal_id=goal_id)
+
+
+async def _job_search_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID) -> None:
+    run = await agent_tools.handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.goal_id != goal_id or run.kind != agent_search.KIND:
+        raise agent_tools.RUN_NOT_HANDED_OFF
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs",
+    response_model=JobSearchRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_write,
+)
+async def open_job_search_run(
+    user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
+) -> JobSearchRunOut:
+    """A match run agents works on itself, for a search it was asked to start."""
+    run = await agent_search.open_run(db, user_id=user_id, goal_id=goal_id)
+    return JobSearchRunOut(run_id=run.id)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=_write,
+)
+async def start_job_search_stage(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
+    await _job_search_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    await agent_search.start(user_id=user_id, run_id=run_id, stage=stage)
+    return {"stage": stage, "status": "queued"}
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+    dependencies=_read,
+)
+async def job_search_stage_status(
+    user_id: UUID, goal_id: UUID, run_id: UUID, stage: str, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    await _job_search_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return await agent_search.status(run_id=run_id, stage=stage)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/founder/runs",
+    response_model=AgentRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_write,
+)
+async def open_founder_run(
+    user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
+) -> AgentRunOut:
+    """A customer search agents works on itself, for one it was asked to start."""
+    run = await agent_stages.open_run(db, user_id=user_id, goal_id=goal_id)
+    return AgentRunOut(run_id=run.id)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/meet-people/runs",
+    response_model=AgentRunOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_write,
+)
+async def open_meet_people_run(
+    user_id: UUID,
+    goal_id: UUID,
+    find_more: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+) -> AgentRunOut:
+    run = await meet_stage.open_run(db, user_id=user_id, goal_id=goal_id, find_more=find_more)
+    return AgentRunOut(run_id=run.id)
+
+
+async def _meet_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID) -> None:
+    run = await agent_tools.handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.goal_id != goal_id or run.kind != "meet_people_find":
+        raise agent_tools.RUN_NOT_HANDED_OFF
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/meet-people/runs/{run_id}/stages/search",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=_write,
+)
+async def start_meet_people_stage(
+    user_id: UUID, goal_id: UUID, run_id: UUID, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
+    await _meet_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    await meet_stage.start(user_id=user_id, run_id=run_id)
+    return {"stage": "search", "status": "queued"}
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/meet-people/runs/{run_id}/stages/search",
+    dependencies=_read,
+)
+async def meet_people_stage_status(
+    user_id: UUID, goal_id: UUID, run_id: UUID, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    await _meet_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+    return await meet_stage.status(run_id=run_id)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people-found",
+    response_model=PeopleFoundOut,
+    dependencies=_write,
+)
+async def people_found(
+    user_id: UUID, goal_id: UUID, body: PeopleFoundIn, db: AsyncSession = Depends(get_db)
+) -> PeopleFoundOut:
+    saved = await agent_people.save_found(db, user_id=user_id, goal_id=goal_id, body=body)
+    return PeopleFoundOut(saved=saved)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/results", response_model=GoalResults, dependencies=_read
+)
+async def goal_results(
+    user_id: UUID, goal_id: UUID, db: AsyncSession = Depends(get_db)
+) -> GoalResults:
+    return await agent_results.results(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{sequence_index}/brief",
+    response_model=OutreachBrief,
+    dependencies=_read,
+)
+async def outreach_brief(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int = Path(ge=0, le=5),
+    angle: str = Query(default="", max_length=500),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachBrief:
+    return await agent_outreach.brief(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        angle=angle,
+    )
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{sequence_index}/submit",
+    response_model=OutreachSubmitted,
+    dependencies=_write,
+)
+async def submit_outreach(
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    body: OutreachSubmitIn,
+    sequence_index: int = Path(ge=0, le=5),
+    db: AsyncSession = Depends(get_db),
+) -> OutreachSubmitted:
+    """422 draft_rejected names the rule broken, so the writer can fix it."""
+    return await agent_outreach.submit(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        person_id=person_id,
+        sequence_index=sequence_index,
+        body=body,
+    )

@@ -107,3 +107,21 @@ async def test_one_user_can_be_reviewed_by_hand_without_the_others(db_session, m
     await agent_reviews.start_review_for(db_session, user_id=me)
 
     assert [user for user, _, _ in calls] == [me]
+
+
+async def test_capabilities_outlive_an_agents_run_and_its_start_delay(db_session, monkeypatch):
+    _record(monkeypatch)
+    lifetimes: list[int] = []
+
+    async def mint(user_id, *, ttl_seconds):
+        lifetimes.append(ttl_seconds)
+        return "cap"
+
+    monkeypatch.setattr(agent_capability, "mint", mint)
+    me = await make_user(db_session, "ttl@review.test")
+
+    await agent_reviews.start_review_for(db_session, user_id=me, delay_seconds=1200)
+
+    # inroad-agents lets one plan run for 25 minutes.
+    assert lifetimes == [1200 + agent_capability.AGENT_RUN_TTL_SECONDS]
+    assert agent_capability.AGENT_RUN_TTL_SECONDS > 25 * 60

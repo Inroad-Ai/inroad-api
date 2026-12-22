@@ -20,6 +20,7 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
+from app.outreach_evidence.badge import badge_for
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -106,12 +107,22 @@ async def start_run(
         if running is not None and running != intent.model_dump(mode="json"):
             raise SEARCH_RUNNING
         return active
-    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
-    if find_more:
-        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    params = await run_params(
+        db, user_id=user_id, goal_id=goal_id, intent=intent, find_more=find_more
+    )
     return await goal_runs.start_goal_run(
         db, user_id=user_id, goal_id=goal_id, kind=KIND, params=params
     )
+
+
+async def run_params(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, intent: MeetPeopleIntent, find_more: bool
+) -> dict[str, Any]:
+    """What a new run records: its own copy of the words, and where Find more goes on from."""
+    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
+    if find_more:
+        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    return params
 
 
 async def load_start(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> RunStart:
@@ -210,6 +221,7 @@ def _person(person: Person, sources: list[PersonSource], latest: PipelineRun | N
         outcome=person.outcome,
         is_new=latest is not None and _is_new(person, latest),
         sources=[MeetSource.model_validate(s) for s in sources],
+        evidence=badge_for(person, sources, None),
     )
 
 

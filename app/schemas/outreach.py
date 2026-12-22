@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.outreach_evidence.badge import EvidenceBadge
 from app.schemas.pipeline import PipelineRunOut, RunStep
 
 
@@ -103,6 +104,8 @@ class WaitingDraft(BaseModel):
     subject: str | None = None
     body: str
     created_at: datetime
+    # How much can be said to this person, so a message built on little is easy to spot.
+    evidence: EvidenceBadge | None = None
 
 
 class ReviewQueue(BaseModel):

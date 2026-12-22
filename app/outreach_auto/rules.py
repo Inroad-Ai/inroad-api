@@ -15,10 +15,11 @@ def refusal(
     email_status: str | None,
     warnings: list[str],
     own_approvals: int,
+    follow_ups_automatic: bool = False,
 ) -> str | None:
     """Why this draft is not sent automatically, or None when it may be.
     Every reason is a plain code the person can read in the log."""
-    if sequence_index != 0:
+    if sequence_index != 0 and not follow_ups_automatic:
         return "follow_ups_stay_manual"
     if strongest is None or strongest < Strength.specific:
         return "evidence_not_strong_enough"

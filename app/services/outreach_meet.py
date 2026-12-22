@@ -1,6 +1,6 @@
 """Outreach to a person a meet people search found: no company. The first
 message is written by outreach_writer from the evidence pack; this builds the
-sender's side of it and the sections follow-ups are written from."""
+sender's side of it."""
 
 from __future__ import annotations
 
@@ -35,22 +35,6 @@ def _evidence(person: Person) -> str:
     return "; ".join(found[:_MAX_EVIDENCE])
 
 
-def _person_section(person: Person) -> str:
-    evidence = _evidence(person)
-    if not (person.why or evidence):
-        raise NO_PERSON_CONTEXT
-    body = (
-        _line("Name", person.name)
-        + _line("Title", person.title)
-        + _line("Organisation", person.org_name)
-        + _line("Place", person.location)
-        + _line("Why the sender picked them", person.why)
-        + _line("What their public page says", evidence)
-        + _line("Public page", person.source_url)
-    )
-    return _section("Person you are writing to", body.strip())
-
-
 def sender_name(profile: Profile) -> str:
     return " ".join(filter(None, [profile.first_name, profile.last_name]))
 
@@ -59,8 +43,7 @@ def sender_sections(profile: Profile, intent: dict[str, Any] | None) -> str:
     resume = ResumeParseResult.model_validate(profile.resume_parsed_json or {})
     wants = intent or {}
     body = (
-        _line("Name", sender_name(profile))
-        + _line("Location", profile.location)
+        _line("Location", profile.location)
         + _line("Summary", resume.summary)
         + _line("Skills", ", ".join(resume.skills[:_MAX_SKILLS]))
     )
@@ -70,7 +53,3 @@ def sender_sections(profile: Profile, intent: dict[str, Any] | None) -> str:
     return _section("Sender", body.strip()) + _section(
         "What the sender wants from the meeting", meeting.strip()
     )
-
-
-def build_sections(*, person: Person, profile: Profile, intent: dict[str, Any] | None) -> str:
-    return (_person_section(person) + sender_sections(profile, intent)).strip()

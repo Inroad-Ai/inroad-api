@@ -11,7 +11,10 @@ SPEC = JourneySpec(
     profile_fields=(),
     run_kinds=("meet_people_find",),
     pipelines={"meet_people_find": "find_people_job"},
-    jobs=("app.pipelines.meet_people.jobs.find_people:find_people_job",),
+    jobs=(
+        "app.pipelines.meet_people.jobs.find_people:find_people_job",
+        "app.pipelines.meet_people.jobs.find_people:meet_people_agent_stage_job",
+    ),
     router="app.journeys.meet_people.routes:router",
     outreach=PURPOSE,
     draft_candidates="app.pipelines.meet_people.db.meet_people:draft_candidates",

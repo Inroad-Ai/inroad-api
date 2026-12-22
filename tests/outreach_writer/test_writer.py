@@ -10,7 +10,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.outreach_evidence.schemas import EvidencePack, EvidenceStatus, Fact, FactKind, Strength
 from app.outreach_writer import channels, checker
 from app.outreach_writer.angles import choose_angle
-from app.outreach_writer.compose import MAX_TRIES, NOT_USABLE, compose_first_message
+from app.outreach_writer.compose import MAX_TRIES, NOT_USABLE, compose_message
 from app.outreach_writer.purpose import GENERIC
 from app.outreach_writer.schemas import Angle, WriterAnswer
 
@@ -133,7 +133,7 @@ def test_channels_share_one_core():
 
 
 async def _compose(provider):
-    return await compose_first_message(
+    return await compose_message(
         provider,
         purpose=GENERIC,
         pack=PACK,
@@ -172,18 +172,18 @@ async def test_compose_gives_up_after_the_last_try():
 
 def test_each_journey_says_what_its_message_is_for():
     from app.journeys.registry import get_journey
-    from app.outreach_writer.purpose import JOB_SEEKER, MEET_PEOPLE
+    from app.outreach_writer.purpose import FOUNDER, JOB_SEEKER, MEET_PEOPLE
 
     assert get_journey("job_seeker").outreach is JOB_SEEKER
     assert get_journey("meet_people").outreach is MEET_PEOPLE
-    assert get_journey("founder").outreach is None
+    assert get_journey("founder").outreach is FOUNDER
 
 
 async def test_the_purpose_reaches_the_prompt():
     from app.outreach_writer.purpose import JOB_SEEKER
 
     provider = ScriptedProvider(_answer())
-    await compose_first_message(
+    await compose_message(
         provider,
         purpose=JOB_SEEKER,
         pack=PACK,

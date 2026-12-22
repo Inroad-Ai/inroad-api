@@ -795,3 +795,17 @@ async def test_job_search_routes_need_a_capability(client, db_session):
     goal_id = await goal_id_for(db_session, user)
     response = await client.post(f"/internal/v1/users/{user}/goals/{goal_id}/job-seeker/runs")
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(("status", "then"), [("paused", "paused"), ("finished", "done")])
+async def test_ask_can_pause_or_finish_a_goal_and_resume_it(client, db_session, status, then):
+    user = await make_user(db_session, f"pause-{status}@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    url = f"/internal/v1/users/{user}/goals/{goal_id}"
+
+    changed = await client.patch(url, json={"status": status}, headers=await cap_for(user))
+    back = await client.patch(url, json={"status": "active"}, headers=await cap_for(user))
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["status"] == then
+    assert back.status_code == 200 and back.json()["status"] == "active"

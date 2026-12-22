@@ -209,6 +209,17 @@ async def update_goal(
     """Changes a goal the person already has. The default job search is kept in
     step with the profile on every read, so its target roles are saved there too."""
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if body.status is not None:
+        # The same rules as the goal page's buttons, the active goal limit included.
+        change = {
+            "paused": goals_service.pause_goal,
+            "active": goals_service.resume_goal,
+            "finished": goals_service.finish_goal,
+        }[body.status]
+        goal = await change(db, user_id=user_id, goal_id=goal_id)
+        if body.title is None and body.target_roles is None:
+            await db.commit()
+            return GoalBrief.model_validate(goal, from_attributes=True)
     intent: dict[str, list[str]] | None = None
     if body.target_roles is not None:
         if goal.journey != job_seeker_service.JOURNEY:

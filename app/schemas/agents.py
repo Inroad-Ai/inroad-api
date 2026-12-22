@@ -302,18 +302,19 @@ class RunFinishIn(BaseModel):
 
 
 class GoalUpdateIn(BaseModel):
-    """A change to a goal that already exists: its title, and for a job search
-    the roles it looks for."""
+    """A change to a goal that already exists: its title, for a job search the
+    roles it looks for, and whether it is worked on (paused, active, finished)."""
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
+    status: Literal["active", "paused", "finished"] | None = None
     target_roles: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
         default=None, min_length=1, max_length=6
     )
 
     @model_validator(mode="after")
     def _something_changes(self) -> GoalUpdateIn:
-        if self.title is None and self.target_roles is None:
-            raise ValueError("send a title or target_roles")
+        if self.title is None and self.target_roles is None and self.status is None:
+            raise ValueError("send a title, target_roles or a status")
         return self
 
 

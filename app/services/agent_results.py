@@ -138,5 +138,6 @@ async def _companies(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[
             fit=c.fit_score,
             stage=c.stage,
         )
-        for c in rows
+        # Companies a research session read on the web come before keyword matches from our data.
+        for c in sorted(rows, key=lambda c: c.match_source != "agent_web")
     ]

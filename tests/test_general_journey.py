@@ -281,3 +281,35 @@ async def test_a_research_goal_made_in_chat_starts_its_research(client, db_sessi
     assert response.status_code == 201, response.text
     [started] = agents.started
     assert started["trigger"] == "goal_created"
+
+
+async def test_companies_read_on_the_web_come_before_keyword_matches(client, db_session, agents):
+    from app.services import companies as companies_service
+
+    user = await make_user(db_session, "web-first@journeys.test")
+    goal = await _make_goal(client, user)
+    goal_id = __import__("uuid").UUID(goal["id"])
+    for domain, source in (("web.example", "agent_web"), ("keyword.example", "agents")):
+        await companies_service.save_matched_company(
+            db_session,
+            user_id=user,
+            goal_id=goal_id,
+            domain=domain,
+            matched_role_title=None,
+            matched_role_url=None,
+            matched_posted_text=None,
+            fit_reasons=["reason"],
+            verified_via="agents",
+            match_source=source,
+        )
+    from sqlalchemy import text
+
+    # The keyword match is the newer one, so date order alone would show it first.
+    await db_session.execute(
+        text("update companies set updated_at = now() + interval '1 minute' where domain = :d"),
+        {"d": "keyword.example"},
+    )
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+
+    assert [i["name"] for i in body["results"]["items"]][:2] == ["web.example", "keyword.example"]

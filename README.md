@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
   <a href="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
@@ -58,7 +58,7 @@ inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-so
   private key; the other services hold only the public key.
 
 How the services fit together is described in
-[system-architecture.md](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/system-architecture.md)
+[architecture overview](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/overview.md)
 in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 
 ## What it does
@@ -279,7 +279,9 @@ not in a public issue.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+
+The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 

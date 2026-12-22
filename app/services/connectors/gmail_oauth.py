@@ -1,8 +1,8 @@
 """A user's own Gmail connection - authorize URL, code exchange, token
 refresh. Separate from google_oauth.py, which is sign-in: that flow asks for
 identity scopes and no refresh token, this one asks for mailbox access and
-needs offline access to keep it. Design rationale in project-overview.md,
-"Gmail connection, drafts, and sending".
+needs offline access to keep it. Design rationale in inroad-docs
+docs/architecture/outreach.md.
 """
 
 from __future__ import annotations

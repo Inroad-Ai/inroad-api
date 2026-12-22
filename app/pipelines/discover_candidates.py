@@ -3,7 +3,7 @@ distinct company/role postings from the raw hits, resolves each company
 name to an actual domain, and drops anything the user already has saved.
 
 The part most likely to need tuning once real match runs are seen - see
-project-overview.md phase 16."""
+inroad-docs docs/architecture/services/api.md."""
 
 from __future__ import annotations
 

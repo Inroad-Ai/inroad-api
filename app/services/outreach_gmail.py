@@ -160,7 +160,7 @@ async def send_outreach_email(
     """Sends the saved draft, as the user, from their own mailbox. The
     person's stage is deliberately left alone: moving the pipeline is a
     decision the user makes on the board, not a side effect of this call
-    (see project-overview.md, Gmail connection, drafts, and sending)."""
+    (see inroad-docs docs/architecture/outreach.md)."""
     outgoing = await _resolve(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )

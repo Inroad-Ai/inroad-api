@@ -1,7 +1,7 @@
 # Security Policy
 
 This policy covers every repo in the `Inroad-Ai` org: `inroad-api`,
-`inroad-web`, `inroad-sourcing`, `inroad-intelligence`, `inroad-docs` and
+`inroad-web`, `inroad-sourcing`, `inroad-intelligence`, `inroad-agents`, `inroad-docs` and
 `inroad-admin`. The other repos point here instead of keeping their own copy.
 
 ## Reporting a vulnerability

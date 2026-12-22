@@ -1,5 +1,5 @@
 """Which connected enrichment connector actually gets used - the waterfall
-design is written up in project-overview.md; this is the implementation."""
+design is in inroad-docs docs/architecture/services/api.md; this is the implementation."""
 
 from __future__ import annotations
 

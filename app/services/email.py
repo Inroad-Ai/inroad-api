@@ -1,6 +1,6 @@
 """Gmail API transport for transactional auth email.
 
-Not SMTP: see project-overview.md. The sender is a dedicated account
+Not SMTP: see inroad-docs docs/architecture/outreach.md. The sender is a dedicated account
 authorized once for gmail.send, so this needs no signed-in user, which is
 the whole point for verification and password-reset mail.
 """

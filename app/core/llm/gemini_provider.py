@@ -128,7 +128,7 @@ class GeminiProvider(BaseLLMProvider):
                 # measurably dropped fields on one of those providers, and
                 # Gemini's own response_schema mode hasn't been separately
                 # tested against that same regression yet. Worth testing,
-                # not assumed either way, see project-overview.md.
+                # not assumed either way, see inroad-docs docs/architecture/llm-providers.md.
                 response_mime_type="application/json",
                 # This provider never passes tools, so there is nothing to
                 # auto-call, but the SDK turns automatic function calling on

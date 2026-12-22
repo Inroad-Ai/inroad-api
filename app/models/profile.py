@@ -64,7 +64,7 @@ class Profile(Base):
     portfolio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     x_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The uploaded files are parsed in process and discarded; only these
-    # validated structures are persisted. See project-overview.md.
+    # validated structures are persisted. See inroad-docs docs/policies/data-handling.md.
     resume_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     career_arc_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     # Years of experience the person typed in answer to a readiness question.

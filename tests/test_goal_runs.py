@@ -215,7 +215,7 @@ async def test_a_new_meet_people_goal_starts_its_first_search(db_session, pool):
     assert [name for name, _ in pool.enqueued] == ["find_people_job"]
 
 
-async def test_other_journeys_do_not_start_a_search_when_the_goal_is_created(db_session, pool):
+async def test_a_job_search_goal_without_its_required_facts_does_not_search_when_created(db_session, pool):
     user = await make_user(db_session, "no-first-search@example.com")
     goal = await _goal(db_session, user, "Backend")
 

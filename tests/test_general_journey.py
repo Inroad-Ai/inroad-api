@@ -10,11 +10,13 @@ import pytest
 
 from app.core.security import create_access_token
 from app.core.settings import settings
-from app.services import agent_handoff, agents_client, goal_research
+from app.services import agent_capability, agent_handoff, agents_client, goal_research
 from tests import test_internal_agents as internal
 from tests.helpers import make_user
 
 caps, client, cap_for = internal.caps, internal.client, internal.cap_for
+# Kept before the `agents` fixture replaces mint, for calls made as agents itself.
+_real_mint = agent_capability.mint
 
 
 def _auth(user) -> dict[str, str]:
@@ -256,3 +258,21 @@ async def test_editing_what_a_research_goal_is_about_plans_it_again(client, db_s
     assert response.status_code == 200 and renamed.status_code == 200
     [started] = agents.started
     assert started["trigger"] == "goal_changed" and started["request"] is None
+
+
+async def test_a_research_goal_made_in_chat_starts_its_research(client, db_session, agents, caps):
+    user = await make_user(db_session, "chat-general@journeys.test")
+
+    response = await client.post(
+        f"/internal/v1/users/{user}/goals",
+        json={
+            "journey": "general",
+            "title": "Museum shops",
+            "intent": {"what": "Sell prints to museum shops", "kind": "museum shops"},
+        },
+        headers={"X-Inroad-Capability": await _real_mint(user, ttl_seconds=60)},
+    )
+
+    assert response.status_code == 201, response.text
+    [started] = agents.started
+    assert started["trigger"] == "goal_created"

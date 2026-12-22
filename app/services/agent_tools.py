@@ -50,7 +50,13 @@ from app.schemas.agents import (
 )
 from app.schemas.company import CompanyStage
 from app.schemas.today import TodayItem, TodayKind
-from app.services import agent_research, career_fields, match_ready_email, outreach_meet
+from app.services import (
+    agent_research,
+    career_fields,
+    goal_research,
+    match_ready_email,
+    outreach_meet,
+)
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import matching as matching_service
@@ -200,6 +206,7 @@ async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> G
     # Built first: a lost start race rolls back and expires the goal.
     created = GoalBrief.model_validate(goal, from_attributes=True)
     await goal_runs.start_first_search(db, user_id=user_id, goal=goal)
+    await goal_research.start_on_create(user_id=user_id, goal=created)
     return created
 
 

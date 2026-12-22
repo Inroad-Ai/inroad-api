@@ -509,6 +509,8 @@ class PlanStatusOut(BaseModel):
     # none, pending, running, completed, failed, or unavailable when agents is off.
     status: str
     steps: list[dict[str, Any]] = Field(default_factory=list)
+    # The run's last word, such as that live web search was down.
+    summary: str = ""
 
 
 class SuggestionOut(BaseModel):

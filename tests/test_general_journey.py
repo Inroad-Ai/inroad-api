@@ -35,7 +35,11 @@ class _Agents:
         self.started.append(kwargs)
 
     async def goal_plan(self, *, user_id, goal_id) -> dict[str, Any]:
-        return {"status": "running", "steps": [{"label": "Planning", "state": "done"}]}
+        return {
+            "status": "running",
+            "steps": [{"label": "Planning", "state": "done"}],
+            "summary": "Live web search was not available.",
+        }
 
     async def goal_suggestions(self, *, user_id, goal_id) -> list[dict[str, Any]]:
         return self.suggestions
@@ -114,6 +118,7 @@ async def test_the_research_of_a_goal_is_its_plan_next_steps_and_results(
     stranger = await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(other))
 
     assert body["plan"]["status"] == "running"
+    assert body["plan"]["summary"] == "Live web search was not available."
     assert [s["label"] for s in body["suggestions"]] == ["Look at funding", "Look at events"]
     assert "objective" not in body["suggestions"][0] and body["results"]["items"] == []
     assert stranger.status_code == 404

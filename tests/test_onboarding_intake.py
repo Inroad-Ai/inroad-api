@@ -233,6 +233,37 @@ async def test_options_are_kept_when_it_ends_unsure(db_session, agents):
     assert out.outcome == "options" and [o.journey for o in out.options] == ["job_seeker"]
 
 
+async def test_restart_reads_the_new_words_after_a_finished_talk(db_session, agents):
+    user_id = await draft_for(db_session)
+    agents.will_answer(ENDED)
+    await intake.turn(db_session, user_id=user_id, body=say("I want a job in design"))
+    agents.will_answer({**ENDED, "journey": "founder"})
+
+    edited = IntakeTurnIn(answer="I want customers for my studio", restart=True)
+    out = await intake.turn(db_session, user_id=user_id, body=edited)
+
+    assert out.journey == "founder"
+    sent = agents.calls[1]["json"]
+    assert (sent["card"], sent["answer"]) == ({}, "I want customers for my studio")
+    draft = await drafts.get_draft(db_session, user_id=user_id)
+    assert draft.intake_result is not None and draft.intake_result.journey == "founder"
+    assert draft.intake_answers == ["I want customers for my studio"]
+
+
+async def test_a_restart_that_fails_still_drops_the_old_ending(db_session, agents):
+    user_id = await draft_for(db_session)
+    agents.will_answer(ENDED)
+    await intake.turn(db_session, user_id=user_id, body=say())
+    agents.answers.append(httpx.Response(503, json={}))
+
+    edited = IntakeTurnIn(answer="something else entirely", restart=True)
+    out = await intake.turn(db_session, user_id=user_id, body=edited)
+
+    assert out.fallback is True
+    draft = await drafts.get_draft(db_session, user_id=user_id)
+    assert draft.intake_result is None and draft.intake is None
+
+
 # --- a refresh picks it up ---
 
 
@@ -245,6 +276,16 @@ async def test_the_draft_resumes_the_talk_with_its_pending_question(db_session, 
     assert draft.intake is not None and draft.intake.slots["goal"].basis == "told"
     assert draft.intake_question is not None and draft.intake_question.text.startswith("Which")
     assert draft.intake_result is None and draft.intake_questions == 1
+
+
+async def test_the_draft_resumes_with_every_answer_so_far(db_session, agents):
+    user_id = await draft_for(db_session)
+    await intake.turn(db_session, user_id=user_id, body=say("I am a nurse in Lahore"))
+    await intake.turn(db_session, user_id=user_id, body=say("  Remote  "))
+
+    draft = await drafts.get_draft(db_session, user_id=user_id)
+
+    assert draft.intake_answers == ["I am a nurse in Lahore", "Remote"]
 
 
 async def test_a_finished_talk_resumes_with_its_ending(db_session, agents):
@@ -348,6 +389,27 @@ async def test_a_conversation_counts_once_against_the_daily_cap(
     assert rate_limit_store.counts[key] == 1
 
 
+async def test_failed_first_tries_count_as_one_conversation(db_session, agents, rate_limit_store):
+    user_id = await draft_for(db_session)
+    agents.answers = [httpx.Response(503, json={}) for _ in range(3)]
+    for _ in range(3):
+        await intake.turn(db_session, user_id=user_id, body=say())
+
+    out = await intake.turn(db_session, user_id=user_id, body=say())
+
+    key = rate_limit._key(ONBOARDING_INTAKE_SESSION_PER_USER, str(user_id))
+    assert out.fallback is False and rate_limit_store.counts[key] == 1
+
+
+async def test_a_restart_does_not_count_a_new_conversation(db_session, agents, rate_limit_store):
+    user_id = await draft_for(db_session)
+    await intake.turn(db_session, user_id=user_id, body=say())
+    await intake.turn(db_session, user_id=user_id, body=IntakeTurnIn(answer="new", restart=True))
+
+    key = rate_limit._key(ONBOARDING_INTAKE_SESSION_PER_USER, str(user_id))
+    assert rate_limit_store.counts[key] == 1
+
+
 async def test_the_turn_cap_hands_over_to_the_fixed_questions(db_session, agents, monkeypatch):
     monkeypatch.setattr(settings, "intake_max_turns_per_session", 2)
     user_id = await draft_for(db_session)
@@ -378,14 +440,16 @@ async def test_the_hourly_limit_hands_over_without_an_error(db_session, agents, 
         AppError("agents_unavailable", "down", status_code=503),
     ],
 )
-async def test_any_agents_failure_hands_over_and_stores_nothing(db_session, agents, failure):
+async def test_any_agents_failure_hands_over_and_keeps_no_talk(db_session, agents, failure):
     user_id = await draft_for(db_session)
     agents.answers.append(failure)
 
     assert_fallback(await intake.turn(db_session, user_id=user_id, body=say()))
 
     stored = await drafts_db.get_draft(db_session, user_id=user_id)
-    assert stored.intake is None and stored.intake_turns == 0
+    assert stored.intake == {} and stored.intake_turns == 0
+    draft = await drafts.get_draft(db_session, user_id=user_id)
+    assert draft.intake is None and draft.intake_answers == []
 
 
 async def test_nothing_the_person_wrote_is_logged(db_session, agents, caplog):
@@ -420,7 +484,7 @@ def test_the_route_needs_a_session(client):
     assert client.post("/api/onboarding/intake/turn", json={"answer": "hi"}).status_code == 401
 
 
-@pytest.mark.parametrize("body", [{"answer": ""}, {}, {"answer": "x" * 1201}])
+@pytest.mark.parametrize("body", [{"answer": ""}, {"answer": "   "}, {}, {"answer": "x" * 1201}])
 def test_the_route_rejects_an_empty_or_huge_answer(client, body):
     response = client.post("/api/onboarding/intake/turn", json=body, headers=headers())
     assert response.status_code == 422

@@ -111,9 +111,8 @@ async def _allowed(draft: OnboardingDraft, *, user_id: UUID) -> bool:
 
 
 async def _ask_agents(
-    draft: OnboardingDraft, body: IntakeTurnIn, facts: list[dict[str, str]]
+    state: dict[str, Any], body: IntakeTurnIn, facts: list[dict[str, str]]
 ) -> _AgentsTurn | None:
-    state = draft.intake or {}
     pending = state.get("question") or {}
     payload = {
         "card": state.get("card") or {},
@@ -153,13 +152,22 @@ async def turn(db: AsyncSession, *, user_id: UUID, body: IntakeTurnIn) -> Intake
     draft = await drafts.live_draft(db, user_id=user_id)
     if draft is None:
         return fallback
+    state = draft.intake or {}
+    if body.restart and state:
+        # The old ending no longer matches the person's words, even if this turn fails.
+        state = {}
+        await drafts_db.save_edits(db, user_id=user_id, values={"intake": state})
     # A finished conversation answers again from what it stored, without a model call.
-    if draft.intake and draft.intake.get("result"):
-        return _from_state(draft.intake)
+    if state.get("result"):
+        return _from_state(state)
     if not await _allowed(draft, user_id=user_id):
         return fallback
 
-    answered = await _ask_agents(draft, body, await _facts(db, draft, user_id=user_id))
+    facts = await _facts(db, draft, user_id=user_id)
+    if draft.intake is None:
+        # Marks the conversation as counted, so a retry after a failure is not a new one.
+        await drafts_db.save_edits(db, user_id=user_id, values={"intake": {}})
+    answered = await _ask_agents(state, body, facts)
     if answered is None:
         return fallback
 
@@ -167,6 +175,7 @@ async def turn(db: AsyncSession, *, user_id: UUID, body: IntakeTurnIn) -> Intake
         "card": answered.card,
         "question": answered.question.model_dump(mode="json") if answered.question else None,
         "result": _ending(answered),
+        "answers": [*state.get("answers", []), body.answer],
     }
     await drafts_db.save_edits(
         db, user_id=user_id, values={"intake": state, "intake_turns": draft.intake_turns + 1}

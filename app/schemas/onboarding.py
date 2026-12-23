@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.goals.schemas import GoalOut
 from app.schemas.pipeline import PipelineRunOut
@@ -140,11 +140,15 @@ class OnboardingDraftOut(BaseModel):
     intake_question: IntakeQuestionOut | None = None
     intake_result: IntakeResultOut | None = None
     intake_questions: int = 0
+    # What the person wrote, in order, shown back only to them.
+    intake_answers: list[str] = Field(default_factory=list)
 
 
 class IntakeTurnIn(BaseModel):
-    answer: str = Field(min_length=1, max_length=1200)
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     question: str = Field(default="", max_length=300)
+    # The person rewrote what they said: drop the stored talk and read this afresh.
+    restart: bool = False
 
 
 class IntakeTurnOut(BaseModel):

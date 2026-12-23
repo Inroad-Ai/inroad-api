@@ -17,6 +17,8 @@ from app.core.rate_limit_policies import (
 )
 from app.db.session import get_db
 from app.schemas.onboarding import (
+    IntakeTurnIn,
+    IntakeTurnOut,
     LinkReadIn,
     LinkReadOut,
     OnboardingCompleteIn,
@@ -26,7 +28,7 @@ from app.schemas.onboarding import (
     UnderstandIn,
     UnderstandOut,
 )
-from app.services.onboarding import complete, drafts, link, understand
+from app.services.onboarding import complete, drafts, intake, link, understand
 from app.utils.http_client import get_client, get_public_web_client
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
@@ -106,3 +108,14 @@ async def read_link(body: LinkReadIn, user_id: UUID = Depends(require_user_id)) 
     return await link.read_link(
         body.url, github_http=get_client(), web_http=get_public_web_client()
     )
+
+
+@router.post("/intake/turn", response_model=IntakeTurnOut)
+async def intake_turn(
+    body: IntakeTurnIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> IntakeTurnOut:
+    """One answer in the first-screen conversation. Its own limits and any failure answer
+    `fallback: true`, never an error, so onboarding is never blocked by it."""
+    return await intake.turn(db, user_id=user_id, body=body)

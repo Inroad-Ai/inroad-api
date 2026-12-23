@@ -21,8 +21,14 @@ AGENTS_UNAVAILABLE = AppError(
 )
 
 
+def reachable() -> bool:
+    """An address is set. Onboarding intake needs only this, so its own flag can be on
+    while goal runs and Ask Inroad stay off."""
+    return bool(settings.agents_base_url)
+
+
 def available() -> bool:
-    return settings.agents_enabled and bool(settings.agents_base_url)
+    return settings.agents_enabled and reachable()
 
 
 async def _headers(scope: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -33,8 +39,8 @@ async def _headers(scope: str, extra: dict[str, str] | None = None) -> dict[str,
     return {"Authorization": f"Bearer {token}", **(extra or {})}
 
 
-def _client(timeout: float | None = None) -> httpx.AsyncClient:
-    if not available():
+def _client(timeout: float | None = None, *, intake: bool = False) -> httpx.AsyncClient:
+    if not (reachable() if intake else available()):
         raise AGENTS_UNAVAILABLE
     return httpx.AsyncClient(
         base_url=settings.agents_base_url,
@@ -44,9 +50,15 @@ def _client(timeout: float | None = None) -> httpx.AsyncClient:
 
 
 async def call(
-    method: str, path: str, *, scope: str, json: Any = None, params: dict[str, Any] | None = None
+    method: str,
+    path: str,
+    *,
+    scope: str,
+    json: Any = None,
+    params: dict[str, Any] | None = None,
+    intake: bool = False,
 ) -> httpx.Response:
-    async with _client() as client:
+    async with _client(intake=intake) as client:
         try:
             return await client.request(
                 method, path, json=json, params=params, headers=await _headers(scope)

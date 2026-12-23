@@ -47,6 +47,7 @@ def resume_fields(state: dict[str, Any] | None) -> dict[str, Any]:
             "intake_question": IntakeQuestionOut(**question) if question else None,
             "intake_result": IntakeResultOut(**result) if result else None,
             "intake_questions": questions_asked(card),
+            "intake_answers": state.get("answers") or [],
         }
     except (TypeError, ValidationError):
         return {}

@@ -62,3 +62,11 @@ ONBOARDING_COMPLETE_PER_USER = RateLimit("onboarding-complete:user", limit=10, w
 ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
     "onboarding-understand:user", limit=20, window_seconds=_HOUR
 )
+# Each intake turn is one model call on the platform's intake key.
+ONBOARDING_INTAKE_PER_USER = RateLimit("onboarding-intake:user", limit=30, window_seconds=_HOUR)
+# A conversation starts when the first turn is answered; counted in a 24 hour window.
+ONBOARDING_INTAKE_SESSION_PER_USER = RateLimit(
+    "onboarding-intake-session:user",
+    limit=settings.intake_sessions_per_day,
+    window_seconds=24 * _HOUR,
+)

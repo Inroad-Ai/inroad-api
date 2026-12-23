@@ -37,5 +37,10 @@ async def read_link(
 
     about = next((row.value for row in found if row.key == "about"), None)
     name = next((row.value for row in found if row.key == "name"), None)
-    rows = [DraftRow(**row.model_dump()) for row in found if row.key not in {"about", "name"}]
+    # The person pointed us at this page themselves, so what it says about them is theirs.
+    rows = [
+        DraftRow(**row.model_dump(), basis="verified")
+        for row in found
+        if row.key not in {"about", "name"}
+    ]
     return LinkReadOut(rows=rows, name=name, about=about)

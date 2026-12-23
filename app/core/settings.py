@@ -87,6 +87,17 @@ class Settings(BaseSettings):
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )
+    # The adaptive intake conversation on the first screen, run by inroad-agents on its own
+    # key. Off: onboarding keeps its two fixed questions.
+    intake_enabled: bool = Field(default=False, validation_alias="INROAD_INTAKE_ENABLED")
+    # Intake conversations one person may start in 24 hours.
+    intake_sessions_per_day: int = Field(
+        default=3, ge=1, le=50, validation_alias="INROAD_INTAKE_SESSIONS_PER_DAY"
+    )
+    # Model calls one conversation may use before the fixed questions take over.
+    intake_max_turns_per_session: int = Field(
+        default=8, ge=1, le=30, validation_alias="INROAD_INTAKE_MAX_TURNS_PER_SESSION"
+    )
     # Unconfirmed lookup data is deleted after this long.
     onboarding_draft_ttl_hours: int = Field(
         default=24, ge=1, le=168, validation_alias="INROAD_ONBOARDING_DRAFT_TTL_HOURS"

@@ -5,37 +5,11 @@ import logging
 from app.schemas.onboarding import FoundRow
 from app.services.sourcing_client import SourcingClient, SourcingError
 from app.utils.domain import is_valid_domain, normalize_domain
+from app.utils.email_domain import FREE_MAIL_DOMAINS
 
 logger = logging.getLogger(__name__)
 
 SOURCE_NAME = "Your company's website"
-
-FREE_MAIL_DOMAINS = frozenset(
-    {
-        "gmail.com",
-        "googlemail.com",
-        "outlook.com",
-        "hotmail.com",
-        "live.com",
-        "msn.com",
-        "yahoo.com",
-        "ymail.com",
-        "icloud.com",
-        "me.com",
-        "mac.com",
-        "aol.com",
-        "proton.me",
-        "protonmail.com",
-        "pm.me",
-        "gmx.com",
-        "gmx.net",
-        "zoho.com",
-        "mail.com",
-        "yandex.com",
-        "fastmail.com",
-        "hey.com",
-    }
-)
 
 
 def work_domain(email: str) -> str | None:

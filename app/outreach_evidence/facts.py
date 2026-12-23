@@ -11,7 +11,7 @@ _MAX_FIT_FACTS = 3
 
 
 def _source_fact(index: int, source: PersonSource) -> Fact:
-    strength = source_strength(source.kind, source.quote)
+    strength = source_strength(source.kind)
     kind = FactKind.work if strength is Strength.specific else FactKind.page
     return Fact(
         id=f"source-{index}",

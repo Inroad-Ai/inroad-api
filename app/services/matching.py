@@ -5,7 +5,6 @@ one back with its result."""
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 from uuid import UUID
 
@@ -29,6 +28,7 @@ from app.schemas.pipeline import (
     RunStep,
 )
 from app.services import agents_client
+from app.services.match_notes import search_notes
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             continue
         if step.step_name == "discover_candidates":
             checked, left_out = _left_out(step.output)
-            notes = _search_notes(step.output.get("search_warnings") or [])
+            notes = search_notes(step.output.get("search_warnings") or [])
             suggestions = list(step.output.get("suggestions") or [])
             nudges = [Nudge.model_validate(n) for n in step.output.get("nudges") or []]
             discovered = True
@@ -147,23 +147,6 @@ def _stage(status: str, *, discovered: bool, saved: bool) -> str:
     if saved:
         return "researching"
     return "ranking" if discovered else "searching"
-
-
-_SEARCHES_FAILED = re.compile(r"^(\d+) of (\d+) searches failed$")
-
-
-def _search_notes(warnings: list[str]) -> list[str]:
-    """Sourcing's search warnings in words for the user."""
-    notes = []
-    for warning in warnings:
-        found = _SEARCHES_FAILED.match(warning)
-        if found:
-            failed, total = found.groups()
-            notes.append(
-                f"{failed} of {total} web searches did not answer, so this list may be missing "
-                "companies. Try again in a few minutes."
-            )
-    return notes
 
 
 # Step output keys (match_discovery.rank and sourcing's rejections) in plain words.

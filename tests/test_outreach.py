@@ -78,9 +78,13 @@ class FakeProvider(BaseLLMProvider):
     def __init__(self, result: BaseModel | Exception) -> None:
         self._result = result
         self.prompts: list[str] = []
+        self.instructions: list[str | None] = []
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         self.prompts.append(prompt)
+        self.instructions.append(instructions)
         if isinstance(self._result, Exception):
             raise self._result
         if schema is WriterAnswer and isinstance(self._result, DraftedOutreach):
@@ -670,7 +674,7 @@ async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
     )
 
     prompt = provider.prompts[0]
-    assert "follow-up #1" in prompt.lower()
+    assert "follow-up #1" in provider.instructions[0].lower()
     assert DRAFTED.email_subject in prompt
     assert ANSWER.message in prompt
 
@@ -1113,7 +1117,7 @@ async def _prompt_with_arc(db_session, arc, *, email, **company_overrides):
             provider=provider,
             goal_id=await goal_id_for(db_session, user_id),
         )
-    return provider.prompts[0]
+    return provider.prompts[0], provider.instructions[0]
 
 
 async def test_prompt_without_a_career_arc_has_no_stories_section(db_session):
@@ -1149,7 +1153,7 @@ async def test_prompt_carries_the_story_fields_that_matter(db_session):
         )
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="story@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="story@outreach.test")
 
     assert "## Sender's career stories" in prompt
     assert "- Checkout queue rebuild, Backend Engineer at Payly" in prompt
@@ -1170,7 +1174,7 @@ async def test_only_stories_the_user_allows_reach_the_prompt(db_session):
         )
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="hidden@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="hidden@outreach.test")
 
     assert "Shared story" in prompt
     assert "Hidden story" not in prompt
@@ -1182,7 +1186,7 @@ async def test_at_most_three_stories_are_sent_from_a_big_arc(db_session):
         role("Nova", *[story(f"Nova story {i}", skills=["Python"]) for i in range(10)]),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="cap@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="cap@outreach.test")
 
     section = prompt.split("## Sender's career stories")[1]
     assert section.count("story ") == 3
@@ -1202,7 +1206,7 @@ async def test_the_stories_closest_to_the_company_are_chosen(db_session):
         role("Moodly", story("Mood detection pipeline", skills=["Inference"])),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="relevant@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="relevant@outreach.test")
 
     section = prompt.split("## Sender's career stories")[1]
     assert "Fixing launch cadence" in section
@@ -1213,7 +1217,7 @@ async def test_the_stories_closest_to_the_company_are_chosen(db_session):
 async def test_a_long_story_field_is_cut_to_the_description_cap(db_session):
     arc = document(role("Payly", story("Long one", skills=["Python"], outcome="r" * 900)))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="long@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="long@outreach.test")
 
     assert "r" * 400 in prompt
     assert "r" * 401 not in prompt
@@ -1225,7 +1229,7 @@ async def test_how_the_sender_works_comes_from_their_principles(db_session):
         principles=["A number without a method is a guess", "Retries need idempotency"],
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="principles@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="principles@outreach.test")
 
     assert (
         "How the sender works: A number without a method is a guess; Retries need idempotency"
@@ -1236,7 +1240,7 @@ async def test_how_the_sender_works_comes_from_their_principles(db_session):
 async def test_an_arc_with_every_story_hidden_adds_no_section(db_session):
     arc = document(role("Payly", story("Hidden", use_in_outreach=False)))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="allhidden@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="allhidden@outreach.test")
 
     assert "## Sender's career stories" not in prompt
 
@@ -1248,7 +1252,7 @@ async def test_a_chosen_story_brings_the_strength_it_proves_into_the_prompt(db_s
         strengths=[strength("Mentoring", proof, how_it_shows="I teach juniors", source="accepted")],
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="strength@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="strength@outreach.test")
 
     assert "Strengths these stories show: Mentoring: I teach juniors" in prompt
 
@@ -1259,7 +1263,7 @@ async def test_a_suggested_strength_is_not_sent_until_accepted(db_session):
         role("Intimec", proof), strengths=[strength("Mentoring", proof, source="suggested")]
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="suggested@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="suggested@outreach.test")
 
     assert "Strengths these stories show" not in prompt
 
@@ -1272,7 +1276,7 @@ async def test_a_volunteering_story_can_take_a_slot_when_the_company_talks_about
         role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
     )
 
-    prompt = await _prompt_with_arc(
+    prompt, _ = await _prompt_with_arc(
         db_session,
         arc,
         email="slot@outreach.test",
@@ -1288,7 +1292,7 @@ async def test_a_volunteering_story_stays_out_when_the_company_does_not_point_at
         role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="noslot@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="noslot@outreach.test")
 
     assert "Weekly coding clinic" not in prompt
 
@@ -1296,7 +1300,7 @@ async def test_a_volunteering_story_stays_out_when_the_company_does_not_point_at
 async def test_a_company_nothing_in_the_arc_matches_gets_no_stories_section(db_session):
     arc = document(role("Payly", story("Checkout queue rebuild", skills=["Kafka"])))
 
-    prompt = await _prompt_with_arc(
+    prompt, _ = await _prompt_with_arc(
         db_session,
         arc,
         email="unrelated@outreach.test",
@@ -1313,10 +1317,10 @@ async def test_a_company_nothing_in_the_arc_matches_gets_no_stories_section(db_s
 async def test_career_stories_come_before_the_resume_work_so_the_model_reads_them_first(db_session):
     arc = document(role("Payly", story("Queue rebuild", skills=["Python"])))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
+    prompt, instructions = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
 
     assert prompt.index("## Sender's career stories") < prompt.index("## Sender's recent work")
-    assert "prefer them over recent work" in prompt
+    assert "prefer them over recent work" in instructions
 
 
 async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
@@ -1366,8 +1370,8 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
 
     prompt = provider.prompts[0]
     assert "WAIVS" in prompt and "Automates pre-op" in prompt and "Ana Buyer" in prompt
-    assert "The sender is building the product" in prompt
-    assert "looking for work" not in prompt and "pgqueue" not in prompt
+    assert "The sender is building the product" in provider.instructions[0]
+    assert "looking for work" not in provider.instructions[0] and "pgqueue" not in prompt
     assert job_for("founder", "outreach_draft") == "draft_outreach_job"
 
 
@@ -1410,9 +1414,13 @@ class _Sequence(BaseLLMProvider):
     def __init__(self, *answers: WriterAnswer) -> None:
         self._answers = list(answers)
         self.prompts: list[str] = []
+        self.instructions: list[str | None] = []
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         self.prompts.append(prompt)
+        self.instructions.append(instructions)
         return self._answers.pop(0)
 
 

@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.pipelines.meet_people.schemas.meet import Candidate, MeetPreviewPerson
 from app.pipelines.meet_people.schemas.sourcing import SourcingFoundPerson
+from app.pipelines.meet_people.services import gates
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ TTL_SECONDS = 2 * 60 * 60
 
 
 def _named(person: SourcingFoundPerson) -> bool:
-    return any(person.name in s.quote for s in person.sources)
+    return any(gates.names_person(person.name, s.quote) for s in person.sources)
 
 
 def build(kept: list[Candidate], found: list[SourcingFoundPerson]) -> list[MeetPreviewPerson]:

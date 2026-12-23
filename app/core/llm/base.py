@@ -85,12 +85,19 @@ class LLMUserRequestRejectedError(LLMError):
     status_code = 400
 
 
+def system_message(base: str, instructions: str | None) -> str:
+    return f"{base}\n\n{instructions}" if instructions else base
+
+
 class BaseLLMProvider(ABC):
     @abstractmethod
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         """Return a model instance of `schema`, validated. Raises an LLMError
         subclass if the provider fails, truncates, or never returns output
-        matching the schema."""
+        matching the schema. `instructions` are added to the system message;
+        `prompt` is always the user message, so put text from outside there."""
 
     async def aclose(self) -> None:  # noqa: B027
         """Release a per-request SDK client. No-op for the shared platform

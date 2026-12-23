@@ -182,9 +182,11 @@ class Sequence:
     def __init__(self, *answers: DraftedOutreach) -> None:
         self.answers = list(answers)
         self.prompts: list[str] = []
+        self.instructions: list[str | None] = []
 
-    async def generate_structured(self, prompt, schema):
+    async def generate_structured(self, prompt, schema, *, instructions=None):
         self.prompts.append(prompt)
+        self.instructions.append(instructions)
         return self.answers.pop(0)
 
 
@@ -579,7 +581,7 @@ async def test_an_older_founder_person_with_a_company_reads_the_product_row(db_s
     provider, _ = await _written(db_session, user_id, goal, person.id, FakeProvider(FOUNDER_ANSWER))
 
     [prompt] = provider.prompts
-    assert "The sender is building the product" in prompt
+    assert "The sender is building the product" in provider.instructions[0]
     assert "LabSprint" in prompt and "Short lessons plus hands-on labs" in prompt
 
 

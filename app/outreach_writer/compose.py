@@ -7,7 +7,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.outreach_evidence.schemas import EvidencePack
 from app.outreach_writer import channels, checker
 from app.outreach_writer.angles import choose_angle
-from app.outreach_writer.prompt import build_prompt, facts_section, follow_up_section
+from app.outreach_writer.prompt import facts_section, instructions, user_message
 from app.outreach_writer.purpose import Purpose
 from app.outreach_writer.schemas import WriterAnswer
 from app.schemas.outreach import DraftedOutreach
@@ -52,17 +52,17 @@ async def compose_message(
     MAX_TRIES times, then rendered for each channel. Raises rather than
     returning a draft that breaks the rules. `step` above 0 writes a follow-up
     to the `earlier` messages."""
-    base = build_prompt(
-        purpose=purpose,
-        angle=choose_angle(pack),
+    rules = instructions(purpose=purpose, angle=choose_angle(pack), step=step)
+    base = user_message(
         facts=facts_section(person_name, org, pack),
         sender=f"{sender_context}\n\n{style}".strip(),
+        earlier=earlier if step else "",
     )
-    if step:
-        base += follow_up_section(step, earlier)
     note = ""
     for _ in range(MAX_TRIES):
-        answer = checker.tidy(await provider.generate_structured(base + note, WriterAnswer))
+        answer = checker.tidy(
+            await provider.generate_structured(base + note, WriterAnswer, instructions=rules)
+        )
         reason = checker.check(answer, pack, known=sender_context)
         if reason is None:
             return render(answer, person_name=person_name, sender_name=sender_name)

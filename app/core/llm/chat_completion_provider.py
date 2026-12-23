@@ -45,6 +45,7 @@ from app.core.llm.base import (
     LLMTimeoutError,
     SchemaT,
     aclose_client,
+    system_message,
 )
 
 usage_logger = logging.getLogger("app.llm.usage")
@@ -110,11 +111,18 @@ class ChatCompletionProvider(BaseLLMProvider):
         Empty for everyone except ModelScope."""
         return {}
 
-    async def _create_completion(self, prompt: str, schema: type[SchemaT]) -> Any:
+    async def _create_completion(
+        self, prompt: str, schema: type[SchemaT], instructions: str | None
+    ) -> Any:
         return await self._client.chat.completions.create(
             model=self._model,
             messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT.format(schema=_schema_json(schema))},
+                {
+                    "role": "system",
+                    "content": system_message(
+                        _SYSTEM_PROMPT.format(schema=_schema_json(schema)), instructions
+                    ),
+                },
                 {"role": "user", "content": prompt},
             ],
             max_tokens=self._max_output_tokens,
@@ -132,7 +140,9 @@ class ChatCompletionProvider(BaseLLMProvider):
             **self._extra_create_kwargs(),
         )
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -144,7 +154,7 @@ class ChatCompletionProvider(BaseLLMProvider):
         try:
             async for attempt in retrying:
                 with attempt:
-                    return await self._complete_and_validate(prompt, schema)
+                    return await self._complete_and_validate(prompt, schema, instructions)
         except RetryError as exc:
             raise self._as_llm_error(exc.last_attempt.exception(), MAX_ATTEMPTS) from exc
         except LLMError:
@@ -155,9 +165,11 @@ class ChatCompletionProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT], instructions: str | None
+    ) -> SchemaT:
         started = time.perf_counter()
-        completion = await self._create_completion(prompt, schema)
+        completion = await self._create_completion(prompt, schema, instructions)
         latency_ms = (time.perf_counter() - started) * 1000
 
         finish_reason = _finish_reason(completion)

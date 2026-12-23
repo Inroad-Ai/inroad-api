@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from app.outreach_evidence.schemas import EvidenceStatus, Fact, Strength
 
-# GitHub profile quotes list the person's top repositories after this label.
-_GITHUB_WORK_MARKER = "Repositories:"
 _TALK_KINDS = frozenset({"event", "article"})
 
 
-def source_strength(kind: str, quote: str) -> Strength:
-    """How much a page's quote lets a writer say about the person's work."""
+def source_strength(kind: str) -> Strength:
+    """How much a source lets a writer say about the person's work. Only the
+    source kind decides: a page's own words never raise it. Sourcing keeps a
+    GitHub profile only when it shows recent repositories."""
     if kind == "github":
-        return Strength.specific if _GITHUB_WORK_MARKER in quote else Strength.generic
+        return Strength.specific
     if kind in _TALK_KINDS:
         return Strength.pointer
     return Strength.generic

@@ -165,3 +165,25 @@ def test_what_a_new_search_skips_stays_within_sourcings_limit():
     skip = already_found([search(OLD, MONDAY, customers=many)])
 
     assert len(skip.websites) == len(skip.names) == MAX_ALREADY_FOUND
+
+
+def test_an_investor_is_an_angel_only_while_no_search_calls_it_a_firm():
+    combined = combine(
+        [
+            search(
+                NEW,
+                WEDNESDAY,
+                investors=[
+                    Investor(name="Ana Example", kind="angel", backs=[backing("Firecrawl")])
+                ],
+            ),
+            search(
+                OLD, MONDAY, investors=[Investor(name="Ana Example", backs=[backing("Oxylabs")])]
+            ),
+        ]
+    )
+
+    [investor] = combined.investors
+    assert investor.kind == "firm"
+    alone = [search(NEW, WEDNESDAY, investors=[Investor(name="Bo", kind="angel", backs=[])])]
+    assert combine(alone).investors[0].kind == "angel"

@@ -75,6 +75,8 @@ def combine(searches: Sequence[FinishedSearch]) -> Combined:
             if key in investors:
                 _add_backings(investors[key], investor.backs)
                 investors[key].found_in.append(search.run_id)
+                if investor.kind == "firm":
+                    investors[key].kind = "firm"
             else:
                 investors[key] = investor.model_copy(
                     update={"backs": list(investor.backs), "found_in": [search.run_id]}

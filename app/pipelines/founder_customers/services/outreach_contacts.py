@@ -257,6 +257,7 @@ def to_out(
     customer = Customer.model_validate(contact.customer)
     emails = [d for d in drafts if d.channel == "email"]
     last = max(emails, key=lambda d: d.sequence_index) if emails else None
+    threads = sorted((d for d in emails if d.gmail_thread_id), key=lambda d: d.sequence_index)
     return FounderContactOut(
         person_id=person.id,
         product_id=contact.product_id,
@@ -276,6 +277,7 @@ def to_out(
         sent_at=last.sent_at if last else None,
         scheduled_for=last.scheduled_for if last else None,
         contacted_at=person.contacted_at,
+        gmail_thread_id=threads[0].gmail_thread_id if threads else None,
     )
 
 

@@ -53,6 +53,8 @@ class FounderContactOut(BaseModel):
     sent_at: datetime | None = None
     scheduled_for: datetime | None = None
     contacted_at: datetime | None = None
+    # The Gmail conversation the first email went out in, so the page can open it.
+    gmail_thread_id: str | None = None
 
 
 class FounderContactIn(BaseModel):

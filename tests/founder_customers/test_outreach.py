@@ -714,3 +714,22 @@ async def test_the_migration_goes_down_and_up(test_database_url):
     finally:
         await asyncio.to_thread(command.upgrade, config, "head")
     assert await has_table() is True
+
+
+async def test_the_gmail_conversation_of_the_first_email_is_passed_on(db_session, queue):
+    user_id, goal, product = await _founder(db_session)
+    run = await _finished_run(db_session, user_id, goal, product.id, [CUSTOMER])
+    out = await _contact(db_session, user_id, goal, product.id, run)
+    await _written(db_session, user_id, goal, out.person_id)
+
+    async def thread() -> str | None:
+        listed = await founder_outreach.list_contacts(db_session, user_id=user_id, goal_id=goal.id)
+        return listed[0].gmail_thread_id
+
+    assert await thread() is None
+    await db_session.execute(
+        update(OutreachDraft)
+        .where(OutreachDraft.person_id == out.person_id, OutreachDraft.channel == "email")
+        .values(sent_at=sa.func.now(), gmail_thread_id="thread-1")
+    )
+    assert await thread() == "thread-1"

@@ -295,6 +295,7 @@ async def test_a_pending_run_reads_back_with_empty_lists(db_session, queue):
 
     assert result.status == "pending" and result.product.name == "LabSprint"
     assert result.competitors == [] and result.customers == [] and result.notes == []
+    assert result.investors == []
 
 
 async def test_another_users_goal_is_not_found(db_session, queue):
@@ -349,6 +350,20 @@ FOUND = {
             "name": "KodeKloud",
             "website": "https://kodekloud.com/",
             "about": "DevOps courses with hands-on labs in the browser.",
+        }
+    ],
+    "investors": [
+        {
+            "name": "Northwind Ventures",
+            "backs": [
+                {
+                    "competitor": "KodeKloud",
+                    "round": "Series A",
+                    "source": "news",
+                    "url": "https://news.example/kodekloud-a",
+                    "quote": "Series A led by Northwind Ventures",
+                }
+            ],
         }
     ],
     "customers": [
@@ -416,12 +431,65 @@ async def test_the_job_sends_the_brief_and_saves_what_sourcing_found(
     result = await _read(db_session, user_id, goal, run)
     assert result.status == "completed"
     assert [c.name for c in result.competitors] == ["KodeKloud"]
+    [investor] = result.investors
+    assert investor.name == "Northwind Ventures"
+    assert investor.backs[0].competitor == "KodeKloud" and investor.backs[0].source == "news"
     assert result.customers[0].contact.route == "join_link"
     assert result.stats.candidates == 12 and result.stats.removed.giants == 1
     assert result.stats.seconds == 42 and result.stats.llm_calls == 2
     [sent] = fake.sent
     assert sent["request_id"] == str(run.id)
     assert "user_id" not in json.dumps(sent) and "founder-job" not in json.dumps(sent)
+
+
+async def test_a_second_search_skips_what_the_first_found_and_both_read_as_one_list(
+    db_session, queue, monkeypatch
+):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, "founder-again@example.com")
+    goal, first = await _start(db_session, user_id)
+    _use_sourcing(monkeypatch, FakeSourcing(_search_body(str(first.id), **FOUND)))
+    await job_module.find_customers_job({}, str(first.id), str(user_id), str(goal.id))
+    second = await _search(db_session, user_id, goal, UUID(first.subject))
+    assert second.id != first.id
+
+    newer = copy.deepcopy(FOUND)
+    newer["customers"][0].update(
+        name="Kubernetes Karachi", url="https://meetup.com/k8s-karachi", rank=1
+    )
+    fake = FakeSourcing(_search_body(str(second.id), **newer))
+    _use_sourcing(monkeypatch, fake)
+    await job_module.find_customers_job({}, str(second.id), str(user_id), str(goal.id))
+
+    [sent] = fake.sent
+    assert sent["already_found"] == {"websites": [], "names": ["Docker Lahore"]}
+    result = await _read(db_session, user_id, goal, second)
+    assert [(c.name, c.rank, c.found_in) for c in result.customers] == [
+        ("Kubernetes Karachi", 1, [second.id]),
+        ("Docker Lahore", 2, [first.id]),
+    ]
+    assert [s.run_id for s in result.searches] == [second.id, first.id]
+    [kodekloud] = result.competitors
+    assert kodekloud.found_in == [second.id, first.id]
+    # The first search, read on its own, still shows only what it had then.
+    earlier = await _read(db_session, user_id, goal, first)
+    assert [c.name for c in earlier.customers] == ["Docker Lahore"]
+
+
+async def test_a_search_in_flight_still_shows_the_customers_found_before(
+    db_session, queue, monkeypatch
+):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, "founder-waiting@example.com")
+    goal, first = await _start(db_session, user_id)
+    _use_sourcing(monkeypatch, FakeSourcing(_search_body(str(first.id), **FOUND)))
+    await job_module.find_customers_job({}, str(first.id), str(user_id), str(goal.id))
+
+    second = await _search(db_session, user_id, goal, UUID(first.subject))
+    result = await _read(db_session, user_id, goal, second)
+
+    assert result.status == "pending"
+    assert [c.name for c in result.customers] == ["Docker Lahore"]
 
 
 async def test_a_failed_search_fails_the_run_with_sourcings_message(db_session, queue, monkeypatch):

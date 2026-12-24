@@ -143,6 +143,33 @@ async def get_latest_run(
     return result.scalar_one_or_none()
 
 
+async def list_finished_runs(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    kind: str,
+    subject: str,
+    until: datetime,
+    limit: int,
+) -> list[PipelineRun]:
+    """Completed runs of one subject that finished no later than `until`,
+    the last finished first."""
+    statement = (
+        select(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.kind == kind,
+            PipelineRun.subject == subject,
+            PipelineRun.status == "completed",
+            PipelineRun.finished_at <= until,
+        )
+        .order_by(PipelineRun.finished_at.desc())
+        .limit(limit)
+    )
+    result = await db.execute(statement)
+    return list(result.scalars().all())
+
+
 async def list_runs(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str, limit: int
 ) -> list[PipelineRun]:

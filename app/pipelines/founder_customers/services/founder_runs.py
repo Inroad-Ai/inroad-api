@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -17,11 +18,15 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderRun,
     FounderRunProduct,
 )
-from app.pipelines.founder_customers.services import founder_progress
+from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
+from app.pipelines.founder_customers.services import founder_progress, search_history
+from app.pipelines.founder_customers.services.search_history import FinishedSearch
 
 logger = logging.getLogger(__name__)
 
 KIND = "founder_customers"
+# The most searches of one product read together.
+MAX_SEARCHES = 50
 
 
 async def start_run(
@@ -57,13 +62,61 @@ async def load_profile(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Foun
     return _profile_of(run)
 
 
+async def finished_searches(
+    db: AsyncSession, *, user_id: UUID, run: PipelineRun
+) -> list[FinishedSearch]:
+    """The product's searches that had finished when `run` ended (all of them
+    while it runs), the last finished first; `run` itself once its result is saved."""
+    runs = await pipeline_run_db.list_finished_runs(
+        db,
+        user_id=user_id,
+        kind=KIND,
+        subject=run.subject or "",
+        until=run.finished_at or datetime.now(UTC),
+        limit=MAX_SEARCHES,
+    )
+    if run.id not in {r.id for r in runs}:
+        # A result saved a moment before its run is marked completed still counts.
+        runs = [run, *runs]
+    stored = await founder_results_db.get_founder_results(
+        db, user_id=user_id, pipeline_run_ids=[r.id for r in runs]
+    )
+    return [
+        FinishedSearch(r.id, r.finished_at, FounderResultBody.model_validate(stored[r.id]))
+        for r in runs
+        if r.id in stored
+    ]
+
+
+async def already_found(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> SourcingAlreadyFound:
+    """What the product's earlier searches found, for a new search to skip."""
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    if run is None or run.kind != KIND:
+        raise FounderRunNotFound()
+    earlier = [
+        s for s in await finished_searches(db, user_id=user_id, run=run) if s.run_id != run_id
+    ]
+    return search_history.already_found(earlier)
+
+
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> FounderRun:
+    """The run's status and its own counts and notes, with the customers,
+    competitors and investors of every finished search up to it. A search
+    still running, or one that failed, keeps showing what came before."""
     if run.kind != KIND:
         raise FounderRunNotFound()
     stored = await founder_results_db.get_founder_result(
         db, user_id=user_id, pipeline_run_id=run.id
     )
     result = FounderResultBody.model_validate(stored) if stored is not None else FounderResultBody()
+    combined = search_history.combine(await finished_searches(db, user_id=user_id, run=run))
+    result = result.model_copy(
+        update={
+            "customers": combined.customers,
+            "competitors": combined.competitors,
+            "investors": combined.investors,
+        }
+    )
     progress: list[dict[str, Any]] = []
     if run.status in ("pending", "running"):
         try:
@@ -80,6 +133,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         finished_at=run.finished_at,
         product=FounderRunProduct(name=_profile_of(run).product.name),
         progress=progress,
+        searches=combined.searches,
     )
 
 

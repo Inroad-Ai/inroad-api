@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from app.pipelines.industry_explore.schemas.sourcing import (
+    IndustryProgress,
     PublishedCommunity,
     PublishedCourse,
     PublishedPerson,
@@ -88,6 +90,14 @@ class ApproachOut(BaseModel):
     companies: list[CompanyCard]
 
 
+class SoftwareRoleOut(BaseModel):
+    title: str
+    company_name: str
+    domain: str
+    url: str
+    seen_on: date
+
+
 class ProblemOut(BaseModel):
     industry_slug: str
     industry_name: str
@@ -99,6 +109,7 @@ class ProblemOut(BaseModel):
     active: bool
     software_fit: str | None
     software_roles_90d: int
+    software_roles: list[SoftwareRoleOut]
     approaches: list[ApproachOut]
     # Companies placed in the problem without a named approach.
     other_companies: list[CompanyCard]
@@ -159,3 +170,77 @@ class ExploreAskOut(BaseModel):
     filter: Literal["hiring", "funding", "launches"] | None = None
     # When nothing fits: the industries we do cover.
     covered: list[str] = Field(default_factory=list)
+
+
+class FeedItem(MoveOut):
+    industry_slug: str
+    industry_name: str
+    # Why it is in your feed, e.g. "You follow Greg Morehead"; null in the newest list.
+    because: str | None = None
+
+
+class FeedOut(BaseModel):
+    # How many people, companies, problems and industries the user follows or saved.
+    following: int
+    # News about them, newest first.
+    items: list[FeedItem]
+    # The newest news across every industry, for someone who follows nothing yet.
+    newest: list[FeedItem]
+
+
+class IndustryAskIn(BaseModel):
+    words: str = Field(min_length=1, max_length=200)
+    # A country or region to look in; empty or "Anywhere" means anywhere.
+    location: str | None = Field(default=None, max_length=60)
+
+
+class ExploreSearch(BaseModel):
+    """One industry the person searched for, newest first."""
+
+    id: UUID
+    words: str
+    location: str | None
+    slug: str
+    name: str
+    ready: bool
+    searched_at: datetime
+
+
+class ExploreSearchList(BaseModel):
+    searches: list[ExploreSearch]
+
+
+class RelatedIndustry(BaseModel):
+    slug: str
+    name: str
+    blurb: str
+    # Why it is suggested, e.g. "8 companies in both".
+    why: str
+
+
+class RelatedList(BaseModel):
+    industries: list[RelatedIndustry]
+
+
+IndustryState = Literal[
+    "ready",
+    "building",
+    "collecting",
+    "failed",
+    "not_an_industry",
+    "user_limit",
+    "daily_limit",
+    "unavailable",
+]
+
+
+class IndustryAskOut(BaseModel):
+    """ready: open it now. building: being read and sorted, ask the state
+    again. collecting: built, too few companies yet. The rest: nothing to
+    open, with the reason."""
+
+    state: IndustryState
+    slug: str | None = None
+    name: str | None = None
+    companies: int | None = None
+    progress: IndustryProgress | None = None

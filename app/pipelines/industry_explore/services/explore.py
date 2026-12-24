@@ -22,6 +22,7 @@ from app.pipelines.industry_explore.schemas.explore import (
     PrimerOut,
     ProblemCard,
     ProblemOut,
+    SoftwareRoleOut,
 )
 from app.pipelines.industry_explore.schemas.sourcing import (
     PublishedCommunity,
@@ -154,6 +155,7 @@ async def get_problem(db: AsyncSession, slug: str, problem_slug: str) -> Problem
         active=problem.active,
         software_fit=problem.software_fit,
         software_roles_90d=problem.software_roles_90d,
+        software_roles=[SoftwareRoleOut.model_validate(r) for r in problem.software_roles or []],
         approaches=approaches,
         other_companies=[c for d, c in sorted(cards.items()) if d not in placed],
     )

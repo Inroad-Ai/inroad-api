@@ -32,9 +32,11 @@ from app.pipelines.industry_explore.models.industry import (
     IndustryEvent,
     IndustryProblem,
 )
+from app.pipelines.industry_explore.models.industry_request import IndustryRequest
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 
 __all__ = [
+    "IndustryRequest",
     "AuthToken",
     "Base",
     "Company",

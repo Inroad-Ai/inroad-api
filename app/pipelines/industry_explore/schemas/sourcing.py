@@ -97,6 +97,14 @@ class PublishedApproach(_Read):
     software_roles_90d: int = 0
 
 
+class PublishedSoftwareRole(_Read):
+    title: str
+    company_name: str
+    domain: str
+    url: str
+    seen_on: date
+
+
 class PublishedProblem(_Read):
     slug: str
     title: str
@@ -106,6 +114,7 @@ class PublishedProblem(_Read):
     domains: list[str]
     software_roles_90d: int = 0
     software_fit: str | None = None
+    software_roles: list[PublishedSoftwareRole] = Field(default_factory=list)
 
 
 class PublishedPrimerSentence(_Read):
@@ -178,3 +187,38 @@ class IndustryVersionList(_Read):
 
 class IndustryDetail(IndustryVersion):
     package: IndustryPackage
+
+
+class SourcingIndustryRequest(_Read):
+    status: Literal[
+        "existing", "created", "not_an_industry", "daily_limit", "unavailable", "not_found"
+    ]
+    slug: str | None = None
+    name: str | None = None
+
+
+class IndustryProgress(_Read):
+    """What a build is doing now. step: search, then collect, sort, count,
+    moving, people, problems, primer, publish; copy is this app's own."""
+
+    step: str
+    searches_done: int | None = None
+    searches_total: int | None = None
+    found_search: int | None = None
+    found_wikidata: int | None = None
+    candidates: int | None = None
+    sites_read: int | None = None
+    sites_total: int | None = None
+    companies: int | None = None
+    problems: int | None = None
+    people: int | None = None
+    news: int | None = None
+
+
+class SourcingIndustryStatus(_Read):
+    slug: str
+    name: str | None = None
+    state: Literal["building", "published", "collecting", "failed", "unknown"]
+    version: int | None = None
+    companies: int | None = None
+    progress: IndustryProgress | None = None

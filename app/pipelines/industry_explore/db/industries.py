@@ -198,3 +198,14 @@ async def newest_before(
 
 async def primer(db: AsyncSession, slug: str) -> ExplorePrimer | None:
     return await db.get(ExplorePrimer, slug)
+
+
+async def shared_companies(db: AsyncSession, slug: str) -> dict[str, int]:
+    """Other industries and how many of this one's companies they also hold."""
+    mine = select(IndustryCompany.domain).where(IndustryCompany.industry_slug == slug)
+    rows = await db.execute(
+        select(IndustryCompany.industry_slug, func.count())
+        .where(IndustryCompany.domain.in_(mine), IndustryCompany.industry_slug != slug)
+        .group_by(IndustryCompany.industry_slug)
+    )
+    return {other: count for other, count in rows}

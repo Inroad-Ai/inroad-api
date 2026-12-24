@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -93,6 +94,10 @@ class IndustryProblem(Base):
     domains: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     software_roles_90d: Mapped[int] = mapped_column(Integer, nullable=False)
     software_fit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # [{title, company_name, domain, url, seen_on}]: the postings behind software_fit.
+    software_roles: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     # Order in the latest version (biggest shared first); null once inactive.
     position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # False once a newer version no longer has it: kept so saved links open.

@@ -8,7 +8,7 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
@@ -18,15 +18,22 @@ from app.db.session import get_db
 from app.pipelines.industry_explore.schemas.explore import (
     ExploreAskIn,
     ExploreAskOut,
+    ExploreSearchList,
+    FeedOut,
+    IndustryAskIn,
+    IndustryAskOut,
     IndustryList,
     IndustryOut,
     MovingOut,
     PeopleOut,
     PrimerOut,
     ProblemOut,
+    RelatedList,
 )
 from app.pipelines.industry_explore.services import ask as ask_service
-from app.pipelines.industry_explore.services import explore
+from app.pipelines.industry_explore.services import explore, industry_requests
+from app.pipelines.industry_explore.services import feed as feed_service
+from app.pipelines.industry_explore.services import related as related_service
 
 router = APIRouter(prefix="/api/explore", tags=["explore"])
 
@@ -50,6 +57,68 @@ async def ask(
     body: ExploreAskIn, _: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
 ) -> ExploreAskOut:
     return await ask_service.ask(db, body.question)
+
+
+@router.post("/industries", response_model=IndustryAskOut)
+async def ask_for_industry(
+    body: IndustryAskIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> IndustryAskOut:
+    """Any industry the person typed: ours now, or defined and built for them."""
+    return await industry_requests.ask_sourcing(
+        db, user_id=user_id, words=body.words, location=body.location
+    )
+
+
+@router.get("/searches", response_model=ExploreSearchList)
+async def search_history(
+    user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> ExploreSearchList:
+    """The industries this person searched for, newest first."""
+    return await industry_requests.history(db, user_id=user_id)
+
+
+@router.delete("/searches/{search_id}", status_code=204)
+async def hide_search(
+    search_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Removes one search from this person's history."""
+    if not await industry_requests.hide_search(db, user_id=user_id, search_id=search_id):
+        raise HTTPException(status_code=404, detail="Search not found")
+
+
+@router.get("/{industry}/related", response_model=RelatedList)
+async def related_industries(
+    industry: str = Path(..., pattern=SLUG),
+    _: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> RelatedList:
+    """Industries close to this one: shared companies first, then shared words."""
+    found = await related_service.related(db, industry)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Industry not found")
+    return found
+
+
+@router.get("/{industry}/state", response_model=IndustryAskOut)
+async def industry_state(
+    industry: str = Path(..., pattern=SLUG),
+    _: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> IndustryAskOut:
+    """Whether an industry asked for is open yet; asked again while building."""
+    return await industry_requests.state_sourcing(db, industry)
+
+
+# Declared before /{industry}, which would otherwise take "feed" as a slug.
+@router.get("/feed", response_model=FeedOut)
+async def get_feed(
+    user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> FeedOut:
+    return await feed_service.get_feed(db, user_id)
 
 
 @router.get("/{industry}", response_model=IndustryOut)

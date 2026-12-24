@@ -116,6 +116,15 @@ def _detail(
                 "domains": ["alpha.com", "beta.com"],
                 "software_roles_90d": 4,
                 "software_fit": "Alpha and Beta posted 4 software roles in the last 90 days.",
+                "software_roles": [
+                    {
+                        "title": "Data Engineer",
+                        "company_name": "Alpha",
+                        "domain": "alpha.io",
+                        "url": "https://boards.example/alpha/1",
+                        "seen_on": "2026-12-01",
+                    }
+                ],
             }
             for p in problems
         ],
@@ -198,6 +207,7 @@ async def test_the_problem_page_groups_companies_by_approach(db_session):
     ]
     assert [c.domain for c in page.other_companies] == ["beta.com"]
     assert page.software_fit and "4 software roles" in page.software_fit
+    assert [(r.title, r.company_name) for r in page.software_roles] == [("Data Engineer", "Alpha")]
 
 
 async def test_unknown_pages_are_404s(db_session):
@@ -286,7 +296,11 @@ async def test_the_copy_job_reads_only_newer_versions_and_survives_one_failure(d
     assert [i.slug for i in listed.industries] == ["climate-tech", "fintech-mena"]
 
 
-async def test_the_copy_job_is_off_by_default_and_scheduled():
+async def test_the_copy_job_is_off_by_default_and_scheduled(monkeypatch):
+    from app.core.settings import Settings, settings
+
+    assert Settings.model_fields["explore_copy_enabled"].default is False
+    monkeypatch.setattr(settings, "explore_copy_enabled", False)
     assert await copy_job.copy_industries({}) == {"enabled": False}
     assert [c for c in WorkerSettings.cron_jobs if c.coroutine is copy_job.copy_industries]
 
@@ -304,6 +318,38 @@ async def test_ask_matches_a_problem_an_industry_or_nothing(db_session):
 
     nothing = await ask.ask(db_session, "underwater basket weaving")
     assert nothing.status == "not_covered" and nothing.covered == ["Climate tech"]
+
+
+def test_related_industries_share_companies_first_then_words():
+    from app.pipelines.industry_explore.models.industry import Industry
+    from app.pipelines.industry_explore.services.related import ranked
+
+    def make(slug, name, subs=()):
+        return Industry(slug=slug, name=name, blurb="", sub_industries=[{"name": s} for s in subs])
+
+    goal = make("ai-video", "AI video", ["Video generation"])
+    others = [
+        goal,
+        make("media", "Media production", ["Video editing"]),
+        make("ai-infrastructure", "AI infrastructure"),
+        make("coffee", "Coffee"),
+    ]
+    found = ranked(goal, others, {"ai-infrastructure": 3})
+    assert [(r.slug, r.why) for r in found] == [
+        ("ai-infrastructure", "3 companies in both"),
+        ("media", "Also about video"),
+    ]
+
+
+def test_ask_needs_a_whole_name_not_one_shared_word():
+    from app.pipelines.industry_explore.models.industry import Industry
+
+    ai = Industry(slug="ai-infrastructure", name="AI infrastructure", sub_industries=[])
+    assert ask.best_match("AI video", [ai], []) == (None, None)
+    assert ask.best_match("who builds AI infrastructure?", [ai], [])[0] is ai
+    assert ask.best_match("AI", [ai], []) == (None, None)
+    assert ask.best_match("tell me about AI", [ai], []) == (None, None)
+    assert ask.best_match("infrastructure for AI", [ai], [])[0] is ai
 
 
 # --- saved items ------------------------------------------------------------
@@ -351,6 +397,37 @@ def test_a_saved_link_must_stay_inside_the_app():
         SaveIn(title="x", href="//evil.example/")
 
 
+async def test_the_home_feed_is_newest_news_until_you_follow_someone(db_session):
+    from datetime import UTC, datetime
+
+    from app.pipelines.industry_explore.services import feed
+
+    other = {**_event("e2", "hiring", TODAY), "domain": "beta.com", "company_name": "Beta"}
+    await industries_db.replace(
+        db_session, _detail(1, events=[_event("e1", "funding", TODAY), other])
+    )
+    me = await make_user(db_session, "explore-feed@example.com")
+    now = datetime(2026, 12, 18, tzinfo=UTC)
+
+    fresh = await feed.get_feed(db_session, me, today=now)
+    assert fresh.following == 0 and fresh.items == []
+    assert {i.key for i in fresh.newest} == {"e1", "e2"}
+
+    await saved_items.save(
+        db_session,
+        user_id=me,
+        kind="person",
+        key="p1",
+        body=SaveIn(title="Ada Lovelace", href="/explore/climate-tech/people", relation="followed"),
+    )
+    mine = await feed.get_feed(db_session, me, today=now)
+    assert mine.following == 1
+    assert [(i.key, i.because, i.industry_name) for i in mine.items] == [
+        ("e1", "You follow Ada Lovelace", "Climate tech")
+    ]
+    assert [i.key for i in mine.newest] == ["e2"]
+
+
 async def test_the_routes_need_a_signed_in_user():
     import httpx
 
@@ -360,14 +437,21 @@ async def test_the_routes_need_a_signed_in_user():
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         paths = (await client.get("/openapi.json")).json()["paths"]
-        for path in ("/api/explore", "/api/explore/climate-tech", "/api/saved"):
+        for path in (
+            "/api/explore",
+            "/api/explore/feed",
+            "/api/explore/climate-tech",
+            "/api/saved",
+        ):
             assert (await client.get(path)).status_code == 401
     for path in (
         "/api/explore/{industry}/problems/{problem}",
         "/api/explore/{industry}/people",
         "/api/explore/{industry}/moving",
         "/api/explore/{industry}/primer",
+        "/api/explore/{industry}/state",
         "/api/saved/{kind}/{key}",
     ):
         assert path in paths
     assert "post" in paths["/api/explore/ask"]
+    assert "post" in paths["/api/explore/industries"]

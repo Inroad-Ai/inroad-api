@@ -110,6 +110,13 @@ def _filter(raw: str) -> Literal["hiring", "funding", "launches"] | None:
     return None
 
 
+def _names(text: str, asked: set[str]) -> bool:
+    """Every word of a name is in the question, so "AI video" never lands on
+    "AI infrastructure" for sharing the word "AI"."""
+    name = words(text)
+    return bool(name) and name <= asked
+
+
 def best_match(
     question: str, industries: list[Industry], problems: list[IndustryProblem]
 ) -> tuple[Industry | None, IndustryProblem | None]:
@@ -119,14 +126,17 @@ def best_match(
     best: tuple[int, Industry | None, IndustryProblem | None] = (0, None, None)
     by_slug = {i.slug: i for i in industries}
     for problem in problems:
-        score = 2 * len(asked & words(problem.title))
+        shared = asked & words(problem.title)
+        if len(shared) < 2 and not _names(problem.title, asked):
+            continue
+        score = 2 * len(shared)
         if score > best[0] and problem.industry_slug in by_slug:
             best = (score, by_slug[problem.industry_slug], problem)
     for industry in industries:
-        names = words(industry.name) | words(industry.slug.replace("-", " "))
-        for sub in industry.sub_industries:
-            names |= words(str(sub.get("name", "")))
-        score = len(asked & names)
+        names = [industry.name, *(str(sub.get("name", "")) for sub in industry.sub_industries)]
+        if not any(_names(n, asked) for n in names):
+            continue
+        score = max(len(asked & words(n)) for n in names)
         if score > best[0]:
             best = (score, industry, None)
     return best[1], best[2]

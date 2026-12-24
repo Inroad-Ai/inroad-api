@@ -8,6 +8,7 @@ from app.journeys.spec import JourneySpec
 SPEC = JourneySpec(
     key="explore",
     label="Explore",
+    title_from_intent="Explore {industry}",
     intent_model=ExploreIntent,
     profile_fields=(),
     run_kinds=(),

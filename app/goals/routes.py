@@ -18,7 +18,9 @@ from app.goals.schemas import (
     GoalUpdate,
     RunCreate,
 )
+from app.schemas.agents import ResearchOut, ResearchStart
 from app.schemas.pipeline import PipelineRunOut
+from app.services import goal_research
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -38,6 +40,7 @@ async def create_goal(
     # Built first: a lost start race rolls back and expires the goal.
     created = GoalOut.model_validate(goal)
     await runs.start_first_search(db, user_id=user_id, goal=goal)
+    await goal_research.start_on_create(user_id=user_id, goal=created)
     return created
 
 
@@ -107,7 +110,7 @@ async def start_run(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
-    run = await runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
+    run = await runs.start_requested_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
     return PipelineRunOut.model_validate(run)
 
 
@@ -131,3 +134,23 @@ async def get_run(
 ) -> PipelineRunOut:
     run = await runs.get_goal_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
     return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/research", response_model=ResearchOut)
+async def goal_research_overview(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> ResearchOut:
+    return await goal_research.overview(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.post("/{goal_id}/research", status_code=status.HTTP_202_ACCEPTED)
+async def run_goal_research(
+    goal_id: UUID,
+    body: ResearchStart,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await goal_research.run(
+        db, user_id=user_id, goal_id=goal_id, suggestion=body.suggestion, label=body.label
+    )
+    return {"status": "started"}

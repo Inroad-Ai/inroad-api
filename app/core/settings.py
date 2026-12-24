@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -87,6 +87,17 @@ class Settings(BaseSettings):
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )
+    # The adaptive intake conversation on the first screen, run by inroad-agents on its own
+    # key. Off: onboarding keeps its two fixed questions.
+    intake_enabled: bool = Field(default=False, validation_alias="INROAD_INTAKE_ENABLED")
+    # Intake conversations one person may start in 24 hours.
+    intake_sessions_per_day: int = Field(
+        default=3, ge=1, le=50, validation_alias="INROAD_INTAKE_SESSIONS_PER_DAY"
+    )
+    # Model calls one conversation may use before the fixed questions take over.
+    intake_max_turns_per_session: int = Field(
+        default=8, ge=1, le=30, validation_alias="INROAD_INTAKE_MAX_TURNS_PER_SESSION"
+    )
     # Unconfirmed lookup data is deleted after this long.
     onboarding_draft_ttl_hours: int = Field(
         default=24, ge=1, le=168, validation_alias="INROAD_ONBOARDING_DRAFT_TTL_HOURS"
@@ -121,8 +132,9 @@ class Settings(BaseSettings):
     send_bounce_days: int = Field(
         default=7, ge=1, le=90, validation_alias="INROAD_SEND_BOUNCE_DAYS"
     )
-    # Follow-ups after the first email, at most.
-    followups_max: int = Field(default=2, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
+    # Follow-ups after the first email, at most, whatever the person's cadence
+    # says. The cadence options (1, 2, 3) sit at or under it.
+    followups_max: int = Field(default=3, ge=0, le=10, validation_alias="INROAD_FOLLOWUPS_MAX")
     # Goal runs working at once for one person, across all their goals. Extra
     # runs stay pending until the dispatcher cron finds a free slot.
     max_concurrent_runs_per_user: int = Field(
@@ -168,6 +180,21 @@ class Settings(BaseSettings):
         default=False, validation_alias="INROAD_EXPLORE_COPY_ENABLED"
     )
     agents_enabled: bool = Field(default=False, validation_alias="INROAD_AGENTS_ENABLED")
+    # The job seeker readiness check: how complete the profile is for a search,
+    # and the few questions that make the first search better. Off: its routes
+    # answer 404 and nothing else changes.
+    job_seeker_readiness_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_READINESS_ENABLED"
+    )
+    # Matching also asks sourcing's opportunity index (open roles, hiring
+    # posts) beside discovery; what it returns goes through the same fit check.
+    # Off: matching is unchanged. Needs OPPORTUNITY_INDEX_ENABLED in sourcing.
+    job_seeker_evidence_enabled: bool = Field(
+        default=False, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_ENABLED"
+    )
+    job_seeker_evidence_timeout_seconds: float = Field(
+        default=8.0, gt=0, le=30, validation_alias="INROAD_JOB_SEEKER_EVIDENCE_TIMEOUT_SECONDS"
+    )
     # The daily review: each user who opted in and has an active goal is handed to
     # agents once a day (new matches when stale, the day's drafts). Off like the
     # other crons.
@@ -219,6 +246,11 @@ class Settings(BaseSettings):
 
     # Request limits (core/rate_limit_policies.py), counted in Redis.
     rate_limit_enabled: bool = Field(default=True, validation_alias="INROAD_RATE_LIMIT_ENABLED")
+    # Meet people searches one person may start per 24 hours. Each search can
+    # spend about 200 Olostep credits, so raise it knowingly.
+    meet_people_runs_per_day: int = Field(
+        default=50, ge=1, le=1000, validation_alias="INROAD_MEET_PEOPLE_RUNS_PER_DAY"
+    )
     # How many reverse proxies in front of this API append to X-Forwarded-For.
     # 0 trusts no header and uses the socket address; set it to the real hop
     # count when deployed, or every user shares the proxy's address.
@@ -309,6 +341,24 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    @model_validator(mode="after")
+    def _require_secrets_outside_development(self) -> Settings:
+        # An empty JWT_SECRET would let anyone forge access tokens, and an empty
+        # FERNET_KEY cannot protect stored credentials. Fail at startup instead.
+        if self.env.lower() in {"development", "dev", "local", "test", "testing"}:
+            return self
+        missing = [
+            name
+            for name, value in (("JWT_SECRET", self.jwt_secret), ("FERNET_KEY", self.fernet_key))
+            if not value.strip()
+        ]
+        if missing:
+            raise ValueError(
+                f"{' and '.join(missing)} must be set when ENV={self.env!r}. "
+                "Only ENV=development may run without them."
+            )
+        return self
 
 
 settings = Settings()

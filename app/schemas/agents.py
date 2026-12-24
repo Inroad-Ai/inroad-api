@@ -6,15 +6,18 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.schemas.profile import (
     RegionOption,
+    ShiftOption,
     WorkPreferenceOption,
     anywhere_stands_alone,
     known_places,
 )
+from app.services import career_fields
+from app.utils.countries import country_code
 
 
 class GoalBrief(BaseModel):
@@ -26,9 +29,17 @@ class GoalBrief(BaseModel):
     status: str
     priority: int
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def country(self) -> str | None:
+        """ISO code of the place this goal searches from, read here so agents
+        never parse "Lahore, Pakistan" or "Dubai" themselves."""
+        return country_code(self.intent.get("location"))
+
 
 class ProfileBrief(BaseModel):
-    """The minimum an agent needs: never resume text, history, name or contact details."""
+    """The minimum an agent needs: never resume text, history, name, contact
+    details or licences."""
 
     target_roles: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
@@ -38,6 +49,138 @@ class ProfileBrief(BaseModel):
     excluded_places: list[str] = Field(default_factory=list)
     # match_fit.experience_years: a number, never the work history it comes from.
     experience_years: float | None = None
+    # The career field key (nursing, civil_engineering...), picked or read from titles.
+    career_field: str | None = None
+    field_label: str | None = None
+    specialties: list[str] = Field(default_factory=list)
+    shifts: list[str] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def country(self) -> str | None:
+        return country_code(self.location)
+
+
+class ReadinessBrief(BaseModel):
+    """How complete the profile is for a job search, and what to ask next."""
+
+    score: int
+    level: str
+    asks: list[str] = Field(default_factory=list, max_length=3)
+
+
+class ProfileDetailsIn(BaseModel):
+    """Field details a person confirmed in chat, each only when it changes."""
+
+    career_field: str | None = Field(default=None, pattern=r"^[a-z_]+$", max_length=40)
+    specialties: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
+        default=None, max_length=6
+    )
+    shifts: list[ShiftOption] | None = Field(default=None, max_length=9)
+    years: int | None = Field(default=None, ge=0, le=60)
+
+    @field_validator("career_field")
+    @classmethod
+    def _known_field(cls, value: str | None) -> str | None:
+        if value is not None and value not in career_fields.BY_KEY:
+            raise PydanticCustomError("unknown_field", "career_field is not a known field")
+        return value
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> ProfileDetailsIn:
+        if not self.model_fields_set:
+            raise PydanticCustomError("nothing_to_change", "send at least one detail")
+        return self
+
+
+class JobSearchRunOut(BaseModel):
+    run_id: UUID
+
+
+class OutreachFact(BaseModel):
+    id: str
+    text: str
+    strength: int
+    quotable: bool
+    source_url: str | None = None
+
+
+class OutreachRecipient(BaseModel):
+    name: str
+    first_name: str
+    title: str | None = None
+    org: str | None = None
+
+
+class EarlierMessage(BaseModel):
+    sequence_index: int
+    subject: str | None
+    body: str
+
+
+class OutreachBrief(BaseModel):
+    """What one message may be written from. The sender is described without
+    name, email or phone. Used for that one call, never stored by agents."""
+
+    # message: greeting and sign-off are added for the writer. founder: the
+    # writer writes the email from the greeting on, and a LinkedIn message.
+    format: Literal["message", "founder"]
+    journey: str | None
+    recipient: OutreachRecipient
+    purpose_intro: str
+    ask_rules: str
+    facts: list[OutreachFact] = Field(default_factory=list)
+    sender: str
+    style: str = ""
+    greeting: str | None = None
+    earlier: list[EarlierMessage] = Field(default_factory=list)
+    min_words: int
+    max_words: int
+    max_subject_chars: int
+
+
+class OutreachSubmitIn(BaseModel):
+    fact_id: str = Field(default="", max_length=60)
+    subject: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=3000)
+    linkedin_message: str | None = Field(default=None, max_length=1000)
+    angle: str = Field(default="", max_length=500)
+    # True when the person is shown a Send card: it is never scheduled by itself.
+    hold: bool = False
+
+
+class OutreachSubmitted(BaseModel):
+    email_subject: str
+    email_body: str
+    linkedin_message: str
+    # held (a card decides), scheduled, manual, or why automatic sending left it.
+    sending: str
+
+
+class AgentRunOut(BaseModel):
+    run_id: UUID
+
+
+class ResultItem(BaseModel):
+    """One result of a goal's search, as the person's screen shows it. Never an
+    email address: only whether one is held."""
+
+    name: str
+    detail: str | None = None
+    url: str | None = None
+    why: str | None = None
+    fit: int | None = None
+    stage: str | None = None
+    person: str | None = None
+    person_title: str | None = None
+    has_email: bool = False
+
+
+class GoalResults(BaseModel):
+    # none (never searched), pending, running, completed or failed.
+    status: str
+    run_id: UUID | None = None
+    items: list[ResultItem] = Field(default_factory=list)
 
 
 class SavedCompany(BaseModel):
@@ -51,6 +194,10 @@ class UserContext(BaseModel):
     profile: ProfileBrief | None
     goals: list[GoalBrief]
     saved_companies: list[SavedCompany]
+    # None when the readiness check is off or the person has no job search.
+    readiness: ReadinessBrief | None = None
+    # The nightly routine drafts first messages; agents' daily review then leaves them to it.
+    nightly_drafts: bool = False
 
 
 class LLMChoiceOut(BaseModel):
@@ -155,18 +302,19 @@ class RunFinishIn(BaseModel):
 
 
 class GoalUpdateIn(BaseModel):
-    """A change to a goal that already exists: its title, and for a job search
-    the roles it looks for."""
+    """A change to a goal that already exists: its title, for a job search the
+    roles it looks for, and whether it is worked on (paused, active, finished)."""
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
+    status: Literal["active", "paused", "finished"] | None = None
     target_roles: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
         default=None, min_length=1, max_length=6
     )
 
     @model_validator(mode="after")
     def _something_changes(self) -> GoalUpdateIn:
-        if self.title is None and self.target_roles is None:
-            raise ValueError("send a title or target_roles")
+        if self.title is None and self.target_roles is None and self.status is None:
+            raise ValueError("send a title, target_roles or a status")
         return self
 
 
@@ -281,6 +429,12 @@ class DraftIn(BaseModel):
     body: str = Field(min_length=1, max_length=6000)
 
 
+class OutreachStartIn(BaseModel):
+    """What the person asked this message to be about, in their own words."""
+
+    angle: str = Field(default="", max_length=500)
+
+
 class SendIn(BaseModel):
     """The text the person approved, sent word for word."""
 
@@ -298,7 +452,8 @@ class QuietThreadOut(BaseModel):
     person_id: UUID
     person_name: str
     person_title: str | None = None
-    domain: str
+    # None for a person with no company (met people, hand-written customers).
+    domain: str | None = None
     company_name: str | None = None
     last_subject: str
     last_body: str
@@ -314,9 +469,67 @@ class FreshContactOut(BaseModel):
     person_id: UUID
     person_name: str
     person_title: str | None = None
-    domain: str
+    # None for a person with no company (met people, hand-written customers).
+    domain: str | None = None
     company_name: str | None = None
 
 
 class FreshContacts(BaseModel):
     items: list[FreshContactOut]
+
+
+class FoundPerson(BaseModel):
+    """A person a research session read about, with the words that name them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=120)
+    title: str | None = Field(default=None, max_length=160)
+    org: str | None = Field(default=None, max_length=160)
+    org_domain: str | None = Field(
+        default=None, max_length=253, pattern=r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$"
+    )
+    why: str | None = Field(default=None, max_length=400)
+    quote: str = Field(min_length=8, max_length=600)
+    url: str = Field(min_length=8, max_length=600, pattern=r"^https?://")
+
+
+class PeopleFoundIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    people: list[FoundPerson] = Field(min_length=1, max_length=20)
+
+
+class PeopleFoundOut(BaseModel):
+    # People new to the goal; ones it already held are left as they were.
+    saved: int
+
+
+class PlanStatusOut(BaseModel):
+    # none, pending, running, completed, failed, or unavailable when agents is off.
+    status: str
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    # The run's last word, such as that live web search was down.
+    summary: str = ""
+
+
+class SuggestionOut(BaseModel):
+    """A next step the person can press. The objective stays on the server."""
+
+    label: str
+    reason: str
+
+
+class ResearchOut(BaseModel):
+    plan: PlanStatusOut
+    suggestions: list[SuggestionOut]
+    results: GoalResults
+
+
+class ResearchStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The position of one of the suggestions shown; none runs the goal's research again.
+    suggestion: int | None = Field(default=None, ge=0, le=9)
+    # The label that was shown at that position: a list that changed since is refused.
+    label: str | None = Field(default=None, max_length=200)

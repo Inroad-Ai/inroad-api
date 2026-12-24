@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.journeys.founder.schemas import FounderIntent
 from app.journeys.spec import JourneySpec
+from app.outreach_writer.purpose import FOUNDER as PURPOSE
 
 SPEC = JourneySpec(
     key="founder",
@@ -20,4 +21,6 @@ SPEC = JourneySpec(
         "app.pipelines.founder_customers.jobs.read_product:read_product_job",
     ),
     router="app.journeys.founder.routes:router",
+    outreach=PURPOSE,
+    extra_routers=("app.journeys.founder.outreach_routes:router",),
 )

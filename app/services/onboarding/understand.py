@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
@@ -26,6 +26,7 @@ _MEANING: dict[str, str] = {
     "founder": "We would look at about 30 to 50 companies that could buy from you.",
     "explore": "We would show you every industry Inroad covers and the companies in them.",
     "meet_people": "We would look for about 3 to 5 people worth an introduction.",
+    "general": "We would research it on the web and in our data, then suggest next steps.",
 }
 
 _UNREADABLE = AppError("unreadable", "We did not understand that.", status_code=422)
@@ -70,6 +71,17 @@ class _Extraction(BaseModel):
     regions: list[str] = Field(default_factory=list)
     suggested_journey: JourneyKey = "job_seeker"
 
+    # json_object mode only describes the schema, so the model sends null for a
+    # list it has nothing for, or one bare string; rejecting either fails onboarding.
+    @field_validator("skills", "target_roles", "work_preference", "regions", mode="before")
+    @classmethod
+    def _as_list(cls, value: object) -> object:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [value]
+        return value
+
 
 def _row(label: str, value: str | None, source: Literal["told", "inferred"] = "told"):
     return UnderstandRow(label=label, value=value or _NOT_STATED, source=source)
@@ -107,7 +119,8 @@ async def understand(*, about: str, goal: str, provider: BaseLLMProvider) -> Und
             _row("Location", read.location),
         ],
         goal=[
-            _row("Looking for", read.looking_for or ", ".join(roles)),
+            # Their own words when nothing was picked out, so the read-back is never empty.
+            _row("Looking for", read.looking_for or ", ".join(roles) or goal.strip()[:200]),
             _row("Not looking for", read.not_looking_for),
             _row("Timeline", read.timeline),
         ],

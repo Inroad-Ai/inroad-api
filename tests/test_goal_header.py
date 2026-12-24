@@ -92,3 +92,49 @@ async def test_the_latest_match_follows_the_selected_job_search(db_session):
 
     assert await latest(str(second.id)) == new.id
     assert await latest(None) == old.id
+
+
+async def test_a_match_on_the_default_search_reads_the_profile_as_it_is_now(
+    db_session, monkeypatch
+):
+    """The web always sends the selected goal, so the default search's copy of
+    the profile is refreshed when a match starts, not only on a headerless read."""
+    from app.goals import db as goals_db
+    from app.schemas.profile import ProfileUpsert, WorkPreferenceOption
+    from app.services import matching as matching_service
+    from app.services import profile as profile_service
+    from tests.test_matching import _patch_pool
+
+    _patch_pool(monkeypatch)
+    user = await make_user(db_session, "header-intent@goal.test")
+    base = {"first_name": "A", "last_name": "B", "email": "a@example.com"}
+    await profile_service.save_profile(
+        db_session, user_id=user, data=ProfileUpsert(**base, target_roles=["QA"])
+    )
+    default = await job_seeker_service.default_goal(db_session, user_id=user)
+    second = await goals_db.create_goal(
+        db_session,
+        user_id=user,
+        journey="job_seeker",
+        title="Second search",
+        intent={"target_roles": ["Designer"]},
+    )
+    await profile_service.save_profile(
+        db_session,
+        user_id=user,
+        data=ProfileUpsert(
+            **base,
+            target_roles=["QA"],
+            location="London, United Kingdom",
+            work_preference=[WorkPreferenceOption.remote],
+        ),
+    )
+
+    await matching_service.start_match_run(db_session, user_id=user, goal_id=default.id)
+    await matching_service.start_match_run(db_session, user_id=user, goal_id=second.id)
+
+    refreshed = await goals_db.get_goal(db_session, user_id=user, goal_id=default.id)
+    untouched = await goals_db.get_goal(db_session, user_id=user, goal_id=second.id)
+    assert refreshed.intent["location"] == "London, United Kingdom"
+    assert refreshed.intent["work_preference"] == ["remote"]
+    assert untouched.intent == {"target_roles": ["Designer"]}

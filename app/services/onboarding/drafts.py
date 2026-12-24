@@ -21,7 +21,8 @@ from app.schemas.onboarding import (
     OnboardingDraftIn,
     OnboardingDraftOut,
 )
-from app.services.onboarding import lookup
+from app.services.onboarding import intake_state, lookup
+from app.services.onboarding.basis import basis_for
 from app.services.onboarding.sources import google
 from app.services.pipeline_runs import start_run
 
@@ -81,6 +82,11 @@ async def retry_lookup(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut
     return await get_draft(db, user_id=user_id)  # type: ignore[return-value]
 
 
+async def live_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraft | None:
+    """The person's draft, or None when it is gone or past its time."""
+    return await _live_draft(db, user_id=user_id)
+
+
 async def _live_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraft | None:
     draft = await drafts_db.get_draft(db, user_id=user_id)
     if draft is not None and draft.expires_at <= datetime.now(UTC):
@@ -104,6 +110,10 @@ async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID
     return run is not None and run.status == "failed"
 
 
+def present(draft: OnboardingDraft, *, lookup_failed: bool = False) -> OnboardingDraftOut:
+    return _present(draft, lookup_failed=lookup_failed)
+
+
 def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftOut:
     found = {item["key"]: FoundRow.model_validate(item) for item in draft.found}
     edits: dict[str, Any] = draft.draft or {}
@@ -113,9 +123,14 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
     for key in ROW_KEYS:
         row = found.get(key)
         if key in typed and (row is None or typed[key] != row.value):
-            rows.append(DraftRow(key=key, value=typed[key], source="told"))
+            rows.append(DraftRow(key=key, value=typed[key], source="told", basis="told"))
         elif row is not None:
-            rows.append(DraftRow(**row.model_dump()))
+            rows.append(
+                DraftRow(
+                    **row.model_dump(),
+                    basis=basis_for(source=row.source, source_name=row.source_name),
+                )
+            )
 
     about_row = found.get("about")
     name_row = found.get("name")
@@ -131,6 +146,7 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
         confirmed=ConfirmedAnswers.model_validate(edits["confirmed"])
         if edits.get("confirmed")
         else None,
+        **intake_state.resume_fields(draft.intake),
     )
 
 

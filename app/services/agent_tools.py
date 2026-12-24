@@ -11,19 +11,27 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import profiles as profiles_db
 from app.goals import db as goals_db
+from app.goals import dispatch
 from app.goals import runs as goal_runs
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.company import Company
+from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
+from app.outreach_writer import compose
+from app.pipelines.founder_customers.db import founder_products as founder_products_db
+from app.pipelines.job_seeker.schemas.readiness import QuestionAnswers
+from app.pipelines.job_seeker.services import readiness as readiness_service
+from app.pipelines.state import ProfileSnapshot
 from app.schemas.agents import (
     CompanyStatus,
     DraftStarted,
@@ -33,6 +41,8 @@ from app.schemas.agents import (
     MatchesIn,
     PeopleOutcome,
     ProfileBrief,
+    ProfileDetailsIn,
+    ReadinessBrief,
     SavedCompany,
     SearchPreferencesIn,
     SearchPreferencesOut,
@@ -40,12 +50,19 @@ from app.schemas.agents import (
 )
 from app.schemas.company import CompanyStage
 from app.schemas.today import TodayItem, TodayKind
-from app.services import agent_research, match_ready_email
+from app.services import (
+    agent_research,
+    career_fields,
+    goal_research,
+    match_ready_email,
+    outreach_meet,
+)
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import matching as matching_service
 from app.services import outreach as outreach_service
 from app.services import profile as profile_service
+from app.services import settings as settings_service
 from app.services import today as today_service
 from app.services.connectors import connections as connections_service
 from app.services.connectors import enrichment
@@ -77,18 +94,77 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
         .limit(_SAVED_LIMIT)
     )
     return UserContext(
-        profile=(
-            ProfileBrief.model_validate(
-                {**snapshot.model_dump(), "experience_years": experience_years(snapshot)}
-            )
-            if snapshot
-            else None
-        ),
-        goals=[GoalBrief.model_validate(g, from_attributes=True) for g in goals],
+        profile=_profile_brief(snapshot) if snapshot else None,
+        goals=[await _goal_brief(db, user_id=user_id, goal=g) for g in goals],
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
         ],
+        nightly_drafts=(await settings_service.get_settings(db, user_id=user_id)).routine.enabled,
+        readiness=(
+            await _readiness(db, user_id=user_id)
+            if any(g.journey == _RESEARCHED_JOURNEY for g in goals)
+            else None
+        ),
     )
+
+
+async def _goal_brief(db: AsyncSession, *, user_id: UUID, goal: Goal) -> GoalBrief:
+    """A founder goal's intent is emptied once its products exist, so agents get
+    the product the search would use, read without changing anything."""
+    brief = GoalBrief.model_validate(goal, from_attributes=True)
+    if goal.journey != "founder" or brief.intent:
+        return brief
+    products = await founder_products_db.list_products(db, user_id=user_id, goal_id=goal.id)
+    if not products:
+        return brief
+    asked = [p for p in products if p.brief_requested_at is not None]
+    product = max(asked, key=lambda p: p.brief_requested_at) if asked else products[0]
+    return brief.model_copy(update={"intent": product.intent})
+
+
+def _profile_brief(snapshot: ProfileSnapshot) -> ProfileBrief:
+    field, _ = career_fields.field_of(snapshot)
+    return ProfileBrief.model_validate(
+        {
+            **snapshot.model_dump(),
+            "experience_years": experience_years(snapshot),
+            "career_field": field.key if field else None,
+            "field_label": field.label if field else None,
+        }
+    )
+
+
+async def _readiness(db: AsyncSession, *, user_id: UUID) -> ReadinessBrief | None:
+    if not settings.job_seeker_readiness_enabled:
+        return None
+    found = await readiness_service.get_readiness(db, user_id=user_id)
+    return ReadinessBrief(
+        score=found.score, level=found.level, asks=[q.prompt for q in found.questions][:3]
+    )
+
+
+async def update_profile_details(
+    db: AsyncSession, *, user_id: UUID, body: ProfileDetailsIn
+) -> ProfileBrief:
+    """Saves the details through the readiness answers, so chat and the profile
+    page check them the same way."""
+    if await profiles_db.get_profile_by_user_id(db, user_id=user_id) is None:
+        raise AppError("profile_required", "Finish your profile first.", status_code=409)
+    answers: dict[str, Any] = {}
+    if "career_field" in body.model_fields_set:
+        answers["field"] = body.career_field
+    if body.specialties is not None:
+        answers["specialties"] = body.specialties
+    if body.shifts is not None:
+        answers["shifts"] = body.shifts
+    if body.years is not None:
+        answers["years"] = body.years
+    await readiness_service.save_answers(
+        db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
+    )
+    snapshot = await profile_service.find_snapshot(db, user_id=user_id)
+    assert snapshot is not None
+    return _profile_brief(snapshot)
 
 
 async def llm_choice(db: AsyncSession, *, user_id: UUID, purpose: str) -> LLMChoiceOut:
@@ -127,7 +203,11 @@ async def key_rejected(db: AsyncSession, *, user_id: UUID, purpose: str) -> None
 async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> GoalBrief:
     goal = await goals_service.create_goal(db, user_id=user_id, body=body)
     await db.commit()
-    return GoalBrief.model_validate(goal, from_attributes=True)
+    # Built first: a lost start race rolls back and expires the goal.
+    created = GoalBrief.model_validate(goal, from_attributes=True)
+    await goal_runs.start_first_search(db, user_id=user_id, goal=goal)
+    await goal_research.start_on_create(user_id=user_id, goal=created)
+    return created
 
 
 async def update_goal(
@@ -136,6 +216,17 @@ async def update_goal(
     """Changes a goal the person already has. The default job search is kept in
     step with the profile on every read, so its target roles are saved there too."""
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if body.status is not None:
+        # The same rules as the goal page's buttons, the active goal limit included.
+        change = {
+            "paused": goals_service.pause_goal,
+            "active": goals_service.resume_goal,
+            "finished": goals_service.finish_goal,
+        }[body.status]
+        goal = await change(db, user_id=user_id, goal_id=goal_id)
+        if body.title is None and body.target_roles is None:
+            await db.commit()
+            return GoalBrief.model_validate(goal, from_attributes=True)
     intent: dict[str, list[str]] | None = None
     if body.target_roles is not None:
         if goal.journey != job_seeker_service.JOURNEY:
@@ -267,15 +358,34 @@ async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Pi
     return run
 
 
+# Agents' own writer broke (not a refusal of the message): this service writes it.
+_WRITER_FAILED = "writer_failed"
+_FAILURES = {e.code: e.message for e in (compose.NOT_USABLE, outreach_meet.NO_PERSON_CONTEXT)}
+
+
+def _failure_message(error_code: str | None) -> str:
+    return _FAILURES.get(error_code or "", "The agent could not finish this run.")
+
+
+async def _write_it_here(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> None:
+    await pipeline_run_db.merge_params(db, user_id=user_id, run_id=run.id, values={"writer": "api"})
+    await pipeline_run_db.take_back(db, user_id=user_id, run_id=run.id, pending=True)
+    await db.refresh(run)
+    await dispatch.try_dispatch(db, run)
+
+
 async def finish_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, status: str, error_code: str | None
 ) -> None:
     run = await handed_off_run(db, user_id=user_id, run_id=run_id)
+    if run.kind == "outreach_draft" and error_code == _WRITER_FAILED:
+        await _write_it_here(db, user_id=user_id, run=run)
+        return
     await pipeline_run_db.mark_finished(
         db,
         run_id=run_id,
         status=status,
-        error="The agent could not finish this run." if status == "failed" else None,
+        error=_failure_message(error_code) if status == "failed" else None,
         error_code=error_code,
     )
     # The "matches ready" email is about company matches, not a founder's customers.

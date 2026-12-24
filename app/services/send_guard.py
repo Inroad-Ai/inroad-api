@@ -88,34 +88,16 @@ def daily_cap(first_send: datetime | None, now: datetime) -> int:
     return min(cap, settings.send_daily_cap)
 
 
-async def check_and_record(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    goal_id: UUID,
-    email: str,
-    email_status: str | None = None,
-    body: str = "",
-    sequence_index: int = 0,
-    allow_risky: bool = False,
-    now: datetime | None = None,
-) -> UUID:
-    """Every journey's send path calls this before anything leaves. Refuses a
-    blocked address first, then an untrusted address, too many links or too
-    many follow-ups, then an address already emailed from another goal
-    inside the contact window, a run of bounces, a send too soon after the
-    last, then a full day. On success the send is on the ledger,
-    uncommitted, so it commits or rolls back with the send itself. Returns
-    the ledger id for `release`."""
-    address, domain = _split(email)
-    await guard_db.lock_user_sends(db, user_id=user_id)
+async def _check_blocked(db: AsyncSession, *, user_id: UUID, address: str, domain: str) -> None:
     if await guard_db.is_blocked(db, user_id=user_id, email=address, domain=domain):
         raise _BLOCKED
-    check_message(
-        email_status=email_status, body=body, sequence_index=sequence_index, allow_risky=allow_risky
-    )
 
-    now = now or datetime.now(UTC)
+
+async def _check_history(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, address: str, now: datetime
+) -> None:
+    """The refusals that come from earlier sends: the contact window and a run
+    of bounces."""
     if settings.contact_window_days > 0:
         last = await guard_db.last_send_from_other_goal(
             db,
@@ -146,6 +128,47 @@ async def check_and_record(
             f"{bounced} of your recent emails bounced. Check the addresses before sending more.",
             status_code=409,
         )
+
+
+async def check_recipient(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, email: str, now: datetime
+) -> None:
+    """What would refuse a send to this address at `now`, whatever the message
+    says. Asked when a send is scheduled, so it fails then and not silently
+    later."""
+    address, domain = _split(email)
+    await _check_blocked(db, user_id=user_id, address=address, domain=domain)
+    await _check_history(db, user_id=user_id, goal_id=goal_id, address=address, now=now)
+
+
+async def check_and_record(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    email: str,
+    email_status: str | None = None,
+    body: str = "",
+    sequence_index: int = 0,
+    allow_risky: bool = False,
+    now: datetime | None = None,
+) -> UUID:
+    """Every journey's send path calls this before anything leaves. Refuses a
+    blocked address first, then an untrusted address, too many links or too
+    many follow-ups, then an address already emailed from another goal
+    inside the contact window, a run of bounces, a send too soon after the
+    last, then a full day. On success the send is on the ledger,
+    uncommitted, so it commits or rolls back with the send itself. Returns
+    the ledger id for `release`."""
+    address, domain = _split(email)
+    await guard_db.lock_user_sends(db, user_id=user_id)
+    await _check_blocked(db, user_id=user_id, address=address, domain=domain)
+    check_message(
+        email_status=email_status, body=body, sequence_index=sequence_index, allow_risky=allow_risky
+    )
+
+    now = now or datetime.now(UTC)
+    await _check_history(db, user_id=user_id, goal_id=goal_id, address=address, now=now)
 
     first_send, last_send = await guard_db.first_and_last_send(db, user_id=user_id)
     gap = settings.send_min_gap_seconds

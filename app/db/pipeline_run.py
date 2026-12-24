@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, cast, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
@@ -92,6 +93,34 @@ async def create_pipeline_run(
     return run
 
 
+async def create_handed_off_run(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    kind: str,
+    to: str,
+    params: dict[str, Any] | None = None,
+    subject: str = "",
+) -> PipelineRun:
+    """A run already running and handed off, in one commit, so a slot check
+    made under lock_user_runs still holds when it is written."""
+    run = PipelineRun(
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=kind,
+        params=params,
+        subject=subject,
+        status="running",
+        started_at=datetime.now(UTC),
+        handed_off_to=to,
+    )
+    db.add(run)
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
 async def get_pipeline_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: GoalScope = ANY_GOAL
 ) -> PipelineRun | None:
@@ -112,6 +141,33 @@ async def get_latest_run(
         _in_scope(statement, goal_id).order_by(PipelineRun.created_at.desc()).limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def list_finished_runs(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    kind: str,
+    subject: str,
+    until: datetime,
+    limit: int,
+) -> list[PipelineRun]:
+    """Completed runs of one subject that finished no later than `until`,
+    the last finished first."""
+    statement = (
+        select(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.kind == kind,
+            PipelineRun.subject == subject,
+            PipelineRun.status == "completed",
+            PipelineRun.finished_at <= until,
+        )
+        .order_by(PipelineRun.finished_at.desc())
+        .limit(limit)
+    )
+    result = await db.execute(statement)
+    return list(result.scalars().all())
 
 
 async def list_runs(
@@ -160,6 +216,52 @@ async def claim_run(db: AsyncSession, *, run_id: UUID) -> bool:
     )
     await db.commit()
     return result.rowcount > 0
+
+
+async def merge_params(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, values: dict[str, Any]
+) -> bool:
+    """Adds to a pending or running run's params. False once it has ended."""
+    # A run started without params holds JSON null, and null || object is an array.
+    current = case(
+        (func.jsonb_typeof(PipelineRun.params) == "object", PipelineRun.params),
+        else_=cast({}, JSONB),
+    )
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status.in_(("pending", "running")),
+        )
+        .values(params=current.concat(cast(values, JSONB)))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return result.rowcount > 0
+
+
+async def get_param(db: AsyncSession, *, user_id: UUID, run_id: UUID, key: str) -> str | None:
+    return await db.scalar(
+        select(PipelineRun.params[key].astext).where(
+            PipelineRun.id == run_id, PipelineRun.user_id == user_id
+        )
+    )
+
+
+async def complete_pending(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> None:
+    """Ends a run no worker has claimed yet; claim_run then finds nothing."""
+    await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status == "pending",
+        )
+        .values(status="completed", finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
 
 
 async def mark_finished(
@@ -245,6 +347,19 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+async def take_back(db: AsyncSession, *, user_id: UUID, run_id: UUID, pending: bool) -> None:
+    """The run is this service's again: still running, or pending for another job."""
+    values: dict[str, Any] = {"handed_off_to": None}
+    if pending:
+        values |= {"status": "pending", "started_at": None, "enqueued_at": None}
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.user_id == user_id, PipelineRun.id == run_id)
+        .values(**values)
+    )
+    await db.commit()
 
 
 async def mark_handed_off(db: AsyncSession, *, user_id: UUID, run_id: UUID, to: str) -> None:

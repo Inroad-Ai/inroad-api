@@ -15,10 +15,19 @@ from app.pipelines.founder_customers.schemas.founder import (
     CustomerType,
     Exclude,
     FounderProduct,
+    Investor,
     Proof,
     Where,
 )
 from app.schemas.sourcing import TERMINAL_STATUSES, SourcingRunError, SourcingRunStatus
+
+
+class SourcingAlreadyFound(BaseModel):
+    """Customers the founder already has from earlier searches, so sourcing
+    spends a new search on new ones: companies' websites, and every name."""
+
+    websites: list[str] = Field(default_factory=list, max_length=500)
+    names: list[str] = Field(default_factory=list, max_length=500)
 
 
 class SourcingCustomerSearchRequest(BaseModel):
@@ -30,6 +39,7 @@ class SourcingCustomerSearchRequest(BaseModel):
     customer_types: list[CustomerType]
     where: Where
     exclude: Exclude
+    already_found: SourcingAlreadyFound = Field(default_factory=lambda: SourcingAlreadyFound())
 
 
 class SourcingContactRoute(BaseModel):
@@ -41,6 +51,17 @@ class SourcingContactRoute(BaseModel):
     route: Literal["email", "contact_form", "join_link", "profile", "phone", "none"] = "none"
     person: ContactPerson | None = None
     link: str | None = None
+    # The person sourcing chose to write to, and whether anyone was found on
+    # the company's site. Sourcing never sends a name or an email here.
+    buyer_id: UUID | None = None
+    people_found: bool = False
+
+
+class SourcingFoundWith(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    source: str
+    query: str
 
 
 class SourcingFoundCustomer(BaseModel):
@@ -54,6 +75,7 @@ class SourcingFoundCustomer(BaseModel):
     rank: int
     proof: list[Proof]
     found_by: list[str] = Field(default_factory=list)
+    found_with: list[SourcingFoundWith] = Field(default_factory=list)
     address: str | None = None
     phone: str | None = None
     contact: SourcingContactRoute = Field(default_factory=SourcingContactRoute)
@@ -70,6 +92,7 @@ class SourcingCustomerSearch(BaseModel):
     completed_at: datetime | None = None
     error: SourcingRunError | None = None
     competitors: list[Competitor] = Field(default_factory=list)
+    investors: list[Investor] = Field(default_factory=list)
     customers: list[SourcingFoundCustomer] = Field(default_factory=list)
     candidates_seen: int = 0
     removed: dict[str, int] = Field(default_factory=dict)

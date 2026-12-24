@@ -44,6 +44,7 @@ from app.core.llm.base import (
     LLMTimeoutError,
     SchemaT,
     aclose_client,
+    system_message,
 )
 from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
 from app.core.settings import settings
@@ -94,7 +95,9 @@ class GeminiProvider(BaseLLMProvider):
     async def aclose(self) -> None:
         await aclose_client(self._client)
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -103,7 +106,7 @@ class GeminiProvider(BaseLLMProvider):
         try:
             async for attempt in retrying:
                 with attempt:
-                    return await self._complete_and_validate(prompt, schema)
+                    return await self._complete_and_validate(prompt, schema, instructions)
         except RetryError as exc:
             raise self._as_llm_error(exc.last_attempt.exception(), MAX_ATTEMPTS) from exc
         except LLMError:
@@ -114,13 +117,17 @@ class GeminiProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT], instructions: str | None
+    ) -> SchemaT:
         started = time.perf_counter()
         response = await self._client.aio.models.generate_content(
             model=self._model,
             contents=prompt,
             config=types.GenerateContentConfig(
-                system_instruction=_SYSTEM_PROMPT.format(schema=_schema_json(schema)),
+                system_instruction=system_message(
+                    _SYSTEM_PROMPT.format(schema=_schema_json(schema)), instructions
+                ),
                 max_output_tokens=self._max_output_tokens,
                 # The JSON-mime-type mode, not response_schema's stricter,
                 # schema-enforced generation. Matches the choice already
@@ -128,7 +135,7 @@ class GeminiProvider(BaseLLMProvider):
                 # measurably dropped fields on one of those providers, and
                 # Gemini's own response_schema mode hasn't been separately
                 # tested against that same regression yet. Worth testing,
-                # not assumed either way, see project-overview.md.
+                # not assumed either way, see inroad-docs docs/architecture/llm-providers.md.
                 response_mime_type="application/json",
                 # This provider never passes tools, so there is nothing to
                 # auto-call, but the SDK turns automatic function calling on

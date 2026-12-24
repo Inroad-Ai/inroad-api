@@ -4,6 +4,7 @@ never wants to contact, and at most a few per organization."""
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 
@@ -14,6 +15,16 @@ MAX_PER_ORG = 3
 
 def norm_name(name: str) -> str:
     return " ".join(name.lower().split())
+
+
+def names_person(name: str, quote: str) -> bool:
+    """The quote holds the full name as whole words, whatever its case: "Sam"
+    is not in "Samsung", and one word alone is not a name."""
+    words = name.split()
+    if len(words) < 2:
+        return False
+    pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
+    return re.search(pattern, quote, re.IGNORECASE) is not None
 
 
 def _org(person: Candidate) -> str:

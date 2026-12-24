@@ -17,6 +17,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.models.company import Company
 from app.models.person import Person as PersonModel
+from app.outreach_evidence import badge as evidence_badge
 from app.schemas.dossier import EmailStatus
 from app.schemas.people import (
     PersonDetail,
@@ -77,8 +78,15 @@ async def list_people(
         page_size=page_size,
         goal_id=goal_id,
     )
+    evidence = await evidence_badge.badges(
+        db, user_id=user_id, goal_id=goal_id, people=[person for person, _ in rows]
+    )
     items = [
-        PersonListItem(**PersonOut.model_validate(person).model_dump(), company_domain=domain)
+        PersonListItem(
+            **PersonOut.model_validate(person).model_dump(),
+            company_domain=domain,
+            evidence=evidence[person.id],
+        )
         for person, domain in rows
     ]
     return PersonListResponse(items=items, page=page, page_size=page_size, total=total)
@@ -139,18 +147,23 @@ async def enrich_person(
     gap, but the same address is never put back). If nothing connected has
     anything new the person comes back unchanged with found=False."""
     person = await get_person(db, user_id=user_id, person_id=person_id, goal_id=goal_id)
-    company = await companies_db.get_company(
-        db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
-    )
-    if company is None:
-        raise _PERSON_NOT_FOUND
+    if person.company_id is None:
+        # Someone a meet people search found: the organization is what their page said.
+        organization_name, domain = person.org_name, person.org_domain
+    else:
+        company = await companies_db.get_company(
+            db, user_id=user_id, company_id=person.company_id, goal_id=goal_id
+        )
+        if company is None:
+            raise _PERSON_NOT_FOUND
+        organization_name, domain = company.homepage_title, company.domain
 
     match, provider = await find_contact_info(
         db,
         user_id=user_id,
         name=person.name,
-        organization_name=company.homepage_title,
-        domain=company.domain,
+        organization_name=organization_name,
+        domain=domain,
     )
 
     values: dict[str, object] = {}

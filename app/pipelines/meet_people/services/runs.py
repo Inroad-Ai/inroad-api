@@ -20,6 +20,7 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
+from app.outreach_evidence.badge import badge_for
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -29,18 +30,24 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetGoalPeople,
     MeetPeopleRun,
     MeetPerson,
+    MeetPreviewPerson,
     MeetRunIntent,
     MeetSearchGroup,
     MeetSource,
     RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
-from app.pipelines.meet_people.services import people_search, progress
+from app.pipelines.meet_people.services import people_search, preview, progress
 
 KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
 FEW = 3
 MAX_GOAL_RUNS = 50
+SEARCH_RUNNING = AppError(
+    "search_already_running",
+    "A search is already running for this goal. Stop it or let it finish first.",
+    status_code=409,
+)
 AS_WIDE_AS_IT_GETS = AppError(
     "search_as_wide_as_it_gets",
     "We searched as wide as we can. Change who or where to look elsewhere.",
@@ -92,16 +99,30 @@ async def start_run(
     find_more: bool = False,
 ) -> PipelineRun:
     """One search per goal at a time: a second start returns the run in
-    flight. The run keeps its own copy of the goal's words."""
+    flight, unless it asks for something else, which is refused rather than
+    silently dropped. The run keeps its own copy of the goal's words."""
     active = await pipeline_run_db.find_active_run(db, user_id=user_id, goal_id=goal_id, kind=KIND)
     if active is not None:
+        running = (active.params or {}).get("intent")
+        if running is not None and running != intent.model_dump(mode="json"):
+            raise SEARCH_RUNNING
         return active
-    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
-    if find_more:
-        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    params = await run_params(
+        db, user_id=user_id, goal_id=goal_id, intent=intent, find_more=find_more
+    )
     return await goal_runs.start_goal_run(
         db, user_id=user_id, goal_id=goal_id, kind=KIND, params=params
     )
+
+
+async def run_params(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, intent: MeetPeopleIntent, find_more: bool
+) -> dict[str, Any]:
+    """What a new run records: its own copy of the words, and where Find more goes on from."""
+    params: dict[str, Any] = {"intent": intent.model_dump(mode="json"), "since": _now().isoformat()}
+    if find_more:
+        params |= await _find_more_params(db, user_id=user_id, goal_id=goal_id, intent=intent) or {}
+    return params
 
 
 async def load_start(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> RunStart:
@@ -124,6 +145,22 @@ async def load_start(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> RunSta
         plan=SourcingPlan.model_validate(plan) if plan else None,
         find_more=bool(params.get("find_more")),
     )
+
+
+async def stop_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun, keep: bool) -> None:
+    """Asks a pending or running search to stop. A finished one, or one whose
+    results are already saved, is left as it is."""
+    if run.kind != KIND or run.goal_id is None:
+        raise MeetRunNotFound()
+    if run.status not in ("pending", "running"):
+        return
+    if await meet_db.get_result(db, user_id=user_id, run_id=run.id) is not None:
+        return
+    mode = "keep" if keep else "discard"
+    await pipeline_run_db.merge_params(db, user_id=user_id, run_id=run.id, values={"stop": mode})
+    # No worker has it yet, so there is nothing to wait for.
+    await pipeline_run_db.complete_pending(db, user_id=user_id, run_id=run.id)
+    await db.refresh(run)
 
 
 async def load_intent(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> MeetPeopleIntent:
@@ -184,6 +221,7 @@ def _person(person: Person, sources: list[PersonSource], latest: PipelineRun | N
         outcome=person.outcome,
         is_new=latest is not None and _is_new(person, latest),
         sources=[MeetSource.model_validate(s) for s in sources],
+        evidence=badge_for(person, sources, None),
     )
 
 
@@ -200,6 +238,16 @@ async def _progress(run: PipelineRun) -> list:
     except RuntimeError:
         return []
     return await progress.read(redis, run.id)
+
+
+async def _preview(run: PipelineRun) -> list[MeetPreviewPerson]:
+    if run.status not in ("pending", "running"):
+        return []
+    try:
+        redis = arq_pool.get_arq_pool()
+    except RuntimeError:
+        return []
+    return await preview.read(redis, run.id)
 
 
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> MeetPeopleRun:
@@ -228,9 +276,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
         error=run.error,
         error_code=run.error_code,
         progress=await _progress(run),
+        preview=await _preview(run),
         intent=_intent(run),
+        stop=(run.params or {}).get("stop"),
         no_new_people=(
-            run.status == "completed" and not needs_detail and not any(p.is_new for p in shown)
+            run.status == "completed"
+            and not needs_detail
+            and not (run.params or {}).get("stop")
+            and not any(p.is_new for p in shown)
         ),
     )
 

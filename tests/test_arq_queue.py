@@ -45,3 +45,12 @@ async def test_the_enqueue_pool_targets_the_configured_queue(monkeypatch):
     await arq_pool.shutdown_arq_pool()
 
     assert seen["default_queue_name"] == "arq:inroad-api"
+
+
+def test_cron_hours_are_utc_whatever_the_machine_clock():
+    from datetime import UTC
+
+    from app.jobs.worker import WorkerSettings
+
+    # INROAD_AGENTS_DAILY_REVIEW_HOUR_UTC is an hour in UTC; arq uses the system zone otherwise.
+    assert WorkerSettings.timezone is UTC

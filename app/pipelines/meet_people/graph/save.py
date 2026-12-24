@@ -10,6 +10,7 @@ from app.pipelines.meet_people.core.errors import PeopleSearchWebDown
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.meet import MeetCounts
+from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.meet_people.services.runs import FEW
 from app.pipelines.step_logging import logged_step
 
@@ -88,19 +89,25 @@ def _plan_with_options(state: MeetPeopleState) -> dict[str, Any] | None:
 
 @logged_step("save")
 async def save(state: MeetPeopleState) -> dict[str, Any]:
-    if not state.people and any(n in WEB_DOWN_NOTES for n in state.notes):
-        raise PeopleSearchWebDown()
-    notes = [n for n in state.notes if not (state.people and n == _ROUND_NONE_KEPT)]
-    notes += team_page_notes(state.team_pages_empty, state.team_pages_failed)
-    notes += removed_notes(state.removed)
-    if not state.needs_detail and len(state.people) < FEW:
-        count = len(state.people)
-        notes.append(FEW_NOTE.format(count=count, people="person" if count == 1 else "people"))
+    stop = await stop_requests.mode(state.db, user_id=state.user_id, run_id=state.pipeline_run_id)
+    people = [] if stop == "discard" else state.people
+    if stop:
+        notes = [stop_requests.DISCARDED_NOTE if stop == "discard" else stop_requests.KEPT_NOTE]
+    else:
+        if not people and any(n in WEB_DOWN_NOTES for n in state.notes):
+            raise PeopleSearchWebDown()
+        notes = [n for n in state.notes if not (people and n == _ROUND_NONE_KEPT)]
+        notes += team_page_notes(state.team_pages_empty, state.team_pages_failed)
+        notes += removed_notes(state.removed)
+        if not state.needs_detail and len(people) < FEW:
+            count = len(people)
+            word = "person" if count == 1 else "people"
+            notes.append(FEW_NOTE.format(count=count, people=word))
     counts = MeetCounts(
         searched=state.usage.get("olostep_searches", 0),
         pages_read=state.usage.get("olostep_reads", 0),
         candidates=state.candidates_seen,
-        kept=len(state.people),
+        kept=len(people),
         removed=state.removed,
         olostep_credits=state.usage.get("olostep_credits", 0),
         llm_calls=state.usage.get("llm_calls", 0),
@@ -113,7 +120,7 @@ async def save(state: MeetPeopleState) -> dict[str, Any]:
         user_id=state.user_id,
         goal_id=state.goal_id,
         run_id=state.pipeline_run_id,
-        people=state.people,
+        people=people,
         plan=_plan_with_options(state),
         counts=counts.model_dump(mode="json"),
         notes=notes,

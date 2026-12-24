@@ -1,15 +1,15 @@
 """Step 7, second half: a named buyer for the best customers. Sourcing's
-people collector reads the company's own site and honours opt-outs; nothing
-here searches the web for people or guesses an address."""
+people collector reads the company's own site and honours opt-outs, and the
+customer search has already run it for every company it checked, choosing the
+person to write to. This reads that person back; nothing here starts a people
+run, searches the web for people or guesses an address."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from app.pipelines.founder_customers.schemas.founder import (
     Contact,
@@ -19,15 +19,13 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderProfile,
     FounderResultBody,
 )
-from app.pipelines.founder_customers.services.buyer_match import Buyer, best_buyer
-from app.schemas.sourcing import SourcingPeopleList, SourcingRunStatus
+from app.pipelines.founder_customers.services.buyer_match import Buyer, best_buyer, buyer_by_id
+from app.schemas.sourcing import SourcingPeopleList
 from app.services.sourcing_client import (
     SourcingClient,
     SourcingConflict,
     SourcingDisabled,
-    SourcingError,
 )
-from app.services.sourcing_research import submit_people_when_free
 from app.utils.domain import is_valid_domain, normalize_domain
 
 logger = logging.getLogger(__name__)
@@ -40,15 +38,12 @@ SOME_FAILED_NOTE = "{count} of the best customers could not be checked for a per
 
 @dataclass(frozen=True)
 class BuyerPolicy:
-    # Companies and places whose people are looked up, best ranked first. Each
-    # may cost one of sourcing's hourly people runs.
-    max_customers: int = 10
-    # Sourcing runs two at once by default; more would only wait there.
+    # Customers whose people are read, best ranked first. Sourcing already
+    # collected them during the search: this only reads them back, and sourcing
+    # allows 30 reads a minute.
+    max_customers: int = 25
     at_once: int = 2
     total_seconds: float = 150.0
-    run_seconds: float = 60.0
-    # A site read this recently is not read again.
-    fresh_for: timedelta = timedelta(days=14)
 
 
 DEFAULT_BUYER_POLICY = BuyerPolicy()
@@ -105,33 +100,11 @@ def with_buyer(contact: Contact, buyer: Buyer | None, inbox: str | None) -> Cont
     return contact.model_copy(update=changes)
 
 
-def _is_fresh(listing: SourcingPeopleList, policy: BuyerPolicy) -> bool:
-    """Read recently, whoever was found: an empty team page stays empty."""
-    since = datetime.now(UTC) - policy.fresh_for
-    return any(
-        c.last_attempt_outcome in ("succeeded", "no_sources")
-        and c.last_attempt_at is not None
-        and c.last_attempt_at >= since
-        for c in listing.coverage
-    )
-
-
-async def _people(
-    client: SourcingClient, domain: str, run_id: UUID, policy: BuyerPolicy
-) -> SourcingPeopleList:
-    listing = await client.list_people(domain)
-    if _is_fresh(listing, policy):
-        return listing
-    run = await submit_people_when_free(
-        client, domain, f"founder:{run_id}:{domain}"[:128], patience=policy.run_seconds
-    )
-    if not run.is_terminal:
-        run = await client.wait_for_collection(
-            client.get_people_run, run.id, timeout=policy.run_seconds
-        )
-    if run.status is SourcingRunStatus.failed:
-        raise SourcingError(run.error.code if run.error else "unknown")
-    return await client.list_people(domain)
+def _chosen(customer: Customer, listing: SourcingPeopleList) -> Buyer | None:
+    """The person sourcing chose for this customer, when they are still on the
+    list; the rules choose otherwise."""
+    buyer_id = customer.contact.buyer_id
+    return buyer_by_id(listing.people, buyer_id) if buyer_id is not None else None
 
 
 async def add_buyers(
@@ -139,7 +112,6 @@ async def add_buyers(
     result: FounderResultBody,
     profile: FounderProfile,
     *,
-    run_id: UUID,
     policy: BuyerPolicy = DEFAULT_BUYER_POLICY,
 ) -> FounderResultBody:
     """A contact is a bonus: whatever fails here, the customers stay."""
@@ -147,7 +119,7 @@ async def add_buyers(
     wanted = [
         (position, domain)
         for position, customer in enumerate(result.customers)
-        if (domain := own_domain(customer)) is not None
+        if customer.contact.people_found and (domain := own_domain(customer)) is not None
     ][: policy.max_customers]
     if not wanted:
         return result
@@ -160,7 +132,7 @@ async def add_buyers(
             if turned_off.is_set():
                 return
             try:
-                found[position] = await _people(client, domain, run_id, policy)
+                found[position] = await client.list_people(domain)
             except SourcingDisabled:
                 turned_off.set()
             except SourcingConflict as exc:
@@ -182,7 +154,9 @@ async def add_buyers(
     customers = list(result.customers)
     for position, listing in found.items():
         customer = customers[position]
-        buyer = best_buyer(listing.people, titles.get(customer.customer_type, []))
+        buyer = _chosen(customer, listing) or best_buyer(
+            listing.people, titles.get(customer.customer_type, [])
+        )
         contact = with_buyer(customer.contact, buyer, _shared_inbox(listing))
         customers[position] = customer.model_copy(update={"contact": contact})
     notes = list(result.notes)

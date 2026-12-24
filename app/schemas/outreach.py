@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.outreach_evidence.badge import EvidenceBadge
 from app.schemas.pipeline import PipelineRunOut, RunStep
 
 
@@ -42,6 +43,8 @@ class OutreachDraftOut(BaseModel):
     sent_at: datetime | None = None
     # When the user asked for it to go out; cleared by a send, edit or cancel.
     scheduled_for: datetime | None = None
+    # Why a scheduled email did not go, or why its time moved.
+    send_error: str | None = None
     created_at: datetime
     updated_at: datetime
     # Saved anyway. "message_too_similar": this email reads almost like one
@@ -101,6 +104,8 @@ class WaitingDraft(BaseModel):
     subject: str | None = None
     body: str
     created_at: datetime
+    # How much can be said to this person, so a message built on little is easy to spot.
+    evidence: EvidenceBadge | None = None
 
 
 class ReviewQueue(BaseModel):
@@ -109,3 +114,26 @@ class ReviewQueue(BaseModel):
 
 class ScheduleSendIn(BaseModel):
     send_at: datetime
+
+
+class BatchApproveIn(BaseModel):
+    person_ids: list[UUID] = Field(min_length=1, max_length=50)
+    sequence_index: int = Field(default=0, ge=0)
+    # The first send goes out no sooner than this; omitted means as soon as allowed.
+    start_at: datetime | None = None
+
+
+class BatchSlot(BaseModel):
+    person_id: UUID
+    send_at: datetime
+
+
+class BatchSkipped(BaseModel):
+    person_id: UUID
+    code: str
+    message: str
+
+
+class BatchApproveOut(BaseModel):
+    scheduled: list[BatchSlot]
+    skipped: list[BatchSkipped]

@@ -18,4 +18,9 @@ def worker_functions() -> list[Any]:
 
 
 def routers() -> list[APIRouter]:
-    return [load(spec.router) for spec in JOURNEYS.values() if spec.router]
+    return [
+        load(path)
+        for spec in JOURNEYS.values()
+        for path in (spec.router, *spec.extra_routers)
+        if path
+    ]

@@ -28,20 +28,19 @@ def test_options_that_repeat_the_goal_or_each_other_are_dropped():
 
     options = refine.checked_options(INTENT, answer)
 
-    assert [o.label for o in options] == ["In Berlin", "Startups only"]
+    assert [o.label for o in options] == ["Same people in Berlin", "Startups only"]
 
 
 def test_blank_options_are_dropped_and_the_rest_are_cut_to_size():
     answer = _answer(
         ("", "Someone", []),
         ("No who", "", []),
-        ("x" * 200, "y" * 500, ["a", "b", "c", "d", "e"]),
+        ("x" * 200, "y" * 500, []),
     )
 
     (option,) = refine.checked_options(INTENT, answer)
 
     assert len(option.label) == refine.MAX_LABEL and len(option.who) == refine.MAX_WHO
-    assert len(option.where) == refine.MAX_WHERE
 
 
 def test_at_most_four_options_are_kept():
@@ -69,3 +68,38 @@ async def test_the_prompt_carries_the_goal_and_the_people_found():
 
     assert [o.label for o in options] == ["In Berlin"]
     assert "Product leaders who mentor" in model.prompts[0] and "London" in model.prompts[0]
+
+
+def test_anywhere_is_not_a_place():
+    answer = _answer(("Same, anywhere", INTENT.who, ["Anywhere"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert option.where == [] and option.label == "Same people, any place"
+
+
+def test_a_places_only_change_is_labelled_by_the_code():
+    answer = _answer(
+        ("People with product title nearby", "Product leaders who mentor", ["Austria", "France"]),
+        ("Senior ones", "Senior product leaders who mentor", ["London"]),
+    )
+
+    options = refine.checked_options(INTENT, answer)
+
+    assert [o.label for o in options] == ["Same people in Austria, France", "Senior ones"]
+
+
+def test_an_option_that_changes_who_keeps_the_users_places():
+    answer = _answer(("Seniors", "Senior product leaders who mentor", ["Berlin", "Google"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert option.where == ["London"] and option.who == "Senior product leaders who mentor"
+
+
+def test_the_cut_to_size_test_still_cuts_places_when_only_the_places_change():
+    answer = _answer(("Places", INTENT.who, ["a", "b", "c", "d", "e"]))
+
+    (option,) = refine.checked_options(INTENT, answer)
+
+    assert len(option.where) == refine.MAX_WHERE

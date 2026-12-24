@@ -96,6 +96,8 @@ class SourcingPeopleSearch(BaseModel):
     plan: SourcingPlan | None = None
     companies: list[SourcingFoundCompany] = Field(default_factory=list)
     people: list[SourcingFoundPerson] = Field(default_factory=list)
+    # While it runs: who it has found so far, before its final checks.
+    partial_people: list[SourcingFoundPerson] = Field(default_factory=list)
     removed: dict[str, int] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
     usage: dict[str, Any] | None = None

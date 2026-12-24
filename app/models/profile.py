@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func, text
+from sqlalchemy import DateTime, Float, ForeignKey, String, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -64,9 +64,22 @@ class Profile(Base):
     portfolio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     x_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The uploaded files are parsed in process and discarded; only these
-    # validated structures are persisted. See project-overview.md.
+    # validated structures are persisted. See inroad-docs docs/policies/data-handling.md.
     resume_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     career_arc_parsed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Years of experience the person typed in answer to a readiness question.
+    # Read only when no dated job gives the years (match_fit.experience_years).
+    stated_years: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stated_years_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A key of services/career_fields.py the person picked; None
+    # means the field is detected from their job titles each time.
+    career_field: Mapped[str | None] = mapped_column(Text, nullable=True)
+    specialties: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    shifts: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
     work_preference: Mapped[list[str]] = mapped_column(
         ARRAY(work_preference_option), nullable=False, server_default=text("'{}'")
     )

@@ -25,8 +25,10 @@ from app.db.cache import cache, restricted_cache
 from app.db.history import history
 from app.schemas.dossier import PeopleResult
 from app.services import email as email_service
+from app.services import outreach_scheduling
 from app.services import research as research_service
 from app.services.connectors import enrichment as enrichment_service
+from app.services.connectors.gmail_api import GmailSend
 from tests import goal_defaults  # noqa: F401
 
 
@@ -42,6 +44,13 @@ def reset_state():
     restricted_cache.clear()
     enrichment_service._misses.clear()
     history.clear()
+
+
+@pytest.fixture(autouse=True)
+def optional_features_off(monkeypatch):
+    """A developer's .env may turn these on; tests start from the defaults."""
+    monkeypatch.setattr(pg_settings, "job_seeker_readiness_enabled", False)
+    monkeypatch.setattr(pg_settings, "job_seeker_evidence_enabled", False)
 
 
 class MemoryCounterStore:
@@ -263,3 +272,21 @@ async def db_session(test_database_url: str) -> AsyncGenerator[AsyncSession, Non
                 await connection.rollback()
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+def mail(monkeypatch) -> list[str]:
+    """A connected Gmail that records who it was asked to send to."""
+    sent: list[str] = []
+
+    async def token(db, *, user_id, provider):
+        return "token"
+
+    async def send(access_token, *, to, subject, body, thread_id=None):
+        sent.append(to)
+        return GmailSend(message_id=f"m{len(sent)}", thread_id=f"t{len(sent)}")
+
+    gmail = outreach_scheduling.outreach_gmail
+    monkeypatch.setattr(gmail.connections_service, "get_valid_oauth_access_token", token)
+    monkeypatch.setattr(gmail.gmail_api, "send_message", send)
+    return sent

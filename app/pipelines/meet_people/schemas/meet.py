@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.outreach_evidence.badge import EvidenceBadge
 from app.pipelines.meet_people.schemas.sourcing import SourcingPersonLinks, SourcingPersonSource
 
 CheckResult = Literal["match", "partial", "unknown", "no"]
@@ -87,6 +88,7 @@ class MeetPerson(BaseModel):
     # First found by the newest search of this goal.
     is_new: bool = False
     sources: list[MeetSource] = Field(default_factory=list)
+    evidence: EvidenceBadge | None = None
 
 
 class MeetProgressStep(BaseModel):
@@ -96,6 +98,24 @@ class MeetProgressStep(BaseModel):
     state: str
     label: str
     detail: str | None = None
+
+
+class StopSearchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # False removes what this search added. Earlier people are never touched.
+    keep: bool
+
+
+class MeetPreviewPerson(BaseModel):
+    """Someone a running search has found, before scoring and the email
+    lookup. Shown while the run goes on; the saved list replaces it."""
+
+    name: str
+    title: str | None = None
+    org: str | None = None
+    place: str | None = None
+    source_url: str | None = None
 
 
 class MeetRunIntent(BaseModel):
@@ -129,8 +149,12 @@ class MeetPeopleRun(BaseModel):
     error: str | None = None
     error_code: str | None = None
     progress: list[MeetProgressStep] = Field(default_factory=list)
+    # Only while the run is going: who it has found so far.
+    preview: list[MeetPreviewPerson] = Field(default_factory=list)
     intent: MeetRunIntent | None = None
     # Finished, and everyone it found was already in the goal.
+    # Set when the person asked this run to stop.
+    stop: Literal["keep", "discard"] | None = None
     no_new_people: bool = False
 
 

@@ -13,7 +13,7 @@ from app.pipelines.step_logging import logged_step
 
 @logged_step("team_pages")
 async def team_pages(state: MeetPeopleState) -> dict[str, Any]:
-    if state.search is None or state.needs_detail:
+    if state.search is None or state.needs_detail or state.stop:
         return {}
     companies = [
         c

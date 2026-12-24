@@ -506,6 +506,23 @@ async def test_the_widened_search_never_lowers_the_fit_rules(
     assert latest.nudges and latest.nudges[0].action == "open_relocation"
 
 
+async def test_a_company_the_first_search_saw_is_not_called_already_saved(
+    db_session, monkeypatch, sourcing_backends
+):
+    owner = await make_user(db_session, "widen-seen@pipeline.test")
+    us_only = _candidate("us-only.com", ["Backend Engineer"], locations=["Remote - United States"])
+    discovery = TwoSearches([us_only], [us_only])
+    _use(monkeypatch, discovery)
+
+    await _run_graph(db_session, owner)
+
+    latest = await matching_service.get_latest_match_run(
+        db_session, user_id=owner, goal_id=(await goal_for(db_session, owner)).id
+    )
+    assert len(_posts(discovery)) == 2
+    assert not any("already in your companies" in row.reason for row in latest.left_out)
+
+
 def test_every_chosen_region_is_searched_not_just_four():
     from app.services.match_discovery import relocation_places
 

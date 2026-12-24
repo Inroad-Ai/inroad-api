@@ -18,6 +18,18 @@ them. Sourcing's half is `inroad-sourcing/app/pipelines/people_search/`.
 | `find_emails` | Top 5, the user's own Apollo, Hunter or Prospeo (shared waterfall). 15 s each, 60 s in all, 2 at once. A 451 opt-out drops the person; the monthly cap stops it |
 | `save` | People (with `fit_breakdown`), sources and the result in one transaction. This run's early rows that did not make it are deleted, unless the user already acts on them. Plain notes: one for team pages that gave nobody or could not be reached, and at most 3 for why people were left out |
 
+## Stopping
+
+`POST /search/{run_id}/stop` with `{"keep": true|false}`. The request is kept
+in the run's params and the job checks it before each step. Sourcing is told to
+cancel. `keep` scores and saves who was found (none dropped for a low fit, no
+email lookups, no wider round); `discard` removes what this run added, never
+people from earlier searches or anyone already written to. A run no worker has
+claimed ends at once.
+
+While a run is active, a start with different words answers 409
+`search_already_running` instead of returning the old run.
+
 ## Find more
 
 `POST /search?find_more=true` goes on from the last finished search with the

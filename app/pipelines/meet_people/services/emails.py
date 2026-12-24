@@ -14,7 +14,9 @@ from datetime import UTC, datetime
 
 from app.core.errors import AppError
 from app.pipelines.meet_people.schemas.meet import Candidate
+from app.schemas.dossier import EmailStatus
 from app.services.connectors import enrichment
+from app.utils.email_domain import email_matches_domain
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,20 @@ class EmailPolicy:
 
 
 DEFAULT_EMAIL_POLICY = EmailPolicy()
+
+
+def _enriched_status(email: str, status: EmailStatus | None, person: Candidate) -> str:
+    """A provider's "verified" is about the mailbox, not about this person: at
+    another company's domain it is only as good as an unchecked address."""
+    if status is None:
+        return "unknown"
+    if (
+        status in (EmailStatus.verified, EmailStatus.published)
+        and person.org_domain
+        and not email_matches_domain(email, person.org_domain)
+    ):
+        return EmailStatus.unverified.value
+    return status.value
 
 
 def needs_email(person: Candidate) -> bool:
@@ -100,8 +116,7 @@ async def add_emails(
                 return
             if match is not None and match.email:
                 person.email = match.email
-                status = match.email_status
-                person.email_status = status.value if status is not None else "unknown"
+                person.email_status = _enriched_status(match.email, match.email_status, person)
                 person.email_provider = provider
                 person.email_checked_at = datetime.now(UTC)
 

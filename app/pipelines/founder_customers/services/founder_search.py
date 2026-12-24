@@ -19,10 +19,12 @@ from app.pipelines.founder_customers.schemas.founder import (
     Customer,
     FounderProfile,
     FounderResultBody,
+    FoundWith,
     Removed,
     RunStats,
 )
 from app.pipelines.founder_customers.schemas.sourcing import (
+    SourcingAlreadyFound,
     SourcingCustomerSearch,
     SourcingCustomerSearchRequest,
     SourcingFoundCustomer,
@@ -38,7 +40,12 @@ def open_client() -> CustomerSearchClient:
         raise FounderSearchUnavailable() from None
 
 
-def search_request(profile: FounderProfile, *, run_id: UUID) -> SourcingCustomerSearchRequest:
+def search_request(
+    profile: FounderProfile,
+    *,
+    run_id: UUID,
+    already_found: SourcingAlreadyFound | None = None,
+) -> SourcingCustomerSearchRequest:
     """The run id is sourcing's idempotency key, so a retried job finds the
     same search instead of starting a second one."""
     return SourcingCustomerSearchRequest(
@@ -47,13 +54,20 @@ def search_request(profile: FounderProfile, *, run_id: UUID) -> SourcingCustomer
         customer_types=profile.customer_types,
         where=profile.where,
         exclude=profile.exclude,
+        already_found=already_found or SourcingAlreadyFound(),
     )
 
 
 async def start_search(
-    client: CustomerSearchClient, profile: FounderProfile, *, run_id: UUID
+    client: CustomerSearchClient,
+    profile: FounderProfile,
+    *,
+    run_id: UUID,
+    already_found: SourcingAlreadyFound | None = None,
 ) -> SourcingCustomerSearch:
-    return await client.submit_customer_search(search_request(profile, run_id=run_id))
+    return await client.submit_customer_search(
+        search_request(profile, run_id=run_id, already_found=already_found)
+    )
 
 
 async def wait_for_search(
@@ -87,10 +101,15 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         rank=found.rank,
         proof=found.proof,
         found_by=found.found_by,
+        found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
         address=found.address,
         phone=found.phone,
         contact=Contact(
-            route=found.contact.route, person=found.contact.person, link=found.contact.link
+            route=found.contact.route,
+            person=found.contact.person,
+            link=found.contact.link,
+            buyer_id=found.contact.buyer_id,
+            people_found=found.contact.people_found,
         ),
     )
 
@@ -105,6 +124,7 @@ def to_result(search: SourcingCustomerSearch) -> FounderResultBody:
     usage = search.usage or {}
     return FounderResultBody(
         competitors=search.competitors,
+        investors=search.investors,
         customers=[_customer(found) for found in search.customers],
         stats=RunStats(
             candidates=search.candidates_seen,

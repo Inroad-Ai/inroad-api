@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.goals.schemas import GoalOut
 from app.schemas.pipeline import PipelineRunOut
@@ -14,12 +14,15 @@ from app.schemas.profile import (
     WorkPreferenceOption,
 )
 
-JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people"]
+JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people", "general"]
 RowKey = Literal[
     "company", "role", "location", "linkedin", "github", "website", "youtube", "x", "threads"
 ]
 RowSource = Literal["public", "connected", "told", "unknown"]
 LookupStatus = Literal["pending", "found", "thin", "nothing", "failed"]
+# How a fact is known: the person said it, they confirmed it or pointed us at it, one
+# strict source read it, or it is only a guess.
+Basis = Literal["told", "verified", "likely", "guess"]
 
 ROW_KEYS: tuple[str, ...] = get_args(RowKey)
 
@@ -42,6 +45,7 @@ class DraftRow(BaseModel):
     source_name: str | None = None
     source_url: str | None = None
     read_at: datetime | None = None
+    basis: Basis = "guess"
 
 
 class DraftRowIn(BaseModel):
@@ -74,6 +78,54 @@ class ConfirmedAnswers(BaseModel):
     intent: dict[str, Any] = Field(default_factory=dict)
 
 
+class IntakeSlotOut(BaseModel):
+    value: str
+    basis: Basis
+
+
+class IntakeFactOut(BaseModel):
+    label: str
+    value: str
+    basis: Basis
+
+
+class IntakeCardOut(BaseModel):
+    """What the intake conversation knows so far. The person's quotes stay on the server."""
+
+    slots: dict[str, IntakeSlotOut] = Field(default_factory=dict)
+    facts: list[IntakeFactOut] = Field(default_factory=list)
+
+
+class IntakeQuestionOut(BaseModel):
+    asks: str
+    text: str
+    choices: list[str] = Field(default_factory=list)
+
+
+class IntakeOptionOut(BaseModel):
+    journey: JourneyKey
+    label: str
+    reason: str
+
+
+class IntakeDetailsOut(BaseModel):
+    who: str | None = None
+    where: str | None = None
+    industry: str | None = None
+    roles: list[str] | None = None
+
+
+class IntakeResultOut(BaseModel):
+    """How a finished conversation ended."""
+
+    outcome: Literal["confident", "assumed", "options"]
+    journey: JourneyKey | None = None
+    label: str = ""
+    reason: str = ""
+    details: IntakeDetailsOut = Field(default_factory=IntakeDetailsOut)
+    options: list[IntakeOptionOut] = Field(default_factory=list)
+
+
 class OnboardingDraftOut(BaseModel):
     lookup_status: LookupStatus
     name: str | None
@@ -83,6 +135,36 @@ class OnboardingDraftOut(BaseModel):
     goal: str
     journey: JourneyKey | None
     confirmed: ConfirmedAnswers | None = None
+    # The intake conversation, so a refresh picks it up where it stopped.
+    intake: IntakeCardOut | None = None
+    intake_question: IntakeQuestionOut | None = None
+    intake_result: IntakeResultOut | None = None
+    intake_questions: int = 0
+    # What the person wrote, in order, shown back only to them.
+    intake_answers: list[str] = Field(default_factory=list)
+
+
+class IntakeTurnIn(BaseModel):
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
+    question: str = Field(default="", max_length=300)
+    # The person rewrote what they said: drop the stored talk and read this afresh.
+    restart: bool = False
+
+
+class IntakeTurnOut(BaseModel):
+    """One turn. `fallback` true means: ask the two fixed questions instead."""
+
+    fallback: bool = False
+    done: bool = False
+    question: IntakeQuestionOut | None = None
+    outcome: Literal["confident", "assumed", "options"] | None = None
+    journey: JourneyKey | None = None
+    label: str = ""
+    reason: str = ""
+    details: IntakeDetailsOut = Field(default_factory=IntakeDetailsOut)
+    options: list[IntakeOptionOut] = Field(default_factory=list)
+    card: IntakeCardOut | None = None
+    questions: int = 0
 
 
 class OnboardingDraftIn(BaseModel):

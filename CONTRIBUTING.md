@@ -106,6 +106,16 @@ the pull request anyway.
    git push -u origin feat/short-description
    ```
 
+## Sign your commits (DCO)
+
+Every commit must carry a `Signed-off-by` line, which says you wrote the change
+or have the right to submit it under this repo's license
+([developercertificate.org](https://developercertificate.org)):
+
+```bash
+git commit -s -m "Add retry for failed research jobs"
+```
+
 ## Pull requests
 
 - Fill in the pull request template. Explain what changed and why.

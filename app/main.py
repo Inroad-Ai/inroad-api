@@ -22,6 +22,8 @@ from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.core.settings import settings as api_settings
 from app.goals import routes as goals_routes
 from app.journeys import loader as journey_loader
+from app.outreach_auto import routes as outreach_auto_routes
+from app.outreach_evidence import routes as outreach_evidence_routes
 from app.routers import (
     ask,
     auth,
@@ -36,9 +38,11 @@ from app.routers import (
     industries,
     internal_agents,
     journey_recommendation,
+    messages,
     notifications,
     onboarding,
     outreach,
+    outreach_batch,
     people,
     profile,
     projects,
@@ -102,6 +106,9 @@ def create_app() -> FastAPI:
     _include_goal_scoped(companies.router)
     _include_goal_scoped(people.router)
     _include_goal_scoped(outreach.router)
+    _include_goal_scoped(outreach_batch.router)
+    _include_goal_scoped(outreach_auto_routes.router)
+    _include_goal_scoped(outreach_evidence_routes.router)
     app.include_router(auth.router)
     app.include_router(onboarding.router)
     app.include_router(profile.router)
@@ -113,6 +120,7 @@ def create_app() -> FastAPI:
     app.include_router(discover_queries.router)
     _include_goal_scoped(today.router)
     _include_goal_scoped(review.router)
+    _include_goal_scoped(messages.router)
     app.include_router(do_not_contact.router)
     app.include_router(sender_domain.router)
     app.include_router(goals_routes.router)

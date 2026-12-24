@@ -11,9 +11,12 @@ from sqlalchemy import select, update
 
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
+from app.goals import service as goals_service
+from app.goals.schemas import GoalCreate
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
+from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.schemas.company import CompanyStage
 from app.services import agent_sending
 from app.services.connectors.gmail_api import GmailSend
@@ -31,6 +34,20 @@ async def _contact(db, owner, domain: str, stage: CompanyStage | None = None):
         .values(email=f"ceo@{domain}", email_status="verified")
     )
     return person_id
+
+
+async def _give_material(db, owner, domain: str) -> None:
+    """Two things worth saying, so a follow-up has something new to say."""
+    await db.execute(
+        update(Company)
+        .where(Company.user_id == owner, Company.domain == domain)
+        .values(
+            profile_json={
+                "why_reach_out_now": "Closed a Series A.",
+                "biggest_challenge": "Scaling launch cadence.",
+            }
+        )
+    )
 
 
 async def _sent(db, owner, goal_id, person_id, sequence: int, days_ago: int) -> None:
@@ -115,13 +132,14 @@ async def test_no_follow_up_before_the_first_message_and_no_second_send(db_sessi
     assert twice.value.code == "outreach_already_sent"
 
 
-async def test_quiet_threads_are_sent_messages_with_no_reply_and_room_for_one_more(db_session):
+async def test_quiet_threads_are_sent_messages_the_governor_says_are_due(db_session):
     owner = await _owner(db_session, "quiet@agents.test")
     goal_id = await goal_id_for(db_session, owner)
     quiet = await _contact(db_session, owner, "quiet.com")
     recent = await _contact(db_session, owner, "recent.com")
     replied = await _contact(db_session, owner, "replied.com", CompanyStage.responded)
     drafted = await _contact(db_session, owner, "drafted.com")
+    await _give_material(db_session, owner, "quiet.com")
     for person_id in (quiet, replied, drafted):
         await _sent(db_session, owner, goal_id, person_id, 0, days_ago=8)
     await _sent(db_session, owner, goal_id, recent, 0, days_ago=2)
@@ -153,3 +171,70 @@ async def test_fresh_contacts_have_an_email_and_no_message_yet(db_session):
     found = await agent_sending.fresh_contacts(db_session, user_id=owner, goal_id=goal_id, limit=5)
 
     assert [(c.person_id, c.domain) for c in found] == [(fresh, "fresh.com")]
+
+
+async def test_quiet_threads_include_a_person_with_no_company(db_session):
+    owner = await _owner(db_session, "quiet-meet@agents.test")
+    goal = await goals_service.create_goal(
+        db_session,
+        user_id=owner,
+        body=GoalCreate(journey="meet_people", title="Meet PMs", intent={"who": "PMs"}),
+    )
+    person = Person(
+        user_id=owner,
+        goal_id=goal.id,
+        name="Ana Meet",
+        role_category="other",
+        source="meet_people",
+        dedup_key="ana-meet",
+        email="ana@meet.example",
+        email_status="verified",
+        org_name="Meet Co",
+    )
+    db_session.add(person)
+    await db_session.flush()
+    for n, quote in enumerate(("Ana spoke at PyCon on queues.", "Ana wrote about retries.")):
+        db_session.add(
+            PersonSource(
+                user_id=owner,
+                person_id=person.id,
+                kind="event" if n == 0 else "article",
+                url=f"https://meet.example/{n}",
+                quote=quote,
+            )
+        )
+    await _sent(db_session, owner, goal.id, person.id, 0, days_ago=8)
+
+    [thread] = await agent_sending.quiet_threads(
+        db_session, user_id=owner, goal_id=goal.id, quiet_for=timedelta(days=7)
+    )
+
+    assert (thread.person_name, thread.company_name, thread.domain) == ("Ana Meet", "Meet Co", None)
+
+
+async def test_fresh_contacts_for_a_meet_goal_are_its_scored_people(db_session):
+    owner = await _owner(db_session, "fresh-meet@agents.test")
+    goal = await goals_service.create_goal(
+        db_session,
+        user_id=owner,
+        body=GoalCreate(journey="meet_people", title="Meet PMs", intent={"who": "PMs"}),
+    )
+    scored = Person(
+        user_id=owner,
+        goal_id=goal.id,
+        name="Sam Meet",
+        role_category="other",
+        source="meet_people",
+        dedup_key="sam-meet",
+        email="sam@meet.example",
+        fit_score=80,
+        org_name="Meet Co",
+    )
+    db_session.add(scored)
+    await db_session.flush()
+
+    [contact] = await agent_sending.fresh_contacts(
+        db_session, user_id=owner, goal_id=goal.id, limit=5
+    )
+
+    assert (contact.person_id, contact.person_name, contact.domain) == (scored.id, "Sam Meet", None)

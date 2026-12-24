@@ -124,6 +124,30 @@ class Competitor(BaseModel):
     name: str
     website: str
     about: str
+    # The searches that found it, newest first. Filled when a run is read.
+    found_in: list[UUID] = Field(default_factory=list)
+
+
+class InvestorBacking(BaseModel):
+    """One competitor an investor backs, and where sourcing read it: a funding
+    news result (with the words that name the investor) or the investor's own
+    portfolio page."""
+
+    competitor: str
+    round: str | None = None
+    source: Literal["news", "portfolio"]
+    url: str
+    quote: str | None = None
+
+
+class Investor(BaseModel):
+    """An investor that backs one or more of the founder's competitors."""
+
+    name: str
+    # angel: one person investing their own money; firm: a fund or company.
+    kind: Literal["firm", "angel"] = "firm"
+    backs: list[InvestorBacking]
+    found_in: list[UUID] = Field(default_factory=list)
 
 
 class ContactPerson(BaseModel):
@@ -149,6 +173,18 @@ class Contact(BaseModel):
     person: ContactPerson | None = None
     email: ContactEmail | None = None
     link: str | None = None
+    # The person the search chose to write to (as the people tables know them),
+    # and whether anyone was found on the company's own site. The defaults keep
+    # results saved before these existed readable.
+    buyer_id: UUID | None = None
+    people_found: bool = False
+
+
+class FoundWith(BaseModel):
+    """One source and the exact query or word that found a customer."""
+
+    source: str
+    query: str
 
 
 class Customer(BaseModel):
@@ -162,10 +198,16 @@ class Customer(BaseModel):
     # Which sources found it (job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture).
     found_by: list[str] = Field(default_factory=list)
+    # Which query found it, for each source.
+    found_with: list[FoundWith] = Field(default_factory=list)
     # A place's listed address and business phone.
     address: str | None = None
     phone: str | None = None
     contact: Contact
+    # The searches that found it, newest first, and when the first of them
+    # finished. Filled when a run is read.
+    found_in: list[UUID] = Field(default_factory=list)
+    found_at: datetime | None = None
 
 
 class Removed(BaseModel):
@@ -175,12 +217,16 @@ class Removed(BaseModel):
     agencies: int = 0
     closed: int = 0
     excluded: int = 0
+    # Already in the founder's list from an earlier search.
+    already_found: int = 0
     duplicates: int = 0
     own_product: int = 0
     not_companies: int = 0
     government: int = 0
     wrong_place: int = 0
     not_a_fit: int = 0
+    # Good customers cut only because there are enough of their kind to show.
+    over_the_limit: int = 0
 
 
 class RunStats(BaseModel):
@@ -200,10 +246,22 @@ class FounderResultBody(BaseModel):
     FounderRun."""
 
     competitors: list[Competitor] = Field(default_factory=list)
+    # Who funded those competitors, most competitors backed first.
+    investors: list[Investor] = Field(default_factory=list)
     customers: list[Customer] = Field(default_factory=list)
     stats: RunStats = Field(default_factory=RunStats)
     # Why a list may be short or empty, in words for the founder.
     notes: list[str] = Field(default_factory=list)
+
+
+class SearchSummary(BaseModel):
+    """One finished search of the product, for the "which search" filter."""
+
+    run_id: UUID
+    finished_at: datetime | None = None
+    customers: int
+    competitors: int
+    investors: int
 
 
 class FounderRun(FounderResultBody):
@@ -219,3 +277,6 @@ class FounderRun(FounderResultBody):
     product: FounderRunProduct
     # While the search runs: what it is doing, stage by stage (founder_progress).
     progress: list[dict[str, Any]] = Field(default_factory=list)
+    # Every finished search of the product up to this one, newest first. The
+    # lists above are all of them together; found_in says which found what.
+    searches: list[SearchSummary] = Field(default_factory=list)

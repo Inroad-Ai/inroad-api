@@ -3,6 +3,7 @@ wait for it, and turn the answer into candidates."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -12,20 +13,25 @@ from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.meet_people.core.errors import PeopleSearchFailed, PeopleSearchUnavailable
 from app.pipelines.meet_people.schemas.meet import Candidate
 from app.pipelines.meet_people.schemas.sourcing import (
+    SourcingFoundPerson,
     SourcingPeopleSearch,
     SourcingPeopleSearchRequest,
     SourcingPlan,
 )
+from app.pipelines.meet_people.services import gates
 from app.pipelines.meet_people.services.search_client import PeopleSearchClient
-from app.services.onboarding.sources.domain_site import FREE_MAIL_DOMAINS
 from app.services.sourcing_client import (
     SourcingAuthError,
     SourcingDisabled,
+    SourcingError,
     SourcingNotConfigured,
     SourcingProtocolError,
     SourcingUnavailable,
     SourcingWaitTimeout,
 )
+from app.utils.email_domain import FREE_MAIL_DOMAINS, email_matches_domain
+
+logger = logging.getLogger(__name__)
 
 MAX_SKIP_NAMES = 100
 LAST_ROUND = 2
@@ -105,11 +111,29 @@ async def wait(
     return search
 
 
+async def cancel(client: PeopleSearchClient, search_id: UUID) -> bool:
+    """False when sourcing could not be told, such as an older version of it."""
+    try:
+        await client.cancel(search_id)
+    except SourcingError as exc:
+        logger.warning("people search not cancelled: %s", type(exc).__name__)
+        return False
+    return True
+
+
+def _github_email_status(person: SourcingFoundPerson) -> str | None:
+    """A GitHub profile's public email is matched to the person by name alone, so
+    only one at their organization's own domain counts as published."""
+    if not person.email:
+        return None
+    return "published" if email_matches_domain(person.email, person.org_domain) else "unverified"
+
+
 def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
     """Only people with a source whose quote holds their name."""
     found = []
     for person in search.people:
-        sources = [s for s in person.sources if person.name in s.quote]
+        sources = [s for s in person.sources if gates.names_person(person.name, s.quote)]
         if not sources:
             continue
         found.append(
@@ -124,7 +148,7 @@ def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
                 found_by=person.found_by,
                 context=person.context,
                 email=person.email,
-                email_status="published" if person.email else None,
+                email_status=_github_email_status(person),
                 email_provider="github" if person.email else None,
             )
         )

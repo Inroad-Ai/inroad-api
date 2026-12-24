@@ -8,10 +8,11 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, delete, func, or_, select, true
+from sqlalchemy import and_, case, delete, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 from app.pipelines.meet_people.schemas.meet import Candidate
@@ -45,7 +46,9 @@ async def goal_people_names(
     return [(row[0], str(row[1])) for row in rows.all()]
 
 
-def _row(user_id: UUID, goal_id: UUID, run_id: UUID, person: Candidate, now: datetime) -> dict:
+def _row(
+    user_id: UUID, goal_id: UUID, run_id: UUID | None, person: Candidate, now: datetime
+) -> dict:
     first = person.sources[0] if person.sources else None
     return {
         "user_id": user_id,
@@ -200,6 +203,8 @@ async def save_run(
             Person.fit_score.is_(None),
             Person.stage == STARTING_STAGE,
             Person.outcome.is_(None),
+            # Someone already written to stays.
+            ~exists().where(OutreachDraft.person_id == Person.id, OutreachDraft.user_id == user_id),
             Person.dedup_key.not_in(list(by_key)) if by_key else true(),
         )
     )
@@ -257,6 +262,51 @@ async def _people_with_sources(
     return [(person, by_person.get(person.id, [])) for person in people]
 
 
+async def save_found(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, people: list[Candidate]
+) -> int:
+    """People a research session found, each with the quote that names them.
+    One already in the goal is left exactly as it is. Returns how many were new."""
+    by_key = _by_key(goal_id, people)
+    if not by_key:
+        return 0
+    now = datetime.now(UTC)
+    rows = []
+    for person in by_key.values():
+        row = _row(user_id, goal_id, None, person, now)
+        rows.append({**row, "source": "agents", "found_by": ["agents"]})
+    ids = {
+        row.dedup_key: row.id
+        for row in (
+            await db.execute(
+                insert(Person)
+                .values(rows)
+                .on_conflict_do_nothing(
+                    index_elements=[Person.goal_id, Person.dedup_key],
+                    index_where=Person.company_id.is_(None),
+                )
+                .returning(Person.id, Person.dedup_key)
+            )
+        ).all()
+    }
+    sources = [
+        {
+            "user_id": user_id,
+            "person_id": ids[key],
+            "kind": source.kind,
+            "url": source.url,
+            "quote": source.quote,
+            "seen_at": source.seen_at,
+        }
+        for key, person in by_key.items()
+        if key in ids
+        for source in person.sources
+    ]
+    if sources:
+        await db.execute(insert(PersonSource).values(sources))
+    return len(ids)
+
+
 async def run_people(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID
 ) -> list[tuple[Person, list[PersonSource]]]:
@@ -269,3 +319,27 @@ async def goal_people(
 ) -> list[tuple[Person, list[PersonSource]]]:
     """Every person this goal's searches found, best fit first."""
     return await _people_with_sources(db, user_id=user_id, goal_id=goal_id, run_id=None)
+
+
+async def draft_candidates(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
+) -> list[UUID]:
+    """Scored people with an email and nothing written to them yet, best fit first."""
+    written = select(OutreachDraft.person_id).where(
+        OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
+    )
+    rows = await db.scalars(
+        select(Person.id)
+        .where(
+            Person.user_id == user_id,
+            Person.goal_id == goal_id,
+            Person.stage == STARTING_STAGE,
+            Person.outcome.is_(None),
+            Person.email.is_not(None),
+            Person.fit_score.is_not(None),
+            Person.id.not_in(written),
+        )
+        .order_by(Person.fit_score.desc(), Person.name)
+        .limit(limit)
+    )
+    return list(rows)

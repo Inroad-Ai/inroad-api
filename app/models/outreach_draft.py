@@ -12,6 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -60,6 +61,10 @@ class OutreachDraft(Base):
     gmail_thread_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     gmail_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Why a scheduled email did not go, or why it moved; shown to the person.
+    send_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Set while a worker is sending it, so no other one does.
+    send_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -78,4 +83,9 @@ class OutreachDraft(Base):
         CheckConstraint(_in_list("channel", CHANNEL_VALUES), name="outreach_drafts_channel_check"),
         CheckConstraint("sequence_index >= 0", name="outreach_drafts_sequence_index_check"),
         Index("outreach_drafts_user_person_idx", "user_id", "person_id"),
+        Index(
+            "outreach_drafts_waiting_idx",
+            "scheduled_for",
+            postgresql_where=text("scheduled_for IS NOT NULL AND sent_at IS NULL"),
+        ),
     )

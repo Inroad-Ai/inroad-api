@@ -12,6 +12,7 @@ from app.models.notification import Notification
 from app.models.onboarding_draft import OnboardingDraft
 from app.models.opportunity_sync import OpportunitySnapshot, SyncCursor
 from app.models.outreach_draft import OutreachDraft
+from app.models.outreach_send_log import OutreachSendLog
 from app.models.person import Person
 from app.models.person_outcome import PersonOutcome
 from app.models.pipeline_run import PipelineRun
@@ -23,6 +24,7 @@ from app.models.saved_item import SavedItem
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
+from app.pipelines.founder_customers.models.founder_contact import FounderContact
 from app.pipelines.founder_customers.models.founder_product import FounderProduct
 from app.pipelines.founder_customers.models.founder_result import FounderResult
 from app.pipelines.industry_explore.models.industry import (
@@ -44,6 +46,7 @@ __all__ = [
     "ContactLedger",
     "DoNotContact",
     "EnrichmentUsage",
+    "FounderContact",
     "FounderProduct",
     "ExplorePrimer",
     "FounderResult",
@@ -59,6 +62,7 @@ __all__ = [
     "OnboardingDraft",
     "OpportunitySnapshot",
     "OutreachDraft",
+    "OutreachSendLog",
     "Person",
     "PersonOutcome",
     "PersonSource",

@@ -7,17 +7,19 @@ at the BaseLLMProvider boundary, same as test_synthesis.py.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.core.errors import AppError
-from app.core.llm.base import BaseLLMProvider, LLMInvalidResponseError, SchemaT
+from app.core.llm.base import BaseLLMProvider, SchemaT
 from app.db import outreach as outreach_db
 from app.db import people as people_db
 from app.goals import dispatch
 from app.models.company import Company
+from app.outreach_writer.schemas import WriterAnswer
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import DraftedOutreach, OutreachChannel, OutreachDraftEdit
 from app.schemas.people import PersonStage
@@ -40,6 +42,30 @@ DRAFTED = DraftedOutreach(
     linkedin_message="Saw the raise - I have shipped the same ingest problem twice.",
 )
 
+ANSWER = WriterAnswer(
+    fact_id="company-now",
+    noticed="They closed a round and are hiring platform engineers.",
+    ask="A short call about how they handle launch cadence.",
+    subject=DRAFTED.email_subject,
+    message=(
+        "I saw that you closed your Series A and are now hiring platform engineers. I have "
+        "built ingest pipelines in Python and shipped the same ingest problem twice, so I know "
+        "how launch cadence strains a platform after a raise. Could we have a short call so I "
+        "can ask how your team is handling it?"
+    ),
+)
+
+# A founder's message: no claims about a CV the writer is never given.
+FOUNDER_ANSWER = ANSWER.model_copy(
+    update={
+        "message": (
+            "You closed a Series A and are hiring platform engineers. I am building WAIVS, "
+            "which handles the patient messages around surgery so staff do not chase them by "
+            "hand. Is that a problem your clinic has, and would a short call be useful?"
+        ),
+    }
+)
+
 PROFILE_JSON = {
     "what_it_does": "Builds reusable rockets.",
     "biggest_challenge": "Scaling launch cadence after the raise.",
@@ -52,11 +78,17 @@ class FakeProvider(BaseLLMProvider):
     def __init__(self, result: BaseModel | Exception) -> None:
         self._result = result
         self.prompts: list[str] = []
+        self.instructions: list[str | None] = []
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         self.prompts.append(prompt)
+        self.instructions.append(instructions)
         if isinstance(self._result, Exception):
             raise self._result
+        if schema is WriterAnswer and isinstance(self._result, DraftedOutreach):
+            return ANSWER.model_copy(update={"subject": self._result.email_subject})
         return self._result
 
 
@@ -146,13 +178,14 @@ async def test_drafting_persists_one_row_per_channel(db_session):
     by_channel = {draft.channel: draft for draft in drafts}
     assert set(by_channel) == {OutreachChannel.email.value, OutreachChannel.linkedin.value}
     assert by_channel["email"].subject == DRAFTED.email_subject
-    # The opt-out line is added to an AI draft that lacks it.
-    assert by_channel["email"].body == outreach_service.with_opt_out(DRAFTED.email_body)
+    # Both channels are rendered from one message, and the opt-out line is
+    # added to the email.
+    assert by_channel["email"].body.startswith("Hi Jane,\n\n" + ANSWER.message)
     assert by_channel["email"].body.endswith(outreach_service.OPT_OUT_LINE)
     # A DM has no subject line, so the row carries none rather than a copy
     # of the email's.
     assert by_channel["linkedin"].subject is None
-    assert by_channel["linkedin"].body == DRAFTED.linkedin_message
+    assert by_channel["linkedin"].body == f"Hi Jane, {ANSWER.message}"
 
 
 async def test_prompt_carries_company_person_and_sender_context(db_session):
@@ -234,9 +267,9 @@ async def test_company_with_nothing_researched_is_refused(db_session):
 
 async def test_blank_field_from_the_model_is_rejected(db_session):
     user_id, person = await _setup(db_session, email="blank@outreach.test")
-    blank = DRAFTED.model_copy(update={"linkedin_message": "   "})
+    blank = ANSWER.model_copy(update={"subject": "   "})
 
-    with pytest.raises(LLMInvalidResponseError):
+    with pytest.raises(AppError) as exc_info:
         await outreach_service.draft_outreach(
             db_session,
             user_id=user_id,
@@ -244,6 +277,7 @@ async def test_blank_field_from_the_model_is_rejected(db_session):
             provider=FakeProvider(blank),
             goal_id=await goal_id_for(db_session, user_id),
         )
+    assert exc_info.value.code == "draft_not_usable"
 
     assert (
         await outreach_db.list_drafts(
@@ -640,10 +674,9 @@ async def test_a_follow_up_prompt_carries_the_prior_messages(db_session):
     )
 
     prompt = provider.prompts[0]
-    assert "follow-up #1" in prompt.lower()
+    assert "follow-up #1" in provider.instructions[0].lower()
     assert DRAFTED.email_subject in prompt
-    assert DRAFTED.email_body in prompt
-    assert DRAFTED.linkedin_message in prompt
+    assert ANSWER.message in prompt
 
 
 async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
@@ -665,8 +698,8 @@ async def test_a_follow_up_beyond_the_cadence_limit_is_refused(db_session):
             user_id=user_id,
             person_id=person.id,
             provider=FakeProvider(DRAFTED),
-            sequence_index=4,
-            goal_id=await goal_id_for(db_session, user_id),  # light caps at 3 follow-ups
+            sequence_index=2,
+            goal_id=await goal_id_for(db_session, user_id),  # light caps at 1 follow-up
         )
 
     assert exc_info.value.code == "follow_up_limit_reached"
@@ -1071,17 +1104,20 @@ async def test_a_queue_outage_fails_the_run_instead_of_leaving_it_pending(db_ses
 
 
 async def _prompt_with_arc(db_session, arc, *, email, **company_overrides):
+    """The prompt the writer sent. A company the fake answer's fact does not
+    exist for gets an unusable draft, which these tests do not look at."""
     user_id, person = await _setup(db_session, email=email, **company_overrides)
     await career_arc_service.save_career_arc(db_session, user_id=user_id, document=arc)
     provider = FakeProvider(DRAFTED)
-    await outreach_service.draft_outreach(
-        db_session,
-        user_id=user_id,
-        person_id=person.id,
-        provider=provider,
-        goal_id=await goal_id_for(db_session, user_id),
-    )
-    return provider.prompts[0]
+    with contextlib.suppress(AppError):
+        await outreach_service.draft_outreach(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            provider=provider,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
+    return provider.prompts[0], provider.instructions[0]
 
 
 async def test_prompt_without_a_career_arc_has_no_stories_section(db_session):
@@ -1117,7 +1153,7 @@ async def test_prompt_carries_the_story_fields_that_matter(db_session):
         )
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="story@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="story@outreach.test")
 
     assert "## Sender's career stories" in prompt
     assert "- Checkout queue rebuild, Backend Engineer at Payly" in prompt
@@ -1138,7 +1174,7 @@ async def test_only_stories_the_user_allows_reach_the_prompt(db_session):
         )
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="hidden@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="hidden@outreach.test")
 
     assert "Shared story" in prompt
     assert "Hidden story" not in prompt
@@ -1150,7 +1186,7 @@ async def test_at_most_three_stories_are_sent_from_a_big_arc(db_session):
         role("Nova", *[story(f"Nova story {i}", skills=["Python"]) for i in range(10)]),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="cap@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="cap@outreach.test")
 
     section = prompt.split("## Sender's career stories")[1]
     assert section.count("story ") == 3
@@ -1170,7 +1206,7 @@ async def test_the_stories_closest_to_the_company_are_chosen(db_session):
         role("Moodly", story("Mood detection pipeline", skills=["Inference"])),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="relevant@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="relevant@outreach.test")
 
     section = prompt.split("## Sender's career stories")[1]
     assert "Fixing launch cadence" in section
@@ -1181,7 +1217,7 @@ async def test_the_stories_closest_to_the_company_are_chosen(db_session):
 async def test_a_long_story_field_is_cut_to_the_description_cap(db_session):
     arc = document(role("Payly", story("Long one", skills=["Python"], outcome="r" * 900)))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="long@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="long@outreach.test")
 
     assert "r" * 400 in prompt
     assert "r" * 401 not in prompt
@@ -1193,7 +1229,7 @@ async def test_how_the_sender_works_comes_from_their_principles(db_session):
         principles=["A number without a method is a guess", "Retries need idempotency"],
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="principles@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="principles@outreach.test")
 
     assert (
         "How the sender works: A number without a method is a guess; Retries need idempotency"
@@ -1204,7 +1240,7 @@ async def test_how_the_sender_works_comes_from_their_principles(db_session):
 async def test_an_arc_with_every_story_hidden_adds_no_section(db_session):
     arc = document(role("Payly", story("Hidden", use_in_outreach=False)))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="allhidden@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="allhidden@outreach.test")
 
     assert "## Sender's career stories" not in prompt
 
@@ -1216,7 +1252,7 @@ async def test_a_chosen_story_brings_the_strength_it_proves_into_the_prompt(db_s
         strengths=[strength("Mentoring", proof, how_it_shows="I teach juniors", source="accepted")],
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="strength@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="strength@outreach.test")
 
     assert "Strengths these stories show: Mentoring: I teach juniors" in prompt
 
@@ -1227,7 +1263,7 @@ async def test_a_suggested_strength_is_not_sent_until_accepted(db_session):
         role("Intimec", proof), strengths=[strength("Mentoring", proof, source="suggested")]
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="suggested@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="suggested@outreach.test")
 
     assert "Strengths these stories show" not in prompt
 
@@ -1240,7 +1276,7 @@ async def test_a_volunteering_story_can_take_a_slot_when_the_company_talks_about
         role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
     )
 
-    prompt = await _prompt_with_arc(
+    prompt, _ = await _prompt_with_arc(
         db_session,
         arc,
         email="slot@outreach.test",
@@ -1256,7 +1292,7 @@ async def test_a_volunteering_story_stays_out_when_the_company_does_not_point_at
         role("Code Club", story("Weekly coding clinic"), kind="volunteering"),
     )
 
-    prompt = await _prompt_with_arc(db_session, arc, email="noslot@outreach.test")
+    prompt, _ = await _prompt_with_arc(db_session, arc, email="noslot@outreach.test")
 
     assert "Weekly coding clinic" not in prompt
 
@@ -1264,7 +1300,7 @@ async def test_a_volunteering_story_stays_out_when_the_company_does_not_point_at
 async def test_a_company_nothing_in_the_arc_matches_gets_no_stories_section(db_session):
     arc = document(role("Payly", story("Checkout queue rebuild", skills=["Kafka"])))
 
-    prompt = await _prompt_with_arc(
+    prompt, _ = await _prompt_with_arc(
         db_session,
         arc,
         email="unrelated@outreach.test",
@@ -1281,10 +1317,10 @@ async def test_a_company_nothing_in_the_arc_matches_gets_no_stories_section(db_s
 async def test_career_stories_come_before_the_resume_work_so_the_model_reads_them_first(db_session):
     arc = document(role("Payly", story("Queue rebuild", skills=["Python"])))
 
-    prompt = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
+    prompt, instructions = await _prompt_with_arc(db_session, arc, email="order@outreach.test")
 
     assert prompt.index("## Sender's career stories") < prompt.index("## Sender's recent work")
-    assert "prefer them over the recent work" in prompt
+    assert "prefer them over recent work" in instructions
 
 
 async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
@@ -1299,6 +1335,8 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
             "name": "WAIVS",
             "one_liner": "Agentic surgical journey platform",
             "description": "Automates pre-op and post-op patient communication.",
+            "category": "Patient communication",
+            "kind": "software",
         }
     }
     company = Company(
@@ -1324,7 +1362,7 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
         ],
         goal_id=founder.id,
     )
-    provider = FakeProvider(DRAFTED)
+    provider = FakeProvider(FOUNDER_ANSWER)
 
     await outreach_service.draft_outreach(
         db_session, user_id=user_id, person_id=rows[0].id, provider=provider, goal_id=founder.id
@@ -1332,7 +1370,8 @@ async def test_a_founder_goal_drafts_about_the_product_not_a_job(db_session):
 
     prompt = provider.prompts[0]
     assert "WAIVS" in prompt and "Automates pre-op" in prompt and "Ana Buyer" in prompt
-    assert "Never ask for a job" not in prompt and "pgqueue" not in prompt
+    assert "The sender is building the product" in provider.instructions[0]
+    assert "looking for work" not in provider.instructions[0] and "pgqueue" not in prompt
     assert job_for("founder", "outreach_draft") == "draft_outreach_job"
 
 
@@ -1367,3 +1406,77 @@ async def test_a_draft_run_says_what_it_is_doing(db_session, monkeypatch):
     await pipeline_step_db.finish_step(db_session, step_id=step.id, status="succeeded", output={})
     await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
     assert (await steps())[-1] == ("Writing the email and LinkedIn message", "done", None)
+
+
+class _Sequence(BaseLLMProvider):
+    """Gives each answer once, in order, and keeps the prompts it was asked."""
+
+    def __init__(self, *answers: WriterAnswer) -> None:
+        self._answers = list(answers)
+        self.prompts: list[str] = []
+        self.instructions: list[str | None] = []
+
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
+        self.prompts.append(prompt)
+        self.instructions.append(instructions)
+        return self._answers.pop(0)
+
+
+async def _first_draft(db_session, email: str):
+    user_id, person = await _setup(db_session, email=email)
+    goal_id = await goal_id_for(db_session, user_id)
+    await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=FakeProvider(DRAFTED),
+        goal_id=goal_id,
+    )
+    return user_id, person, goal_id
+
+
+async def test_a_follow_up_that_invents_a_number_is_written_again(db_session):
+    user_id, person, goal_id = await _first_draft(db_session, "followcheck@outreach.test")
+    invented = ANSWER.model_copy(
+        update={"message": ANSWER.message.replace("twice", "for 40 clients")}
+    )
+    provider = _Sequence(invented, ANSWER)
+
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        sequence_index=1,
+        goal_id=goal_id,
+    )
+
+    assert len(provider.prompts) == 2 and "40" in provider.prompts[1]
+    email = next(d for d in drafts if d.channel == "email")
+    assert "40 clients" not in email.body
+
+
+async def test_a_follow_up_only_needs_an_earlier_email(db_session):
+    """Threads agents wrote before only saved the email."""
+    user_id, person = await _setup(db_session, email="emailonly@outreach.test")
+    goal_id = await goal_id_for(db_session, user_id)
+    await outreach_db.upsert_drafts(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        drafts=[{"channel": "email", "sequence_index": 0, "subject": "Hello", "body": "Hi"}],
+        goal_id=goal_id,
+    )
+
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=_Sequence(ANSWER),
+        sequence_index=1,
+        goal_id=goal_id,
+    )
+
+    assert {d.sequence_index for d in drafts} == {1}

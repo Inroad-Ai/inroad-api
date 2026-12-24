@@ -43,6 +43,7 @@ from app.core.llm.base import (
     LLMRateLimitError,
     LLMTimeoutError,
     SchemaT,
+    system_message,
 )
 from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
 from app.core.settings import settings
@@ -94,7 +95,9 @@ class ClaudeProvider(BaseLLMProvider):
             max_retries=0,
         )
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         retrying = AsyncRetrying(
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait_before_retry,
@@ -106,7 +109,7 @@ class ClaudeProvider(BaseLLMProvider):
         try:
             async for attempt in retrying:
                 with attempt:
-                    return await self._complete_and_validate(prompt, schema)
+                    return await self._complete_and_validate(prompt, schema, instructions)
         except RetryError as exc:
             raise self._as_llm_error(exc.last_attempt.exception(), MAX_ATTEMPTS) from exc
         except LLMError:
@@ -117,18 +120,20 @@ class ClaudeProvider(BaseLLMProvider):
         # this line only exists to satisfy the type checker.
         raise AssertionError("unreachable")
 
-    async def _complete_and_validate(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def _complete_and_validate(
+        self, prompt: str, schema: type[SchemaT], instructions: str | None
+    ) -> SchemaT:
         started = time.perf_counter()
         message = await self._client.messages.create(
             model=self._model,
             max_tokens=self._max_output_tokens,
-            system=_SYSTEM_PROMPT.format(schema=_schema_json(schema)),
+            system=system_message(_SYSTEM_PROMPT.format(schema=_schema_json(schema)), instructions),
             messages=[{"role": "user", "content": prompt}],
             # No response_format/json-mode equivalent exists here the way it
             # does for the other three - Claude's real structured-output
             # feature is output_config's json_schema mode, a separate,
             # first-party mechanism that hasn't been measured against these
-            # schemas yet (see project-overview.md). Plain prompting plus
+            # schemas yet (see inroad-docs docs/architecture/llm-providers.md). Plain prompting plus
             # Pydantic validation below is the same choice already made for
             # the other providers, kept consistent rather than assumed safe
             # to switch.

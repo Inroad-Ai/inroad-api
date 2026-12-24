@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
+from app.outreach_writer.purpose import Purpose
+
 
 @dataclass(frozen=True)
 class JourneySpec:
@@ -25,6 +27,7 @@ class JourneySpec:
     pipelines: Mapping[str, str]
     jobs: tuple[str, ...] = ()
     router: str | None = None
+    extra_routers: tuple[str, ...] = ()
     snapshot_builder: str | None = None
     # Title of the goal onboarding creates; the label when empty.
     default_title: str = ""
@@ -32,6 +35,11 @@ class JourneySpec:
     # every field it names is filled in.
     title_from_intent: str = ""
     schedules: tuple[str, ...] = field(default_factory=tuple)
+    # What this journey's first outreach message is for. None: the generic one.
+    outreach: Purpose | None = None
+    # "module:name" of async (db, *, user_id, goal_id, limit) returning the person ids the
+    # daily drafting may write to. Empty: the contacts chosen for the goal's companies.
+    draft_candidates: str = ""
 
     def job_names(self) -> frozenset[str]:
         return frozenset(path.partition(":")[2] for path in self.jobs)

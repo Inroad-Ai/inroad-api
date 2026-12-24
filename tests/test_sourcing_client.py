@@ -336,6 +336,7 @@ async def test_only_the_sourcing_research_service_imports_the_client():
         "pipelines/industry_explore/services/copy.py",
         "pipelines/industry_explore/services/industry_client.py",
         "pipelines/industry_explore/services/industry_requests.py",
+        "pipelines/job_seeker/services/evidence.py",
         "pipelines/meet_people/services/people_search.py",
         "pipelines/meet_people/services/search_client.py",
         "pipelines/meet_people/services/team_pages.py",

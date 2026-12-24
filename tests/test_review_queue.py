@@ -66,3 +66,15 @@ async def test_review_is_mounted_for_the_default_and_each_goal():
     ) as client:
         paths = (await client.get("/openapi.json")).json()["paths"]
     assert {"/api/review", "/api/goals/{goal_id}/job-seeker/review"} <= paths.keys()
+
+
+async def test_each_waiting_draft_says_how_much_can_be_said_to_its_person(db_session):
+    owner = await _owner(db_session, "chips@queue.test")
+    await _draft(db_session, owner, "chip.com", "Hello Chip")
+
+    [item] = await outreach_service.waiting_for_review(
+        db_session, user_id=owner, goal_id=await goal_id_for(db_session, owner)
+    )
+
+    assert item.evidence is not None
+    assert item.evidence.status in ("ready", "thin", "needs_context")

@@ -21,8 +21,14 @@ AGENTS_UNAVAILABLE = AppError(
 )
 
 
+def reachable() -> bool:
+    """An address is set. Onboarding intake needs only this, so its own flag can be on
+    while goal runs and Ask Inroad stay off."""
+    return bool(settings.agents_base_url)
+
+
 def available() -> bool:
-    return settings.agents_enabled and bool(settings.agents_base_url)
+    return settings.agents_enabled and reachable()
 
 
 async def _headers(scope: str, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -33,8 +39,8 @@ async def _headers(scope: str, extra: dict[str, str] | None = None) -> dict[str,
     return {"Authorization": f"Bearer {token}", **(extra or {})}
 
 
-def _client(timeout: float | None = None) -> httpx.AsyncClient:
-    if not available():
+def _client(timeout: float | None = None, *, intake: bool = False) -> httpx.AsyncClient:
+    if not (reachable() if intake else available()):
         raise AGENTS_UNAVAILABLE
     return httpx.AsyncClient(
         base_url=settings.agents_base_url,
@@ -44,9 +50,15 @@ def _client(timeout: float | None = None) -> httpx.AsyncClient:
 
 
 async def call(
-    method: str, path: str, *, scope: str, json: Any = None, params: dict[str, Any] | None = None
+    method: str,
+    path: str,
+    *,
+    scope: str,
+    json: Any = None,
+    params: dict[str, Any] | None = None,
+    intake: bool = False,
 ) -> httpx.Response:
-    async with _client() as client:
+    async with _client(intake=intake) as client:
         try:
             return await client.request(
                 method, path, json=json, params=params, headers=await _headers(scope)
@@ -120,6 +132,56 @@ async def start_plan(
         raise AGENTS_UNAVAILABLE
 
 
+async def start_goal_plan(
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    journey: str,
+    trigger: str,
+    capability: str,
+    request: str | None = None,
+) -> None:
+    """A plan for a goal that has no pipeline run of its own (explore and general)."""
+    response = await call(
+        "POST",
+        "/v1/plans",
+        scope="plans:write",
+        json={
+            "user_id": str(user_id),
+            "goal_id": str(goal_id),
+            "journey": journey,
+            "kind": "research",
+            "trigger": trigger,
+            "capability": capability,
+            "request": request,
+        },
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+
+
+async def goal_plan(*, user_id: UUID, goal_id: UUID) -> dict[str, Any]:
+    """{status, steps} of the goal's newest plan."""
+    response = await call(
+        "GET", f"/v1/goals/{goal_id}/plan", scope="plans:read", params={"user_id": str(user_id)}
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+    return dict(response.json())
+
+
+async def goal_suggestions(*, user_id: UUID, goal_id: UUID) -> list[dict[str, Any]]:
+    response = await call(
+        "GET",
+        f"/v1/goals/{goal_id}/suggestions",
+        scope="plans:read",
+        params={"user_id": str(user_id)},
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
+    return list(response.json().get("suggestions", []))
+
+
 async def start_review(*, user_id: UUID, capability: str, delay_seconds: int = 0) -> None:
     response = await call(
         "POST",
@@ -147,3 +209,34 @@ async def plan_steps(*, user_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
 async def delete_user(user_id: UUID) -> None:
     if available():
         await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")
+
+
+async def start_outreach(
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    person_id: UUID,
+    sequence_index: int,
+    run_id: UUID,
+    angle: str,
+    hold: bool,
+    capability: str,
+) -> None:
+    """Hands one draft run to inroad-agents' Outreach Writer."""
+    response = await call(
+        "POST",
+        "/v1/outreach",
+        scope="plans:write",
+        json={
+            "user_id": str(user_id),
+            "goal_id": str(goal_id),
+            "person_id": str(person_id),
+            "sequence_index": sequence_index,
+            "run_id": str(run_id),
+            "angle": angle,
+            "hold": hold,
+            "capability": capability,
+        },
+    )
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE

@@ -258,10 +258,10 @@ async def test_failed_searches_are_explained_so_an_empty_result_does_not_read_as
 
     result = await matching_service.get_match_run(db_session, user_id=owner, run_id=run.id)
 
-    assert result.notes == [
-        "4 of 4 web searches did not answer, so this list may be missing companies. "
-        "Try again in a few minutes."
-    ]
+    assert len(result.notes) == 2
+    assert result.notes[0].startswith("4 of 4 web searches did not answer")
+    assert "search budget" in result.notes[1]
+    assert "does not mean" in result.notes[1]
 
 
 async def test_the_scan_reports_which_stage_it_is_in(db_session, monkeypatch):

@@ -35,11 +35,13 @@ NOT_STATED = "not stated"
 FALLBACK_NOTE = "People were ranked by their titles, because the scoring model was unavailable."
 CRITERIA = ("role", "field", "place")
 # Points per check. A check the user gave nothing for (no place, no topics)
-# is skipped and its points are shared across the others in proportion.
+# is skipped and its points are shared across the others in proportion. A page
+# that says nothing about a field or place earns about a third of its points:
+# not contradicted, but not shown either.
 POINTS = {
     "role": {"match": 50, "partial": 25, "unknown": 10, "no": 0},
-    "field": {"match": 25, "partial": 12, "unknown": 3, "no": 0},
-    "place": {"match": 25, "partial": 12, "unknown": 3, "no": 0},
+    "field": {"match": 25, "partial": 12, "unknown": 8, "no": 0},
+    "place": {"match": 25, "partial": 12, "unknown": 8, "no": 0},
 }
 _STARS = re.compile(r"([\d][\d,.]*)\s*(k?)\s+stars", re.IGNORECASE)
 _MAINTAINER = re.compile(r"maintainer|open[- ]source|contributor", re.IGNORECASE)
@@ -276,6 +278,7 @@ async def score(
     plan: SourcingPlan | None,
     removed: Counter[str],
     notes: list[str],
+    keep_all: bool = False,
 ) -> list[Candidate]:
     """The best 25 by code's checks are scored; best first, only fits of 60 or more.
     When nobody reaches 60, up to 5 people whose role fits and whose fit is 40 or
@@ -304,7 +307,7 @@ async def score(
             checks = {c: checked(getattr(given, c), person) for c in CRITERIA}
             person.why = checked_why(given.why, person)
         person.fit, person.fit_breakdown = fit_from(checks, active)
-        if person.fit < MIN_FIT:
+        if person.fit < MIN_FIT and not keep_all:
             logger.info(
                 "meet people low fit",
                 extra={"fit": person.fit, **{c: checks[c].result for c in CRITERIA}},

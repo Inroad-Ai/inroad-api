@@ -5,8 +5,11 @@ more. Sourcing is a fake over httpx.MockTransport; the database is real."""
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
@@ -23,8 +26,12 @@ from app.pipelines.meet_people.graph import score as score_node
 from app.pipelines.meet_people.graph.save import removed_notes, team_page_notes
 from app.pipelines.meet_people.jobs import find_people as job_module
 from app.pipelines.meet_people.schemas.meet import Candidate
-from app.pipelines.meet_people.schemas.sourcing import SourcingPersonSource, SourcingPlan
-from app.pipelines.meet_people.services import runs, scoring
+from app.pipelines.meet_people.schemas.sourcing import (
+    SourcingFoundPerson,
+    SourcingPersonSource,
+    SourcingPlan,
+)
+from app.pipelines.meet_people.services import preview, runs, scoring
 from app.pipelines.meet_people.services.scoring import Check, Score, Scores
 from app.schemas.people import PersonOutcomeValue
 from app.services import person_outcomes
@@ -88,7 +95,7 @@ def checks(role=("unknown", "not stated"), field=("unknown", "not stated"), plac
 # --- explainable fit (A3) -----------------------------------------------------------
 
 
-async def test_a_mentor_with_no_place_and_no_field_is_a_weak_match():
+async def test_a_mentor_with_no_place_and_no_field_is_a_good_match_below_a_full_one():
     # An ADPList mentor, for "product managers at fintech startups, Karachi".
     mentor = candidate(
         "James Nicholls",
@@ -113,12 +120,12 @@ async def test_a_mentor_with_no_place_and_no_field_is_a_weak_match():
 
     kept = await scoring.score(model, FINTECH_KARACHI, [mentor, hina], FINTECH_PLAN, removed, [])
 
-    assert kept == [hina] and removed["low_fit"] == 1
-    assert mentor.fit == 56  # role match 50 + field unknown 3 + place unknown 3
+    assert kept == [hina, mentor] and removed["low_fit"] == 0
+    assert mentor.fit == 66  # role match 50 + field unknown 8 + place unknown 8
     assert [(c.criterion, c.result, c.points) for c in mentor.fit_breakdown] == [
         ("role", "match", 50),
-        ("field", "unknown", 3),
-        ("place", "unknown", 3),
+        ("field", "unknown", 8),
+        ("place", "unknown", 8),
     ]
 
 
@@ -231,9 +238,9 @@ async def test_a_check_the_user_gave_nothing_for_shares_its_points():
     # No place named: role and field share 100 as 50 to 25.
     assert [(c.criterion, c.points) for c in person_.fit_breakdown] == [
         ("role", 67),
-        ("field", 4),
+        ("field", 11),
     ]
-    assert person_.fit == 71
+    assert person_.fit == 77
 
 
 async def test_evidence_the_person_does_not_have_does_not_count():
@@ -375,7 +382,7 @@ async def test_sourcings_progress_is_kept_and_read_with_the_run(db_session, setu
         ("plan", "done", "6 searches"),
         ("pages", "done", "7 people named"),
     ]
-    assert list(redis.values) == [f"meet-people:progress:{started.run_id}"]
+    assert f"meet-people:progress:{started.run_id}" in redis.values
 
 
 async def test_no_progress_reads_as_an_empty_list(db_session, setup, monkeypatch):  # noqa: F811
@@ -395,10 +402,10 @@ async def test_people_are_saved_before_scoring_without_a_fit(db_session, setup, 
     seen: list[list[tuple[str, int | None]]] = []
     real_score = score_node.scoring.score
 
-    async def spy(llm, intent, people, plan, removed, notes):
+    async def spy(llm, intent, people, plan, removed, notes, **options):
         rows = (await db_session.execute(select(Person.name, Person.fit_score))).all()
         seen.append(sorted((r[0], r[1]) for r in rows))
-        return await real_score(llm, intent, people, plan, removed, notes)
+        return await real_score(llm, intent, people, plan, removed, notes, **options)
 
     monkeypatch.setattr(score_node.scoring, "score", spy)
 
@@ -597,5 +604,71 @@ def test_every_fit_comes_with_one_reason_per_check(active):
         fit, rows = scoring.fit_from(checks, active)
         assert [row.criterion for row in rows] == active
         possible.add(fit)
-    # 90 and 85 are not scores this scorer gives, so one shown without rows came from elsewhere.
-    assert 90 not in possible and 85 not in possible
+        assert 0 <= fit <= 100
+    assert max(possible) == 100 and min(possible) == 0
+
+
+@pytest.mark.parametrize("criterion", scoring.CRITERIA)
+def test_a_check_the_page_does_not_answer_earns_between_nothing_and_a_partial(criterion):
+    points = scoring.POINTS[criterion]
+
+    assert points["no"] < points["unknown"] < points["partial"] < points["match"]
+
+
+# --- preview while sourcing runs ----------------------------------------------------
+
+
+def _found(name: str, quote: str | None = None, **extra) -> SourcingFoundPerson:
+    return SourcingFoundPerson(
+        name=name,
+        title="Product Manager",
+        org="Payfast",
+        sources=[SourcingPersonSource(url="https://lu.ma/x", kind="event", quote=quote or name)],
+        **extra,
+    )
+
+
+def test_a_preview_lists_kept_people_first_then_new_ones_once_each():
+    kept = [Candidate(name="Ayesha Khan", title="PM", org="Payfast")]
+    found = [
+        _found("Ayesha Khan"),
+        _found("Bilal Ahmed"),
+        _found("Omar Siddiqui", quote="Somebody else spoke."),
+    ]
+
+    shown = preview.build(kept, found)
+
+    assert [p.name for p in shown] == ["Ayesha Khan", "Bilal Ahmed"]
+    assert shown[1].source_url == "https://lu.ma/x"
+
+
+async def test_the_preview_is_stored_with_the_run_and_read_only_while_it_runs():
+    redis = FakeRedis()
+    run_id = uuid4()
+    await preview.store(redis, run_id, preview.build([], [_found("Bilal Ahmed")]))
+
+    running = SimpleNamespace(id=run_id, status="running")
+    done = SimpleNamespace(id=run_id, status="completed")
+    monkeypatch_pool = pytest.MonkeyPatch()
+    monkeypatch_pool.setattr(arq_pool, "get_arq_pool", lambda: redis)
+    try:
+        assert [p.name for p in await runs._preview(running)] == ["Bilal Ahmed"]
+        assert await runs._preview(done) == []
+    finally:
+        monkeypatch_pool.undo()
+
+
+async def test_sourcings_final_people_are_kept_as_the_preview(db_session, setup, monkeypatch):  # noqa: F811
+    redis = FakeRedis()
+    monkeypatch.setattr(arq_pool, "get_arq_pool", lambda: redis)
+    use_sourcing(monkeypatch, FakeSourcing({0: {"people": FIVE}}))
+    user_id = await make_user(db_session, "meet-preview@example.com")
+    goal = await meet_goal(db_session, user_id)
+    started = await meet_service.start_run(db_session, user_id=user_id, goal_id=goal.id)
+
+    await job_module.find_people_job(
+        {"redis": redis}, str(started.run_id), str(user_id), str(goal.id)
+    )
+
+    stored = json.loads(redis.values[f"meet-people:preview:{started.run_id}"])
+    assert [p["name"] for p in stored] == [p["name"] for p in FIVE]

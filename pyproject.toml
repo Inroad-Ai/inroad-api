@@ -32,7 +32,7 @@ dependencies = [
     "tenacity>=9.1.4",
     # Background jobs (arq) and the company-match pipeline graph (LangGraph).
     "arq>=0.28.0",
-    "langgraph>=1.2.12",
+    "langgraph>=1.3.2",
     # Resume text extraction, in process. The file is never written to storage.
     "pdfplumber>=0.11.10",
     "python-docx>=1.1.0",

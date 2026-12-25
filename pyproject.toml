@@ -22,7 +22,7 @@ dependencies = [
     "alembic>=1.13.0",
     # Auth: password hashing and email validation
     "bcrypt>=4.1.0",
-    "pydantic[email]>=2.9.0",
+    "pydantic[email]>=2.14.4",
     # LLM. openai is the client for ModelScope's OpenAI-compatible endpoint, not
     # for OpenAI itself.
     "openai>=1.60.0",

@@ -44,3 +44,8 @@ STALE_RUN_AFTER = {
     "onboarding_lookup": timedelta(seconds=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS + 300),
     "career_arc_parse": timedelta(seconds=CAREER_ARC_PARSE_TIMEOUT_SECONDS + 300),
 }
+
+# Searches handed to inroad-agents, which starts on one within a minute or two.
+# Untouched past this, agents is down or can't call back: say so, don't spin.
+AGENTS_PICKUP_LIMIT = timedelta(minutes=4)
+AGENTS_SEARCH_KINDS = ("company_match", "founder_customers", "meet_people_find")

@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
+from app.jobs.pipeline_job import failure_of
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.meet_people.services import runs, search_run
@@ -107,5 +108,5 @@ async def run_stage(db: AsyncSession, redis: Any, *, user_id: UUID, run_id: UUID
         )
     except Exception as exc:
         logger.warning("meet people agent stage failed: %s", type(exc).__name__)
-        code = exc.code if isinstance(exc, AppError) else "stage_failed"
-        await _set_status(run_id, status="failed", error=code)
+        code, message = failure_of(exc)
+        await _set_status(run_id, status="failed", error=code, message=message)

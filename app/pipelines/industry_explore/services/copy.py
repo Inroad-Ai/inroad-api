@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.pipelines.industry_explore.db import industries as industries_db
@@ -19,6 +20,11 @@ from app.services.sourcing_client import SourcingError
 logger = logging.getLogger(__name__)
 
 Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def _reason(exc: Exception) -> str:
+    # A database error's text can carry the statement and its values.
+    return type(exc).__name__ if isinstance(exc, SQLAlchemyError) else str(exc)
 
 
 async def copy_new_versions(sessions: Sessions, client: IndustryClient) -> dict[str, Any]:
@@ -33,13 +39,17 @@ async def copy_new_versions(sessions: Sessions, client: IndustryClient) -> dict[
         try:
             detail = await client.get_industry(version.slug)
             async with sessions() as db:
-                written = await industries_db.replace(db, detail)
-                await db.commit()
-        except SourcingError as exc:
+                try:
+                    written = await industries_db.replace(db, detail)
+                    await db.commit()
+                except SQLAlchemyError:
+                    await db.rollback()
+                    raise
+        except (SourcingError, SQLAlchemyError) as exc:
             # Recoverable: the next run asks again; our last copy stays.
             logger.warning(
                 "explore copy failed",
-                extra={"extra_fields": {"industry": version.slug, "reason": str(exc)}},
+                extra={"extra_fields": {"industry": version.slug, "reason": _reason(exc)}},
             )
             failed.append(version.slug)
             continue

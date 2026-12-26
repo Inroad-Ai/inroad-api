@@ -296,6 +296,31 @@ async def test_the_copy_job_reads_only_newer_versions_and_survives_one_failure(d
     assert [i.slug for i in listed.industries] == ["climate-tech", "fintech-mena"]
 
 
+async def test_a_database_error_in_one_industry_never_stops_the_copy(db_session, monkeypatch):
+    from sqlalchemy import text
+
+    await db_session.commit()
+    real_replace = industries_db.replace
+
+    async def half_written(db, detail):
+        written = await real_replace(db, detail)
+        if detail.slug == "health-tech":
+            await db.execute(text("SELECT 1 / 0"))
+        return written
+
+    monkeypatch.setattr(copy.industries_db, "replace", half_written)
+    client = _FakeClient(
+        {
+            "health-tech": _detail(1, slug="health-tech", name="Health tech"),
+            "fintech-mena": _detail(1, slug="fintech-mena", name="Fintech in MENA"),
+        }
+    )
+    report = await copy.copy_new_versions(_sessions(db_session), client)  # type: ignore[arg-type]
+    assert report["copied"] == ["fintech-mena@1"] and report["failed"] == ["health-tech"]
+    listed = await explore.list_industries(db_session)
+    assert [i.slug for i in listed.industries] == ["fintech-mena"]
+
+
 async def test_the_copy_job_is_off_by_default_and_scheduled(monkeypatch):
     from app.core.settings import Settings, settings
 

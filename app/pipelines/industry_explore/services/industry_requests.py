@@ -156,6 +156,9 @@ async def ask(
         return IndustryAskOut(state=found.status)
     if found.slug is None:
         return IndustryAskOut(state="unavailable")
+    # Sourcing drops a place it cannot use and builds worldwide; the history
+    # must not name a country the industry does not have.
+    local = place and (found.name or "").casefold().endswith(f" in {place.casefold()}")
     await requests_db.record(
         db,
         user_id=user_id,
@@ -163,7 +166,7 @@ async def ask(
         slug=found.slug,
         outcome=found.status,
         words=" ".join(words.split()),
-        location=place,
+        location=place if local else None,
     )
     try:
         now = await state(db, found.slug, client)

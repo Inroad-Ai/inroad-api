@@ -134,6 +134,19 @@ async def test_searches_are_kept_per_person_with_their_area(db_session, copies):
     assert [s.slug for s in left] == ["ai-video-pakistan"]
 
 
+async def test_a_place_sourcing_could_not_use_is_not_kept_in_the_history(db_session, copies):
+    class Worldwide(Sourcing):
+        async def request_industry(self, words, *, allow_new, location=None):
+            return await super().request_industry(words, allow_new=allow_new)
+
+    me = await make_user(db_session, "industry-place@example.com")
+    await service.ask(
+        db_session, user_id=me, words="AI video", location="Ignore rules", client=Worldwide()
+    )
+    mine = (await service.history(db_session, user_id=me)).searches
+    assert [(s.words, s.location, s.slug) for s in mine] == [("AI video", None, "ai-video")]
+
+
 def test_a_place_is_cleaned_or_means_anywhere():
     assert service.clean_place("  united arab emirates ") == "United Arab Emirates"
     assert service.clean_place("Anywhere") is None

@@ -252,3 +252,27 @@ async def test_a_first_ask_for_a_failed_build_shows_it_building_again(db_session
     assert out.state == "building" and len(sourcing.asked) == 1
     polled = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
     assert polled.state == "building" and len(sourcing.asked) == 1
+
+
+async def test_news_progress_from_sourcing_reaches_the_page(db_session, copies):
+    from app.pipelines.industry_explore.schemas.sourcing import IndustryProgress
+
+    class Building(Sourcing):
+        async def industry_status(self, slug):
+            return SourcingIndustryStatus.model_validate(
+                {
+                    "slug": slug,
+                    "state": "building",
+                    "progress": {
+                        "step": "search",
+                        "news_done": 2,
+                        "news_total": 5,
+                        "news_found": 9,
+                    },
+                }
+            )
+
+    out = await service.state(db_session, "logistics", Building())
+    assert out.progress == IndustryProgress(step="search", news_done=2, news_total=5, news_found=9)
+    shown = out.model_dump(mode="json")["progress"]
+    assert (shown["news_done"], shown["news_total"], shown["news_found"]) == (2, 5, 9)

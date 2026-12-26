@@ -206,6 +206,10 @@ class IndustryProgress(_Read):
     searches_total: int | None = None
     found_search: int | None = None
     found_wikidata: int | None = None
+    # News searches during the seed: done of total, and the stories found.
+    news_done: int | None = None
+    news_total: int | None = None
+    news_found: int | None = None
     candidates: int | None = None
     sites_read: int | None = None
     sites_total: int | None = None

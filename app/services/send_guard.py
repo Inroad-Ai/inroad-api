@@ -93,6 +93,18 @@ async def _check_blocked(db: AsyncSession, *, user_id: UUID, address: str, domai
         raise _BLOCKED
 
 
+async def check_not_blocked(db: AsyncSession, *, user_id: UUID, email: str) -> None:
+    """For a path that puts a message in front of an address without sending
+    it, such as a Gmail draft."""
+    address, domain = _split(email)
+    if await guard_db.is_blocked(db, user_id=user_id, email=address, domain=domain):
+        raise AppError(
+            "recipient_do_not_contact",
+            "You asked not to contact this address, so no draft was made.",
+            status_code=409,
+        )
+
+
 async def _check_history(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, address: str, now: datetime
 ) -> None:

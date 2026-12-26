@@ -735,3 +735,9 @@ async def test_the_gmail_conversation_of_the_first_email_is_passed_on(db_session
         .values(sent_at=sa.func.now(), gmail_thread_id="thread-1")
     )
     assert await thread() == "thread-1"
+
+
+def test_how_a_company_was_found_is_kept_out_of_the_facts():
+    why = 'Mentions "Data Engineer", "Kubernetes". Looks like your kind of customer. They hire.'
+
+    assert outreach_founder._SEARCH_NOTES.sub("", why).strip() == "They hire."

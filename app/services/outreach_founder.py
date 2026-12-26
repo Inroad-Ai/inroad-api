@@ -118,7 +118,8 @@ _ADVERT = re.compile(
 )
 # How the search found them. True, but ours: the customer should not read it.
 _SEARCH_NOTES = re.compile(
-    r"Found by [^.]*\.|Matches \"[^\"]*\"(?:, \"[^\"]*\")*\.|Raised funding in the last year\."
+    r"Found by [^.]*\.|(?:Matches|Mentions) \"[^\"]*\"(?:, \"[^\"]*\")*\."
+    r"|Looks like your kind of customer\.|Raised funding in the last year\."
 )
 _AMOUNT = re.compile(r"\b(?:dozens|hundreds|thousands|millions)\b", re.IGNORECASE)
 _SIGN_OFF = re.compile(r"\s*\n\s*Regards,\s*\n\s*")

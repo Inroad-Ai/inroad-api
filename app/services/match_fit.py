@@ -116,7 +116,9 @@ _FAMILIES: dict[str, re.Pattern[str]] = {
     ),
     "data_engineering": re.compile(r"data engineer|analytics engineer|\betl\b", re.I),
     "ml": re.compile(
-        r"machine learning|\bml\b|mlops|\bai engineer|data scientist|deep learning|\bnlp\b", re.I
+        r"machine learning|\bml\b|mlops|\bai engineer|data scientist|deep learning|\bnlp\b|"
+        r"computer vision|\bperception\b",
+        re.I,
     ),
     "devops": re.compile(
         r"devops|\bsre\b|site reliability|platform engineer|infrastructure|cloud engineer", re.I

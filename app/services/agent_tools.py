@@ -29,8 +29,10 @@ from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
 from app.outreach_writer import compose
 from app.pipelines.founder_customers.db import founder_products as founder_products_db
+from app.pipelines.founder_customers.services import agent_stages as founder_stages
 from app.pipelines.job_seeker.schemas.readiness import QuestionAnswers
 from app.pipelines.job_seeker.services import readiness as readiness_service
+from app.pipelines.meet_people.services import agent_stage as meet_stage
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.agents import (
     CompanyStatus,
@@ -64,6 +66,7 @@ from app.services import outreach as outreach_service
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services import today as today_service
+from app.services.agent_runs import SEEN
 from app.services.connectors import connections as connections_service
 from app.services.connectors import enrichment
 from app.services.match_fit import experience_years
@@ -355,16 +358,21 @@ async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Pi
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
     if run is None or run.handed_off_to != AGENTS or run.status != "running":
         raise RUN_NOT_HANDED_OFF
+    if not (run.params or {}).get(SEEN):
+        await pipeline_run_db.merge_params(db, user_id=user_id, run_id=run_id, values={SEEN: True})
     return run
 
 
 # Agents' own writer broke (not a refusal of the message): this service writes it.
 _WRITER_FAILED = "writer_failed"
-_FAILURES = {e.code: e.message for e in (compose.NOT_USABLE, outreach_meet.NO_PERSON_CONTEXT)}
+_FAILURES = {e.code: e.message for e in (compose.NOT_USABLE, outreach_meet.NO_PERSON_CONTEXT)} | {
+    "source_failed": "A data source did not answer, so this stopped. Try again in a few minutes.",
+    "save_failed": "The results could not be saved. Try again.",
+}
 
 
 def _failure_message(error_code: str | None) -> str:
-    return _FAILURES.get(error_code or "", "The agent could not finish this run.")
+    return _FAILURES.get(error_code or "", "This did not finish. Try again in a few minutes.")
 
 
 async def _write_it_here(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> None:
@@ -374,6 +382,17 @@ async def _write_it_here(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -
     await dispatch.try_dispatch(db, run)
 
 
+async def _stage_failure(run: PipelineRun) -> str | None:
+    """What a failed search stage said, which tells the person more than the
+    agent's own code does (a rejected key, a feature that is off)."""
+    if run.kind == "meet_people_find":
+        return (await meet_stage.status(run_id=run.id)).get("message")
+    if run.kind == "founder_customers":
+        found = await founder_stages.status(run_id=run.id, stage="search")
+        return found.get("message")
+    return None
+
+
 async def finish_run(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, status: str, error_code: str | None
 ) -> None:
@@ -381,12 +400,11 @@ async def finish_run(
     if run.kind == "outreach_draft" and error_code == _WRITER_FAILED:
         await _write_it_here(db, user_id=user_id, run=run)
         return
+    error = None
+    if status == "failed":
+        error = await _stage_failure(run) or _failure_message(error_code)
     await pipeline_run_db.mark_finished(
-        db,
-        run_id=run_id,
-        status=status,
-        error=_failure_message(error_code) if status == "failed" else None,
-        error_code=error_code,
+        db, run_id=run_id, status=status, error=error, error_code=error_code
     )
     # The "matches ready" email is about company matches, not a founder's customers.
     if status == "completed" and run.goal_id is not None and run.kind == "company_match":

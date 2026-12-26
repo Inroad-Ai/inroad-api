@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -72,6 +73,20 @@ async def lifespan(app: FastAPI):
     install_service_auth(None)
     await shutdown_arq_pool()
     await shutdown_http_client()
+
+
+def validation_message(errors: list[Any]) -> str:
+    """The first problem in words a person can act on: clients show this as is."""
+    if not errors:
+        return "Check what you entered and try again."
+    first = errors[0]
+    reason = str(first.get("msg") or "not accepted").removeprefix("Value error, ")
+    reason = reason.removeprefix("value is not a valid email address: ")
+    names = [p for p in first.get("loc", ()) if isinstance(p, str)]
+    field = names[-1] if names else ""
+    if field in ("", "body", "query", "path", "header"):
+        return reason
+    return f"{field.replace('_', ' ').capitalize()}: {reason}"
 
 
 def create_app() -> FastAPI:
@@ -157,7 +172,7 @@ def create_app() -> FastAPI:
         ]
         return JSONResponse(
             status_code=422,
-            content=error_body("validation_error", "Request validation failed", {"errors": errors}),
+            content=error_body("validation_error", validation_message(errors), {"errors": errors}),
         )
 
     @app.exception_handler(Exception)

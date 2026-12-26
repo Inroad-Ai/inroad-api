@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
@@ -10,7 +10,12 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import FOUNDER_RUN_PER_USER
 from app.db.session import get_db
 from app.journeys.founder import service
-from app.journeys.founder.schemas import FounderProductIn, FounderProductListOut, FounderProductOut
+from app.journeys.founder.schemas import (
+    FounderProductIn,
+    FounderProductListOut,
+    FounderProductOut,
+    NotAFitIn,
+)
 from app.pipelines.founder_customers.schemas.founder import FounderRun
 from app.pipelines.founder_customers.schemas.product_read import ProductReadRun, ProductReadStart
 from app.schemas.pipeline import PipelineRunOut
@@ -72,6 +77,35 @@ async def delete_product(
 ) -> Response:
     await service.delete_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     return Response(status_code=204)
+
+
+@router.put("/{product_id}/not-a-fit", response_model=FounderProductOut)
+async def mark_not_a_fit(
+    goal_id: UUID,
+    product_id: UUID,
+    body: NotAFitIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> FounderProductOut:
+    """Leaves one company out of this product's list and later searches."""
+    product = await service.mark_not_a_fit(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, body=body
+    )
+    return FounderProductOut.model_validate(product)
+
+
+@router.delete("/{product_id}/not-a-fit", response_model=FounderProductOut)
+async def put_back(
+    goal_id: UUID,
+    product_id: UUID,
+    name: str = Query(min_length=1, max_length=200),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> FounderProductOut:
+    product = await service.put_back(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, name=name
+    )
+    return FounderProductOut.model_validate(product)
 
 
 @router.post(

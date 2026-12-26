@@ -15,6 +15,8 @@ from app.db import pipeline_run as pipeline_run_db
 from app.models.pipeline_run import PipelineRun
 
 AGENTS = "inroad-agents"
+# Set on a run's params the first time agents acts on it.
+SEEN = "agents_seen"
 # 409, not 429: inroad-agents reads 409 as "a search is already running".
 RUNS_AT_LIMIT = AppError(
     "runs_at_limit",

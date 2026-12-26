@@ -21,8 +21,9 @@ from app.models.company import Company
 from app.schemas.dossier import Person, PersonRole
 from app.schemas.outreach import OutreachChannel, OutreachDraftEdit
 from app.schemas.people import PersonStage
+from app.schemas.send_guard import DoNotContactIn
 from app.services import outreach as outreach_service
-from app.services import outreach_gmail
+from app.services import outreach_gmail, send_guard
 from app.services import people_records as people_records_service
 from app.services.connectors import connections as connections_service
 from app.services.connectors import gmail_api
@@ -124,6 +125,31 @@ async def test_creates_a_draft_from_the_saved_email_draft(db_session, monkeypatc
     assert request.headers["Authorization"] == "Bearer gmail-access"
     raw = request.read().decode()
     assert '"raw"' in raw
+
+
+@pytest.mark.parametrize(("kind", "value"), [("email", "jane@acme.com"), ("domain", "acme.com")])
+async def test_no_draft_is_made_for_an_address_never_to_be_contacted(
+    db_session, monkeypatch, kind, value
+):
+    user_id, person = await _setup(db_session)
+    await _save_email_draft(db_session, user_id, person.id)
+    await _connect_gmail(db_session, user_id)
+    await send_guard.add_blocked(
+        db_session, user_id=user_id, body=DoNotContactIn(kind=kind, value=value)
+    )
+    captured: list[httpx.Request] = []
+    _patch_gmail(monkeypatch, _ok_handler(captured))
+
+    with pytest.raises(AppError) as error:
+        await outreach_gmail.create_gmail_draft(
+            db_session,
+            user_id=user_id,
+            person_id=person.id,
+            goal_id=await goal_id_for(db_session, user_id),
+        )
+
+    assert error.value.code == "recipient_do_not_contact"
+    assert captured == []
 
 
 async def test_the_message_carries_the_recipient_and_subject(db_session, monkeypatch):

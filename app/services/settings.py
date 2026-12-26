@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.settings import settings
 from app.db import settings as settings_db
 from app.models.user_settings import UserSettings
+from app.outreach_auto import queue as auto_queue
 from app.schemas.settings import (
     FOLLOW_UP_COUNTS,
     FollowUpCadence,
@@ -86,4 +87,10 @@ async def update_settings(
         values["auto_follow_ups"] = auto_follow_ups
     if not values:
         return await get_settings(db, user_id=user_id)
-    return _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))
+    saved = _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))
+    # Switching off stops what is already queued, not only what comes next.
+    if sending_mode is SendingMode.manual:
+        await auto_queue.stop_automatic(db, user_id=user_id)
+    elif auto_follow_ups is False:
+        await auto_queue.stop_automatic(db, user_id=user_id, follow_ups_only=True)
+    return saved

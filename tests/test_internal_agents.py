@@ -809,3 +809,24 @@ async def test_ask_can_pause_or_finish_a_goal_and_resume_it(client, db_session, 
     assert changed.status_code == 200, changed.text
     assert changed.json()["status"] == then
     assert back.status_code == 200 and back.json()["status"] == "active"
+
+
+async def test_a_run_agents_acts_on_is_marked_and_a_failed_one_says_what_happened(
+    client, db_session
+):
+    user = await make_user(db_session, "seen@example.com")
+    goal_id = await goal_id_for(db_session, user)
+    run = await pipeline_run_db.create_handed_off_run(
+        db_session, user_id=user, goal_id=goal_id, kind="company_match", to="inroad-agents"
+    )
+
+    response = await client.post(
+        f"/internal/v1/runs/{run.id}/finish",
+        json={"user_id": str(user), "status": "failed", "error_code": "source_failed"},
+        headers=await cap_for(user),
+    )
+
+    assert response.status_code == 204
+    await db_session.refresh(run)
+    assert run.params == {"agents_seen": True}
+    assert run.error.startswith("A data source did not answer")

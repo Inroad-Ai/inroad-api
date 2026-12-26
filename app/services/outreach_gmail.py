@@ -137,6 +137,7 @@ async def create_gmail_draft(
     outgoing = await _resolve(
         db, user_id=user_id, person_id=person_id, sequence_index=sequence_index, goal_id=goal_id
     )
+    await send_guard.check_not_blocked(db, user_id=user_id, email=outgoing.to)
     draft = await gmail_api.create_draft(
         outgoing.access_token, to=outgoing.to, subject=outgoing.subject, body=outgoing.body
     )

@@ -299,6 +299,34 @@ async def fail_stale_runs(
     return result.rowcount
 
 
+async def fail_unseen_runs(
+    db: AsyncSession,
+    *,
+    to: str,
+    seen_key: str,
+    kinds: tuple[str, ...],
+    older_than: datetime,
+    error: str,
+    error_code: str,
+) -> int:
+    """Fails running runs handed off before `older_than` that the other
+    service never acted on. Across all users, like fail_stale_runs."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.kind.in_(kinds),
+            PipelineRun.status == "running",
+            PipelineRun.handed_off_to == to,
+            PipelineRun.started_at < older_than,
+            PipelineRun.params[seen_key].astext.is_(None),
+        )
+        .values(status="failed", error=error, error_code=error_code, finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return result.rowcount
+
+
 async def lock_user_runs(db: AsyncSession, *, user_id: UUID) -> None:
     """Serialises slot decisions for one user until the transaction ends, so
     two dispatchers cannot both take the last slot."""

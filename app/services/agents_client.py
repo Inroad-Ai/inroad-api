@@ -207,8 +207,10 @@ async def plan_steps(*, user_id: UUID, run_id: UUID) -> list[dict[str, Any]]:
 
 
 async def delete_user(user_id: UUID) -> None:
-    if available():
-        await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")
+    """Raises unless inroad-agents confirms it erased everything."""
+    response = await call("DELETE", f"/v1/users/{user_id}", scope="users:delete")
+    if response.status_code >= 400:
+        raise AGENTS_UNAVAILABLE
 
 
 async def start_outreach(

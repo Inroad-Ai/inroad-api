@@ -23,6 +23,8 @@ AUTH_EMAIL_PER_EMAIL = RateLimit("auth-email:email", limit=3, window_seconds=_HO
 
 # Signed-in, keyed by user.
 CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_seconds=15 * _MINUTE)
+# Checks a password, so it is limited like changing one.
+DELETE_ACCOUNT_PER_USER = RateLimit("delete-account:user", limit=5, window_seconds=15 * _MINUTE)
 
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.

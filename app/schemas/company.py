@@ -136,6 +136,8 @@ class FittingRoleOut(BaseModel):
     match: RoleMatchOut
     # Why it fits, e.g. "remote, open to Pakistan".
     reason: str
+    # When the board says it was posted; null when it does not say.
+    posted_at: datetime | None = None
 
 
 class SkillMatchOut(BaseModel):

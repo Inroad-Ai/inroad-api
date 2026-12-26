@@ -121,6 +121,9 @@ def test_seniority(title, ok):
         (["Backend Engineer"], "Software Engineer", True),
         (["Software Engineer"], "Solutions Engineer, APAC", False),
         (["Solutions Engineer"], "Solutions Engineer, APAC", True),
+        (["Backend Engineer"], "Computer Vision Engineer", False),
+        (["Software Engineer"], "Perception Engineer", False),
+        (["Machine Learning Engineer"], "Computer Vision Engineer", True),
     ],
 )
 def test_role_family(roles, title, ok):

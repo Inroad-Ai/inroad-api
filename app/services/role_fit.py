@@ -31,6 +31,7 @@ class FittingRole:
     match: MatchScore
     # What the posting names, for the Overview's skills-in-demand chart.
     skills: tuple[str, ...] = ()
+    posted_at: datetime | None = None
 
 
 def fitting_roles(
@@ -63,7 +64,13 @@ def fitting_roles(
                 location=verdict.reason,
             )
             role = FittingRole(
-                posting.title, posting.url, verdict.reason, key, match, tuple(posting.skills)
+                posting.title,
+                posting.url,
+                verdict.reason,
+                key,
+                match,
+                tuple(posting.skills),
+                posting.posted_at,
             )
             ranked.append((closeness(posting.title, profile.target_roles), role))
     ranked.sort(key=lambda item: (item[1].key not in rules.liked, -item[1].match.score, -item[0]))

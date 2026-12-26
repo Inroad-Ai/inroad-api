@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import EXPLORE_ASK_PER_USER
+from app.core.rate_limit_policies import EXPLORE_ASK_PER_USER, EXPLORE_INDUSTRY_ASK_PER_USER
 from app.db.session import get_db
 from app.pipelines.industry_explore.schemas.explore import (
     ExploreAskIn,
@@ -59,7 +59,11 @@ async def ask(
     return await ask_service.ask(db, body.question)
 
 
-@router.post("/industries", response_model=IndustryAskOut)
+@router.post(
+    "/industries",
+    response_model=IndustryAskOut,
+    dependencies=[Depends(limit_by_user(EXPLORE_INDUSTRY_ASK_PER_USER))],
+)
 async def ask_for_industry(
     body: IndustryAskIn,
     user_id: UUID = Depends(require_user_id),

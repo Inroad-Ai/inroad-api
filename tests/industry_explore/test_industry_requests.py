@@ -138,3 +138,71 @@ def test_a_place_is_cleaned_or_means_anywhere():
     assert service.clean_place("  united arab emirates ") == "United Arab Emirates"
     assert service.clean_place("Anywhere") is None
     assert service.clean_place("<b>") is None
+
+
+async def test_a_person_over_their_limit_sends_allow_new_false_to_sourcing(db_session, copies):
+    import json
+
+    import httpx
+
+    from app.pipelines.industry_explore.services.industry_client import IndustryClient
+
+    me = await make_user(db_session, "industry-payload@example.com")
+    fake = Sourcing()
+    for words in ("product design", "logistics", "edtech"):
+        await service.ask(db_session, user_id=me, words=words, client=fake)
+
+    sent: list[dict] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "not_found"})
+
+    async def tokens(*, audience: str, scope: str) -> str:
+        return "service-token-not-real"
+
+    client = IndustryClient(
+        "http://sourcing.internal:8001",
+        tokens,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(reply)),
+    )
+    out = await service.ask(db_session, user_id=me, words="Robotics", client=client)
+    assert out.state == "user_limit"
+    assert sent == [{"words": "robotics", "allow_new": False, "location": None}]
+
+
+async def test_asks_that_reach_sourcing_are_rate_limited_per_user(db_session, copies):
+    from app.core.errors import AppError
+    from app.core.rate_limit_policies import EXPLORE_INDUSTRY_REQUEST_PER_USER as policy
+
+    me = await make_user(db_session, "industry-limit@example.com")
+    sourcing = Sourcing(status="not_an_industry")
+    for n in range(policy.limit):
+        await service.ask(db_session, user_id=me, words=f"thing {n}", client=sourcing)
+    with pytest.raises(AppError) as limited:
+        await service.ask(db_session, user_id=me, words="one more", client=sourcing)
+    assert limited.value.status_code == 429 and len(sourcing.asked) == policy.limit
+
+
+async def test_the_industry_route_is_rate_limited_per_user(rate_limit_store):
+    from uuid import uuid4
+
+    import httpx
+
+    from app.core import rate_limit
+    from app.core.rate_limit_policies import EXPLORE_INDUSTRY_ASK_PER_USER as policy
+    from app.core.security import create_access_token
+    from app.main import app
+
+    me = uuid4()
+    rate_limit_store.counts[rate_limit._key(policy, str(me))] = policy.limit
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/explore/industries",
+            json={"words": "robotics"},
+            headers={"Authorization": f"Bearer {create_access_token(me)}"},
+        )
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "rate_limited"

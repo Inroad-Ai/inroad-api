@@ -11,6 +11,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import EXPLORE_INDUSTRY_REQUEST_PER_USER
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.db import requests as requests_db
 from app.pipelines.industry_explore.jobs.copy_industries import JOB_ID as COPY_JOB_ID
@@ -108,6 +110,7 @@ async def ask(
         except SourcingError:
             return IndustryAskOut(state="unavailable", slug=earlier.slug)
     room = await requests_db.count_created(db, user_id=user_id) < MAX_NEW_PER_USER
+    await enforce(EXPLORE_INDUSTRY_REQUEST_PER_USER, str(user_id))
     try:
         found = await client.request_industry(key, allow_new=room, location=place)
     except SourcingError:

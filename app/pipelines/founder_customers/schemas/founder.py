@@ -100,6 +100,26 @@ class Exclude(_Strict):
     kinds: list[ExcludeKind] = Field(default_factory=list)
 
 
+NotAFitReason = Literal[
+    "too_big",
+    "chain",
+    "agency",
+    "competitor",
+    "government",
+    "already_customer",
+    "wrong_kind",
+    "wrong_place",
+    "other",
+]
+
+
+class NotAFit(_Strict):
+    """A company the founder said is wrong, and why."""
+
+    name: ShortText
+    reason: NotAFitReason
+
+
 class FounderProfile(_Strict):
     """Everything the pipeline needs, finished at onboarding. Competitors are
     not part of it: the pipeline finds them."""
@@ -275,6 +295,8 @@ class FounderRun(FounderResultBody):
     created_at: datetime
     finished_at: datetime | None = None
     product: FounderRunProduct
+    # Companies the founder said are not a fit. They are left out of `customers`.
+    left_out: list[NotAFit] = Field(default_factory=list)
     # While the search runs: what it is doing, stage by stage (founder_progress).
     progress: list[dict[str, Any]] = Field(default_factory=list)
     # Every finished search of the product up to this one, newest first. The

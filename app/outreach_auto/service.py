@@ -17,6 +17,7 @@ from app.db import outreach as outreach_db
 from app.outreach_auto import db
 from app.outreach_auto.rules import refusal
 from app.outreach_evidence import service as evidence_service
+from app.pipelines.founder_customers.services import left_out
 from app.schemas.outreach import OutreachChannel
 from app.schemas.settings import SendingMode
 from app.services import agent_sending, outreach_scheduling, people_records
@@ -50,6 +51,8 @@ async def consider_first_message(
     "scheduled", "manual" or the reason it was left."""
     user_settings = await settings_service.get_settings(session, user_id=user_id)
     if user_settings.sending_mode is not SendingMode.automatic:
+        return "manual"
+    if await left_out.is_left_out(session, user_id=user_id, goal_id=goal_id, person_id=person_id):
         return "manual"
     person = await people_records.get_person(
         session, user_id=user_id, goal_id=goal_id, person_id=person_id
@@ -166,6 +169,8 @@ async def consider_follow_up(
     nothing. Returns "scheduled", "manual" or the reason it was left."""
     user_settings = await settings_service.get_settings(session, user_id=user_id)
     if user_settings.sending_mode is not SendingMode.automatic or not user_settings.auto_follow_ups:
+        return "manual"
+    if await left_out.is_left_out(session, user_id=user_id, goal_id=goal_id, person_id=person_id):
         return "manual"
     skip = partial(
         _log,

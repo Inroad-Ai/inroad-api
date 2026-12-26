@@ -57,11 +57,13 @@ async def record(
 
 
 async def touch(db: AsyncSession, *, user_id: UUID, asked: str) -> None:
-    """Searched again: back at the top of the history, and shown if hidden."""
+    """Searched again: back at the top of the history, and shown if hidden.
+    The statement's own time, so it sorts above rows written earlier in the
+    same transaction."""
     await db.execute(
         update(IndustryRequest)
         .where(IndustryRequest.user_id == user_id, IndustryRequest.asked == asked)
-        .values(last_asked_at=func.now(), hidden_at=None)
+        .values(last_asked_at=func.clock_timestamp(), hidden_at=None)
     )
     await db.commit()
 

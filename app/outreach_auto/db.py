@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.outreach_draft import OutreachDraft
 from app.models.outreach_send_log import OutreachSendLog
+from app.models.person import Person
 
 
 async def add_log(
@@ -48,6 +49,17 @@ async def list_log(
         .offset(offset)
     )
     return list(rows), total or 0
+
+
+async def people_named(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, tuple[str, str | None]]:
+    rows = await db.execute(
+        select(Person.id, Person.name, Person.email).where(
+            Person.user_id == user_id, Person.id.in_(person_ids)
+        )
+    )
+    return {person_id: (name, email) for person_id, name, email in rows.all()}
 
 
 async def sent_email_count(db: AsyncSession, *, user_id: UUID) -> int:

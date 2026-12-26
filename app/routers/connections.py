@@ -21,11 +21,13 @@ from app.schemas.connection import (
     ConnectionOut,
     ConnectionProvider,
     ConnectionUpsert,
+    MailboxOut,
     OAuthProvider,
     OAuthReturnTo,
     OAuthStartOut,
 )
 from app.services.connectors import connections as connections_service
+from app.services.connectors import gmail_api
 from app.services.google_oauth import frontend_for
 from app.utils.http_client import get_client
 
@@ -44,6 +46,18 @@ async def list_connections(
 ) -> list[ConnectionOut]:
     connections = await connections_service.list_connection_status(db, user_id=user_id)
     return [ConnectionOut.model_validate(connection) for connection in connections]
+
+
+@router.get("/gmail/mailbox", response_model=MailboxOut)
+async def gmail_mailbox(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MailboxOut:
+    """The account email goes out from, so it can be shown before a send."""
+    token = await connections_service.get_valid_oauth_access_token(
+        db, user_id=user_id, provider="gmail"
+    )
+    return MailboxOut(email=await gmail_api.mailbox_address(token) if token else None)
 
 
 @router.put(

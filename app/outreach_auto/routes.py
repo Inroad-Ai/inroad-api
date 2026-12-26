@@ -26,4 +26,10 @@ async def list_auto_log(
     rows, total = await db.list_log(
         session, user_id=user_id, goal_id=goal_id, limit=limit, offset=offset
     )
-    return SendLogList(items=[SendLogOut.model_validate(r) for r in rows], total=total)
+    named = await db.people_named(session, user_id=user_id, person_ids=[r.person_id for r in rows])
+    items = []
+    for row in rows:
+        item = SendLogOut.model_validate(row)
+        item.person_name, item.email = named.get(row.person_id, (None, None))
+        items.append(item)
+    return SendLogList(items=items, total=total)

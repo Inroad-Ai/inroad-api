@@ -11,6 +11,8 @@ class SendLogOut(BaseModel):
 
     id: UUID
     person_id: UUID
+    person_name: str | None = None
+    email: str | None = None
     sequence_index: int
     action: str
     reason: str

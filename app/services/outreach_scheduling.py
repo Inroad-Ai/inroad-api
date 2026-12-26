@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.models.outreach_draft import OutreachDraft
+from app.outreach_auto import queue as auto_queue
 from app.schemas.outreach import OutreachChannel
 from app.schemas.people import PersonStage
 from app.services import outreach_gmail, people_records
@@ -141,6 +142,15 @@ async def send_due(db: AsyncSession, *, user_id: UUID, now: datetime | None = No
         return False
 
     async def finish(send_at: datetime | None = None, error: str | None = None) -> None:
+        if send_at is not None:
+            await auto_queue.move(
+                db,
+                user_id=user_id,
+                person_id=person_id,
+                sequence_index=sequence_index,
+                planned=planned,
+                moved_to=send_at,
+            )
         await outreach_db.finish_send(
             db,
             user_id=user_id,

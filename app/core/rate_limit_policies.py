@@ -36,6 +36,17 @@ RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 # Ask Inroad turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
+# The Explore question box: a word match now, one model call later (LLD step 10).
+EXPLORE_ASK_PER_USER = RateLimit("explore-ask:user", limit=30, window_seconds=_HOUR)
+# Asking for an industry. The web asks again every 4 seconds while one builds
+# (900 an hour), so the route limit only stops scripted use; each call that
+# reaches sourcing can cost a model call there and has its own lower limit.
+EXPLORE_INDUSTRY_ASK_PER_USER = RateLimit(
+    "explore-industry-ask:user", limit=1800, window_seconds=_HOUR
+)
+EXPLORE_INDUSTRY_REQUEST_PER_USER = RateLimit(
+    "explore-industry-request:user", limit=20, window_seconds=_HOUR
+)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)

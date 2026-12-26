@@ -5,6 +5,7 @@ Safe to send twice: a second call finds what the first made."""
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,13 @@ async def _existing_goal(db: AsyncSession, *, user_id: UUID, journey: str) -> Go
     return next((g for g in goals if g.journey == journey and g.status != "done"), None)
 
 
+def _title(template: str, intent: dict[str, Any]) -> str:
+    try:
+        return template.format(**{k: str(v).strip() for k, v in intent.items()})[:120]
+    except (KeyError, IndexError, ValueError):
+        return ""
+
+
 async def _create_goal(db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn) -> Goal:
     spec = get_journey(body.journey)
     try:
@@ -41,7 +49,10 @@ async def _create_goal(db: AsyncSession, *, user_id: UUID, body: OnboardingCompl
             user_id=user_id,
             body=GoalCreate(
                 journey=body.journey,
-                title=body.title.strip() or spec.default_title or spec.label,
+                title=_title(spec.title_from_intent, body.intent)
+                or body.title.strip()
+                or spec.default_title
+                or spec.label,
                 intent=body.intent,
             ),
         )

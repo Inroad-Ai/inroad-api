@@ -19,7 +19,7 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderRunProduct,
 )
 from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
-from app.pipelines.founder_customers.services import founder_progress, search_history
+from app.pipelines.founder_customers.services import founder_progress, left_out, search_history
 from app.pipelines.founder_customers.services.search_history import FinishedSearch
 
 logger = logging.getLogger(__name__)
@@ -110,9 +110,12 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
     )
     result = FounderResultBody.model_validate(stored) if stored is not None else FounderResultBody()
     combined = search_history.combine(await finished_searches(db, user_id=user_id, run=run))
+    not_a_fit = await left_out.of_run(db, user_id=user_id, run=run)
+    gone = {left.name.casefold() for left in not_a_fit}
     result = result.model_copy(
         update={
-            "customers": combined.customers,
+            # Filtered after numbering, so the other companies keep their numbers.
+            "customers": [c for c in combined.customers if c.name.casefold() not in gone],
             "competitors": combined.competitors,
             "investors": combined.investors,
         }
@@ -134,6 +137,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         product=FounderRunProduct(name=_profile_of(run).product.name),
         progress=progress,
         searches=combined.searches,
+        left_out=not_a_fit,
     )
 
 

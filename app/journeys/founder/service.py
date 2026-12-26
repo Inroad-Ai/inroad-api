@@ -9,10 +9,13 @@ from app.goals import db as goals_db
 from app.goals import runs as goal_runs
 from app.goals import service as goals_service
 from app.journeys.founder.schemas import (
+    KIND_OF_REASON,
+    MAX_LEFT_OUT,
     FounderIntent,
     FounderProductIn,
     FounderProductListOut,
     FounderProductOut,
+    NotAFitIn,
 )
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
@@ -23,9 +26,9 @@ from app.pipelines.founder_customers.core.errors import (
 )
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.models.founder_product import FounderProduct
-from app.pipelines.founder_customers.schemas.founder import FounderRun
+from app.pipelines.founder_customers.schemas.founder import FounderRun, NotAFit
 from app.pipelines.founder_customers.schemas.product_read import ProductReadRun
-from app.pipelines.founder_customers.services import founder_runs, product_reads
+from app.pipelines.founder_customers.services import founder_runs, left_out, product_reads
 
 JOURNEY = "founder"
 # Each product runs its own searches, which spend Olostep and LLM credits.
@@ -88,17 +91,79 @@ async def create_product(
 async def update_product(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, body: FounderProductIn
 ) -> FounderProduct:
-    await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    current = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    stored = FounderIntent.model_validate(current.intent)
+    intent = body.intent.model_copy(update={"not_a_fit": stored.not_a_fit})
+    return await _save_intent(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, intent=intent
+    )
+
+
+async def _save_intent(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, intent: FounderIntent
+) -> FounderProduct:
     product = await products_db.update_product(
         db,
         user_id=user_id,
         goal_id=goal_id,
         product_id=product_id,
-        values={"intent": body.intent.model_dump(mode="json")},
+        values={"intent": intent.model_dump(mode="json")},
     )
     if product is None:
         raise FounderProductNotFound()
     return product
+
+
+async def mark_not_a_fit(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, body: NotAFitIn
+) -> FounderProduct:
+    """Takes the company out of the list, keeps the next search from returning
+    it, and stops any email still waiting to go to it."""
+    await goals_db.lock_user_goals(db, user_id=user_id)
+    product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    intent = FounderIntent.model_validate(product.intent)
+    others = [
+        left for left in intent.not_a_fit if left.name.casefold() != body.name.strip().casefold()
+    ]
+    if len(others) >= MAX_LEFT_OUT:
+        raise AppError(
+            "left_out_full",
+            "You have left out as many companies as we can keep. Put some back first.",
+            status_code=409,
+        )
+    exclude = intent.exclude
+    kind = KIND_OF_REASON.get(body.reason)
+    if body.leave_out_kind and kind and kind not in exclude.kinds:
+        exclude = exclude.model_copy(update={"kinds": [*exclude.kinds, kind]})
+    left = NotAFit(name=body.name, reason=body.reason)
+    saved = await _save_intent(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product_id,
+        intent=intent.model_copy(update={"not_a_fit": [*others, left], "exclude": exclude}),
+    )
+    await left_out.stop_queued(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, name=left.name
+    )
+    await db.refresh(saved)
+    return saved
+
+
+async def put_back(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, name: str
+) -> FounderProduct:
+    await goals_db.lock_user_goals(db, user_id=user_id)
+    product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    intent = FounderIntent.model_validate(product.intent)
+    kept = [left for left in intent.not_a_fit if left.name.casefold() != name.strip().casefold()]
+    return await _save_intent(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product_id,
+        intent=intent.model_copy(update={"not_a_fit": kept}),
+    )
 
 
 async def delete_product(

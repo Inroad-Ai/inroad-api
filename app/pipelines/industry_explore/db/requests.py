@@ -66,6 +66,15 @@ async def touch(db: AsyncSession, *, user_id: UUID, asked: str) -> None:
     await db.commit()
 
 
+async def mark_retried(db: AsyncSession, *, user_id: UUID, asked: str) -> None:
+    await db.execute(
+        update(IndustryRequest)
+        .where(IndustryRequest.user_id == user_id, IndustryRequest.asked == asked)
+        .values(retries=IndustryRequest.retries + 1, retried_at=func.now())
+    )
+    await db.commit()
+
+
 async def history(db: AsyncSession, *, user_id: UUID, limit: int) -> list[IndustryRequest]:
     rows = await db.scalars(
         select(IndustryRequest)

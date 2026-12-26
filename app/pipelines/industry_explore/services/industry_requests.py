@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from app.core.rate_limit_policies import EXPLORE_INDUSTRY_REQUEST_PER_USER
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.db import requests as requests_db
 from app.pipelines.industry_explore.jobs.copy_industries import JOB_ID as COPY_JOB_ID
+from app.pipelines.industry_explore.models.industry_request import IndustryRequest
 from app.pipelines.industry_explore.schemas.explore import (
     ExploreSearch,
     ExploreSearchList,
@@ -35,6 +36,11 @@ MIN_WORDS, MAX_WORDS = 2, 80
 _PLACE = re.compile(r"^[a-z][a-z .,'-]{1,39}$")
 ANYWHERE = frozenset({"anywhere", "worldwide", "global", "any"})
 HISTORY_SIZE = 30
+# Sourcing requeues a failed build when it is asked for it again. The web asks
+# every few seconds while a build runs, so each person's request is sent again
+# at most this often and this many times.
+RETRY_WAIT = timedelta(minutes=30)
+MAX_RETRIES = 2
 
 
 def clean_place(text: str | None) -> str | None:
@@ -89,6 +95,30 @@ async def state(db: AsyncSession, slug: str, client: IndustryClient) -> Industry
     )
 
 
+async def _rebuild(
+    db: AsyncSession,
+    *,
+    request: IndustryRequest,
+    key: str,
+    place: str | None,
+    client: IndustryClient,
+    failed: IndustryAskOut,
+) -> IndustryAskOut:
+    """Asks sourcing for a failed build again, so it requeues it. Its status
+    says failed until the new build starts, so a recent retry shows as building."""
+    building = IndustryAskOut(state="building", slug=request.slug, name=failed.name)
+    if request.retried_at is not None and datetime.now(UTC) - request.retried_at < RETRY_WAIT:
+        return building
+    if request.retries >= MAX_RETRIES:
+        return failed
+    await enforce(EXPLORE_INDUSTRY_REQUEST_PER_USER, str(request.user_id))
+    found = await client.request_industry(key, allow_new=False, location=place)
+    if found.status != "existing" or found.slug != request.slug:
+        return failed
+    await requests_db.mark_retried(db, user_id=request.user_id, asked=request.asked)
+    return building
+
+
 async def ask(
     db: AsyncSession,
     *,
@@ -106,7 +136,12 @@ async def ask(
     if earlier is not None:
         await requests_db.touch(db, user_id=user_id, asked=asked)
         try:
-            return await state(db, earlier.slug, client)
+            now = await state(db, earlier.slug, client)
+            if now.state != "failed":
+                return now
+            return await _rebuild(
+                db, request=earlier, key=key, place=place, client=client, failed=now
+            )
         except SourcingError:
             return IndustryAskOut(state="unavailable", slug=earlier.slug)
     room = await requests_db.count_created(db, user_id=user_id) < MAX_NEW_PER_USER
@@ -131,9 +166,14 @@ async def ask(
         location=place,
     )
     try:
-        return await state(db, found.slug, client)
+        now = await state(db, found.slug, client)
     except SourcingError:
         return IndustryAskOut(state="building", slug=found.slug, name=found.name)
+    if now.state == "failed" and found.status == "existing":
+        # Asking for an industry it has requeues a failed build there.
+        await requests_db.mark_retried(db, user_id=user_id, asked=asked)
+        return IndustryAskOut(state="building", slug=found.slug, name=now.name)
+    return now
 
 
 async def history(db: AsyncSession, *, user_id: UUID) -> ExploreSearchList:

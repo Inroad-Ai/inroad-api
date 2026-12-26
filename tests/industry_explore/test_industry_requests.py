@@ -206,3 +206,49 @@ async def test_the_industry_route_is_rate_limited_per_user(rate_limit_store):
         )
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "rate_limited"
+
+
+async def _age_retry(db_session, me) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.pipelines.industry_explore.models.industry_request import IndustryRequest
+
+    await db_session.execute(
+        update(IndustryRequest)
+        .where(IndustryRequest.user_id == me)
+        .values(retried_at=IndustryRequest.retried_at - service.RETRY_WAIT - timedelta(minutes=1))
+    )
+
+
+async def test_asking_again_for_a_failed_build_requeues_it_a_few_times(db_session, copies):
+    me = await make_user(db_session, "industry-retry@example.com")
+    sourcing = Sourcing()
+    first = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert first.state == "building"
+    sourcing.status, sourcing.state = "existing", "failed"
+
+    again = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert (again.state, again.slug) == ("building", "logistics")
+    assert sourcing.asked == [("logistics", True), ("logistics", False)]
+
+    polled = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert polled.state == "building" and len(sourcing.asked) == 2
+
+    await _age_retry(db_session, me)
+    await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert len(sourcing.asked) == 3
+
+    await _age_retry(db_session, me)
+    given_up = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert given_up.state == "failed" and len(sourcing.asked) == 3
+
+
+async def test_a_first_ask_for_a_failed_build_shows_it_building_again(db_session, copies):
+    me = await make_user(db_session, "industry-retry-first@example.com")
+    sourcing = Sourcing(status="existing", state="failed")
+    out = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert out.state == "building" and len(sourcing.asked) == 1
+    polled = await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    assert polled.state == "building" and len(sourcing.asked) == 1

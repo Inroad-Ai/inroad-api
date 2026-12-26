@@ -18,6 +18,7 @@ from app.core.rate_limit_policies import (
     AUTH_EMAIL_PER_IP,
     AUTH_TOKEN_PER_IP,
     CHANGE_PASSWORD_PER_USER,
+    DELETE_ACCOUNT_PER_USER,
     LOGIN_PER_EMAIL,
     LOGIN_PER_IP,
     SIGNUP_PER_IP,
@@ -27,6 +28,7 @@ from app.db.session import get_db
 from app.schemas.auth import (
     ChangePasswordRequest,
     CurrentUser,
+    DeleteAccountRequest,
     ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,
@@ -39,8 +41,8 @@ from app.schemas.auth import (
     TokenPair,
     VerifyEmailRequest,
 )
+from app.services import account_deletion, google_oauth
 from app.services import auth as auth_service
-from app.services import google_oauth
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -183,6 +185,23 @@ async def change_password(
         current_password=body.current_password,
         new_password=body.new_password,
     )
+
+
+@router.post(
+    "/delete-account",
+    response_model=MessageResponse,
+    dependencies=[Depends(limit_by_user(DELETE_ACCOUNT_PER_USER))],
+)
+async def delete_account(
+    body: DeleteAccountRequest,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """Removes the account and everything held for it. Cannot be undone."""
+    await account_deletion.delete_account(
+        db, user_id=user_id, email=body.email, password=body.password
+    )
+    return MessageResponse(detail="Your account has been deleted.")
 
 
 @router.post("/refresh", response_model=RefreshResponse)

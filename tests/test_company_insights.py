@@ -137,9 +137,10 @@ def test_roles_posted_over_90_days_ago_are_left_out_and_counted():
     )
     undated = RolePosting(title="Backend Engineer", url="https://b/3", **remote)
 
-    assert [r.url for r in fitting_roles(profile, [fresh, old, undated])] == [
-        "https://b/1",
-        "https://b/3",
+    found = fitting_roles(profile, [fresh, old, undated])
+    assert [(r.url, r.posted_at) for r in found] == [
+        ("https://b/1", fresh.posted_at),
+        ("https://b/3", None),
     ]
     assert old_roles([fresh, old, undated]) == 1
     liked = RoleRules(liked=frozenset({role_key(old)}))

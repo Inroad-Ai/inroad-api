@@ -140,7 +140,12 @@ async def get_company_detail(
             "primary_contact": primary_contact,
             "fitting_roles": [
                 FittingRoleOut(
-                    title=f.title, url=f.url, reason=f.reason, key=f.key, match=role_match(f.match)
+                    title=f.title,
+                    url=f.url,
+                    reason=f.reason,
+                    key=f.key,
+                    match=role_match(f.match),
+                    posted_at=f.posted_at,
                 )
                 for f in found.fitting
             ],

@@ -36,6 +36,8 @@ from app.jobs.timeouts import (
     OUTREACH_DRAFT_TIMEOUT_SECONDS,
 )
 from app.journeys.loader import worker_functions
+from app.pipelines.industry_explore.jobs.copy_industries import copy_industries
+from app.pipelines.industry_explore.jobs.copy_industries import cron_job as copy_industries_cron
 from app.services.research_jobs import complete_company_research
 
 
@@ -64,6 +66,7 @@ class WorkerSettings:
         # result: the same job id must be free for the next minute.
         func(send_user_due_job, max_tries=1, keep_result=0),
         func(check_user_replies_job, timeout=300),
+        copy_industries,
         *worker_functions(),
     ]
     cron_jobs = [
@@ -74,6 +77,8 @@ class WorkerSettings:
         check_replies_cron(),
         send_scheduled_cron(),
         run_routines_cron(),
+        # Explore: copies published industries; off unless INROAD_EXPLORE_COPY_ENABLED.
+        copy_industries_cron(),
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

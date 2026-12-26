@@ -50,6 +50,7 @@ from app.routers import (
     research,
     resume,
     review,
+    saved,
     sender_domain,
     tailor,
     today,
@@ -143,6 +144,7 @@ def create_app() -> FastAPI:
     app.include_router(tailor.router)
     app.include_router(founder_brief.router)
     app.include_router(industries.router)
+    app.include_router(saved.router)
     app.include_router(journey_recommendation.router)
     app.include_router(internal_agents.router)
     for journey_router in journey_loader.routers():

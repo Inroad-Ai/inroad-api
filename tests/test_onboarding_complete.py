@@ -78,7 +78,7 @@ async def _count(db, model, user_id) -> int:
 JOURNEYS = [
     ("job_seeker", {}, "Job search"),
     ("founder", {}, "Founder"),
-    ("explore", {"industry": "Climate tech"}, "Explore"),
+    ("explore", {"industry": "Climate tech"}, "Explore Climate tech"),
     ("meet_people", {"who": "Early stage founders", "why": "Learn how they hire"}, "Meet people"),
 ]
 
@@ -231,14 +231,24 @@ async def test_the_goal_is_titled_with_the_persons_sentence(db_session, pool):
     title = "Find my first customers"
 
     out = await complete.complete(
-        db_session, user_id=user_id, body=_body("explore", {"industry": "AI"}, title=f"  {title} ")
+        db_session, user_id=user_id, body=_body("founder", {}, title=f"  {title} ")
     )
     blank = await make_user(db_session, "blank@done.test")
     other = await complete.complete(
-        db_session, user_id=blank, body=_body("explore", {"industry": "AI"}, title="  ")
+        db_session, user_id=blank, body=_body("founder", {}, title="  ")
     )
 
-    assert (out.goal.title, other.goal.title) == (title, "Explore")
+    assert (out.goal.title, other.goal.title) == (title, "Founder")
+
+
+async def test_an_explore_goal_is_named_after_its_industry(db_session, pool):
+    user_id = await make_user(db_session, "industry-title@done.test")
+    out = await complete.complete(
+        db_session,
+        user_id=user_id,
+        body=_body("explore", {"industry": "Health tech"}, title="Explore an industry"),
+    )
+    assert out.goal.title == "Explore Health tech"
 
 
 async def test_a_profile_without_a_goal_is_replaced_by_the_submitted_one(db_session, pool):

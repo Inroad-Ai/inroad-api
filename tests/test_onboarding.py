@@ -22,6 +22,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.jobs import expire_stale_runs, pipeline_job
 from app.jobs import onboarding_lookup as lookup_job
+from app.jobs.timeouts import STALE_RUN_AFTER
 from app.main import app
 from app.models.onboarding_draft import OnboardingDraft
 from app.models.pipeline_run import PipelineRun
@@ -352,6 +353,47 @@ async def test_retry_is_allowed_when_the_lookup_job_died(db_session, queue):
     assert out.lookup_status == "pending" and len(queue) == 2
 
 
+async def _age_run(db_session, run_id: UUID, *, seconds: int, started: bool = False) -> None:
+    then = datetime.now(UTC) - timedelta(seconds=seconds)
+    values = {"created_at": then, "started_at": then, "status": "running"} if started else {}
+    await db_session.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == run_id)
+        .values(**(values or {"created_at": then}))
+    )
+    await db_session.commit()
+
+
+async def test_a_lookup_no_worker_took_shows_failed_and_can_be_retried(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _age_run(db_session, UUID(queue[0][1]), seconds=31)
+
+    shown = await drafts.get_draft(db_session, user_id=user_id)
+    assert shown is not None and shown.lookup_status == "failed"
+    out = await drafts.retry_lookup(db_session, user_id=user_id)
+    assert out.lookup_status == "pending" and len(queue) == 2
+
+
+async def test_a_lookup_queued_a_moment_ago_still_counts_as_running(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _age_run(db_session, UUID(queue[0][1]), seconds=10)
+
+    shown = await drafts.get_draft(db_session, user_id=user_id)
+    assert shown is not None and shown.lookup_status == "pending"
+    with pytest.raises(AppError) as busy:
+        await drafts.retry_lookup(db_session, user_id=user_id)
+    assert busy.value.code == "lookup_in_progress"
+
+
+async def test_a_lookup_running_past_its_limit_can_be_retried(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    limit = int(STALE_RUN_AFTER["onboarding_lookup"].total_seconds())
+    await _age_run(db_session, UUID(queue[0][1]), seconds=limit + 5, started=True)
+
+    out = await drafts.retry_lookup(db_session, user_id=user_id)
+    assert out.lookup_status == "pending" and len(queue) == 2
+
+
 async def test_retry_with_no_draft_is_404(db_session, queue):
     user_id = await make_user(db_session, "none@acme.test")
     with pytest.raises(AppError) as missing:
@@ -551,6 +593,15 @@ async def test_understand_marks_missing_values_and_skips_the_confirm_off_the_job
     )
     assert out.about[0].value == "Not stated" and out.about[2].value == "Not stated"
     assert out.confirm is None
+
+
+async def test_a_founder_read_back_leaves_out_job_search_rows():
+    out = await understand.understand(
+        about="I run olostep.com",
+        goal="customers",
+        provider=FakeProvider(extraction(suggested_journey="founder")),
+    )
+    assert [r.label for r in out.about] == ["Name", "Role", "Location"]
 
 
 async def test_the_read_back_shows_their_own_words_when_nothing_was_picked_out():

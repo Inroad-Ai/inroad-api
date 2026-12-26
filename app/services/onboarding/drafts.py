@@ -12,7 +12,9 @@ from app.core.settings import settings
 from app.db import onboarding_drafts as drafts_db
 from app.db import pipeline_run as pipeline_run_db
 from app.db import profiles as profiles_db
+from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.onboarding_draft import OnboardingDraft
+from app.models.pipeline_run import PipelineRun
 from app.schemas.onboarding import (
     ROW_KEYS,
     ConfirmedAnswers,
@@ -33,6 +35,9 @@ LOOKUP_JOB = "onboarding_lookup_job"
 
 _IN_PROGRESS = AppError("lookup_in_progress", "The lookup is still running.", status_code=409)
 _NO_DRAFT = AppError("onboarding_draft_not_found", "Nothing to look up again.", status_code=404)
+
+# A working worker starts the lookup within seconds. Still waiting after this, no worker took it.
+_PICKUP_LIMIT = timedelta(seconds=30)
 
 
 def _ttl() -> timedelta:
@@ -73,6 +78,20 @@ async def retry_lookup(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut
         raise _NO_DRAFT
     if draft.lookup_status == "pending" and not await _run_failed(db, draft, user_id=user_id):
         raise _IN_PROGRESS
+    stuck = (
+        await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
+        if draft.run_id is not None
+        else None
+    )
+    if stuck is not None and stuck.status in ("pending", "running"):
+        # A stuck run still counts as active, so a new one would not start while it is open.
+        await pipeline_run_db.mark_finished(
+            db,
+            run_id=stuck.id,
+            status="failed",
+            error="The lookup did not finish.",
+            error_code="lookup_stuck",
+        )
     kept = [item for item in draft.found if item.get("key") == "name"]
     await drafts_db.start_draft(db, user_id=user_id, found=kept, ttl=_ttl())
     run = await start_run(
@@ -103,11 +122,23 @@ async def get_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut | 
 
 
 async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID) -> bool:
-    """A job that died leaves the draft pending; its run says it failed."""
+    """A job that died leaves the draft pending; its run says it failed, or it is stuck."""
     if draft.lookup_status != "pending" or draft.run_id is None:
         return False
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
-    return run is not None and run.status == "failed"
+    if run is None:
+        return False
+    return run.status == "failed" or _stuck(run, now=datetime.now(UTC))
+
+
+def _stuck(run: PipelineRun, *, now: datetime) -> bool:
+    """A run no worker took, or one past its time limit, never finishes by itself. The sweep
+    fails it too, but the sweep runs on the same worker, so it never comes when that is down."""
+    if run.status == "pending" and run.started_at is None:
+        return run.created_at < now - _PICKUP_LIMIT
+    if run.status == "running" and run.started_at is not None:
+        return run.started_at < now - STALE_RUN_AFTER[LOOKUP_KIND]
+    return False
 
 
 def present(draft: OnboardingDraft, *, lookup_failed: bool = False) -> OnboardingDraftOut:

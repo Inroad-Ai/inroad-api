@@ -60,6 +60,9 @@ class FounderContactOut(BaseModel):
 class FounderContactIn(BaseModel):
     run_id: UUID
     rank: int
+    # The customer's name as the page showed it. A running search can renumber
+    # its customers between reads, so the name, when sent, picks the customer.
+    name: str | None = Field(default=None, max_length=300)
 
 
 class FounderContactEmailIn(BaseModel):

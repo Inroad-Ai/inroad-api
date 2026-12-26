@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.journeys.founder import service
+from app.pipelines.founder_customers.schemas.founder import Customer
 from app.pipelines.founder_customers.schemas.outreach import FounderContactOut
 from app.pipelines.founder_customers.services import outreach_contacts as contacts
 
@@ -17,13 +18,28 @@ _CUSTOMER_NOT_FOUND = AppError(
 )
 
 
+def _chosen(customers: list[Customer], rank: int, name: str | None) -> Customer | None:
+    """By rank, unless the name says the list was renumbered since the page read it."""
+    by_rank = next((item for item in customers if item.rank == rank), None)
+    if name is None or (by_rank is not None and by_rank.name.casefold() == name.casefold()):
+        return by_rank
+    return next((item for item in customers if item.name.casefold() == name.casefold()), None)
+
+
 async def start_contact(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, run_id: UUID, rank: int
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    product_id: UUID,
+    run_id: UUID,
+    rank: int,
+    name: str | None = None,
 ) -> FounderContactOut:
     run = await service.get_run(
         db, user_id=user_id, goal_id=goal_id, product_id=product_id, run_id=run_id
     )
-    customer = next((item for item in run.customers if item.rank == rank), None)
+    customer = _chosen(run.customers, rank, name.strip() if name else None)
     if customer is None:
         raise _CUSTOMER_NOT_FOUND
     contact = await contacts.save_customer(

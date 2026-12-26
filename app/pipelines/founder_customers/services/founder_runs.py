@@ -19,7 +19,13 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderRunProduct,
 )
 from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
-from app.pipelines.founder_customers.services import founder_progress, left_out, search_history
+from app.pipelines.founder_customers.services import (
+    founder_progress,
+    left_out,
+    live_customers,
+    search_history,
+    write_ahead,
+)
 from app.pipelines.founder_customers.services.search_history import FinishedSearch
 
 logger = logging.getLogger(__name__)
@@ -99,17 +105,35 @@ async def already_found(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Sou
     return search_history.already_found(earlier)
 
 
+async def _live_search(run: PipelineRun, finished: list[FinishedSearch]) -> FinishedSearch | None:
+    """The customers a running search has found so far, as the newest search.
+    None once its result is saved, and for a run that ended without one."""
+    if run.status not in ("pending", "running") or run.id in {s.run_id for s in finished}:
+        return None
+    try:
+        customers = await live_customers.load(run.id)
+    except Exception:  # noqa: BLE001 - a view only; the run reads without it
+        logger.warning("founder live customers not readable", exc_info=True)
+        return None
+    if not customers:
+        return None
+    return FinishedSearch(run.id, None, FounderResultBody(customers=customers))
+
+
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> FounderRun:
     """The run's status and its own counts and notes, with the customers,
     competitors and investors of every finished search up to it. A search
-    still running, or one that failed, keeps showing what came before."""
+    still running also shows the customers it found so far, first; one that
+    failed keeps showing only what came before."""
     if run.kind != KIND:
         raise FounderRunNotFound()
     stored = await founder_results_db.get_founder_result(
         db, user_id=user_id, pipeline_run_id=run.id
     )
     result = FounderResultBody.model_validate(stored) if stored is not None else FounderResultBody()
-    combined = search_history.combine(await finished_searches(db, user_id=user_id, run=run))
+    finished = await finished_searches(db, user_id=user_id, run=run)
+    live = await _live_search(run, finished)
+    combined = search_history.combine(finished if live is None else [live, *finished])
     not_a_fit = await left_out.of_run(db, user_id=user_id, run=run)
     gone = {left.name.casefold() for left in not_a_fit}
     result = result.model_copy(
@@ -136,7 +160,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         finished_at=run.finished_at,
         product=FounderRunProduct(name=_profile_of(run).product.name),
         progress=progress,
-        searches=combined.searches,
+        searches=[s for s in combined.searches if live is None or s.run_id != run.id],
         left_out=not_a_fit,
     )
 
@@ -147,3 +171,4 @@ async def save_result(
     await founder_results_db.save_founder_result(
         db, user_id=user_id, pipeline_run_id=run_id, result=result.model_dump(mode="json")
     )
+    await write_ahead.queue(run_id, user_id)

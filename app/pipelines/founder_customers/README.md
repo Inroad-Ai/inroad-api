@@ -18,6 +18,12 @@ waits for it, and saves one result with competitors and customers. All the searc
 
 `graph/build.py` puts 3 to 7 in order.
 
+While the run goes, each read of sourcing's search keeps the customers found
+so far in Redis (`services/live_customers.py`), and once the search is done its
+whole list, while people and emails are found. Reading the run shows them
+first, as the newest search, until the result is saved; a failed run never
+shows them. They are not listed in `searches` until the search finishes.
+
 ## The endpoints
 
 | Call | What it does |
@@ -99,6 +105,16 @@ is one line in `PROVIDERS`.
    and what was found about them. It checks every draft in code: no pasted
    lines, claims, adverts or numbers that are not in the facts. Three tries,
    then it fails and nothing is saved.
+
+4. When a result is saved, `jobs/write_ahead.py` writes the first message to
+   the run's best 3 customers the founder has not started on
+   (`services/write_ahead.py`). The text and the site it read wait in Redis
+   (`app/services/outreach_founder_ready.py`), never as a draft. Opening the
+   writer then saves that text at once instead of calling the model, if the
+   facts are still the same and it passes the checks; it is used once.
+
+A running search can renumber its customers, so `POST .../outreach` also takes
+the customer's `name`; when sent, it picks the customer if the rank moved.
 
 Nothing is sent by itself.
 

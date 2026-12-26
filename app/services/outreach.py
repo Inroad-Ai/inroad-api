@@ -50,7 +50,7 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import outreach_founder, outreach_meet, people_records
+from app.services import outreach_founder, outreach_founder_ready, outreach_meet, people_records
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -318,6 +318,29 @@ async def _generate(
     raise outreach_founder.NOT_USABLE
 
 
+async def write_first_founder_message(
+    provider: BaseLLMProvider, facts: outreach_founder.FounderFacts
+) -> DraftedOutreach:
+    return await _generate(provider, outreach_founder.first_prompt(facts), facts, "")
+
+
+async def _write_founder(
+    provider: BaseLLMProvider,
+    facts: outreach_founder.FounderFacts,
+    prior: list[OutreachDraft],
+    sequence_index: int,
+) -> DraftedOutreach:
+    if sequence_index == 0:
+        return await write_first_founder_message(provider, facts)
+    also_known = _prior_section(prior)
+    prompt = _FOLLOW_UP_PROMPT.format(
+        step=sequence_index,
+        sections=f"{outreach_founder.sections(facts)}\n\n## Greeting\nStart the email with "
+        f"exactly: {facts.greeting}\n\n{also_known}",
+    )
+    return await _generate(provider, prompt, facts, also_known)
+
+
 async def _ensure_can_draft(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int
 ) -> tuple[Person, list[OutreachDraft]]:
@@ -527,18 +550,12 @@ async def draft_outreach(
     )
     facts = writing.founder
     if facts is not None:
-        sections = outreach_founder.sections(facts)
-        also_known = _prior_section(writing.prior)
-        prompt = (
-            outreach_founder.PROMPT.format(greeting=facts.greeting, sections=sections)
-            if sequence_index == 0
-            else _FOLLOW_UP_PROMPT.format(
-                step=sequence_index,
-                sections=f"{sections}\n\n## Greeting\nStart the email with exactly: "
-                f"{facts.greeting}\n\n{also_known}",
-            )
+        ready = (
+            await outreach_founder_ready.take(user_id, facts.product_id, facts)
+            if sequence_index == 0 and not angle and facts.product_id is not None
+            else None
         )
-        drafted = await _generate(provider, prompt, facts, also_known)
+        drafted = ready or await _write_founder(provider, facts, writing.prior, sequence_index)
     else:
         assert writing.pack is not None
         drafted = await compose_message(

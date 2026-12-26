@@ -34,6 +34,7 @@ async def start_contact(
         product_id=product_id,
         run_id=body.run_id,
         rank=body.rank,
+        name=body.name,
     )
 
 

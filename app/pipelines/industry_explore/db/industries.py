@@ -140,17 +140,34 @@ async def all_industries(db: AsyncSession) -> list[Industry]:
     return list(await db.scalars(select(Industry).order_by(Industry.name)))
 
 
+async def industry_page(db: AsyncSession, *, limit: int, offset: int) -> list[Industry]:
+    query = select(Industry).order_by(Industry.name, Industry.slug).limit(limit).offset(offset)
+    return list(await db.scalars(query))
+
+
+async def count_industries(db: AsyncSession) -> int:
+    return await db.scalar(select(func.count()).select_from(Industry)) or 0
+
+
 async def industry(db: AsyncSession, slug: str) -> Industry | None:
     return await db.get(Industry, slug)
 
 
 async def companies(
-    db: AsyncSession, slug: str, *, domains: Sequence[str] | None = None
+    db: AsyncSession,
+    slug: str,
+    *,
+    domains: Sequence[str] | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[IndustryCompany]:
     query = select(IndustryCompany).where(IndustryCompany.industry_slug == slug)
     if domains is not None:
         query = query.where(IndustryCompany.domain.in_(domains))
-    return list(await db.scalars(query.order_by(IndustryCompany.name, IndustryCompany.domain)))
+    query = query.order_by(IndustryCompany.name, IndustryCompany.domain).offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    return list(await db.scalars(query))
 
 
 async def active_problems(db: AsyncSession, slug: str) -> list[IndustryProblem]:

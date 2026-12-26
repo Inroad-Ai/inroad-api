@@ -210,6 +210,26 @@ async def test_the_problem_page_groups_companies_by_approach(db_session):
     assert [(r.title, r.company_name) for r in page.software_roles] == [("Data Engineer", "Alpha")]
 
 
+async def test_industries_and_their_companies_come_in_bounded_pages(db_session):
+    for slug, name in (("climate-tech", "Climate tech"), ("health-tech", "Health tech")):
+        await industries_db.replace(db_session, _detail(1, slug=slug, name=name))
+    await industries_db.replace(db_session, _detail(1, slug="agritech", name="Agritech"))
+
+    first = await explore.list_industries(db_session, limit=2)
+    assert [i.slug for i in first.industries] == ["agritech", "climate-tech"]
+    assert (first.total, first.limit, first.offset, first.has_more) == (3, 2, 0, True)
+    last = await explore.list_industries(db_session, limit=2, offset=2)
+    assert [i.slug for i in last.industries] == ["health-tech"] and not last.has_more
+
+    page = await explore.get_industry(db_session, "climate-tech", companies_limit=2)
+    assert [c.domain for c in page.companies] == ["alpha.com", "beta.com"]
+    assert page.companies_has_more and page.companies_total == 3
+    rest = await explore.get_industry(
+        db_session, "climate-tech", companies_limit=2, companies_offset=2
+    )
+    assert [c.domain for c in rest.companies] == ["gamma.com"] and not rest.companies_has_more
+
+
 async def test_unknown_pages_are_404s(db_session):
     with pytest.raises(AppError) as missing:
         await explore.get_industry(db_session, "underwater-basket-weaving")
@@ -415,6 +435,38 @@ async def test_saving_is_idempotent_per_user_and_follow_is_for_people(db_session
     assert (await saved_items.list_items(db_session, user_id=me)).items == []
 
 
+async def test_saved_items_are_capped_per_person_and_the_list_says_when_cut(
+    db_session, monkeypatch
+):
+    me = await make_user(db_session, "explore-cap@example.com")
+    other = await make_user(db_session, "explore-cap-2@example.com")
+    monkeypatch.setattr(saved_items, "MAX_SAVED_PER_USER", 2)
+
+    def body(title: str) -> SaveIn:
+        return SaveIn(title=title, href="/explore/climate-tech")
+
+    for key in ("alpha.com", "beta.com"):
+        await saved_items.save(db_session, user_id=me, kind="company", key=key, body=body(key))
+    await saved_items.save(
+        db_session, user_id=me, kind="company", key="alpha.com", body=body("again")
+    )
+    with pytest.raises(AppError) as full:
+        await saved_items.save(
+            db_session, user_id=me, kind="company", key="gamma.com", body=body("Gamma")
+        )
+    assert (full.value.status_code, full.value.code) == (409, "saved_limit")
+    assert "up to 2 items" in full.value.message
+    await saved_items.save(
+        db_session, user_id=other, kind="company", key="gamma.com", body=body("Gamma")
+    )
+
+    whole = await saved_items.list_items(db_session, user_id=me)
+    assert (len(whole.items), whole.total, whole.truncated) == (2, 2, False)
+    monkeypatch.setattr(saved_items, "MAX_LISTED", 1)
+    cut = await saved_items.list_items(db_session, user_id=me)
+    assert (len(cut.items), cut.total, cut.truncated) == (1, 2, True)
+
+
 def test_a_saved_link_must_stay_inside_the_app():
     with pytest.raises(ValueError):
         SaveIn(title="x", href="https://evil.example/")
@@ -478,5 +530,14 @@ async def test_the_routes_need_a_signed_in_user():
         "/api/saved/{kind}/{key}",
     ):
         assert path in paths
+
+    def bounds(path: str) -> dict[str, dict]:
+        params = paths[path]["get"]["parameters"]
+        return {p["name"]: p["schema"] for p in params if p["in"] == "query"}
+
+    assert bounds("/api/explore")["limit"]["maximum"] == explore.INDUSTRY_PAGE_MAX
+    assert bounds("/api/explore/{industry}")["companies_limit"]["maximum"] == (
+        explore.COMPANY_PAGE_MAX
+    )
     assert "post" in paths["/api/explore/ask"]
     assert "post" in paths["/api/explore/industries"]

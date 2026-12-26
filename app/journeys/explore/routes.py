@@ -43,9 +43,12 @@ _KIND_PARAM = {"funding": "funding", "hiring": "hiring", "launches": "launch"}
 
 @router.get("", response_model=IndustryList)
 async def list_industries(
-    _: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+    limit: int = Query(explore.INDUSTRY_PAGE, ge=1, le=explore.INDUSTRY_PAGE_MAX),
+    offset: int = Query(0, ge=0),
+    _: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
 ) -> IndustryList:
-    return await explore.list_industries(db)
+    return await explore.list_industries(db, limit=limit, offset=offset)
 
 
 @router.post(
@@ -128,10 +131,14 @@ async def get_feed(
 @router.get("/{industry}", response_model=IndustryOut)
 async def get_industry(
     industry: str = Path(..., pattern=SLUG),
+    companies_limit: int = Query(explore.COMPANY_PAGE, ge=1, le=explore.COMPANY_PAGE_MAX),
+    companies_offset: int = Query(0, ge=0),
     _: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> IndustryOut:
-    return await explore.get_industry(db, industry)
+    return await explore.get_industry(
+        db, industry, companies_limit=companies_limit, companies_offset=companies_offset
+    )
 
 
 @router.get("/{industry}/people", response_model=PeopleOut)

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,27 @@ async def list_items(db: AsyncSession, *, user_id: UUID, limit: int) -> list[Sav
         .limit(limit)
     )
     return list(rows)
+
+
+async def count(db: AsyncSession, *, user_id: UUID) -> int:
+    return (
+        await db.scalar(
+            select(func.count()).select_from(SavedItem).where(SavedItem.user_id == user_id)
+        )
+        or 0
+    )
+
+
+async def exists(db: AsyncSession, *, user_id: UUID, kind: str, key: str, relation: str) -> bool:
+    found = await db.scalar(
+        select(SavedItem.id).where(
+            SavedItem.user_id == user_id,
+            SavedItem.kind == kind,
+            SavedItem.key == key,
+            SavedItem.relation == relation,
+        )
+    )
+    return found is not None
 
 
 async def save(

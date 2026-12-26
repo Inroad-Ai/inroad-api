@@ -36,6 +36,9 @@ from app.pipelines.industry_explore.schemas.sourcing import (
 
 # The feed opens on the last 30 days (PDF 10, E-06); older days on scroll.
 FEED_WINDOW_DAYS = 30
+# Page sizes: the defaults are what a page shows, the maximums are hard caps.
+INDUSTRY_PAGE, INDUSTRY_PAGE_MAX = 100, 200
+COMPANY_PAGE, COMPANY_PAGE_MAX = 100, 500
 
 _NO_INDUSTRY = AppError("industry_not_found", "We do not cover that industry yet.", status_code=404)
 _NO_PROBLEM = AppError("problem_not_found", "No such problem in this industry.", status_code=404)
@@ -67,9 +70,11 @@ def _card(c: IndustryCompany) -> CompanyCard:
     )
 
 
-async def list_industries(db: AsyncSession) -> IndustryList:
+async def list_industries(
+    db: AsyncSession, *, limit: int = INDUSTRY_PAGE, offset: int = 0
+) -> IndustryList:
     cards = []
-    for row in await industries_db.all_industries(db):
+    for row in await industries_db.industry_page(db, limit=limit, offset=offset):
         counts = PublishedCounts.model_validate(row.counts)
         cards.append(
             IndustryCard(
@@ -83,14 +88,26 @@ async def list_industries(db: AsyncSession) -> IndustryList:
                 version=row.version,
             )
         )
-    return IndustryList(industries=cards)
+    total = await industries_db.count_industries(db)
+    return IndustryList(
+        industries=cards,
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=offset + len(cards) < total,
+    )
 
 
-async def get_industry(db: AsyncSession, slug: str) -> IndustryOut:
+async def get_industry(
+    db: AsyncSession, slug: str, *, companies_limit: int = COMPANY_PAGE, companies_offset: int = 0
+) -> IndustryOut:
     row = await _industry(db, slug)
     counts = PublishedCounts.model_validate(row.counts)
     problems = await industries_db.active_problems(db, slug)
-    companies = await industries_db.companies(db, slug)
+    # One more than the page, to know whether another page follows.
+    companies = await industries_db.companies(
+        db, slug, limit=companies_limit + 1, offset=companies_offset
+    )
     primer = await industries_db.primer(db, slug)
     return IndustryOut(
         slug=row.slug,
@@ -114,7 +131,10 @@ async def get_industry(db: AsyncSession, slug: str) -> IndustryOut:
             for p in problems
         ],
         problems_shown_first=row.problems_shown_first,
-        companies=[_card(c) for c in companies],
+        companies=[_card(c) for c in companies[:companies_limit]],
+        companies_limit=companies_limit,
+        companies_offset=companies_offset,
+        companies_has_more=len(companies) > companies_limit,
         primer_ready=primer is not None and primer.status == "ready",
         missing=row.missing,
         notes=row.notes,

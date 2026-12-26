@@ -35,6 +35,11 @@ class IndustryCard(BaseModel):
 
 class IndustryList(BaseModel):
     industries: list[IndustryCard]
+    # Every industry we have; the page is `industries`, from `offset`.
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
 
 
 class CompanyCard(BaseModel):
@@ -75,7 +80,12 @@ class IndustryOut(BaseModel):
     read_on: date
     problems: list[ProblemCard]
     problems_shown_first: int
+    # One page of the companies, from `companies_offset`; pass
+    # companies_offset + companies_limit for the next while companies_has_more.
     companies: list[CompanyCard]
+    companies_limit: int
+    companies_offset: int
+    companies_has_more: bool
     primer_ready: bool
     missing: list[str]
     notes: list[str]

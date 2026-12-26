@@ -36,4 +36,8 @@ class SavedItemOut(BaseModel):
 
 
 class SavedList(BaseModel):
+    # Newest first, at most the first 500.
     items: list[SavedItemOut]
+    # Everything this person saved or follows; more than len(items) when truncated.
+    total: int
+    truncated: bool

@@ -777,6 +777,7 @@ async def waiting_for_review(
             subject=draft.subject,
             body=draft.body,
             created_at=draft.created_at,
+            email=person.email,
             evidence=badge_for(person, sources.get(person.id, []), company),
         )
         for draft, person, company in rows

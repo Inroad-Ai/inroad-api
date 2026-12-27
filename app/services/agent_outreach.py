@@ -26,7 +26,7 @@ from app.schemas.agents import (
 )
 from app.schemas.outreach import DraftedOutreach, OutreachChannel
 from app.services import outreach as outreach_service
-from app.services import outreach_founder
+from app.services import outreach_founder, writing_rules
 
 # A closing line of its own, the way an email is signed.
 _SIGN_OFF = re.compile(
@@ -60,6 +60,7 @@ async def brief(
     if writing.founder is not None:
         founder = replace(writing.founder, sender="")
         sender, greeting = outreach_founder.sections(founder), founder.greeting
+        sender += await writing_rules.load(db, user_id=user_id)
     elif writing.pack is not None:
         facts = [
             OutreachFact(
@@ -84,7 +85,9 @@ async def brief(
         ask_rules=writing.purpose.ask_rules,
         facts=facts,
         sender=sender,
-        style=await learning.style_section(db, user_id=user_id),
+        style=await writing_rules.add_to(
+            db, user_id=user_id, style=await learning.style_section(db, user_id=user_id)
+        ),
         greeting=greeting,
         earlier=[
             EarlierMessage(sequence_index=d.sequence_index, subject=d.subject, body=d.body)

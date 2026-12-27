@@ -50,7 +50,7 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import outreach_founder, outreach_meet, people_records
+from app.services import outreach_founder, outreach_meet, people_records, writing_rules
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -530,6 +530,7 @@ async def draft_outreach(
     facts = writing.founder
     if facts is not None:
         sections = outreach_founder.sections(facts)
+        sections += await writing_rules.load(db, user_id=user_id)
         also_known = _prior_section(writing.prior)
         prompt = (
             outreach_founder.PROMPT.format(greeting=facts.greeting, sections=sections)
@@ -545,7 +546,9 @@ async def draft_outreach(
         assert writing.pack is not None
         drafted = await compose_message(
             provider,
-            style=await learning.style_section(db, user_id=user_id),
+            style=await writing_rules.add_to(
+                db, user_id=user_id, style=await learning.style_section(db, user_id=user_id)
+            ),
             purpose=writing.purpose,
             pack=writing.pack,
             person_name=writing.person.name,

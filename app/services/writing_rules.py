@@ -20,3 +20,9 @@ def section(rules: list[str]) -> str:
 async def load(db: AsyncSession, *, user_id: UUID) -> str:
     row = await settings_db.get_settings_by_user_id(db, user_id=user_id)
     return section(list(row.writing_rules or [])) if row else ""
+
+
+async def add_to(db: AsyncSession, *, user_id: UUID, style: str) -> str:
+    """The learnt style with the rules after it; the style alone with none."""
+    rules = await load(db, user_id=user_id)
+    return (style + rules).lstrip() if rules else style

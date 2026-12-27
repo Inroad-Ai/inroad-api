@@ -66,6 +66,7 @@ class UserSettingsOut(BaseModel):
     sending_mode: SendingMode
     auto_follow_ups: bool
     routine: RoutineOut
+    writing_rules: list[str] = Field(default_factory=list)
 
 
 class UserSettingsUpdate(BaseModel):
@@ -77,3 +78,14 @@ class UserSettingsUpdate(BaseModel):
     sending_mode: SendingMode | None = None
     auto_follow_ups: bool | None = None
     routine: RoutineUpdate | None = None
+    writing_rules: list[str] | None = Field(default=None, max_length=10)
+
+    @field_validator("writing_rules")
+    @classmethod
+    def _clean_rules(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        rules = [" ".join(rule.split()) for rule in value]
+        if not all(1 <= len(rule) <= 200 for rule in rules):
+            raise ValueError("Each rule needs 1 to 200 characters")
+        return list(dict.fromkeys(rules))

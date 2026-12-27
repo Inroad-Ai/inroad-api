@@ -46,6 +46,7 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
             timezone=row.timezone if row else "UTC",
             daily_limit=row.routine_daily_limit if row else _DEFAULT_ROUTINE_LIMIT,
         ),
+        writing_rules=list(row.writing_rules or []) if row else [],
     )
 
 
@@ -66,6 +67,7 @@ async def update_settings(
     sending_mode: SendingMode | None = None,
     auto_follow_ups: bool | None = None,
     routine: RoutineUpdate | None = None,
+    writing_rules: list[str] | None = None,
 ) -> UserSettingsOut:
     """Changes only what is given. Turning opportunity alerts on or off takes
     effect at the next opportunity sync (jobs/sync_opportunities.py)."""
@@ -85,6 +87,8 @@ async def update_settings(
         values["sending_mode"] = sending_mode.value
     if auto_follow_ups is not None:
         values["auto_follow_ups"] = auto_follow_ups
+    if writing_rules is not None:
+        values["writing_rules"] = writing_rules
     if not values:
         return await get_settings(db, user_id=user_id)
     saved = _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))

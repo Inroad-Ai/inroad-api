@@ -1,0 +1,103 @@
+"""Meetings and replies for one person of a meet people goal. Mounted on the
+journey's router (routes.py)."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import MEET_PEOPLE_WRITE_PER_USER
+from app.db.session import get_db
+from app.journeys.meet_people import service
+from app.pipelines.meet_people.schemas.conversations import (
+    Meeting,
+    MeetingIn,
+    OutcomeIn,
+    Reply,
+    ReplyIn,
+    Summary,
+    SummaryIn,
+)
+from app.pipelines.meet_people.services import conversations
+
+router = APIRouter(prefix="/people/{person_id}")
+_PAID = [Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))]
+
+
+@router.put("/meeting", response_model=Meeting)
+async def put_meeting(
+    goal_id: UUID,
+    person_id: UUID,
+    body: MeetingIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Meeting:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await conversations.plan(db, person=person, body=body)
+
+
+@router.delete("/meeting", status_code=204)
+async def delete_meeting(
+    goal_id: UUID,
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    await conversations.remove(db, person=person)
+    return Response(status_code=204)
+
+
+@router.post("/meeting/prep", response_model=Meeting, dependencies=_PAID)
+async def post_prep(
+    goal_id: UUID,
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Meeting:
+    goal, person = await service.meet_person(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id
+    )
+    return await conversations.prepare(db, goal=goal, person=person)
+
+
+@router.post("/meeting/summary", response_model=Summary, dependencies=_PAID)
+async def post_summary(
+    goal_id: UUID,
+    person_id: UUID,
+    body: SummaryIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Summary:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await conversations.summarise(db, person=person, notes=body.notes)
+
+
+@router.put("/meeting/outcome", response_model=Meeting)
+async def put_outcome(
+    goal_id: UUID,
+    person_id: UUID,
+    body: OutcomeIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Meeting:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await conversations.record_outcome(db, person=person, body=body)
+
+
+@router.post("/reply", response_model=Reply, dependencies=_PAID)
+async def post_reply(
+    goal_id: UUID,
+    person_id: UUID,
+    body: ReplyIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Reply:
+    goal, person = await service.meet_person(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id
+    )
+    return await conversations.reply(db, goal=goal, person=person, body=body)

@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,18 +34,30 @@ async def meetings_by_person(
 async def upsert_meeting(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, values: dict[str, Any]
 ) -> Meeting:
-    statement = (
-        insert(Meeting)
-        .values(user_id=user_id, goal_id=goal_id, person_id=person_id, **values)
-        .on_conflict_do_update(
-            index_elements=[Meeting.person_id],
-            set_={**values, "updated_at": func.now()},
-            where=Meeting.user_id == user_id,
-        )
-        .returning(Meeting)
+    """Changes only `values`. A new meeting needs starts_at among them: the
+    others change one that exists, so they update before they would insert."""
+    options = {"populate_existing": True}
+    changed = await db.execute(
+        update(Meeting)
+        .where(Meeting.user_id == user_id, Meeting.person_id == person_id)
+        .values(**values, updated_at=func.now())
+        .returning(Meeting),
+        execution_options=options,
     )
-    result = await db.execute(statement, execution_options={"populate_existing": True})
-    meeting = result.scalar_one()
+    meeting = changed.scalar_one_or_none()
+    if meeting is None:
+        created = await db.execute(
+            insert(Meeting)
+            .values(user_id=user_id, goal_id=goal_id, person_id=person_id, **values)
+            .on_conflict_do_update(
+                index_elements=[Meeting.person_id],
+                set_={**values, "updated_at": func.now()},
+                where=Meeting.user_id == user_id,
+            )
+            .returning(Meeting),
+            execution_options=options,
+        )
+        meeting = created.scalar_one()
     await db.commit()
     return meeting
 

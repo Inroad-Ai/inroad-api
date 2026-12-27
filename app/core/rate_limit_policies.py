@@ -57,6 +57,8 @@ FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_H
 MEET_PEOPLE_RUN_PER_USER = RateLimit(
     "meet-people-run:user", limit=settings.meet_people_runs_per_day, window_seconds=24 * _HOUR
 )
+# A preparation, summary, reply or introduction: one model call each.
+MEET_PEOPLE_WRITE_PER_USER = RateLimit("meet-people-write:user", limit=40, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.

@@ -173,6 +173,8 @@ class ResultItem(BaseModel):
     stage: str | None = None
     person: str | None = None
     person_title: str | None = None
+    # A saved person of the goal, to open or write to.
+    person_id: UUID | None = None
     has_email: bool = False
 
 

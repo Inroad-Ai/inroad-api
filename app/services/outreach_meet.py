@@ -80,8 +80,11 @@ def sender_sections(profile: Profile, intent: dict[str, Any] | None) -> str:
         + _line("Summary", resume.summary)
         + _line("Skills", ", ".join(resume.skills[:_MAX_SKILLS]))
     )
-    meeting = _line("Who they want to meet", wants.get("who")) + _line(
-        "Why they want to meet them", wants.get("why")
+    meeting = (
+        # A general goal says only what the person wants.
+        _line("What they want", wants.get("what"))
+        + _line("Who they want to meet", wants.get("who"))
+        + _line("Why they want to meet them", wants.get("why"))
     )
     return _section("Sender", body.strip()) + _section(
         "What the sender wants from the meeting", meeting.strip()

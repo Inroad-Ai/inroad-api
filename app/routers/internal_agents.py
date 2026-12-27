@@ -17,6 +17,7 @@ from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
+from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.founder_customers.services import agent_stages
 from app.pipelines.job_seeker.services import agent_search
 from app.pipelines.meet_people.services import agent_stage as meet_stage
@@ -560,10 +561,14 @@ async def open_founder_run(
 async def open_meet_people_run(
     user_id: UUID,
     goal_id: UUID,
+    words: MeetPeopleIntent | None = None,
     find_more: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ) -> AgentRunOut:
-    run = await meet_stage.open_run(db, user_id=user_id, goal_id=goal_id, find_more=find_more)
+    """`words` says who to look for on a general goal; a meet people goal uses its own."""
+    run = await meet_stage.open_run(
+        db, user_id=user_id, goal_id=goal_id, find_more=find_more, words=words
+    )
     return AgentRunOut(run_id=run.id)
 
 

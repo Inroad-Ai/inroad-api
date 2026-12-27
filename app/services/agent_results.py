@@ -112,6 +112,7 @@ async def _found_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> li
             stage=person.stage,
             person=person.name,
             person_title=person.title,
+            person_id=person.id,
             has_email=bool(person.email),
         )
         for person, sources in found[:_LIMIT]

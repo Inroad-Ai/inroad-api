@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import GOAL_RESEARCH_PER_USER
+from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.goals.schemas import GoalOut
 from app.models.goal import Goal
+from app.pipelines.meet_people.services import runs as meet_runs
 from app.schemas.agents import PlanStatusOut, ResearchOut, SuggestionOut
 from app.services import agent_capability, agent_handoff, agent_results, agents_client
 
@@ -51,8 +53,19 @@ async def start_on_create(*, user_id: UUID, goal: Goal | GoalOut) -> None:
         logger.warning("goal research not started for user %s: %s", user_id, exc.code)
 
 
-async def restart_on_edit(*, user_id: UUID, goal: Goal) -> None:
+async def _stop_people_search(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> None:
+    """The search running for the goal as it was: whoever it finds is for the old goal."""
+    run = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=meet_runs.KIND
+    )
+    if run is not None:
+        await meet_runs.stop_run(db, user_id=user_id, run=run, keep=False)
+
+
+async def restart_on_edit(db: AsyncSession, *, user_id: UUID, goal: Goal) -> None:
     """Never raises: the edit is saved, and the goal page can run the research."""
+    if goal.journey == "general":
+        await _stop_people_search(db, user_id=user_id, goal_id=goal.id)
     if goal.journey not in AGENT_ONLY or goal.status != "active" or not agent_handoff.enabled():
         return
     try:

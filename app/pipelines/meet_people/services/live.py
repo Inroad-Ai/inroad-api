@@ -8,6 +8,8 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import anyio
+
 from app.pipelines.meet_people.schemas.meet import MeetPeopleRun
 
 logger = logging.getLogger(__name__)
@@ -42,7 +44,10 @@ async def follow(
             return
         await asyncio.sleep(poll)
         try:
-            run = await read()
+            # Leaving the page cancels the stream. Cancelling a read midway would
+            # also cancel the clean up of its database connection.
+            with anyio.CancelScope(shield=True):
+                run = await read()
         except Exception as exc:  # noqa: BLE001 - the response has started; the web app reads the run itself
             logger.warning("meet people stream ended early: %s", type(exc).__name__)
             return

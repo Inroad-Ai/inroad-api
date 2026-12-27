@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
+import anyio
+
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.meet_people.schemas.meet import MeetPeopleRun
 from app.pipelines.meet_people.schemas.sourcing import SourcingFoundPerson, SourcingPlan
@@ -79,6 +81,29 @@ async def test_the_stream_sends_each_change_once_and_ends_with_the_run():
 
     sent = [json.loads(e.removeprefix("data: "))["status"] for e in events]
     assert sent == ["running", "completed"]
+
+
+async def test_leaving_the_stream_lets_the_read_in_flight_finish():
+    going = MeetPeopleRun(run_id=uuid4(), status="running")
+    started, finished = anyio.Event(), False
+
+    async def read():
+        nonlocal finished
+        started.set()
+        await anyio.sleep(0.05)
+        finished = True
+        return going
+
+    async def watch():
+        async for _ in live.follow(going, read, poll=0, keep_alive=60):
+            pass
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(watch)
+        await started.wait()
+        group.cancel_scope.cancel()
+
+    assert finished
 
 
 async def test_a_read_that_fails_ends_the_stream_quietly():

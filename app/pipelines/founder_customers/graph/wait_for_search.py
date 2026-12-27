@@ -1,5 +1,6 @@
 """Node: waits for sourcing to finish the search and turns its answer into
-the founder result."""
+the founder result. The customers found so far are kept for the run on the
+way, so the founder sees them before the result is saved."""
 
 from __future__ import annotations
 
@@ -7,7 +8,12 @@ import logging
 from typing import Any
 
 from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.services import founder_progress, founder_search
+from app.pipelines.founder_customers.schemas.founder import Customer
+from app.pipelines.founder_customers.services import (
+    founder_progress,
+    founder_search,
+    live_customers,
+)
 from app.pipelines.step_logging import logged_step
 
 logger = logging.getLogger(__name__)
@@ -23,5 +29,17 @@ async def wait_for_search(state: FounderCustomersState) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - progress is a view; the search goes on without it
             logger.warning("founder search progress not saved", exc_info=True)
 
-    search = await founder_search.wait_for_search(state.sourcing, state.search, on_progress=keep)
-    return {"search": search, "result": founder_search.to_result(search)}
+    async def show(customers: list[Customer]) -> None:
+        try:
+            await live_customers.save(state.pipeline_run_id, customers)
+        except Exception:  # noqa: BLE001 - a view only; the saved result follows
+            logger.warning("founder live customers not saved", exc_info=True)
+
+    search = await founder_search.wait_for_search(
+        state.sourcing, state.search, on_progress=keep, on_customers=show
+    )
+    result = founder_search.to_result(search)
+    # Finding people and emails comes next; the founder sees the list meanwhile.
+    if result.customers:
+        await show(result.customers)
+    return {"search": search, "result": result}

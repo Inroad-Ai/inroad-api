@@ -30,6 +30,22 @@ async def get_by_key(
     return result.scalar_one_or_none()
 
 
+async def list_by_keys(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, customer_keys: list[str]
+) -> list[FounderContact]:
+    if not customer_keys:
+        return []
+    result = await db.execute(
+        select(FounderContact).where(
+            FounderContact.user_id == user_id,
+            FounderContact.goal_id == goal_id,
+            FounderContact.product_id == product_id,
+            FounderContact.customer_key.in_(customer_keys),
+        )
+    )
+    return list(result.scalars().all())
+
+
 async def get_by_person(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID
 ) -> FounderContact | None:

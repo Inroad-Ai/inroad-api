@@ -15,10 +15,10 @@ CheckResult = Literal["match", "partial", "unknown", "no"]
 
 
 class FitCheck(BaseModel):
-    """One part of a fit score: did the person's role, field or place match,
+    """One part of a fit score: did the person's role, field, place or subject match,
     the words that show it, and the points it gave."""
 
-    criterion: Literal["role", "field", "place"]
+    criterion: Literal["role", "field", "place", "subject"]
     result: CheckResult
     evidence: str
     points: int

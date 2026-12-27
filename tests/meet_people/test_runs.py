@@ -363,8 +363,9 @@ async def test_dismissed_contacted_and_never_contact_people_are_removed(
         db_session, user_id=user_id, goal_id=goal.id, run_id=second.run_id
     )
 
-    # Only people turned down or contacted are skipped, turned down first.
-    assert fake.sent[-1]["skip_names"] == ["Ayesha Khan", "Bilal Ahmed"]
+    # Their organizations are known, so sourcing is not asked to skip by name:
+    # that would also drop a namesake elsewhere. The checks here remove them.
+    assert fake.sent[-1]["skip_names"] == []
     # People from the earlier search are found again, stored once per goal.
     assert {p.name for p in result.people} == {"Sara Malik", "Usman Tariq", "Hina Raza"}
     assert not any(p.is_new for p in result.people) and result.no_new_people

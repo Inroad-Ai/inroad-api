@@ -7,10 +7,24 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from app.pipelines.meet_people.schemas.meet import Candidate
 
 MAX_PER_ORG = 3
+
+_LEGAL_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|gmbh|corp|co|pvt|private)\b")
+
+
+@dataclass(frozen=True)
+class Known:
+    """Someone already in this goal. `status` is "dismissed" (turned down),
+    "contacted" (the user acts on them) or "saved" (found by an earlier search)."""
+
+    name: str
+    status: str
+    org: str | None = None
+    domain: str | None = None
 
 
 def norm_name(name: str) -> str:
@@ -25,6 +39,29 @@ def names_person(name: str, quote: str) -> bool:
         return False
     pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
     return re.search(pattern, quote, re.IGNORECASE) is not None
+
+
+def _org_words(org: str | None) -> str:
+    words = " ".join(re.findall(r"[^\W_]+", (org or "").lower()))
+    return " ".join(_LEGAL_SUFFIX.sub(" ", words).split())
+
+
+def differs(known: Known, person: Candidate) -> bool:
+    """Two people with one name: true only when an organization or domain is
+    known for both and none of them agrees."""
+    pairs = [
+        (_org_words(known.org), _org_words(person.org)),
+        ((known.domain or "").lower(), (person.org_domain or "").lower()),
+    ]
+    compared = [(a, b) for a, b in pairs if a and b]
+    return bool(compared) and all(a != b for a, b in compared)
+
+
+def status_of(known: list[Known], person: Candidate) -> str | None:
+    """The strictest thing already known about this person, or None."""
+    name = norm_name(person.name)
+    found = {k.status for k in known if norm_name(k.name) == name and not differs(k, person)}
+    return next((s for s in ("dismissed", "contacted", "saved") if s in found), None)
 
 
 def _org(person: Candidate) -> str:
@@ -70,19 +107,18 @@ def dedupe(people: list[Candidate], removed: Counter[str]) -> list[Candidate]:
 async def gate(
     people: list[Candidate],
     *,
-    known: dict[str, str],
+    known: list[Known],
     is_blocked: Callable[[str | None, str | None], Awaitable[bool]],
     removed: Counter[str],
     max_per_org: int = MAX_PER_ORG,
 ) -> list[Candidate]:
-    """`known` maps a normalized name already in this goal to "dismissed"
-    (turned down), "contacted" (the user acts on them) or "saved" (found by
-    an earlier search: kept, and stored once per goal by the save).
+    """`known` is who is already in this goal. A "saved" one is kept, and
+    stored once per goal by the save.
     `is_blocked(email, domain)` asks do_not_contact."""
     per_org: Counter[str] = Counter()
     kept: list[Candidate] = []
     for person in people:
-        status = known.get(norm_name(person.name))
+        status = status_of(known, person)
         if status == "dismissed":
             removed["dismissed"] += 1
             continue

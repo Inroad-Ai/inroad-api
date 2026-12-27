@@ -16,6 +16,7 @@ from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.services.gates import Known
 
 SOURCE = "meet_people"
 STARTING_STAGE = "found"
@@ -30,20 +31,24 @@ def dedup_key(goal_id: UUID, name: str, org: str | None) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
-async def goal_people_names(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID
-) -> list[tuple[str, str]]:
-    """(name, status) for every person already in this goal, turned down
-    first, then contacted, then the rest. Status is "dismissed", "contacted"
-    or "saved"."""
+async def goal_known(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[Known]:
+    """Every person already in this goal, turned down first, then contacted,
+    then the rest."""
     status = case((_DISMISSED, "dismissed"), (_ACTING, "contacted"), else_="saved")
     order = case((_DISMISSED, 0), (_ACTING, 1), else_=2)
     rows = await db.execute(
-        select(Person.name, status)
+        select(Person.name, status, Person.org_name, Person.org_domain)
         .where(Person.user_id == user_id, Person.goal_id == goal_id)
         .order_by(order, Person.created_at)
     )
-    return [(row[0], str(row[1])) for row in rows.all()]
+    return [Known(name=r[0], status=str(r[1]), org=r[2], domain=r[3]) for r in rows.all()]
+
+
+async def goal_people_names(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> list[tuple[str, str]]:
+    """(name, status) in goal_known's order."""
+    return [(k.name, k.status) for k in await goal_known(db, user_id=user_id, goal_id=goal_id)]
 
 
 def _row(

@@ -168,7 +168,7 @@ async def test_enough_people_in_round_0_means_no_widening(db_session, setup, mon
         ayesha.sources[0].url == "https://lu.ma/ayesha" and "Ayesha Khan" in ayesha.sources[0].quote
     )
     assert ayesha.fit == 100 and ayesha.why
-    assert [c.criterion for c in ayesha.fit_breakdown] == ["role", "field", "place"]
+    assert [c.criterion for c in ayesha.fit_breakdown] == ["role", "field", "place", "subject"]
     assert result.widen_prompts == []
 
 
@@ -384,15 +384,15 @@ async def test_bad_scores_fall_back_to_code_scoring(db_session, setup, monkeypat
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-fallback@example.com")
 
     assert len(result.people) == 5
-    # Role match 50, field not stated 8, place Karachi 25: the same points as the model's.
-    assert all(p.fit == 83 for p in result.people)
+    # Role match 50, field not stated 8, place Karachi 25, reason not found 8: 91 of 130.
+    assert all(p.fit == 70 for p in result.people)
     assert all(p.name in (p.why or "") for p in result.people)
     assert any("ranked by their titles" in n for n in result.notes)
 
 
 async def test_low_fits_are_dropped(db_session, setup, monkeypatch):
     model, _ = setup
-    model.checks = {"Hina Raza": {"role": "no"}}
+    model.checks = {"Hina Raza": {"role": "no", "subject": "no"}}
 
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-lowfit@example.com")
 

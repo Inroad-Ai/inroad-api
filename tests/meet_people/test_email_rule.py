@@ -129,11 +129,9 @@ async def test_looking_and_finding_nothing_is_remembered(db_session, monkeypatch
     result = await people_records.enrich_person(db_session, **ids)
 
     assert not result.found and result.person.email_checked_at is not None
-    [shown] = (
-        (await meet_service.get_goal_people(db_session, user_id=user_id, goal_id=goal.id))
-        .earlier[0]
-        .people
-    )
+    body = await meet_service.get_goal_people(db_session, user_id=user_id, goal_id=goal.id)
+    groups = [body.current, *body.earlier]
+    [shown] = body.in_progress + [p for g in groups if g for p in g.people]
     assert shown.email_checked_at is not None
     message = await _refusal(outreach_service.start_outreach_draft_run(db_session, **ids))
     assert message == "Hunter has no email for Andrew Gallant."

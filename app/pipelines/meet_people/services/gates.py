@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from app.pipelines.meet_people.schemas.meet import Candidate
 from app.pipelines.meet_people.services.ranking import left_out
@@ -17,8 +17,7 @@ MAX_PER_ORG = 3
 _LEGAL_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|gmbh|corp|co|pvt|private)\b")
 
 
-@dataclass(frozen=True)
-class Known:
+class Known(NamedTuple):
     """Someone already in this goal. `status` is "dismissed" (turned down),
     "contacted" (the user acts on them) or "saved" (found by an earlier search)."""
 

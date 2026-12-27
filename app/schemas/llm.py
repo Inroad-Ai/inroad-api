@@ -22,10 +22,19 @@ LLMAssignmentProvider = Literal["openai", "groq", "modelscope", "gemini"]
 
 class LLMAssignmentUpsert(BaseModel):
     provider: LLMAssignmentProvider
-    # Free text, not an allowlist: a user picks a model their own key can
-    # reach. The provider rejects an unknown model at call time. Omitted means
-    # the model the platform itself runs on that provider.
+    # Must be one of the models GET /api/settings/llm/models lists for this
+    # provider. Omitted means the model the platform itself runs on it.
     model: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class LLMProviderModels(BaseModel):
+    provider: LLMAssignmentProvider
+    models: list[str]
+    default: str
+
+
+class LLMModelsOut(BaseModel):
+    providers: list[LLMProviderModels]
 
 
 class LLMAssignmentOut(BaseModel):

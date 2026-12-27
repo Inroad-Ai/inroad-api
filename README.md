@@ -84,7 +84,8 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 - **Connections**: Apollo and Gmail over OAuth, and the user's own API keys
   for Hunter, OpenAI, Groq, ModelScope and Gemini, encrypted at rest with
   Fernet (`/api/connections`). A user key can be assigned per purpose in
-  `/api/settings/llm`.
+  `/api/settings/llm`; the model is picked from `/api/settings/llm/models`,
+  which lists only models InRoad runs (for OpenAI, `gpt-6-luna`).
 - **Notifications**: the opportunity feed synced from intelligence every 10
   minutes by a worker cron job (`/api/notifications`).
 - **Health**: `GET /health`. Interactive API docs at `/docs`, schema at

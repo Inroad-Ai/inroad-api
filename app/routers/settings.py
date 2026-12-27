@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.journeys.job_seeker.scope import current_goal_id
-from app.schemas.llm import LLMAssignmentOut, LLMAssignmentUpsert, LLMPurpose
+from app.schemas.llm import LLMAssignmentOut, LLMAssignmentUpsert, LLMModelsOut, LLMPurpose
 from app.schemas.match_rating import LearningOut
 from app.schemas.settings import UserSettingsOut, UserSettingsUpdate
 from app.services import llm_assignments as llm_assignments_service
@@ -54,6 +54,12 @@ async def list_llm_assignments(
 ) -> list[LLMAssignmentOut]:
     assignments = await llm_assignments_service.list_assignments(db, user_id=user_id)
     return [LLMAssignmentOut.model_validate(assignment) for assignment in assignments]
+
+
+@router.get("/llm/models", response_model=LLMModelsOut)
+async def list_llm_models(_: UUID = Depends(require_user_id)) -> LLMModelsOut:
+    """The models a user may choose per provider. The web shows only these."""
+    return llm_assignments_service.list_models()
 
 
 @router.put("/llm/{purpose}", response_model=LLMAssignmentOut)

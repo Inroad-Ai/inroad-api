@@ -356,6 +356,7 @@ async def draft_candidates(
             Person.goal_id == goal_id,
             Person.stage == STARTING_STAGE,
             Person.outcome.is_(None),
+            Person.not_now_since.is_(None),
             Person.email.is_not(None),
             Person.email_status.is_distinct_from("bounced"),
             Person.fit_score.is_not(None),

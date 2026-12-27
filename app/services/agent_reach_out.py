@@ -128,6 +128,7 @@ async def save_draft(
     person = await people_records.get_person(
         db, user_id=user_id, goal_id=goal_id, person_id=person_id
     )
+    people_records.ensure_not_paused(person)
     await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     existing = await outreach_db.list_drafts(
         db, user_id=user_id, person_id=person_id, goal_id=goal_id

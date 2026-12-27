@@ -45,7 +45,7 @@ from app.pipelines.meet_people.services import (
     promise_days,
 )
 from app.pipelines.meet_people.services.model_call import data_line
-from app.services import writing_rules
+from app.services import people_records, writing_rules
 
 MAX_LINES = 3
 MAX_PROMISES = 5
@@ -360,6 +360,7 @@ class _Reply(BaseModel):
 
 async def reply(db: AsyncSession, *, goal: Goal, person: Person, body: ReplyIn) -> Reply:
     """Both texts are kept for this person only, and never logged."""
+    people_records.ensure_not_paused(person)
     profile = await profiles_db.get_profile_by_user_id(db, user_id=person.user_id)
     mine = common_ground.profile_facts(profile).lines()
     meeting = await meetings_db.get_meeting(db, user_id=person.user_id, person_id=person.id)

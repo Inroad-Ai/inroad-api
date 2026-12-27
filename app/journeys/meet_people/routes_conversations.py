@@ -17,6 +17,7 @@ from app.pipelines.meet_people.schemas.conversations import (
     AnswerIn,
     Meeting,
     MeetingIn,
+    NotNowIn,
     OutcomeIn,
     PrepIn,
     Reply,
@@ -25,7 +26,7 @@ from app.pipelines.meet_people.schemas.conversations import (
     SummaryIn,
 )
 from app.pipelines.meet_people.schemas.meet import MeetPerson
-from app.pipelines.meet_people.services import answers, conversations, runs
+from app.pipelines.meet_people.services import answers, conversations, not_now, runs
 
 router = APIRouter(prefix="/people/{person_id}")
 _PAID = [Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))]
@@ -142,3 +143,28 @@ async def delete_answer(
     _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
     await answers.remove(db, person=person)
     return Response(status_code=204)
+
+
+@router.put("/not-now", response_model=MeetPerson)
+async def put_not_now(
+    goal_id: UUID,
+    person_id: UUID,
+    body: NotNowIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPerson:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    paused = await not_now.pause(db, person=person, ask_again_on=body.ask_again_on)
+    return await runs.one_person(db, person=paused)
+
+
+@router.delete("/not-now", response_model=MeetPerson)
+async def delete_not_now(
+    goal_id: UUID,
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPerson:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    resumed = await not_now.resume(db, person=person)
+    return await runs.one_person(db, person=resumed)

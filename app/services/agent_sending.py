@@ -76,6 +76,7 @@ async def send_approved(
     person = await people_records.get_person(
         db, user_id=user_id, goal_id=goal_id, person_id=person_id
     )
+    people_records.ensure_not_paused(person)
     await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     drafts = {
         d.sequence_index: d
@@ -125,7 +126,7 @@ def _decide(
     return next_step(
         replied=(company is not None and company.stage in _ANSWERED)
         or person.stage == PersonStage.replied.value,
-        closed=person.stage == PersonStage.closed.value,
+        closed=person.stage == PersonStage.closed.value or person.not_now_since is not None,
         bounced=person.outcome == PersonOutcomeValue.bounced.value,
         follow_ups_sent=sum(1 for d in sent if d.sequence_index > 0),
         last_sent_at=last.sent_at,
@@ -262,6 +263,7 @@ async def fresh_contacts(
             Company.goal_id == goal_id,
             Person.email.is_not(None),
             Person.stage != PersonStage.closed.value,
+            Person.not_now_since.is_(None),
             Company.stage == CompanyStage.researched.value,
             Person.id.not_in(written),
         )

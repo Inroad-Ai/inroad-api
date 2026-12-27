@@ -30,6 +30,11 @@ from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+_NOT_NOW = AppError(
+    "person_not_now",
+    "You set this person to not now. Undo that to write to them.",
+    status_code=409,
+)
 _OUTREACH_CLOSED = AppError(
     "outreach_closed", "Outreach is closed for this contact", status_code=409
 )
@@ -55,8 +60,15 @@ async def get_person(
     return person
 
 
+def ensure_not_paused(person: PersonModel) -> None:
+    """Only a meet people person can be set to not now."""
+    if person.not_now_since is not None:
+        raise _NOT_NOW
+
+
 def ensure_outreach_open(person: PersonModel) -> None:
-    """Reject outreach mutations for contacts already marked closed."""
+    """Reject outreach mutations for contacts marked closed or not now."""
+    ensure_not_paused(person)
     if person.stage == PersonStage.closed.value:
         raise _OUTREACH_CLOSED
 

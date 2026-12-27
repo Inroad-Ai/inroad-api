@@ -16,7 +16,7 @@ from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.db import meetings as meetings_db
 from app.pipelines.meet_people.models.meet_people import MeetAnswer, PersonSource
 from app.pipelines.meet_people.models.meet_people import Meeting as MeetingRow
-from app.pipelines.meet_people.schemas.conversations import Answer, Conversation, Meeting
+from app.pipelines.meet_people.schemas.conversations import Answer, Conversation, Meeting, NotNow
 from app.pipelines.meet_people.schemas.meet import (
     CommonGround,
     FitCheck,
@@ -45,6 +45,7 @@ class Beside:
         acted = (
             person.stage != meet_db.STARTING_STAGE
             or person.outcome is not None
+            or person.not_now_since is not None
             or person.id in self.drafts
             or person.id in self.meetings
         )
@@ -59,6 +60,13 @@ async def beside(db: AsyncSession, *, user_id: UUID, goal_id: UUID, people: list
         rules=await choosing.rules(db, user_id=user_id, goal_id=goal_id),
         sent=await meetings_db.first_sends(db, user_id=user_id, person_ids=ids),
         answers=await answers_db.answers_by_person(db, user_id=user_id, person_ids=ids),
+    )
+
+
+def listed(person: Person, extra: Beside) -> bool:
+    """Still on the user's list: not turned down, closed or left out."""
+    return (
+        person.outcome != "wrong_person" and person.stage != "closed" and not extra.hidden(person)
     )
 
 
@@ -119,5 +127,8 @@ def person_view(
         answered_at=person.replied_at,
         answer=Answer.model_validate(extra.answers[person.id])
         if person.id in extra.answers
+        else None,
+        not_now=NotNow(since=person.not_now_since, ask_again_on=person.not_now_until)
+        if person.not_now_since
         else None,
     )

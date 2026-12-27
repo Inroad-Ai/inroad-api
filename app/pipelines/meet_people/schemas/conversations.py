@@ -170,3 +170,14 @@ class AnswerIn(BaseModel):
 
     their_text: str | None = Field(default=None, min_length=1, max_length=5000)
     draft: str | None = Field(default=None, max_length=5000)
+
+
+class NotNow(BaseModel):
+    since: datetime
+    ask_again_on: date | None = None
+
+
+class NotNowIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ask_again_on: date | None = None

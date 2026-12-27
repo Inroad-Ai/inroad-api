@@ -94,6 +94,17 @@ earlier searches grouped by their words and day, and people in progress).
 A run left pending or running past `STALE_RUN_AFTER["meet_people_find"]`
 is failed by the sweep, so it never blocks the goal's next search.
 
+## What the screens read and change
+
+- Not now: `people_records.ensure_outreach_open` refuses anything that writes, saves, sends or
+  schedules for the person, and waiting sends are taken back.
+- Just missed: the gates and the scoring collect who was dropped narrowly; five are stored on
+  `meet_people_results.just_missed`.
+- What Inroad knows (`services/knows.py`): built from the saved profile. The profile saves no
+  origin for its own fields; only career stories marked `uploaded` count as read. Guesses are
+  counted in `services/guesses.py` and their answers are in `user_settings.guess_answers`.
+- Proposed texts (introduction change, message change, writing preview) are never saved.
+
 ## Tests
 
 `tests/meet_people/`. Sourcing is faked with `httpx.MockTransport`; no test

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.journeys.meet_people.schemas import MeetPeopleIntent
-from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.schemas.meet import Candidate, NearMiss
 from app.pipelines.meet_people.schemas.sourcing import SourcingPeopleSearch, SourcingPlan
 from app.pipelines.meet_people.services.gates import Known
 from app.pipelines.meet_people.services.search_client import PeopleSearchClient
@@ -46,6 +46,8 @@ class MeetPeopleState(BaseModel):
     round_people: list[Candidate] = Field(default_factory=list)
     people: list[Candidate] = Field(default_factory=list)
     candidates_seen: int = 0
+    # Dropped narrowly; the best few are saved with the search.
+    missed: list[NearMiss] = Field(default_factory=list)
     team_pages_empty: int = 0
     team_pages_failed: int = 0
     removed: dict[str, int] = Field(default_factory=dict)

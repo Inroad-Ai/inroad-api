@@ -201,6 +201,7 @@ async def save_run(
     plan: dict[str, Any] | None,
     counts: dict[str, Any],
     notes: list[str],
+    just_missed: list[dict[str, Any]] | None = None,
 ) -> None:
     """People, their sources and the run's result, in one transaction. This
     run's previews that did not make it are deleted, unless the user already
@@ -225,13 +226,19 @@ async def save_run(
         )
     )
     result = insert(MeetPeopleResult).values(
-        user_id=user_id, goal_id=goal_id, run_id=run_id, plan=plan, counts=counts, notes=notes
+        user_id=user_id,
+        goal_id=goal_id,
+        run_id=run_id,
+        plan=plan,
+        counts=counts,
+        notes=notes,
+        just_missed=just_missed or [],
     )
     await db.execute(
         result.on_conflict_do_update(
             index_elements=[MeetPeopleResult.run_id],
             set_={"plan": result.excluded.plan, "counts": result.excluded.counts,
-                  "notes": result.excluded.notes},
+                  "notes": result.excluded.notes, "just_missed": result.excluded.just_missed},
             where=MeetPeopleResult.user_id == user_id,
         )
     )  # fmt: skip
@@ -321,6 +328,48 @@ async def save_found(
     if sources:
         await db.execute(insert(PersonSource).values(sources))
     return len(ids)
+
+
+async def latest_result(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> MeetPeopleResult | None:
+    """The newest finished search of the goal."""
+    return await db.scalar(
+        select(MeetPeopleResult)
+        .where(MeetPeopleResult.user_id == user_id, MeetPeopleResult.goal_id == goal_id)
+        .order_by(MeetPeopleResult.created_at.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def saved_as(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person: Candidate
+) -> Person | None:
+    """The row a search would have saved this person in."""
+    return await db.scalar(
+        select(Person).where(
+            Person.user_id == user_id,
+            Person.goal_id == goal_id,
+            Person.company_id.is_(None),
+            Person.dedup_key == dedup_key(goal_id, person.name, person.org_domain or person.org),
+        )
+    )
+
+
+async def add_person(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID, person: Candidate
+) -> None:
+    """One person added to a finished search, with their sources."""
+    await _upsert_people(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        run_id=run_id,
+        by_key=_by_key(goal_id, [person]),
+        preview=False,
+    )
+    await db.commit()
 
 
 async def run_people(

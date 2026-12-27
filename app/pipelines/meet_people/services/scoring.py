@@ -369,10 +369,12 @@ async def score(
     notes: list[str],
     keep_all: bool = False,
     me: ProfileFacts | None = None,
+    near: list[Candidate] | None = None,
 ) -> list[Candidate]:
     """The best 25 by code's checks are scored; best first, only fits of 60 or more.
     When nobody reaches 60, up to 5 people whose role fits and whose fit is 40 or
-    more are kept at their real score, with a note, instead of an empty page."""
+    more are kept at their real score, with a note, instead of an empty page.
+    `near` collects the others of that kind who were dropped."""
     active = criteria(intent, plan)
     batch = sorted(people, key=lambda p: -code_fit(p, intent, plan))[:MAX_SCORED]
     if len(people) > MAX_SCORED:
@@ -414,7 +416,11 @@ async def score(
     if not kept and closest:
         closest.sort(key=lambda p: -(p.fit or 0))
         removed["low_fit"] += max(0, len(closest) - MAX_CLOSEST)
+        if near is not None:
+            near += closest[MAX_CLOSEST:]
         notes.append(CLOSEST_NOTE)
         return closest[:MAX_CLOSEST]
     removed["low_fit"] += len(closest)
+    if near is not None:
+        near += closest
     return sorted(kept, key=lambda p: -(p.fit or 0))

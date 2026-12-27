@@ -13,6 +13,7 @@ from app.models.person import Person
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.db import preferences as preferences_db
 from app.pipelines.meet_people.schemas.goal import Choosing, ChoosingIn, Weights
+from app.pipelines.meet_people.schemas.meet import Candidate
 from app.pipelines.meet_people.services import ranking
 
 
@@ -20,6 +21,15 @@ from app.pipelines.meet_people.services import ranking
 class Rules:
     weights: Weights = field(default_factory=Weights)
     leave_out_titles: list[str] = field(default_factory=list)
+
+    def rank_checks(self, person: Candidate) -> int | None:
+        """The rank of someone not saved yet."""
+        return ranking.rank(
+            self.weights,
+            [c.model_dump() for c in person.fit_breakdown],
+            open_to_talk=person.open_to_talk is not None,
+            can_help=any(c.kind == "you_can_help" for c in person.common_ground),
+        )
 
     def rank(self, person: Person) -> int | None:
         return ranking.rank(

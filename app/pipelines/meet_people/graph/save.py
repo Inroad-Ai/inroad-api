@@ -10,6 +10,7 @@ from app.pipelines.meet_people.core.errors import PeopleSearchWebDown
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.meet import MeetCounts
+from app.pipelines.meet_people.services import just_missed
 from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.meet_people.services.runs import FEW
 from app.pipelines.step_logging import logged_step
@@ -128,5 +129,6 @@ async def save(state: MeetPeopleState) -> dict[str, Any]:
         plan=_plan_with_options(state),
         counts=counts.model_dump(mode="json"),
         notes=notes,
+        just_missed=[] if stop else just_missed.stored(state.missed),
     )
     return {"notes": notes}

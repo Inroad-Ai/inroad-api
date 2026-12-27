@@ -114,10 +114,12 @@ async def gate(
     removed: Counter[str],
     max_per_org: int = MAX_PER_ORG,
     leave_out_titles: list[str] | None = None,
+    over_limit: list[Candidate] | None = None,
 ) -> list[Candidate]:
     """`known` is who is already in this goal. A "saved" one is kept, and
     stored once per goal by the save.
-    `is_blocked(email, domain)` asks do_not_contact."""
+    `is_blocked(email, domain)` asks do_not_contact. `over_limit` collects
+    those who passed everything but their organization's limit."""
     per_org: Counter[str] = Counter()
     kept: list[Candidate] = []
     for person in people:
@@ -142,6 +144,8 @@ async def gate(
         org = _org(person)
         if org and per_org[org] >= max_per_org:
             removed["too_many_from_org"] += 1
+            if over_limit is not None:
+                over_limit.append(person)
             continue
         per_org[org] += 1
         kept.append(person)

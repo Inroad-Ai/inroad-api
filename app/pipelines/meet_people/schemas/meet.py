@@ -66,6 +66,22 @@ class Candidate(BaseModel):
     rank: int | None = None
 
 
+class NearMiss(BaseModel):
+    """Someone a search dropped narrowly, and why."""
+
+    reason: str
+    person: Candidate
+
+
+class JustMissed(BaseModel):
+    id: UUID
+    name: str
+    title: str | None = None
+    org: str | None = None
+    reason: str
+    source_url: str | None = None
+
+
 class MeetCounts(BaseModel):
     searched: int = 0
     pages_read: int = 0

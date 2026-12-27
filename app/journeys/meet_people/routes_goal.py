@@ -23,7 +23,15 @@ from app.pipelines.meet_people.schemas.goal import (
     WritingPreview,
     WritingPreviewIn,
 )
-from app.pipelines.meet_people.services import choosing, connections, introduction, writing
+from app.pipelines.meet_people.schemas.meet import JustMissed, MeetPerson
+from app.pipelines.meet_people.services import (
+    choosing,
+    connections,
+    introduction,
+    just_missed,
+    runs,
+    writing,
+)
 
 router = APIRouter()
 
@@ -118,3 +126,25 @@ async def preview_writing(
 ) -> WritingPreview:
     goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
     return await writing.preview(db, user_id=user_id, goal=goal, body=body)
+
+
+@router.get("/just-missed", response_model=list[JustMissed])
+async def get_just_missed(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[JustMissed]:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await just_missed.read(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.post("/just-missed/{missed_id}/let-in", response_model=MeetPerson)
+async def let_in(
+    goal_id: UUID,
+    missed_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPerson:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    person = await just_missed.let_in(db, user_id=user_id, goal_id=goal_id, missed_id=missed_id)
+    return await runs.one_person(db, person=person)

@@ -3,14 +3,16 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
-from app.db.session import get_db
+from app.db.session import async_session_factory, get_db
 from app.journeys.meet_people import routes_conversations, routes_goal, service
 from app.pipelines.meet_people.schemas.meet import MeetGoalPeople, MeetPeopleRun, StopSearchIn
+from app.pipelines.meet_people.services import live
 
 router = APIRouter(prefix="/api/goals/{goal_id}/meet-people", tags=["meet-people"])
 router.include_router(routes_conversations.router)
@@ -65,6 +67,30 @@ async def stop_search(
     within a few seconds; the run's `stop` says it was asked."""
     return await service.stop_run(
         db, user_id=user_id, goal_id=goal_id, run_id=run_id, keep=body.keep
+    )
+
+
+@router.get(
+    "/search/{run_id}/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def stream_search(
+    goal_id: UUID, run_id: UUID, user_id: UUID = Depends(require_user_id)
+) -> StreamingResponse:
+    """The run as server-sent events, each time it changed, until it ends."""
+
+    async def read() -> MeetPeopleRun:
+        # A session for each read, so an open stream holds no connection.
+        async with async_session_factory() as db:
+            return await service.get_run(db, user_id=user_id, goal_id=goal_id, run_id=run_id)
+
+    # Read before the response starts, so a wrong goal or run is still a 404.
+    first = await read()
+    return StreamingResponse(
+        live.follow(first, read),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

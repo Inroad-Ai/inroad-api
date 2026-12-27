@@ -73,8 +73,9 @@ async def _facts(db: AsyncSession, *, user_id: UUID, goal: Goal) -> _Facts:
 
 def _out(stored: dict[str, Any] | None, facts: _Facts) -> Introduction:
     if not stored:
-        return Introduction()
+        return Introduction(enough_known=facts.enough)
     return Introduction(
+        enough_known=facts.enough,
         **{name: stored.get(name) for name in LENGTHS},
         edited=stored.get("edited") or [],
         made_at=stored.get("made_at"),

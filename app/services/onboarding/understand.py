@@ -21,11 +21,12 @@ from app.schemas.profile import RegionOption, WorkPreferenceOption
 
 _NOT_STATED = "Not stated"
 
+# No counts here: how many a search finds is not known before it runs.
 _MEANING: dict[str, str] = {
-    "job_seeker": "We would look at about 40 to 60 companies that fit your background.",
-    "founder": "We would look at about 30 to 50 companies that could buy from you.",
+    "job_seeker": "We would look for companies and openings that fit your background.",
+    "founder": "We would look for customers who could buy from you.",
     "explore": "We would show you every industry Inroad covers and the companies in them.",
-    "meet_people": "We would look for about 3 to 5 people worth an introduction.",
+    "meet_people": "We would look for people worth an introduction.",
     "general": "We would research it on the web and in our data, then suggest next steps.",
 }
 

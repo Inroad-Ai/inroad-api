@@ -580,7 +580,11 @@ async def test_understand_builds_rows_fields_and_one_confirm():
     assert [r.value for r in out.fields.regions] == ["uae"]
     assert [p.value for p in out.fields.work_preference] == ["remote", "relocation"]
     assert out.suggested_journey == "job_seeker"
-    assert out.meaning.startswith("We would look at about 40")
+    assert out.meaning == "We would look for companies and openings that fit your background."
+
+
+def test_what_this_means_never_promises_a_number():
+    assert not [text for text in understand._MEANING.values() if any(c.isdigit() for c in text)]
 
 
 async def test_understand_marks_missing_values_and_skips_the_confirm_off_the_job_path():

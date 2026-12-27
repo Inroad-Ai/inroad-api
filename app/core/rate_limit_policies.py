@@ -29,9 +29,10 @@ DELETE_ACCOUNT_PER_USER = RateLimit("delete-account:user", limit=5, window_secon
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
 # Research and match also draw on sourcing's shared hourly quota (30 research
-# runs, 20 discovery runs for the whole service), so these two are sized so
-# one person cannot use it all: 10 research runs is a third of it, and a scan
-# (one discovery plus up to three researches) 5 times is a quarter of discovery.
+# runs, 100 discovery runs for the whole service), so these two are sized so
+# one person cannot use it all: 10 research runs is a third of it, and 5 scans
+# are at most 10 discovery runs, a tenth (a scan that finds nothing searches a
+# second time with related roles).
 RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 # Ask Inroad turns: each can spend model calls and sourcing searches.

@@ -520,10 +520,25 @@ class SuggestionOut(BaseModel):
     reason: str
 
 
+class FindingOut(BaseModel):
+    """One thing agents' research found, with the words that say so and their page."""
+
+    # company, person or fact.
+    kind: str
+    name: str
+    quote: str
+    url: str = Field(pattern=r"^https?://")
+    why: str | None = None
+    title: str | None = None
+    org: str | None = None
+
+
 class ResearchOut(BaseModel):
     plan: PlanStatusOut
     suggestions: list[SuggestionOut]
     results: GoalResults
+    # What the newest research found that is not already among the results.
+    findings: list[FindingOut] = Field(default_factory=list)
 
 
 class ResearchStart(BaseModel):

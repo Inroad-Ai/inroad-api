@@ -173,6 +173,8 @@ class ResultItem(BaseModel):
     stage: str | None = None
     person: str | None = None
     person_title: str | None = None
+    # A saved person of the goal, to open or write to.
+    person_id: UUID | None = None
     has_email: bool = False
 
 
@@ -357,6 +359,8 @@ class GoalOrderIn(BaseModel):
 class AskMessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     goal_id: UUID | None = None
+    # The company or person whose page is open, so "move this" means it.
+    viewing_id: UUID | None = None
 
 
 class AskResumeIn(BaseModel):
@@ -520,10 +524,25 @@ class SuggestionOut(BaseModel):
     reason: str
 
 
+class FindingOut(BaseModel):
+    """One thing agents' research found, with the words that say so and their page."""
+
+    # company, person or fact.
+    kind: str
+    name: str
+    quote: str
+    url: str = Field(pattern=r"^https?://")
+    why: str | None = None
+    title: str | None = None
+    org: str | None = None
+
+
 class ResearchOut(BaseModel):
     plan: PlanStatusOut
     suggestions: list[SuggestionOut]
     results: GoalResults
+    # What the newest research found that is not already among the results.
+    findings: list[FindingOut] = Field(default_factory=list)
 
 
 class ResearchStart(BaseModel):

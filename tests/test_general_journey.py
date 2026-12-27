@@ -10,6 +10,7 @@ import pytest
 
 from app.core.security import create_access_token
 from app.core.settings import settings
+from app.schemas.agents import GoalResults, ResultItem
 from app.services import agent_capability, agent_handoff, agents_client, goal_research
 from tests import test_internal_agents as internal
 from tests.helpers import make_user
@@ -122,6 +123,47 @@ async def test_the_research_of_a_goal_is_its_plan_next_steps_and_results(
     assert [s["label"] for s in body["suggestions"]] == ["Look at funding", "Look at events"]
     assert "objective" not in body["suggestions"][0] and body["results"]["items"] == []
     assert stranger.status_code == 404
+
+
+async def test_what_research_found_is_shown_once_with_a_link_that_is_safe(
+    client, db_session, agents, monkeypatch
+):
+    user = await make_user(db_session, "findings@journeys.test")
+    goal = await _make_goal(client, user)
+    found = {"kind": "fact", "name": "Harbour Hospital sponsors nurses", "quote": "We sponsor"}
+
+    async def plan(*, user_id, goal_id) -> dict[str, Any]:
+        return {
+            "status": "completed",
+            "steps": [],
+            "summary": "",
+            "findings": [
+                {**found, "url": "https://harbour.example/visas", "why": "You need a sponsor"},
+                {**found, "name": "Bad link", "url": "javascript:alert(1)"},
+                # Already listed with the results.
+                {**found, "kind": "company", "name": "Listed Ltd", "url": "https://l.example/"},
+            ],
+        }
+
+    async def results(*args, **kwargs) -> GoalResults:
+        return GoalResults(status="completed", items=[ResultItem(name="Listed Ltd")])
+
+    monkeypatch.setattr(agents_client, "goal_plan", plan)
+    monkeypatch.setattr("app.services.agent_results.results", results)
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+
+    assert body["findings"] == [
+        {
+            "kind": "fact",
+            "name": "Harbour Hospital sponsors nurses",
+            "quote": "We sponsor",
+            "url": "https://harbour.example/visas",
+            "why": "You need a sponsor",
+            "title": None,
+            "org": None,
+        }
+    ]
 
 
 async def test_pressing_a_next_step_starts_research_on_that_angle(client, db_session, agents):

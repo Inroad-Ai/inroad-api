@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,7 +93,13 @@ async def list_companies(
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id, Company.goal_id == goal_id]
     if search:
-        filters.append(Company.domain.ilike(_like_pattern(search), escape=_LIKE_ESCAPE))
+        like = _like_pattern(search)
+        filters.append(
+            or_(
+                Company.domain.ilike(like, escape=_LIKE_ESCAPE),
+                Company.homepage_title.ilike(like, escape=_LIKE_ESCAPE),
+            )
+        )
     if stage:
         filters.append(Company.stage == stage)
 

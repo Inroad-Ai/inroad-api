@@ -18,6 +18,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.jobs.pipeline_job import failure_of
 from app.journeys.meet_people.schemas import MeetPeopleIntent
+from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.meet_people.services import runs, search_run
 from app.services import agent_runs
@@ -30,6 +31,9 @@ _TTL_SECONDS = 6 * 60 * 60
 _NOT_MEET_PEOPLE = AppError(
     "not_a_meet_people_goal", "Only a meet people goal searches for people.", status_code=422
 )
+_NO_ONE_NAMED = AppError(
+    "who_to_meet_missing", "Say who to look for on this goal.", status_code=422
+)
 _NOT_ACTIVE = AppError("goal_not_active", "Resume this goal before running it.", status_code=422)
 
 
@@ -41,28 +45,48 @@ async def _set_status(run_id: UUID, **fields: Any) -> None:
     await get_arq_pool().set(_status_key(run_id), json.dumps(fields), ex=_TTL_SECONDS)
 
 
+def _words(goal: Goal, words: MeetPeopleIntent | None) -> MeetPeopleIntent:
+    """Who to look for: a meet people goal says it itself. A general goal does not, so
+    agents works it out from what the person wants."""
+    if goal.journey == "meet_people":
+        return MeetPeopleIntent.model_validate(goal.intent)
+    if goal.journey != "general":
+        raise _NOT_MEET_PEOPLE
+    if words is None:
+        raise _NO_ONE_NAMED
+    return words
+
+
 async def open_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, find_more: bool = False
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    find_more: bool = False,
+    words: MeetPeopleIntent | None = None,
 ) -> PipelineRun:
     """A search agents runs itself, already handed off. The one agents already
-    has is returned again; another running search is refused."""
+    has is returned again; another running search, or one on a general goal for
+    someone else, is refused."""
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
-    if goal.journey != "meet_people":
-        raise _NOT_MEET_PEOPLE
+    intent = _words(goal, words)
     if goal.status != "active":
         raise _NOT_ACTIVE
     active = await pipeline_run_db.find_active_run(
         db, user_id=user_id, goal_id=goal_id, kind=runs.KIND
     )
     if active is not None:
-        if active.handed_off_to == AGENTS and active.status == "running":
+        same = goal.journey == "meet_people" or (active.params or {}).get(
+            "intent"
+        ) == intent.model_dump(mode="json")
+        if active.handed_off_to == AGENTS and active.status == "running" and same:
             return active
         raise runs.SEARCH_RUNNING
     params = await runs.run_params(
         db,
         user_id=user_id,
         goal_id=goal_id,
-        intent=MeetPeopleIntent.model_validate(goal.intent),
+        intent=intent,
         find_more=find_more,
     )
     return await agent_runs.open_handed_off(
@@ -104,7 +128,11 @@ async def run_stage(db: AsyncSession, redis: Any, *, user_id: UUID, run_id: UUID
         await _set_status(
             run_id,
             status="done",
-            counts={"people": len(found.people), "new": sum(p.is_new for p in found.people)},
+            counts={
+                "people": len(found.people),
+                "new": sum(p.is_new for p in found.people),
+                "with_email": sum(bool(p.email) for p in found.people),
+            },
         )
     except Exception as exc:
         logger.warning("meet people agent stage failed: %s", type(exc).__name__)

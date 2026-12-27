@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import outreach as outreach_db
+from app.goals import db as goals_db
+from app.journeys.registry import get_journey
 from app.outreach_auto import db
 from app.outreach_auto.rules import refusal
 from app.outreach_evidence import service as evidence_service
@@ -38,6 +40,11 @@ def _next_slot(last: datetime | None, now: datetime, rng: random.Random) -> date
     return max(earliest, last + gap)
 
 
+async def _always_asks(session: AsyncSession, *, user_id: UUID, goal_id: UUID) -> bool:
+    goal = await goals_db.get_goal(session, user_id=user_id, goal_id=goal_id)
+    return goal is not None and get_journey(goal.journey).always_ask
+
+
 async def consider_first_message(
     session: AsyncSession,
     *,
@@ -48,7 +55,9 @@ async def consider_first_message(
 ) -> str:
     """Schedules the saved first email if the user chose automatic sending and
     the rules allow it; otherwise leaves it for them and says why. Returns
-    "scheduled", "manual" or the reason it was left."""
+    "scheduled", "manual", "held" for a journey that always asks, or the reason it was left."""
+    if await _always_asks(session, user_id=user_id, goal_id=goal_id):
+        return "held"
     user_settings = await settings_service.get_settings(session, user_id=user_id)
     if user_settings.sending_mode is not SendingMode.automatic:
         return "manual"
@@ -166,7 +175,10 @@ async def consider_follow_up(
     """Schedules a saved follow-up when the person chose automatic sending and automatic
     follow-ups, the governor says it is due and the same strict rules hold, after the Gmail
     thread was read again just now: a reply seen then, or a thread that cannot be read, sends
-    nothing. Returns "scheduled", "manual" or the reason it was left."""
+    nothing. Returns "scheduled", "manual", "held" for a journey that always asks, or the
+    reason it was left."""
+    if await _always_asks(session, user_id=user_id, goal_id=goal_id):
+        return "held"
     user_settings = await settings_service.get_settings(session, user_id=user_id)
     if user_settings.sending_mode is not SendingMode.automatic or not user_settings.auto_follow_ups:
         return "manual"

@@ -45,7 +45,8 @@ async def results(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> GoalResu
     else:
         items = await _companies(db, user_id=user_id, goal_id=goal_id)
         if goal.journey == "general":
-            items += await _found_people(db, user_id=user_id, goal_id=goal_id)
+            # People first: they are who the person can write to.
+            items = await _found_people(db, user_id=user_id, goal_id=goal_id) + items
     return GoalResults(
         status=run.status if run else "none", run_id=run.id if run else None, items=items
     )

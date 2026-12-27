@@ -16,13 +16,14 @@ from app.goals import runs as goal_runs
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
 from app.journeys.meet_people import service as meet_service
+from app.models.company import Company
 from app.models.goal import Goal
 from app.models.person import Person
 from app.models.profile import Profile
 from app.outreach_auto import service as auto_service
 from app.pipelines.meet_people.services import agent_stage
 from app.schemas.settings import SendingMode
-from app.services import agent_sending, outreach_meet
+from app.services import agent_results, agent_sending, outreach_meet
 from app.services import settings as settings_service
 from tests import test_agent_journeys as journeys
 from tests import test_outreach_auto as auto
@@ -233,3 +234,19 @@ async def test_nothing_is_written_to_someone_without_an_address(db_session):
         )
 
     assert refused.value.code == "person_has_no_email"
+
+
+async def test_people_come_before_companies_in_what_was_found(db_session):
+    user = await make_user(db_session, "general-order@journeys.test")
+    goal = await _general(db_session, user)
+    db_session.add_all(
+        [
+            Company(user_id=user, goal_id=goal.id, domain="press.example", match_source="agents"),
+            _person(goal, "Ana Reed", email="ana@press.example", fit_score=80),
+        ]
+    )
+    await db_session.flush()
+
+    found = await agent_results.results(db_session, user_id=user, goal_id=goal.id)
+
+    assert [i.name for i in found.items] == ["Ana Reed", "press.example"]

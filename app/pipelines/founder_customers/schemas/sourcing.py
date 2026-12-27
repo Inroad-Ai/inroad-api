@@ -70,10 +70,12 @@ class SourcingFoundCustomer(BaseModel):
     kind: CustomerKind
     name: str
     url: str | None = None
-    customer_type: str
-    why: str
-    rank: int
-    proof: list[Proof]
+    customer_type: str = ""
+    # An early row of a running search (checking) may not have these yet.
+    why: str = ""
+    rank: int = 0
+    proof: list[Proof] = Field(default_factory=list)
+    checking: bool = False
     found_by: list[str] = Field(default_factory=list)
     found_with: list[SourcingFoundWith] = Field(default_factory=list)
     address: str | None = None

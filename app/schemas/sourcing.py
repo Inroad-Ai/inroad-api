@@ -570,7 +570,8 @@ class SourcingDiscoveredCompany(BaseModel):
     confidence: str
     ats_provider: str | None = None
     proof_url: str | None = None
-    # ats_proof or domain_check; origin is index, ats_search or register.
+    # ats_proof or domain_check; origin is index, ats_search,
+    # live_jobs or register.
     verified_via: str | None = None
     origin: str | None = None
     role_titles: list[str] = Field(default_factory=list)

@@ -50,7 +50,13 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import outreach_founder, outreach_meet, people_records, writing_rules
+from app.services import (
+    outreach_founder,
+    outreach_founder_ready,
+    outreach_meet,
+    people_records,
+    writing_rules,
+)
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -302,13 +308,14 @@ async def _generate(
     prompt: str,
     facts: outreach_founder.FounderFacts | None,
     also_known: str,
+    tries: int = outreach_founder.MAX_TRIES,
 ) -> DraftedOutreach:
     """A customer draft is checked in code and tried again with the reason. If
     it still breaks the rules it fails and nothing is saved."""
     if facts is None:
         return _validate(await provider.generate_structured(prompt, DraftedOutreach))
     note = ""
-    for _ in range(outreach_founder.MAX_TRIES):
+    for _ in range(tries):
         answer = await provider.generate_structured(prompt + note, outreach_founder.FounderDrafted)
         drafted = _validate(outreach_founder.tidy(answer))
         reason = outreach_founder.check(drafted, facts, also_known=also_known)
@@ -316,6 +323,35 @@ async def _generate(
             return drafted
         note = outreach_founder.retry_note(reason)
     raise outreach_founder.NOT_USABLE
+
+
+async def write_first_founder_message(
+    provider: BaseLLMProvider,
+    facts: outreach_founder.FounderFacts,
+    tries: int = outreach_founder.MAX_TRIES,
+    rules: str = "",
+) -> DraftedOutreach:
+    prompt = outreach_founder.first_prompt(facts, rules)
+    return await _generate(provider, prompt, facts, "", tries)
+
+
+async def _write_founder(
+    provider: BaseLLMProvider,
+    facts: outreach_founder.FounderFacts,
+    prior: list[OutreachDraft],
+    sequence_index: int,
+    rules: str = "",
+) -> DraftedOutreach:
+    """`rules` are the user's own writing rules, as a part of the prompt."""
+    if sequence_index == 0:
+        return await write_first_founder_message(provider, facts, rules=rules)
+    also_known = _prior_section(prior)
+    prompt = _FOLLOW_UP_PROMPT.format(
+        step=sequence_index,
+        sections=f"{outreach_founder.sections(facts)}{rules}\n\n## Greeting\nStart the email "
+        f"with exactly: {facts.greeting}\n\n{also_known}",
+    )
+    return await _generate(provider, prompt, facts, also_known)
 
 
 async def _ensure_can_draft(
@@ -529,19 +565,15 @@ async def draft_outreach(
     )
     facts = writing.founder
     if facts is not None:
-        sections = outreach_founder.sections(facts)
-        sections += await writing_rules.load(db, user_id=user_id)
-        also_known = _prior_section(writing.prior)
-        prompt = (
-            outreach_founder.PROMPT.format(greeting=facts.greeting, sections=sections)
-            if sequence_index == 0
-            else _FOLLOW_UP_PROMPT.format(
-                step=sequence_index,
-                sections=f"{sections}\n\n## Greeting\nStart the email with exactly: "
-                f"{facts.greeting}\n\n{also_known}",
-            )
+        rules = await writing_rules.load(db, user_id=user_id)
+        ready = (
+            await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts, rules)
+            if sequence_index == 0 and not angle and facts.product_id is not None
+            else None
         )
-        drafted = await _generate(provider, prompt, facts, also_known)
+        drafted = ready or await _write_founder(
+            provider, facts, writing.prior, sequence_index, rules
+        )
     else:
         assert writing.pack is not None
         drafted = await compose_message(

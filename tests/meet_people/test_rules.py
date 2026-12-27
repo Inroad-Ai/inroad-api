@@ -157,3 +157,16 @@ def test_the_routes_need_a_token(client):
     assert client.post(f"/api/goals/{goal}/meet-people/search?find_more=true").status_code == 401
     assert client.get(f"/api/goals/{goal}/meet-people/search/latest").status_code == 401
     assert client.get(f"/api/goals/{goal}/meet-people/people").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("title", "role", "fits"),
+    [
+        ("Executive Headteacher", "Head Teacher", True),
+        ("Head Teacher", "Headteacher", True),
+        ("Co-founder and CEO", "Cofounder", True),
+        ("Teacher", "Head Teacher", False),
+    ],
+)
+def test_a_title_written_as_one_word_or_two_is_the_same_job(title, role, fits):
+    assert title_fits(title, [role]) is fits

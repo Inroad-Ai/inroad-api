@@ -152,6 +152,7 @@ class FounderFacts:
     competitors: list[ListingCompetitor] = field(default_factory=list)
     site: CustomerSite | None = None
     customer_type: dict[str, Any] = field(default_factory=dict)
+    product_id: UUID | None = None
 
     @property
     def buyer_name(self) -> str | None:
@@ -333,6 +334,10 @@ def check(drafted: DraftedOutreach, facts: FounderFacts, *, also_known: str = ""
     return None
 
 
+def first_prompt(facts: FounderFacts, rules: str = "") -> str:
+    return PROMPT.format(greeting=facts.greeting, sections=sections(facts) + rules)
+
+
 def retry_note(reason: str) -> str:
     return f"\n\nYour last draft was refused: {reason}\nWrite it again and fix that."
 
@@ -362,10 +367,14 @@ async def read_site(customer: Customer) -> CustomerSite | None:
 async def _site_of(
     db: AsyncSession, contact: FounderContact, customer: Customer
 ) -> CustomerSite | None:
-    """Read once per customer, then kept with the contact."""
+    """Read once per customer, then kept with the contact. A message written
+    ahead already read it."""
+    from app.services import outreach_founder_ready  # it builds on this module
+
     if contact.site:
         return CustomerSite.model_validate(contact.site)
-    site = await read_site(customer)
+    ready = await outreach_founder_ready.find(contact.user_id, contact.product_id, customer)
+    site = ready.site if ready is not None and ready.site else await read_site(customer)
     if site is not None:
         contact.site = site.model_dump(mode="json")
         await db.commit()
@@ -391,16 +400,37 @@ async def facts_for(
         db, user_id=user_id, goal_id=goal_id, product_id=contact.product_id
     )
     intent = (product.intent if product else None) or {}
+    if not intent.get("product"):
+        raise NO_FOUNDER_CONTEXT
+    customer = Customer.model_validate(contact.customer)
+    return facts_of(
+        intent,
+        profile,
+        customer,
+        [ListingCompetitor.model_validate(item) for item in contact.competitors or []],
+        product_id=contact.product_id,
+        site=await _site_of(db, contact, customer),
+    )
+
+
+def facts_of(
+    intent: dict[str, Any],
+    profile: Profile,
+    customer: Customer,
+    competitors: list[ListingCompetitor],
+    *,
+    product_id: UUID,
+    site: CustomerSite | None,
+) -> FounderFacts:
     details = intent.get("product") or {}
     if not details:
         raise NO_FOUNDER_CONTEXT
-    customer = Customer.model_validate(contact.customer)
-    competitors = [ListingCompetitor.model_validate(item) for item in contact.competitors or []]
     return FounderFacts(
         product=details,
         sender=" ".join(filter(None, [profile.first_name, profile.last_name])),
         customer=customer,
         competitors=competitors,
         customer_type=_customer_type(intent, customer.customer_type),
-        site=await _site_of(db, contact, customer),
+        site=site,
+        product_id=product_id,
     )

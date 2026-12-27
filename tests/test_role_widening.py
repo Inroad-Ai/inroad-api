@@ -12,6 +12,7 @@ TARGETS = [
     "Frontend Engineer",
     "Full Stack Engineer",
     "Machine Learning Engineer",
+    "Data Scientist",
     "Data Engineer",
     "DevOps Engineer",
     "Software Engineer",
@@ -37,7 +38,8 @@ def test_every_widened_title_already_passes_the_role_check(target):
         (["Backend Engineer"], ["Full Stack Engineer", "Software Engineer"]),
         (["Full Stack Engineer"], ["Frontend Engineer", "Backend Engineer", "Software Engineer"]),
         (["Backend Engineer", "Full Stack Engineer"], ["Frontend Engineer", "Software Engineer"]),
-        (["Machine Learning Engineer"], []),
+        (["Machine Learning Engineer"], ["AI Engineer", "Data Scientist"]),
+        (["Data Scientist"], ["AI Engineer", "Machine Learning Engineer"]),
         (["Software Engineer"], []),
     ],
 )

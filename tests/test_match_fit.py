@@ -10,7 +10,14 @@ import pytest
 
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
-from app.services.match_fit import experience_years, fit, role_fit, seniority_fit, skills_fit
+from app.services.match_fit import (
+    experience_years,
+    fit,
+    location_fit,
+    role_fit,
+    seniority_fit,
+    skills_fit,
+)
 
 PK_REMOTE = ProfileSnapshot(
     target_roles=["Frontend Engineer"],
@@ -37,6 +44,23 @@ def _posting(title="Frontend Engineer", locations=("Remote",), **fields):
         (_posting(locations=["Remote, EMEA"], workplace_type="remote"), False),
         (_posting(locations=["Lahore, Pakistan"], workplace_type="remote"), True),
         (_posting(locations=["Remote - Islamabad & Lahore"]), True),
+        # Real titles of 2026-12-27 that say it where the location does not.
+        (_posting("Frontend Engineer - 100% Remote Worldwide", workplace_type="remote"), True),
+        (_posting("Frontend Engineer [Remote / Global]", workplace_type="remote"), True),
+        (
+            _posting(
+                "Frontend Engineer (Remote, International)",
+                ["Remote, Spain"],
+                country="ES",
+                workplace_type="remote",
+            ),
+            True,
+        ),
+        (_posting("Remote Global Payments Frontend Engineer", workplace_type="remote"), False),
+        (
+            _posting("Frontend Engineer (Remote, anywhere in the US)", workplace_type="remote"),
+            False,
+        ),
         # Remote with no place at all is not "open to Pakistan".
         (_posting(locations=["Remote"]), False),
         (_posting(locations=["Karachi, Pakistan"], workplace_type="onsite"), False),
@@ -44,6 +68,30 @@ def _posting(title="Frontend Engineer", locations=("Remote",), **fields):
 )
 def test_remote_means_open_to_the_persons_country(posting, ok):
     assert fit(PK_REMOTE, posting).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("posting", "reason"),
+    [
+        (
+            _posting(locations=["Lahore, Pakistan"], workplace_type="remote"),
+            "Remote, open to Pakistan (Lahore, Pakistan)",
+        ),
+        (
+            _posting(
+                locations=["Spain", "Italy", "Poland", "Pakistan", "Kenya"],
+                workplace_type="remote",
+            ),
+            "Remote, open to Pakistan (Spain, Italy, Poland and 2 more)",
+        ),
+        (
+            _posting("Engineer (100% Remote, Worldwide)", ["Spain"], workplace_type="remote"),
+            "Remote, open to Pakistan (worldwide)",
+        ),
+    ],
+)
+def test_the_reason_stays_short(posting, reason):
+    assert location_fit(PK_REMOTE, posting).reason == reason
 
 
 def test_onsite_means_the_persons_country_and_not_remote_elsewhere():
@@ -140,6 +188,13 @@ def test_staff_nurse_is_the_ordinary_grade(title, ok):
         (["Backend Engineer"], "Computer Vision Engineer", False),
         (["Software Engineer"], "Perception Engineer", False),
         (["Machine Learning Engineer"], "Computer Vision Engineer", True),
+        (["Machine Learning Engineer"], "AI Research Engineer (Multi-Modal Agents)", True),
+        (["Machine Learning Engineer"], "AI Developer", True),
+        (["Machine Learning Engineer"], "AI Inference Engineer", True),
+        (["Machine Learning Engineer"], "AI Solutions Engineer", False),
+        (["Data Scientist"], "Senior Applied Scientist - Demand Forecast", True),
+        (["Machine Learning Engineer"], "AI Product Manager", False),
+        (["Machine Learning Engineer"], "Data Operations Manager", False),
     ],
 )
 def test_role_family(roles, title, ok):

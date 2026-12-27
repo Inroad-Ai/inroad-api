@@ -73,6 +73,10 @@ class MeetPeopleResult(Base):
     plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     notes: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    # People who nearly made the list: [{id, reason, person}].
+    just_missed: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -168,3 +172,36 @@ class MeetPeoplePreferences(Base):
     )
 
     __table_args__ = (Index("meet_people_preferences_user_idx", "user_id"),)
+
+
+class MeetAnswer(Base):
+    """What a person answered, as the user pasted it, and the reply being
+    written. Private: never logged, and gone with the person or the account."""
+
+    __tablename__ = "meet_answers"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("people.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    their_text: Mapped[str] = mapped_column(Text, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    draft: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("meet_answers_user_idx", "user_id"),)

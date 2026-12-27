@@ -78,6 +78,8 @@ class UserSettings(Base):
     writing_rules: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
+    # like_me, friendly, direct or formal.
+    writing_tone: Mapped[str] = mapped_column(Text, nullable=False, server_default="like_me")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

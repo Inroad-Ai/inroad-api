@@ -29,10 +29,12 @@ from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
 from app.routers.onboarding import get_understand_provider
 from app.schemas.onboarding import (
+    DraftResume,
     DraftRowIn,
     FoundRow,
     OnboardingDraftIn,
 )
+from app.schemas.resume import EducationEntry, WorkHistoryEntry
 from app.services import pipeline_runs
 from app.services import sourcing_client as sc
 from app.services.onboarding import drafts, link, lookup, understand
@@ -351,6 +353,58 @@ async def test_retry_is_allowed_when_the_lookup_job_died(db_session, queue):
     )
     out = await drafts.retry_lookup(db_session, user_id=user_id)
     assert out.lookup_status == "pending" and len(queue) == 2
+
+
+_RESUME = DraftResume(
+    skills=["Go", "Postgres"],
+    work_history=[WorkHistoryEntry(company="Paylane", title="Backend Engineer")],
+    education=[EducationEntry(institution="Example University", degree="BSc")],
+)
+
+
+async def _save(db_session, user_id, resume: DraftResume | None, step: int = 1):
+    return await drafts.save_draft(
+        db_session, user_id=user_id, body=OnboardingDraftIn(step=step, resume=resume)
+    )
+
+
+async def test_a_resume_is_kept_in_the_draft(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+
+    out = await _save(db_session, user_id, _RESUME)
+
+    assert out.resume == _RESUME
+    assert (await drafts.get_draft(db_session, user_id=user_id)).resume == _RESUME
+
+
+async def test_a_save_without_a_resume_keeps_the_stored_one(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+
+    out = await _save(db_session, user_id, None, step=2)
+
+    assert out.step == 2 and out.resume == _RESUME
+
+
+async def test_a_resume_with_every_list_empty_removes_it(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+
+    out = await _save(db_session, user_id, DraftResume())
+
+    assert out.resume is None
+
+
+async def test_a_lookup_retry_keeps_the_resume(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+    await pipeline_run_db.mark_finished(
+        db_session, run_id=UUID(queue[0][1]), status="failed", error="x", error_code="internal"
+    )
+
+    out = await drafts.retry_lookup(db_session, user_id=user_id)
+
+    assert out.lookup_status == "pending" and out.resume == _RESUME
 
 
 async def _age_run(db_session, run_id: UUID, *, seconds: int, started: bool = False) -> None:
@@ -920,11 +974,14 @@ async def test_pasted_github_link_fills_rows_and_about_from_the_profile():
     assert all(r.source == "public" and r.source_url for r in out.rows)
 
 
-async def test_pasted_personal_site_gives_its_description_only():
+async def test_pasted_personal_site_gives_its_description_and_itself_as_the_website():
     out = await link.read_link(
         "https://ada.example", github_http=public_web(nothing_public), web_http=public_web(html_ok)
     )
-    assert out.rows == [] and out.about == "Backend engineer building payment systems & tools."
+    assert [(r.key, r.value, r.basis) for r in out.rows] == [
+        ("website", "https://ada.example", "verified")
+    ]
+    assert out.about == "Backend engineer building payment systems & tools."
 
 
 @pytest.mark.parametrize(
@@ -1134,6 +1191,57 @@ async def test_a_failing_model_keeps_the_site_description(
     await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
     out = await drafts.get_draft(db_session, user_id=user_id)
     assert out is not None and out.about.startswith("Backend engineer")
+
+
+async def test_lookup_takes_profile_links_from_the_site_but_never_its_resume(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 1, "items": [{"login": "ada"}]})
+        if request.url.path == "/users/ada":
+            return httpx.Response(
+                200,
+                json={
+                    "html_url": "https://github.com/ada",
+                    "blog": "https://ada.example",
+                    "email": "ada@gmail.com",
+                },
+            )
+        return nothing_public(request)
+
+    asked: list[str] = []
+
+    def site(request):
+        asked.append(request.url.path)
+        assert request.url.host == "ada.example"
+        if request.url.path.endswith(".pdf"):
+            raise AssertionError("the background lookup must not download a resume")
+        return html_ok(request) if request.url.path != "/" else page(request)
+
+    def page(request):
+        return httpx.Response(
+            200,
+            text=SITE_HTML.replace(
+                "</head>",
+                '</head><body><a href="https://www.linkedin.com/in/ada">LinkedIn</a>'
+                '<a href="/files/resume.pdf">Resume</a><a href="/about">About</a></body>',
+            ),
+            headers={"content-type": "text/html"},
+        )
+
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
+    monkeypatch.setattr(lookup, "build_public_web", lambda: public_web(site))
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None
+    rows = {r.key: r for r in out.rows}
+    assert rows["linkedin"].value == "https://www.linkedin.com/in/ada"
+    assert rows["linkedin"].source_name == "Your website"
+    assert out.about == "Backend engineer building payment systems & tools."
+    assert asked == ["/", "/about"]
 
 
 def test_seniority_only_takes_a_real_level():

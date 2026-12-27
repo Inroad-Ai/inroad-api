@@ -1,0 +1,74 @@
+"""Meetings. Every query filters by user_id: that filter is the authorization
+boundary."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.outreach_draft import OutreachDraft
+from app.pipelines.meet_people.models.meet_people import Meeting
+
+
+async def get_meeting(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> Meeting | None:
+    return await db.scalar(
+        select(Meeting).where(Meeting.user_id == user_id, Meeting.person_id == person_id)
+    )
+
+
+async def meetings_by_person(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, Meeting]:
+    if not person_ids:
+        return {}
+    rows = await db.scalars(
+        select(Meeting).where(Meeting.user_id == user_id, Meeting.person_id.in_(person_ids))
+    )
+    return {m.person_id: m for m in rows}
+
+
+async def upsert_meeting(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, values: dict[str, Any]
+) -> Meeting:
+    statement = (
+        insert(Meeting)
+        .values(user_id=user_id, goal_id=goal_id, person_id=person_id, **values)
+        .on_conflict_do_update(
+            index_elements=[Meeting.person_id],
+            set_={**values, "updated_at": func.now()},
+            where=Meeting.user_id == user_id,
+        )
+        .returning(Meeting)
+    )
+    result = await db.execute(statement, execution_options={"populate_existing": True})
+    meeting = result.scalar_one()
+    await db.commit()
+    return meeting
+
+
+async def delete_meeting(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> None:
+    await db.execute(
+        delete(Meeting).where(Meeting.user_id == user_id, Meeting.person_id == person_id)
+    )
+    await db.commit()
+
+
+async def unsent_email_drafts(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> set[UUID]:
+    """Who has an email written to them that has not been sent."""
+    if not person_ids:
+        return set()
+    rows = await db.scalars(
+        select(OutreachDraft.person_id).where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id.in_(person_ids),
+            OutreachDraft.channel == "email",
+            OutreachDraft.sent_at.is_(None),
+        )
+    )
+    return set(rows)

@@ -20,12 +20,9 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
-from app.outreach_evidence.badge import badge_for
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
-from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.pipelines.meet_people.schemas.meet import (
-    FitCheck,
     MeetCounts,
     MeetGoalPeople,
     MeetPeopleRun,
@@ -33,11 +30,10 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetPreviewPerson,
     MeetRunIntent,
     MeetSearchGroup,
-    MeetSource,
     RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
-from app.pipelines.meet_people.services import people_search, preview, progress
+from app.pipelines.meet_people.services import people_search, preview, progress, views
 
 KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
@@ -201,30 +197,6 @@ async def _latest(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Pipeline
     return runs[0] if runs else None
 
 
-def _person(person: Person, sources: list[PersonSource], latest: PipelineRun | None) -> MeetPerson:
-    return MeetPerson(
-        id=person.id,
-        name=person.name,
-        title=person.title,
-        org=person.org_name,
-        org_domain=person.org_domain,
-        place=person.location,
-        links=person.links or {},
-        found_by=person.found_by or [],
-        fit=person.fit_score,
-        why=person.why,
-        fit_breakdown=[FitCheck.model_validate(c) for c in person.fit_breakdown or []],
-        email=person.email,
-        email_status=person.email_status,
-        email_provider=person.email_provider,
-        stage=person.stage,
-        outcome=person.outcome,
-        is_new=latest is not None and _is_new(person, latest),
-        sources=[MeetSource.model_validate(s) for s in sources],
-        evidence=badge_for(person, sources, None),
-    )
-
-
 def _intent(run: PipelineRun) -> MeetRunIntent | None:
     saved = (run.params or {}).get("intent")
     if not saved:
@@ -260,7 +232,8 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     plan = (stored.plan or {}) if stored else {}
     needs_detail = bool(plan.get("too_vague"))
     few = run.status == "completed" and len(people) < FEW
-    shown = [_person(p, s, run) for p, s in people]
+    extra = await views.beside(db, user_id=user_id, people=[p for p, _ in people])
+    shown = [views.person_view(p, s, extra, is_new=_is_new(p, run)) for p, s in people]
     return MeetPeopleRun(
         run_id=run.id,
         status=run.status,
@@ -305,8 +278,10 @@ async def goal_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Meet
     people = await meet_db.goal_people(db, user_id=user_id, goal_id=goal_id)
     result = MeetGoalPeople(total=len(people))
     by_run: dict[UUID | None, list[MeetPerson]] = {}
+    extra = await views.beside(db, user_id=user_id, people=[p for p, _ in people])
     for person, sources in people:
-        shown = _person(person, sources, latest)
+        is_new = latest is not None and _is_new(person, latest)
+        shown = views.person_view(person, sources, extra, is_new=is_new)
         if _acting(person):
             result.in_progress.append(shown)
         else:

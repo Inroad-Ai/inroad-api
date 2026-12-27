@@ -118,6 +118,11 @@ class Person(Base):
     why: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The checks behind fit_score: [{criterion, result, evidence, points}].
     fit_breakdown: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Meet people: what the user and this person share, the page words saying
+    # they are happy to be contacted, and the order after the user's weights.
+    common_ground: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    open_to_talk: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    rank_score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True
     )

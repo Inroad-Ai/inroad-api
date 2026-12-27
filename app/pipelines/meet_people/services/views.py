@@ -1,0 +1,86 @@
+"""A saved person as the API returns them, with what is read beside the row:
+their sources, unsent draft and meeting."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.person import Person
+from app.outreach_evidence.badge import badge_for
+from app.pipelines.meet_people.db import meetings as meetings_db
+from app.pipelines.meet_people.models.meet_people import Meeting as MeetingRow
+from app.pipelines.meet_people.models.meet_people import PersonSource
+from app.pipelines.meet_people.schemas.conversations import Conversation, Meeting
+from app.pipelines.meet_people.schemas.meet import (
+    CommonGround,
+    FitCheck,
+    MeetPerson,
+    MeetSource,
+    OpenToTalk,
+)
+
+
+@dataclass
+class Beside:
+    drafts: set[UUID]
+    meetings: dict[UUID, MeetingRow]
+
+
+async def beside(db: AsyncSession, *, user_id: UUID, people: list[Person]) -> Beside:
+    ids = [p.id for p in people]
+    return Beside(
+        drafts=await meetings_db.unsent_email_drafts(db, user_id=user_id, person_ids=ids),
+        meetings=await meetings_db.meetings_by_person(db, user_id=user_id, person_ids=ids),
+    )
+
+
+def conversation(person: Person, meeting: MeetingRow | None, has_draft: bool) -> Conversation:
+    """Where things stand with this person. Derived, never stored."""
+    if meeting is not None:
+        return "met" if meeting.status == "done" else "call_booked"
+    if person.stage == "replied":
+        return "answered"
+    if person.stage == "contacted":
+        return "sent"
+    return "written" if has_draft else "none"
+
+
+def person_view(
+    person: Person, sources: list[PersonSource], extra: Beside, *, is_new: bool = False
+) -> MeetPerson:
+    links = person.links or {}
+    meeting = extra.meetings.get(person.id)
+    has_draft = person.id in extra.drafts
+    return MeetPerson(
+        id=person.id,
+        name=person.name,
+        title=person.title,
+        org=person.org_name,
+        org_domain=person.org_domain,
+        place=person.location,
+        links=links,
+        found_by=person.found_by or [],
+        fit=person.fit_score,
+        why=person.why,
+        fit_breakdown=[FitCheck.model_validate(c) for c in person.fit_breakdown or []],
+        email=person.email,
+        email_status=person.email_status,
+        email_provider=person.email_provider,
+        stage=person.stage,
+        outcome=person.outcome,
+        is_new=is_new,
+        sources=[MeetSource.model_validate(s) for s in sources],
+        evidence=badge_for(person, sources, None),
+        common_ground=[CommonGround.model_validate(c) for c in person.common_ground or []],
+        open_to_talk=OpenToTalk.model_validate(person.open_to_talk)
+        if person.open_to_talk
+        else None,
+        contact_url=links.get("contact"),
+        has_draft=has_draft,
+        rank=person.rank_score,
+        meeting=Meeting.model_validate(meeting) if meeting else None,
+        conversation=conversation(person, meeting, has_draft),
+    )

@@ -84,10 +84,12 @@ def merge_into(into: Candidate, other: Candidate) -> None:
     urls = {s.url for s in into.sources}
     into.sources += [s for s in other.sources if s.url not in urls]
     into.found_by = list(dict.fromkeys(into.found_by + other.found_by))
-    for field in ("title", "org", "org_domain", "place", "context", "email", "email_status"):
+    for field in (
+        "title", "org", "org_domain", "place", "context", "email", "email_status", "open_to_talk"
+    ):  # fmt: skip
         if getattr(into, field) is None:
             setattr(into, field, getattr(other, field))
-    for field in ("website", "linkedin", "github"):
+    for field in ("website", "linkedin", "github", "contact"):
         if getattr(into.links, field) is None:
             setattr(into.links, field, getattr(other.links, field))
 

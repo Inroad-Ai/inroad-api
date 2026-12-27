@@ -7,8 +7,9 @@ import logging
 from collections import Counter
 from typing import Any
 
+from app.db import profiles as profiles_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
-from app.pipelines.meet_people.services import scoring
+from app.pipelines.meet_people.services import common_ground, scoring
 from app.pipelines.step_logging import logged_step
 from app.services import llm_resolver
 
@@ -31,6 +32,7 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
         )
     except Exception as exc:  # noqa: BLE001 - a rejected key falls back to code scoring
         logger.warning("meet people scoring model unavailable: %s", type(exc).__name__)
+    profile = await profiles_db.get_profile_by_user_id(state.db, user_id=state.user_id)
     try:
         people = await scoring.score(
             resolved.provider if resolved else None,
@@ -41,6 +43,7 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
             notes,
             # Stopped by hand: they saw these people, so none is dropped for a low fit.
             keep_all=state.stop == "keep",
+            me=common_ground.profile_facts(profile),
         )
     finally:
         if resolved is not None:

@@ -128,6 +128,8 @@ class Person(Base):
     )
     # First transition into 'contacted' only, same rule as companies.contacted_at.
     contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When they were marked as having answered; cleared if they are moved back.
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

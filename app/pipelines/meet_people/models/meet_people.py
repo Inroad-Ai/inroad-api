@@ -114,6 +114,11 @@ class Meeting(Base):
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     next_step: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Their words as the user noted them, and what to remember about them.
+    quote: Mapped[str | None] = mapped_column(Text, nullable=True)
+    remember: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -152,6 +157,9 @@ class MeetPeoplePreferences(Base):
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
     introduction: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    people_to_meet: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("5")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

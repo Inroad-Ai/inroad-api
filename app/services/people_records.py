@@ -119,6 +119,10 @@ async def update_person_stage(
     values: dict[str, object] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
         values["contacted_at"] = datetime.now(UTC)
+    if new_stage is PersonStage.replied and current.replied_at is None:
+        values["replied_at"] = datetime.now(UTC)
+    elif new_stage in (PersonStage.found, PersonStage.contacted):
+        values["replied_at"] = None
 
     updated = await people_db.update_person(
         db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id

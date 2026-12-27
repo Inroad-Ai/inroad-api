@@ -3,6 +3,7 @@ boundary."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -67,6 +68,24 @@ async def delete_meeting(db: AsyncSession, *, user_id: UUID, person_id: UUID) ->
         delete(Meeting).where(Meeting.user_id == user_id, Meeting.person_id == person_id)
     )
     await db.commit()
+
+
+async def first_sends(
+    db: AsyncSession, *, user_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, datetime]:
+    """When the first message still on record went to each person."""
+    if not person_ids:
+        return {}
+    rows = await db.execute(
+        select(OutreachDraft.person_id, func.min(OutreachDraft.sent_at))
+        .where(
+            OutreachDraft.user_id == user_id,
+            OutreachDraft.person_id.in_(person_ids),
+            OutreachDraft.sent_at.is_not(None),
+        )
+        .group_by(OutreachDraft.person_id)
+    )
+    return {person_id: sent_at for person_id, sent_at in rows}
 
 
 async def unsent_email_drafts(

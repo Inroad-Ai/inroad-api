@@ -4,6 +4,7 @@ their sources, unsent draft and meeting."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,7 @@ class Beside:
     drafts: set[UUID]
     meetings: dict[UUID, MeetingRow]
     rules: choosing.Rules
+    sent: dict[UUID, datetime]
 
     def rank(self, person: Person) -> int | None:
         if person.rank_score is not None:
@@ -53,6 +55,7 @@ async def beside(db: AsyncSession, *, user_id: UUID, goal_id: UUID, people: list
         drafts=await meetings_db.unsent_email_drafts(db, user_id=user_id, person_ids=ids),
         meetings=await meetings_db.meetings_by_person(db, user_id=user_id, person_ids=ids),
         rules=await choosing.rules(db, user_id=user_id, goal_id=goal_id),
+        sent=await meetings_db.first_sends(db, user_id=user_id, person_ids=ids),
     )
 
 
@@ -108,4 +111,7 @@ def person_view(
         rank=extra.rank(person),
         meeting=Meeting.model_validate(meeting) if meeting else None,
         conversation=conversation(person, meeting, has_draft),
+        found_at=person.first_found_at,
+        contacted_at=person.contacted_at or extra.sent.get(person.id),
+        answered_at=person.replied_at,
     )

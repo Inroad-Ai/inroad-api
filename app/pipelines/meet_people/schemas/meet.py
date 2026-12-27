@@ -120,6 +120,10 @@ class MeetPerson(BaseModel):
     rank: int | None = None
     meeting: Meeting | None = None
     conversation: Conversation = "none"
+    # Null when no date was stored.
+    found_at: datetime | None = None
+    contacted_at: datetime | None = None
+    answered_at: datetime | None = None
 
 
 class MeetProgressStep(BaseModel):

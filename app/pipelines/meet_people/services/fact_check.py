@@ -60,3 +60,9 @@ def unsupported(text: str, facts: list[str]) -> list[str]:
             continue
         missing.append(raw)
     return missing
+
+
+def unsupported_phrase(text: str, facts: list[str]) -> list[str]:
+    """For a short line such as "Advice on hiring": its first word is
+    capitalised because it starts the line, not because it names something."""
+    return unsupported(text[:1].lower() + text[1:], facts)

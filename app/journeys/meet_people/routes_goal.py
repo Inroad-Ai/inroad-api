@@ -27,6 +27,7 @@ from app.pipelines.meet_people.schemas.goal import (
     WritingPreview,
     WritingPreviewIn,
 )
+from app.pipelines.meet_people.schemas.knows import GuessAnswerIn, Knows
 from app.pipelines.meet_people.schemas.meet import JustMissed, MeetPerson
 from app.pipelines.meet_people.services import (
     choosing,
@@ -34,6 +35,7 @@ from app.pipelines.meet_people.services import (
     connections,
     introduction,
     just_missed,
+    knows,
     runs,
     writing,
 )
@@ -179,3 +181,36 @@ async def let_in(
     await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
     person = await just_missed.let_in(db, user_id=user_id, goal_id=goal_id, missed_id=missed_id)
     return await runs.one_person(db, person=person)
+
+
+@router.get("/knows", response_model=Knows)
+async def get_knows(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Knows:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await knows.read(db, user_id=user_id)
+
+
+@router.post("/knows/guesses/{guess_id}", response_model=Knows)
+async def answer_guess(
+    goal_id: UUID,
+    guess_id: str,
+    body: GuessAnswerIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Knows:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await knows.answer_guess(db, user_id=user_id, guess_id=guess_id, answer=body.answer)
+
+
+@router.delete("/knows/{fact_id}", response_model=Knows)
+async def forget_fact(
+    goal_id: UUID,
+    fact_id: str,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Knows:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await knows.forget(db, user_id=user_id, fact_id=fact_id)

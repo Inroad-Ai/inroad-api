@@ -12,6 +12,7 @@ from sqlalchemy import and_, case, delete, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.goal import Goal
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.pipelines.meet_people.models.meet_people import (
@@ -370,6 +371,16 @@ async def add_person(
         preview=False,
     )
     await db.commit()
+
+
+async def meet_persons(db: AsyncSession, *, user_id: UUID) -> list[Person]:
+    """Everyone saved by the user's meet people goals."""
+    rows = await db.scalars(
+        select(Person)
+        .join(Goal, Goal.id == Person.goal_id)
+        .where(Person.user_id == user_id, Goal.user_id == user_id, Goal.journey == "meet_people")
+    )
+    return list(rows)
 
 
 async def run_people(

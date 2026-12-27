@@ -80,6 +80,10 @@ class UserSettings(Base):
     )
     # like_me, friendly, direct or formal.
     writing_tone: Mapped[str] = mapped_column(Text, nullable=False, server_default="like_me")
+    # Meet people: "true" or "wrong" for each guess made about the user.
+    guess_answers: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

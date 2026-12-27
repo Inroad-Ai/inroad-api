@@ -17,6 +17,7 @@ from app.pipelines.meet_people.schemas.conversations import (
     AnswerIn,
     Meeting,
     MeetingIn,
+    MessageChangeIn,
     NotNowIn,
     OutcomeIn,
     PrepIn,
@@ -25,8 +26,9 @@ from app.pipelines.meet_people.schemas.conversations import (
     Summary,
     SummaryIn,
 )
+from app.pipelines.meet_people.schemas.goal import Proposed
 from app.pipelines.meet_people.schemas.meet import MeetPerson
-from app.pipelines.meet_people.services import answers, conversations, not_now, runs
+from app.pipelines.meet_people.services import answers, conversations, not_now, runs, writing
 
 router = APIRouter(prefix="/people/{person_id}")
 _PAID = [Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))]
@@ -168,3 +170,17 @@ async def delete_not_now(
     _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
     resumed = await not_now.resume(db, person=person)
     return await runs.one_person(db, person=resumed)
+
+
+@router.post("/message/change", response_model=Proposed, dependencies=_PAID)
+async def change_message(
+    goal_id: UUID,
+    person_id: UUID,
+    body: MessageChangeIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Proposed:
+    goal, _ = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await writing.change_message(
+        db, user_id=user_id, goal=goal, person_id=person_id, body=body
+    )

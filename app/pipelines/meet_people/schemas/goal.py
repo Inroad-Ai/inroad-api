@@ -7,6 +7,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.schemas.settings import WritingTone, clean_rules
 
@@ -41,7 +42,7 @@ class IntroductionChangeIn(BaseModel):
     @classmethod
     def _not_blank(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("Say what to change")
+            raise PydanticCustomError("blank_wish", "Say what to change")
         return value.strip()
 
 

@@ -6,7 +6,16 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from app.pipelines.meet_people.schemas.sourcing import web_url
 
@@ -181,3 +190,20 @@ class NotNowIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ask_again_on: date | None = None
+
+
+class MessageChangeIn(BaseModel):
+    """One of the two: a sound, or their own words for what to change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sound: Literal["shorter", "warmer"] | None = None
+    instruction: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def _one(self) -> MessageChangeIn:
+        self.instruction = (self.instruction or "").strip() or None
+        if (self.sound is None) == (self.instruction is None):
+            # Not ValueError: the app's 422 handler cannot serialise one.
+            raise PydanticCustomError("one_change", "Send a sound or an instruction, not both")
+        return self

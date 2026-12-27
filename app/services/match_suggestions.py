@@ -42,13 +42,13 @@ def _plural(count: int, one: str, many: str) -> str:
 
 def _location_line(profile: ProfileSnapshot, count: int) -> tuple[str, str] | None:
     preferences = {value.lower() for value in profile.work_preference}
-    openings = _plural(count, "opening was", "openings were")
     if not country_code(profile.location or "") or not preferences:
         return (
-            f"{openings} could not be checked against where you can work. Add your country "
-            "and how you want to work.",
+            f"{_plural(count, 'opening', 'openings')} could not be checked against where you "
+            "can work. Add your country and how you want to work.",
             "add_where",
         )
+    openings = _plural(count, "opening was", "openings were")
     if "relocation" not in preferences:
         return (
             f"{openings} not open where you can work. Turn on Open to relocation and pick "

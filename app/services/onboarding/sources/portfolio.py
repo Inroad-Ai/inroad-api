@@ -474,10 +474,16 @@ async def read(
     # lookup imports this module, so its normaliser is imported here.
     from app.services.onboarding.lookup import normalise
 
-    everything = normalise([*links, *site_rows, *github_rows, *from_resume])
-    name = next((row.value for row in everything if row.key == "name"), None)
-    if name is None and parsed and parsed.full_name and parsed.full_name.strip():
-        name = parsed.full_name.strip()
+    # The portfolio is their website, and what they wrote themselves outranks GitHub.
+    own_site = _row("website", home_url, personal_site.SOURCE_NAME, home_url, datetime.now(UTC))
+    everything = normalise([own_site, *links, *site_rows, *from_resume, *github_rows])
+    name = (
+        parsed.full_name.strip()
+        if parsed and parsed.full_name and parsed.full_name.strip()
+        else None
+    )
+    if name is None:
+        name = next((row.value for row in everything if row.key == "name"), None)
     return PortfolioRead(
         rows=[row for row in everything if row.key not in {"name", "about"}],
         name=name,

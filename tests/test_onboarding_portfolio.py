@@ -212,6 +212,7 @@ async def test_profile_links_on_the_pages_become_rows_first_one_wins():
     out = await portfolio.read(HOME, web_http=web)
     rows = {r.key: r for r in out.rows}
     assert {k: r.value for k, r in rows.items()} == {
+        "website": HOME,
         "github": "https://github.com/ada",
         "linkedin": "https://www.linkedin.com/in/ada",
         "x": "https://x.com/ada",
@@ -244,7 +245,7 @@ async def test_social_links_are_never_fetched():
     out = await portfolio.read(
         HOME, web_http=web, resume_provider=FakeProvider(PARSED), github_http=client(unreachable)
     )
-    assert {r.key for r in out.rows} == {"linkedin", "x", "youtube"}
+    assert {r.key for r in out.rows} == {"website", "linkedin", "x", "youtube"}
     assert out.resume is None
 
 
@@ -265,6 +266,7 @@ async def test_role_and_employer_are_read_once_over_all_pages():
     )
     out = await portfolio.read(HOME, web_http=web, site_provider=provider)
     assert {r.key: r.value for r in out.rows} == {
+        "website": HOME,
         "role": "Staff engineer",
         "company": "Analytical Engines",
     }
@@ -307,12 +309,15 @@ async def test_a_linked_resume_is_downloaded_parsed_and_fills_the_profile():
     assert rows["linkedin"].value == "https://www.linkedin.com/in/ada-lovelace"
     assert rows["linkedin"].source_name == "Your resume"
     assert rows["linkedin"].source_url == file_url
-    assert rows["website"].value == "https://ada.example"
-    # The resume named a GitHub profile the site did not, so that profile is read too
-    # and its location, read first, wins over the resume's.
+    # The portfolio itself is the website, ahead of the one the resume names.
+    assert rows["website"].value == HOME
+    assert rows["website"].source_name == "Your website"
+    # The resume named a GitHub profile the site did not, so that profile is read too,
+    # but the resume's own GitHub link and location outrank it.
     assert seen == ["/users/ada"]
-    assert rows["github"].source_name == "Your GitHub profile"
-    assert rows["location"].value == "London"
+    assert rows["github"].source_name == "Your resume"
+    assert rows["location"].value == "Berlin, Germany"
+    assert rows["company"].value == "engines"
     assert out.name == "Ada Lovelace"
 
 
@@ -381,7 +386,7 @@ async def test_a_model_failure_keeps_everything_else():
         HOME, web_http=web, site_provider=site_model, resume_provider=resume_model
     )
     assert (site_model.calls, resume_model.calls) == (1, 1)
-    assert [r.key for r in out.rows] == ["github"]
+    assert [r.key for r in out.rows] == ["website", "github"]
     assert out.about == DESCRIPTION and out.resume is None
 
 
@@ -395,7 +400,7 @@ async def test_a_resume_that_cannot_be_read_keeps_the_rest():
     )
     out = await portfolio.read(HOME, web_http=web, resume_provider=provider)
     assert provider.prompts == []
-    assert [r.key for r in out.rows] == ["x"] and out.resume is None
+    assert [r.key for r in out.rows] == ["website", "x"] and out.resume is None
 
 
 async def test_a_slow_part_is_dropped_and_the_rest_kept():
@@ -412,7 +417,60 @@ async def test_a_slow_part_is_dropped_and_the_rest_kept():
         }
     )
     out = await portfolio.read(HOME, web_http=web, site_provider=Slow(), parts_seconds=0.01)
-    assert [r.key for r in out.rows] == ["x"] and out.about == DESCRIPTION
+    assert [r.key for r in out.rows] == ["website", "x"] and out.about == DESCRIPTION
+
+
+async def test_the_portfolio_is_the_website_even_when_github_gives_a_blog():
+    def profile(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "html_url": "https://github.com/ada",
+                "name": "Ada Lovelace",
+                "blog": "https://github.blog",
+            },
+        )
+
+    web = site({"/": page('<a href="https://github.com/ada">Code</a>')})
+    out = await portfolio.read(HOME, web_http=web, github_http=client(profile))
+    websites = [r for r in out.rows if r.key == "website"]
+    assert [(r.value, r.source_name, r.source_url) for r in websites] == [
+        (HOME, "Your website", HOME)
+    ]
+    assert out.rows[0].key == "website"
+
+
+async def test_a_resume_name_and_location_outrank_github():
+    def profile(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "html_url": "https://github.com/ada",
+                "name": "A. L.",
+                "location": "London",
+                "company": "@engines",
+            },
+        )
+
+    web = site(
+        {
+            "/": page('<a href="https://github.com/ada">Code</a><a href="/cv.pdf">CV</a>'),
+            "/cv.pdf": pdf(),
+        }
+    )
+    out = await portfolio.read(
+        HOME,
+        web_http=web,
+        github_http=client(profile),
+        resume_provider=FakeProvider(PARSED),
+    )
+    rows = {r.key: r for r in out.rows}
+    assert out.name == "Ada Lovelace"
+    assert rows["location"].value == "Berlin, Germany"
+    assert rows["location"].source_name == "Your resume"
+    # GitHub still fills what the site and resume left empty.
+    assert rows["company"].value == "engines"
+    assert rows["github"].source_name == "Your website"
 
 
 async def test_a_site_that_gives_nothing_gives_an_empty_read():

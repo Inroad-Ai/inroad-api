@@ -974,11 +974,14 @@ async def test_pasted_github_link_fills_rows_and_about_from_the_profile():
     assert all(r.source == "public" and r.source_url for r in out.rows)
 
 
-async def test_pasted_personal_site_gives_its_description_only():
+async def test_pasted_personal_site_gives_its_description_and_itself_as_the_website():
     out = await link.read_link(
         "https://ada.example", github_http=public_web(nothing_public), web_http=public_web(html_ok)
     )
-    assert out.rows == [] and out.about == "Backend engineer building payment systems & tools."
+    assert [(r.key, r.value, r.basis) for r in out.rows] == [
+        ("website", "https://ada.example", "verified")
+    ]
+    assert out.about == "Backend engineer building payment systems & tools."
 
 
 @pytest.mark.parametrize(

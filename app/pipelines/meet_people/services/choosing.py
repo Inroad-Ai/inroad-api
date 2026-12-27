@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.person import Person
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.db import preferences as preferences_db
-from app.pipelines.meet_people.schemas.goal import Choosing, ChoosingIn, Weights
+from app.pipelines.meet_people.schemas.goal import (
+    Choosing,
+    ChoosingIn,
+    ChoosingPreviewIn,
+    Weights,
+)
 from app.pipelines.meet_people.schemas.meet import Candidate
 from app.pipelines.meet_people.services import ranking
 
@@ -21,6 +26,16 @@ from app.pipelines.meet_people.services import ranking
 class Rules:
     weights: Weights = field(default_factory=Weights)
     leave_out_titles: list[str] = field(default_factory=list)
+    people_to_meet: int = 5
+
+    def changed(self, body: ChoosingPreviewIn) -> Rules:
+        """These rules with what was sent in place of the saved values."""
+        weights, titles = self.weights, self.leave_out_titles
+        if body.weights is not None:
+            weights = weights.model_copy(update=body.weights.model_dump(exclude_none=True))
+        if body.leave_out_titles is not None:
+            titles = body.leave_out_titles
+        return Rules(weights, titles, self.people_to_meet)
 
     def rank_checks(self, person: Candidate) -> int | None:
         """The rank of someone not saved yet."""
@@ -44,11 +59,17 @@ async def rules(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Rules:
     row = await preferences_db.get_preferences(db, user_id=user_id, goal_id=goal_id)
     if row is None:
         return Rules()
-    return Rules(Weights(**(row.weights or {})), list(row.leave_out_titles or []))
+    return Rules(
+        Weights(**(row.weights or {})), list(row.leave_out_titles or []), row.people_to_meet
+    )
 
 
 def _out(current: Rules) -> Choosing:
-    return Choosing(weights=current.weights, leave_out_titles=current.leave_out_titles)
+    return Choosing(
+        weights=current.weights,
+        leave_out_titles=current.leave_out_titles,
+        people_to_meet=current.people_to_meet,
+    )
 
 
 async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Choosing:
@@ -56,13 +77,9 @@ async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Choosing:
 
 
 async def change(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: ChoosingIn) -> Choosing:
-    current = await rules(db, user_id=user_id, goal_id=goal_id)
-    if body.weights is not None:
-        current.weights = current.weights.model_copy(
-            update=body.weights.model_dump(exclude_none=True)
-        )
-    if body.leave_out_titles is not None:
-        current.leave_out_titles = body.leave_out_titles
+    current = (await rules(db, user_id=user_id, goal_id=goal_id)).changed(body)
+    if body.people_to_meet is not None:
+        current.people_to_meet = body.people_to_meet
     await preferences_db.save_preferences(
         db,
         user_id=user_id,
@@ -70,6 +87,7 @@ async def change(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Choosi
         values={
             "weights": current.weights.model_dump(),
             "leave_out_titles": current.leave_out_titles,
+            "people_to_meet": current.people_to_meet,
         },
     )
     people = await meet_db.goal_people(db, user_id=user_id, goal_id=goal_id)

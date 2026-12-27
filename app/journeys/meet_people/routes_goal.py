@@ -16,9 +16,13 @@ from app.journeys.meet_people import service
 from app.pipelines.meet_people.schemas.goal import (
     Choosing,
     ChoosingIn,
+    ChoosingPreview,
+    ChoosingPreviewIn,
     Connections,
     Introduction,
+    IntroductionChangeIn,
     IntroductionIn,
+    Proposed,
     Writing,
     WritingPreview,
     WritingPreviewIn,
@@ -26,6 +30,7 @@ from app.pipelines.meet_people.schemas.goal import (
 from app.pipelines.meet_people.schemas.meet import JustMissed, MeetPerson
 from app.pipelines.meet_people.services import (
     choosing,
+    choosing_preview,
     connections,
     introduction,
     just_missed,
@@ -80,6 +85,32 @@ async def put_introduction(
 ) -> Introduction:
     goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
     return await introduction.edit(db, user_id=user_id, goal=goal, body=body)
+
+
+@router.post(
+    "/introduction/change",
+    response_model=Proposed,
+    dependencies=[Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))],
+)
+async def change_introduction(
+    goal_id: UUID,
+    body: IntroductionChangeIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Proposed:
+    goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await introduction.change(db, user_id=user_id, goal=goal, body=body)
+
+
+@router.post("/choosing/preview", response_model=ChoosingPreview)
+async def preview_choosing(
+    goal_id: UUID,
+    body: ChoosingPreviewIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ChoosingPreview:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await choosing_preview.preview(db, user_id=user_id, goal_id=goal_id, body=body)
 
 
 @router.get("/choosing", response_model=Choosing)

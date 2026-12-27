@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.settings import WritingTone, clean_rules
+
+
+class TheyMayAsk(BaseModel):
+    question: str
+    answer: str | None = None
+    # "Your profile", "Why you want to meet them", or null with no answer.
+    source: str | None = None
 
 
 class Introduction(BaseModel):
@@ -18,6 +26,29 @@ class Introduction(BaseModel):
     edited: list[str] = Field(default_factory=list)
     made_at: datetime | None = None
     facts_changed: bool = False
+    they_may_ask: list[TheyMayAsk] = Field(default_factory=list)
+    you_ask: str | None = None
+    you_give: str | None = None
+
+
+class IntroductionChangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    length: Literal["one_line", "two_lines", "half_minute"]
+    wish: str = Field(min_length=1, max_length=300)
+
+    @field_validator("wish")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Say what to change")
+        return value.strip()
+
+
+class Proposed(BaseModel):
+    """A new text to keep or drop. Nothing was saved."""
+
+    text: str
 
 
 class IntroductionIn(BaseModel):
@@ -26,6 +57,8 @@ class IntroductionIn(BaseModel):
     one_line: str | None = Field(default=None, max_length=300)
     two_lines: str | None = Field(default=None, max_length=600)
     half_minute: str | None = Field(default=None, max_length=1500)
+    you_ask: str | None = Field(default=None, max_length=200)
+    you_give: str | None = Field(default=None, max_length=200)
 
 
 class Weights(BaseModel):
@@ -54,9 +87,12 @@ class Choosing(BaseModel):
     weights: Weights
     leave_out_titles: list[str] = Field(default_factory=list)
     defaults: Weights = Field(default_factory=Weights)
+    people_to_meet: int = 5
 
 
-class ChoosingIn(BaseModel):
+class ChoosingPreviewIn(BaseModel):
+    """Choices to try. Left out, the saved ones are used."""
+
     model_config = ConfigDict(extra="forbid")
 
     weights: WeightsIn | None = None
@@ -75,6 +111,30 @@ class ChoosingIn(BaseModel):
         if len(titles) > 20:
             raise ValueError("At most 20 job titles")
         return list(titles.values())
+
+
+class ChoosingIn(ChoosingPreviewIn):
+    people_to_meet: int | None = Field(default=None, ge=1, le=50)
+
+
+class PreviewPerson(BaseModel):
+    person_id: UUID
+    name: str
+    # Places in the list, from 1: with the saved choices, then with the sent ones.
+    before: int
+    after: int
+    rank: int | None = None
+
+
+class PreviewLeftOut(BaseModel):
+    person_id: UUID
+    name: str
+    title: str | None = None
+
+
+class ChoosingPreview(BaseModel):
+    people: list[PreviewPerson] = Field(default_factory=list)
+    left_out: list[PreviewLeftOut] = Field(default_factory=list)
 
 
 class ConnectedPerson(BaseModel):

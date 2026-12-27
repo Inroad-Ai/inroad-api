@@ -357,6 +357,8 @@ class GoalOrderIn(BaseModel):
 class AskMessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     goal_id: UUID | None = None
+    # The company or person whose page is open, so "move this" means it.
+    viewing_id: UUID | None = None
 
 
 class AskResumeIn(BaseModel):

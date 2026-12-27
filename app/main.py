@@ -38,6 +38,7 @@ from app.routers import (
     health,
     industries,
     internal_agents,
+    internal_workspace,
     journey_recommendation,
     messages,
     notifications,
@@ -147,6 +148,7 @@ def create_app() -> FastAPI:
     app.include_router(saved.router)
     app.include_router(journey_recommendation.router)
     app.include_router(internal_agents.router)
+    app.include_router(internal_workspace.router)
     for journey_router in journey_loader.routers():
         app.include_router(journey_router)
 

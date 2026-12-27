@@ -175,6 +175,31 @@ async def list_people(
     return [(row[0], row[1]) for row in result.all()], total or 0
 
 
+async def search_people(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, search: str | None, limit: int
+) -> tuple[list[tuple[PersonModel, str | None]], int]:
+    """(person, company domain) for everyone on the goal, those with no company included."""
+    filters = [PersonModel.user_id == user_id, PersonModel.goal_id == goal_id]
+    if search:
+        filters.append(
+            or_(
+                *(
+                    column.icontains(search, autoescape=True)
+                    for column in (PersonModel.name, PersonModel.org_name, Company.domain)
+                )
+            )
+        )
+    result = await db.execute(
+        select(PersonModel, Company.domain, func.count().over())
+        .outerjoin(Company, Company.id == PersonModel.company_id)
+        .where(*filters)
+        .order_by(PersonModel.updated_at.desc())
+        .limit(limit)
+    )
+    rows = result.all()
+    return [(person, domain) for person, domain, _ in rows], rows[0][2] if rows else 0
+
+
 async def get_person(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, for_update: bool = False
 ) -> PersonModel | None:

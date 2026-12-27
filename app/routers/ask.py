@@ -14,8 +14,9 @@ from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import ASK_PER_USER
+from app.db.session import async_session_factory
 from app.schemas.agents import AskMessageIn, AskResumeIn
-from app.services import agent_capability, agents_client
+from app.services import agent_capability, agent_workspace, agents_client
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
 
@@ -81,6 +82,13 @@ async def send_message(
 ) -> StreamingResponse:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
+    viewing = None
+    if body.goal_id and body.viewing_id:
+        # A session of its own: get_db would hold one for as long as the answer streams.
+        async with async_session_factory() as db:
+            viewing = await agent_workspace.viewing(
+                db, user_id=user_id, goal_id=body.goal_id, record_id=body.viewing_id
+            )
     capability = await agent_capability.mint(user_id)
     return _sse(
         await agents_client.stream(
@@ -91,6 +99,7 @@ async def send_message(
                 "user_id": str(user_id),
                 "text": body.text,
                 "goal_id": str(body.goal_id) if body.goal_id else None,
+                "viewing": viewing,
                 "capability": capability,
             },
         )

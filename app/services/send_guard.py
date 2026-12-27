@@ -237,3 +237,13 @@ async def add_blocked(db: AsyncSession, *, user_id: UUID, body: DoNotContactIn) 
 async def remove_blocked(db: AsyncSession, *, user_id: UUID, entry_id: UUID) -> None:
     if not await guard_db.remove_blocked(db, user_id=user_id, entry_id=entry_id):
         raise _ENTRY_NOT_FOUND
+
+
+async def remove_blocked_value(db: AsyncSession, *, user_id: UUID, body: DoNotContactIn) -> None:
+    """As remove_blocked, for a caller that names the entry instead of its id."""
+    kind, value = _normalise(body)
+    entries = await list_blocked(db, user_id=user_id)
+    entry = next((e for e in entries if (e.kind, e.value) == (kind, value)), None)
+    if entry is None:
+        raise _ENTRY_NOT_FOUND
+    await remove_blocked(db, user_id=user_id, entry_id=entry.id)

@@ -98,6 +98,8 @@ async def _capability(
 _read = [Depends(agents_caller(ServiceScope.TOOLS_READ)), Depends(_capability)]
 _write = [Depends(agents_caller(ServiceScope.TOOLS_WRITE)), Depends(_capability)]
 _keys = [Depends(agents_caller(ServiceScope.LLM_KEYS)), Depends(_capability)]
+# The same callers, for the other internal routers.
+READ, WRITE = _read, _write
 _PURPOSE = r"^agent_(concierge|planner|writer|reader)$"
 
 

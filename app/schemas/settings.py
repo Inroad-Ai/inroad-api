@@ -29,6 +29,20 @@ FOLLOW_UP_COUNTS: dict[FollowUpCadence, int] = {
 }
 
 
+class WritingTone(StrEnum):
+    like_me = "like_me"
+    friendly = "friendly"
+    direct = "direct"
+    formal = "formal"
+
+
+def clean_rules(value: list[str]) -> list[str]:
+    rules = [" ".join(rule.split()) for rule in value]
+    if not all(1 <= len(rule) <= 200 for rule in rules):
+        raise ValueError("Each rule needs 1 to 200 characters")
+    return list(dict.fromkeys(rules))
+
+
 class RoutineOut(BaseModel):
     enabled: bool
     hour: int
@@ -67,6 +81,7 @@ class UserSettingsOut(BaseModel):
     auto_follow_ups: bool
     routine: RoutineOut
     writing_rules: list[str] = Field(default_factory=list)
+    writing_tone: WritingTone = WritingTone.like_me
 
 
 class UserSettingsUpdate(BaseModel):
@@ -80,12 +95,9 @@ class UserSettingsUpdate(BaseModel):
     routine: RoutineUpdate | None = None
     writing_rules: list[str] | None = Field(default=None, max_length=10)
 
+    writing_tone: WritingTone | None = None
+
     @field_validator("writing_rules")
     @classmethod
     def _clean_rules(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return None
-        rules = [" ".join(rule.split()) for rule in value]
-        if not all(1 <= len(rule) <= 200 for rule in rules):
-            raise ValueError("Each rule needs 1 to 200 characters")
-        return list(dict.fromkeys(rules))
+        return None if value is None else clean_rules(value)

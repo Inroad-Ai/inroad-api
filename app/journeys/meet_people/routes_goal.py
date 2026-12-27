@@ -19,8 +19,11 @@ from app.pipelines.meet_people.schemas.goal import (
     Connections,
     Introduction,
     IntroductionIn,
+    Writing,
+    WritingPreview,
+    WritingPreviewIn,
 )
-from app.pipelines.meet_people.services import choosing, connections, introduction
+from app.pipelines.meet_people.services import choosing, connections, introduction, writing
 
 router = APIRouter()
 
@@ -90,3 +93,28 @@ async def put_choosing(
 ) -> Choosing:
     await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
     return await choosing.change(db, user_id=user_id, goal_id=goal_id, body=body)
+
+
+@router.get("/writing", response_model=Writing)
+async def get_writing(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Writing:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await writing.read(db, user_id=user_id)
+
+
+@router.post(
+    "/writing/preview",
+    response_model=WritingPreview,
+    dependencies=[Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))],
+)
+async def preview_writing(
+    goal_id: UUID,
+    body: WritingPreviewIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> WritingPreview:
+    goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await writing.preview(db, user_id=user_id, goal=goal, body=body)

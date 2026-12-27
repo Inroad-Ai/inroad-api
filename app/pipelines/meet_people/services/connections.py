@@ -69,11 +69,7 @@ async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Connections
     extra = await views.beside(
         db, user_id=user_id, goal_id=goal_id, people=[p for p, _ in everyone]
     )
-    people = [
-        (p, s)
-        for p, s in everyone
-        if p.outcome != "wrong_person" and p.stage != "closed" and not extra.hidden(p)
-    ]
+    people = [(p, s) for p, s in everyone if views.listed(p, extra)]
     people.sort(key=lambda row: views.order(extra.rank(row[0]), row[0].fit_score, row[0].name))
     groups: dict[str, list[ConnectedPerson]] = {kind: [] for kind in LABELS}
     alone = []

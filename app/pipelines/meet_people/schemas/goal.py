@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.settings import WritingTone, clean_rules
+
 
 class Introduction(BaseModel):
     one_line: str | None = None
@@ -111,3 +113,42 @@ class Connections(BaseModel):
     groups: list[ConnectionGroup] = Field(default_factory=list)
     paths: list[ConnectionPath] = Field(default_factory=list)
     none: list[UnconnectedPerson] = Field(default_factory=list)
+
+
+class Learned(BaseModel):
+    """A sentence the user took out of a draft. `after` is what they wrote in
+    its place, null when they only removed it."""
+
+    before: str
+    after: str | None = None
+    times: int
+
+
+class Writing(BaseModel):
+    tone: WritingTone
+    learned: list[Learned] = Field(default_factory=list)
+    # How many saved edits these come from.
+    learned_from: int = 0
+
+
+class WritingPreviewIn(BaseModel):
+    """Rules to try before saving them. Left out, the saved ones are used."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    writing_rules: list[str] | None = Field(default=None, max_length=10)
+    writing_tone: WritingTone | None = None
+    person_id: UUID | None = None
+
+    @field_validator("writing_rules")
+    @classmethod
+    def _clean_rules(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else clean_rules(value)
+
+
+class WritingPreview(BaseModel):
+    person_id: UUID
+    name: str
+    subject: str
+    body: str
+    words: int

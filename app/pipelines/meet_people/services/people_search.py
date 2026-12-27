@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 MAX_SKIP_NAMES = 100
 LAST_ROUND = 2
+# The user watches people arrive, so sourcing is asked more often than for other work.
+POLL_SECONDS = 1.0
 
 # Sourcing could not be reached or did not answer in time.
 _UNREACHABLE = (
@@ -103,7 +105,10 @@ async def wait(
     if not search.is_terminal:
         try:
             search = await client.wait(
-                search.id, timeout=settings.sourcing_people_search_timeout_seconds, on_read=on_read
+                search.id,
+                timeout=settings.sourcing_people_search_timeout_seconds,
+                poll_interval=POLL_SECONDS,
+                on_read=on_read,
             )
         except _UNREACHABLE:
             raise PeopleSearchUnavailable() from None
@@ -132,9 +137,13 @@ def _github_email_status(person: SourcingFoundPerson) -> str | None:
 
 
 def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
+    return as_candidates(search.people)
+
+
+def as_candidates(people: list[SourcingFoundPerson]) -> list[Candidate]:
     """Only people with a source whose quote holds their name."""
     found = []
-    for person in search.people:
+    for person in people:
         sources = [s for s in person.sources if gates.names_person(person.name, s.quote)]
         if not sources:
             continue

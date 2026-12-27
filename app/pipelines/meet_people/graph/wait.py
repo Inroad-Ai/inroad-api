@@ -5,9 +5,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db import profiles as profiles_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.sourcing import SourcingPeopleSearch
-from app.pipelines.meet_people.services import people_search, preview, progress
+from app.pipelines.meet_people.services import (
+    choosing,
+    common_ground,
+    people_search,
+    preview,
+    progress,
+)
 from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.step_logging import logged_step
 
@@ -25,11 +32,26 @@ async def wait(state: MeetPeopleState) -> dict[str, Any]:
     if state.search is None:
         return {}
     asked: str | None = None
+    profile = await profiles_db.get_profile_by_user_id(state.db, user_id=state.user_id)
+    me = common_ground.profile_facts(profile)
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+    before = {
+        "searches": state.usage.get("olostep_searches", 0),
+        "pages_read": state.usage.get("olostep_reads", 0),
+    }
 
     async def keep_progress(read: SourcingPeopleSearch) -> None:
-        await progress.store(state.redis, state.pipeline_run_id, read.progress)
+        await progress.store(state.redis, state.pipeline_run_id, read.progress, before)
         found = read.people if read.is_terminal else read.partial_people
-        shown = preview.build(state.people, found)
+        shown = preview.build(
+            state.people,
+            found,
+            intent=state.intent,
+            plan=state.plan or read.plan,
+            me=me,
+            known=state.known,
+            leave_out_titles=rules.leave_out_titles,
+        )
         await preview.store(state.redis, state.pipeline_run_id, shown)
 
     async def on_read(read: SourcingPeopleSearch) -> None:

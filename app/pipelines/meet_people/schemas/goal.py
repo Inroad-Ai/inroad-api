@@ -30,6 +30,9 @@ class Introduction(BaseModel):
     they_may_ask: list[TheyMayAsk] = Field(default_factory=list)
     you_ask: str | None = None
     you_give: str | None = None
+    # False when the profile has no work, skills, summary or education yet, so
+    # writing one would answer not_enough_known.
+    enough_known: bool = True
 
 
 class IntroductionChangeIn(BaseModel):

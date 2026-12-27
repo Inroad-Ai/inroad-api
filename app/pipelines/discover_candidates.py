@@ -27,6 +27,7 @@ from app.schemas.sourcing import (
 from app.services import match_discovery, match_ratings, match_suggestions, role_widening
 from app.services import matching as matching_service
 from app.services.coach import registry as coach
+from app.services.match_notes import DISCOVERY_FAILED_WARNING, WIDER_SEARCH_FAILED_WARNING
 from app.services.olostep_client import OlostepError, SearchHit, search
 from app.services.sourcing_client import SourcingClient
 from app.utils.domain import is_valid_domain, normalize_domain
@@ -34,8 +35,6 @@ from app.utils.timing import StageTimings
 
 logger = logging.getLogger(__name__)
 
-DISCOVERY_FAILED_WARNING = "The live company search failed; these come from saved openings only."
-WIDER_SEARCH_FAILED_WARNING = "The search for related roles failed; showing what was found."
 
 # Search results on these are never the company's own site - skip them both
 # when resolving "{company_name} official website" and when deciding

@@ -20,6 +20,7 @@ from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
+from app.jobs.pipeline_job import failure_of
 from app.journeys.founder import service as founder_service
 from app.journeys.founder.schemas import FounderIntent
 from app.models.pipeline_run import PipelineRun
@@ -172,8 +173,8 @@ async def run_stage(db: AsyncSession, *, user_id: UUID, run_id: UUID, stage: str
         await _set_status(run_id, stage, status="done", counts=counts(state.result))
     except Exception as exc:
         logger.warning("founder agent stage %s failed: %s", stage, type(exc).__name__)
-        code = exc.code if isinstance(exc, AppError) else "stage_failed"
-        await _set_status(run_id, stage, status="failed", error=code)
+        code, message = failure_of(exc)
+        await _set_status(run_id, stage, status="failed", error=code, message=message)
     finally:
         await sourcing.aclose()
 

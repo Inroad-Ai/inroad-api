@@ -75,7 +75,7 @@ class CompanyOut(BaseModel):
     fit_reasons: list[str] | None = None
     # ats_proof or domain_check
     verified_via: str | None = None
-    # index, ats_search or register
+    # index, ats_search, live_jobs or register
     match_source: str | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None
@@ -136,6 +136,8 @@ class FittingRoleOut(BaseModel):
     match: RoleMatchOut
     # Why it fits, e.g. "remote, open to Pakistan".
     reason: str
+    # When the board says it was posted; null when it does not say.
+    posted_at: datetime | None = None
 
 
 class SkillMatchOut(BaseModel):

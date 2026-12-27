@@ -84,7 +84,13 @@ _REMOTE = re.compile(r"\bremote\b|home[- ]based|work from home|\bwfh\b|distribut
 
 _JUNIOR = re.compile(r"\b(junior|jr\.?|intern|internship|graduate|entry[- ]level|trainee)\b", re.I)
 _SENIOR = re.compile(r"\b(senior|sr\.?|lead)\b", re.I)
-_STAFF = re.compile(r"\b(staff|principal|head of|director|vp|vice president|chief)\b", re.I)
+# A staff nurse or staff accountant is the ordinary qualified grade, not a
+# level above senior as in "Staff Engineer".
+_STAFF = re.compile(
+    r"\b(staff(?!\s+(?:nurse|midwife|accountant|pharmacist|physician|physiotherapist|therapist|"
+    r"radiographer|teacher)\b)|principal|head of|director|vp|vice president|chief)\b",
+    re.I,
+)
 _DATE = re.compile(
     r"(?:(?P<name>[a-z]{3,9})\.?,?\s*|(?P<number>\d{1,2})\s*[/.-]\s*)?"
     r"(?:(?P<year>(?:19|20)\d\d)|['\u2019](?P<short>\d\d))\b",
@@ -116,7 +122,9 @@ _FAMILIES: dict[str, re.Pattern[str]] = {
     ),
     "data_engineering": re.compile(r"data engineer|analytics engineer|\betl\b", re.I),
     "ml": re.compile(
-        r"machine learning|\bml\b|mlops|\bai engineer|data scientist|deep learning|\bnlp\b", re.I
+        r"machine learning|\bml\b|mlops|\bai engineer|data scientist|deep learning|\bnlp\b|"
+        r"computer vision|\bperception\b",
+        re.I,
     ),
     "devops": re.compile(
         r"devops|\bsre\b|site reliability|platform engineer|infrastructure|cloud engineer", re.I
@@ -226,7 +234,12 @@ _MODIFIERS = frozenset(
 _WORD = re.compile(r"[a-z][a-z+#&.]*", re.I)
 
 
+# "Primary Teacher" and "Primary School Teacher" are one job.
+_SCHOOL_STAGE = re.compile(r"\b(primary|secondary|elementary|middle|nursery)\s+school\b", re.I)
+
+
 def _content_words(text: str) -> set[str]:
+    text = _SCHOOL_STAGE.sub(r"\1", text)
     return {w.lower().rstrip("s") for w in _WORD.findall(text)} - _MODIFIERS
 
 

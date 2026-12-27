@@ -38,6 +38,9 @@ class OnboardingDraft(Base):
     about: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     goal: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     journey: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The intake conversation: {card, question, result}. Null until it starts.
+    intake: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    intake_turns: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

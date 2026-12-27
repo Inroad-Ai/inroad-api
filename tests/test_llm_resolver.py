@@ -47,7 +47,7 @@ class FakeProvider(BaseLLMProvider):
         self._raises = raises
         self.closed = False
 
-    async def generate_structured(self, prompt: str, schema):
+    async def generate_structured(self, prompt: str, schema, *, instructions=None):
         if self._raises is not None:
             raise self._raises
         return schema(name=self.label)

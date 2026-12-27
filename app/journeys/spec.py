@@ -31,6 +31,9 @@ class JourneySpec:
     snapshot_builder: str | None = None
     # Title of the goal onboarding creates; the label when empty.
     default_title: str = ""
+    # Names the goal from its intent, e.g. "Explore {industry}"; used when
+    # every field it names is filled in.
+    title_from_intent: str = ""
     schedules: tuple[str, ...] = field(default_factory=tuple)
     # What this journey's first outreach message is for. None: the generic one.
     outreach: Purpose | None = None

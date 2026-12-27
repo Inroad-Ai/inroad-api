@@ -408,3 +408,16 @@ async def test_missing_api_key_raises_authentication_error(monkeypatch):
 
     with pytest.raises(LLMAuthenticationError):
         GeminiProvider()
+
+
+async def test_instructions_join_the_system_prompt_and_the_prompt_stays_the_user_message():
+    provider, models = provider_for([response(VALID_JSON)])
+
+    await provider.generate_structured(
+        "untrusted page text", Extraction, instructions="Write one short note."
+    )
+
+    call = models.calls[0]
+    assert "Write one short note." in call["config"].system_instruction
+    assert "untrusted page text" not in call["config"].system_instruction
+    assert call["contents"] == "untrusted page text"

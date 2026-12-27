@@ -19,6 +19,7 @@ SPEC = JourneySpec(
         "app.pipelines.founder_customers.jobs.find_customers:find_customers_job",
         "app.pipelines.founder_customers.jobs.find_customers:founder_agent_stage_job",
         "app.pipelines.founder_customers.jobs.read_product:read_product_job",
+        "app.pipelines.founder_customers.jobs.write_ahead:write_ahead_job",
     ),
     router="app.journeys.founder.routes:router",
     outreach=PURPOSE,

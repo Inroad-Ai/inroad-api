@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.journeys.job_seeker.scope import selected_goal_id
-from app.schemas.outreach import BatchApproveIn, BatchApproveOut
-from app.services import outreach_batch
+from app.schemas.outreach import BatchApproveIn, BatchApproveOut, ScheduledEmailList
+from app.services import outreach_batch, outreach_queue
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
@@ -31,3 +31,22 @@ async def approve_batch(
         sequence_index=body.sequence_index,
         start_at=body.start_at,
     )
+
+
+@router.get("/scheduled", response_model=ScheduledEmailList)
+async def list_scheduled(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledEmailList:
+    """Every email queued to go out, across goals, soonest first."""
+    return await outreach_queue.list_scheduled(db, user_id=user_id)
+
+
+@router.delete("/scheduled/{draft_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_scheduled(
+    draft_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await outreach_queue.cancel(db, user_id=user_id, draft_id=draft_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

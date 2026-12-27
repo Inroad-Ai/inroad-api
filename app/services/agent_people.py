@@ -33,7 +33,7 @@ async def save_found(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Pe
     ]
     # Same rules as a search: the page's words must name the person, and anyone the
     # goal already holds, turned down or never to be contacted is left out.
-    people = [p for p in people if p.name in p.sources[0].quote]
+    people = [p for p in people if gates.names_person(p.name, p.sources[0].quote)]
     held = {
         gates.norm_name(name)
         for name, _ in await meet_db.goal_people_names(db, user_id=user_id, goal_id=goal_id)

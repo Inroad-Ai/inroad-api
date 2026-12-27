@@ -21,11 +21,12 @@ from app.schemas.profile import RegionOption, WorkPreferenceOption
 
 _NOT_STATED = "Not stated"
 
+# No counts here: how many a search finds is not known before it runs.
 _MEANING: dict[str, str] = {
-    "job_seeker": "We would look at about 40 to 60 companies that fit your background.",
-    "founder": "We would look at about 30 to 50 companies that could buy from you.",
-    "explore": "We would start you with about 6 industries and the companies in them.",
-    "meet_people": "We would look for about 3 to 5 people worth an introduction.",
+    "job_seeker": "We would look for companies and openings that fit your background.",
+    "founder": "We would look for customers who could buy from you.",
+    "explore": "We would show you every industry Inroad covers and the companies in them.",
+    "meet_people": "We would look for people worth an introduction.",
     "general": "We would research it on the web and in our data, then suggest next steps.",
 }
 
@@ -91,6 +92,24 @@ def _years(years: int | None) -> str | None:
     return None if years is None else f"{years} years"
 
 
+def _about_rows(read: _Extraction) -> list[UnderstandRow]:
+    # Years and skills describe a job search. A founder is asked about the product later.
+    career = (
+        []
+        if read.suggested_journey == "founder"
+        else [
+            _row("Experience", _years(read.years_experience)),
+            _row("Skills", ", ".join(read.skills)),
+        ]
+    )
+    return [
+        _row("Name", read.name),
+        _row("Role", read.role),
+        *career,
+        _row("Location", read.location),
+    ]
+
+
 async def understand(*, about: str, goal: str, provider: BaseLLMProvider) -> UnderstandOut:
     read = await provider.generate_structured(
         _PROMPT.format(about=about.strip(), goal=goal.strip() or "(not written)"), _Extraction
@@ -111,13 +130,7 @@ async def understand(*, about: str, goal: str, provider: BaseLLMProvider) -> Und
         else None
     )
     return UnderstandOut(
-        about=[
-            _row("Name", read.name),
-            _row("Role", read.role),
-            _row("Experience", _years(read.years_experience)),
-            _row("Skills", ", ".join(read.skills)),
-            _row("Location", read.location),
-        ],
+        about=_about_rows(read),
         goal=[
             # Their own words when nothing was picked out, so the read-back is never empty.
             _row("Looking for", read.looking_for or ", ".join(roles) or goal.strip()[:200]),

@@ -398,7 +398,7 @@ async def test_no_progress_reads_as_an_empty_list(db_session, setup, monkeypatch
 
 async def test_people_are_saved_before_scoring_without_a_fit(db_session, setup, monkeypatch):  # noqa: F811
     model, _ = setup
-    model.checks = {"Hina Raza": {"role": "no"}}
+    model.checks = {"Hina Raza": {"role": "no", "subject": "no"}}
     seen: list[list[tuple[str, int | None]]] = []
     real_score = score_node.scoring.score
 
@@ -544,7 +544,7 @@ async def test_find_more_goes_wider_each_time_then_says_it_cannot(db_session, se
 
     sent = fake.sent[-1]
     assert sent["round"] == 1 and sent["plan"]["roles"] == PLAN["roles"]
-    # Everyone already known is skipped, turned down first.
+    # Find more skips everyone already known, turned down first.
     assert sent["skip_names"][0] == "Bilal Ahmed"
     assert sorted(sent["skip_names"]) == sorted(p["name"] for p in FIVE)
     assert result.counts.rounds == 2 and len(result.people) == 5

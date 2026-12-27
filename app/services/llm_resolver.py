@@ -47,9 +47,11 @@ class _UserKeyProvider(BaseLLMProvider):
         self._provider = provider
         self._model = model
 
-    async def generate_structured(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+    async def generate_structured(
+        self, prompt: str, schema: type[SchemaT], *, instructions: str | None = None
+    ) -> SchemaT:
         try:
-            return await self._inner.generate_structured(prompt, schema)
+            return await self._inner.generate_structured(prompt, schema, instructions=instructions)
         except LLMAuthenticationError as exc:
             await connections_service.mark_connection_invalid(
                 self._db, user_id=self._user_id, provider=self._provider

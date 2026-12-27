@@ -28,6 +28,19 @@ async def save_founder_result(
     await db.commit()
 
 
+async def get_founder_results(
+    db: AsyncSession, *, user_id: UUID, pipeline_run_ids: list[UUID]
+) -> dict[UUID, dict[str, Any]]:
+    if not pipeline_run_ids:
+        return {}
+    rows = await db.execute(
+        select(FounderResult.pipeline_run_id, FounderResult.result).where(
+            FounderResult.pipeline_run_id.in_(pipeline_run_ids), FounderResult.user_id == user_id
+        )
+    )
+    return {run_id: result for run_id, result in rows.all()}
+
+
 async def get_founder_result(
     db: AsyncSession, *, user_id: UUID, pipeline_run_id: UUID
 ) -> dict[str, Any] | None:

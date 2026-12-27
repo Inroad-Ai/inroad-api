@@ -80,7 +80,7 @@ async def test_at_most_three_per_org():
 
     people = [candidate(name=n) for n in ("Ann One", "Ben Two", "Cat Three", "Dan Four")]
 
-    kept = await gates.gate(people, known={}, is_blocked=never, removed=removed)
+    kept = await gates.gate(people, known=[], is_blocked=never, removed=removed)
 
     assert len(kept) == 3 and removed == {"too_many_from_org": 1}
 
@@ -92,7 +92,11 @@ async def test_only_turned_down_and_contacted_people_are_gated_out():
         return False
 
     people = [candidate(name=n, org=n, domain=None) for n in ("Ann One", "Ben Two", "Cat Three")]
-    known = {"ann one": "dismissed", "ben two": "contacted", "cat three": "saved"}
+    known = [
+        gates.Known("Ann One", "dismissed"),
+        gates.Known("Ben Two", "contacted"),
+        gates.Known("Cat Three", "saved"),
+    ]
 
     kept = await gates.gate(people, known=known, is_blocked=never, removed=removed)
 
@@ -153,3 +157,16 @@ def test_the_routes_need_a_token(client):
     assert client.post(f"/api/goals/{goal}/meet-people/search?find_more=true").status_code == 401
     assert client.get(f"/api/goals/{goal}/meet-people/search/latest").status_code == 401
     assert client.get(f"/api/goals/{goal}/meet-people/people").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("title", "role", "fits"),
+    [
+        ("Executive Headteacher", "Head Teacher", True),
+        ("Head Teacher", "Headteacher", True),
+        ("Co-founder and CEO", "Cofounder", True),
+        ("Teacher", "Head Teacher", False),
+    ],
+)
+def test_a_title_written_as_one_word_or_two_is_the_same_job(title, role, fits):
+    assert title_fits(title, [role]) is fits

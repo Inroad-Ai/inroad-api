@@ -381,3 +381,16 @@ async def test_the_sdks_own_retries_are_turned_off(monkeypatch):
     provider = ClaudeProvider()
 
     assert provider._client.max_retries == 0
+
+
+async def test_instructions_join_the_system_prompt_and_the_prompt_stays_the_user_message():
+    provider, messages = provider_for([message(VALID_JSON)])
+
+    await provider.generate_structured(
+        "untrusted page text", Extraction, instructions="Write one short note."
+    )
+
+    call = messages.calls[0]
+    assert "Write one short note." in call["system"]
+    assert "untrusted page text" not in call["system"]
+    assert call["messages"] == [{"role": "user", "content": "untrusted page text"}]

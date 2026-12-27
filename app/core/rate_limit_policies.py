@@ -23,17 +23,31 @@ AUTH_EMAIL_PER_EMAIL = RateLimit("auth-email:email", limit=3, window_seconds=_HO
 
 # Signed-in, keyed by user.
 CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_seconds=15 * _MINUTE)
+# Checks a password, so it is limited like changing one.
+DELETE_ACCOUNT_PER_USER = RateLimit("delete-account:user", limit=5, window_seconds=15 * _MINUTE)
 
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
 # Research and match also draw on sourcing's shared hourly quota (30 research
-# runs, 20 discovery runs for the whole service), so these two are sized so
-# one person cannot use it all: 10 research runs is a third of it, and a scan
-# (one discovery plus up to three researches) 5 times is a quarter of discovery.
+# runs, 100 discovery runs for the whole service), so these two are sized so
+# one person cannot use it all: 10 research runs is a third of it, and 5 scans
+# are at most 10 discovery runs, a tenth (a scan that finds nothing searches a
+# second time with related roles).
 RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 # Ask Inroad turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
+# The Explore question box: a word match now, one model call later (LLD step 10).
+EXPLORE_ASK_PER_USER = RateLimit("explore-ask:user", limit=30, window_seconds=_HOUR)
+# Asking for an industry. The web asks again every 4 seconds while one builds
+# (900 an hour), so the route limit only stops scripted use; each call that
+# reaches sourcing can cost a model call there and has its own lower limit.
+EXPLORE_INDUSTRY_ASK_PER_USER = RateLimit(
+    "explore-industry-ask:user", limit=1800, window_seconds=_HOUR
+)
+EXPLORE_INDUSTRY_REQUEST_PER_USER = RateLimit(
+    "explore-industry-request:user", limit=20, window_seconds=_HOUR
+)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)
@@ -44,6 +58,8 @@ FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_H
 MEET_PEOPLE_RUN_PER_USER = RateLimit(
     "meet-people-run:user", limit=settings.meet_people_runs_per_day, window_seconds=24 * _HOUR
 )
+# A preparation, summary, reply or introduction: one model call each.
+MEET_PEOPLE_WRITE_PER_USER = RateLimit("meet-people-write:user", limit=40, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.
@@ -61,4 +77,12 @@ ONBOARDING_LINK_PER_USER = RateLimit("onboarding-link:user", limit=30, window_se
 ONBOARDING_COMPLETE_PER_USER = RateLimit("onboarding-complete:user", limit=10, window_seconds=_HOUR)
 ONBOARDING_UNDERSTAND_PER_USER = RateLimit(
     "onboarding-understand:user", limit=20, window_seconds=_HOUR
+)
+# Each intake turn is one model call on the platform's intake key.
+ONBOARDING_INTAKE_PER_USER = RateLimit("onboarding-intake:user", limit=30, window_seconds=_HOUR)
+# A conversation starts when the first turn is answered; counted in a 24 hour window.
+ONBOARDING_INTAKE_SESSION_PER_USER = RateLimit(
+    "onboarding-intake-session:user",
+    limit=settings.intake_sessions_per_day,
+    window_seconds=24 * _HOUR,
 )

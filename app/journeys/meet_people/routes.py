@@ -9,10 +9,12 @@ from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MEET_PEOPLE_RUN_PER_USER
 from app.db.session import get_db
-from app.journeys.meet_people import service
+from app.journeys.meet_people import routes_conversations, routes_goal, service
 from app.pipelines.meet_people.schemas.meet import MeetGoalPeople, MeetPeopleRun, StopSearchIn
 
 router = APIRouter(prefix="/api/goals/{goal_id}/meet-people", tags=["meet-people"])
+router.include_router(routes_conversations.router)
+router.include_router(routes_goal.router)
 
 
 @router.post(

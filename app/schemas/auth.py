@@ -68,6 +68,13 @@ class CurrentUser(BaseModel):
     has_password: bool = False
 
 
+class DeleteAccountRequest(BaseModel):
+    # Typed by the person, so a click or a stray request cannot do it.
+    email: str
+    # Required once the account has a password; a Google-only account has none.
+    password: str | None = None
+
+
 class ChangePasswordRequest(BaseModel):
     # Required once the account has a password; a Google-only account sets
     # its first one without it.

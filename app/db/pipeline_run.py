@@ -143,6 +143,33 @@ async def get_latest_run(
     return result.scalar_one_or_none()
 
 
+async def list_finished_runs(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    kind: str,
+    subject: str,
+    until: datetime,
+    limit: int,
+) -> list[PipelineRun]:
+    """Completed runs of one subject that finished no later than `until`,
+    the last finished first."""
+    statement = (
+        select(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.kind == kind,
+            PipelineRun.subject == subject,
+            PipelineRun.status == "completed",
+            PipelineRun.finished_at <= until,
+        )
+        .order_by(PipelineRun.finished_at.desc())
+        .limit(limit)
+    )
+    result = await db.execute(statement)
+    return list(result.scalars().all())
+
+
 async def list_runs(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID | None, kind: str, limit: int
 ) -> list[PipelineRun]:
@@ -267,6 +294,34 @@ async def fail_stale_runs(
             func.coalesce(PipelineRun.started_at, PipelineRun.created_at) < older_than,
         )
         .values(status="failed", error=error, error_code=error_code, finished_at=datetime.now(UTC))
+    )
+    await db.commit()
+    return result.rowcount
+
+
+async def fail_unseen_runs(
+    db: AsyncSession,
+    *,
+    to: str,
+    seen_key: str,
+    kinds: tuple[str, ...],
+    older_than: datetime,
+    error: str,
+    error_code: str,
+) -> int:
+    """Fails running runs handed off before `older_than` that the other
+    service never acted on. Across all users, like fail_stale_runs."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.kind.in_(kinds),
+            PipelineRun.status == "running",
+            PipelineRun.handed_off_to == to,
+            PipelineRun.started_at < older_than,
+            PipelineRun.params[seen_key].astext.is_(None),
+        )
+        .values(status="failed", error=error, error_code=error_code, finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
     )
     await db.commit()
     return result.rowcount

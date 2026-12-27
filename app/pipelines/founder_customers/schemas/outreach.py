@@ -53,11 +53,18 @@ class FounderContactOut(BaseModel):
     sent_at: datetime | None = None
     scheduled_for: datetime | None = None
     contacted_at: datetime | None = None
+    # The Gmail conversation the first email went out in, so the page can open it.
+    gmail_thread_id: str | None = None
 
 
 class FounderContactIn(BaseModel):
     run_id: UUID
     rank: int
+    # A running search renumbers its customers between reads, so the rank alone
+    # cannot say which company the page showed. The company key (as
+    # customer_key makes it) picks it exactly; the name is for older pages.
+    name: str | None = Field(default=None, max_length=300)
+    company_key: str | None = Field(default=None, max_length=2100)
 
 
 class FounderContactEmailIn(BaseModel):

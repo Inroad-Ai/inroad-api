@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.settings import settings
 from app.db import settings as settings_db
 from app.models.user_settings import UserSettings
+from app.outreach_auto import queue as auto_queue
 from app.schemas.settings import (
     FOLLOW_UP_COUNTS,
     FollowUpCadence,
@@ -15,6 +16,7 @@ from app.schemas.settings import (
     RoutineUpdate,
     SendingMode,
     UserSettingsOut,
+    WritingTone,
 )
 
 _DEFAULT_CADENCE = FollowUpCadence.standard
@@ -45,6 +47,8 @@ def _to_out(row: UserSettings | None) -> UserSettingsOut:
             timezone=row.timezone if row else "UTC",
             daily_limit=row.routine_daily_limit if row else _DEFAULT_ROUTINE_LIMIT,
         ),
+        writing_rules=list(row.writing_rules or []) if row else [],
+        writing_tone=WritingTone(row.writing_tone) if row else WritingTone.like_me,
     )
 
 
@@ -65,6 +69,8 @@ async def update_settings(
     sending_mode: SendingMode | None = None,
     auto_follow_ups: bool | None = None,
     routine: RoutineUpdate | None = None,
+    writing_rules: list[str] | None = None,
+    writing_tone: WritingTone | None = None,
 ) -> UserSettingsOut:
     """Changes only what is given. Turning opportunity alerts on or off takes
     effect at the next opportunity sync (jobs/sync_opportunities.py)."""
@@ -84,6 +90,16 @@ async def update_settings(
         values["sending_mode"] = sending_mode.value
     if auto_follow_ups is not None:
         values["auto_follow_ups"] = auto_follow_ups
+    if writing_rules is not None:
+        values["writing_rules"] = writing_rules
+    if writing_tone is not None:
+        values["writing_tone"] = writing_tone.value
     if not values:
         return await get_settings(db, user_id=user_id)
-    return _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))
+    saved = _to_out(await settings_db.upsert_settings(db, user_id=user_id, values=values))
+    # Switching off stops what is already queued, not only what comes next.
+    if sending_mode is SendingMode.manual:
+        await auto_queue.stop_automatic(db, user_id=user_id)
+    elif auto_follow_ups is False:
+        await auto_queue.stop_automatic(db, user_id=user_id, follow_ups_only=True)
+    return saved

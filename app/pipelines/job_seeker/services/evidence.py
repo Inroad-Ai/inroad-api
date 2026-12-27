@@ -10,12 +10,13 @@ import logging
 from app.core.settings import settings
 from app.pipelines.job_seeker.core.evidence import Converted, request_from, to_candidates
 from app.schemas.sourcing import SourcingDiscoveryRequest
+from app.services.match_notes import INDEX_UNREADABLE_WARNING
 from app.services.sourcing_client import SourcingClient
 
 logger = logging.getLogger(__name__)
 
 EMPTY = Converted([], {})
-WARNING = "The saved openings and hiring posts could not be read this time."
+WARNING = INDEX_UNREADABLE_WARNING
 
 
 def enabled() -> bool:

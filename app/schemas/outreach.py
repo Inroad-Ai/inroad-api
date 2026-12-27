@@ -104,6 +104,8 @@ class WaitingDraft(BaseModel):
     subject: str | None = None
     body: str
     created_at: datetime
+    # Where it would go. None when no address is known yet.
+    email: str | None = None
     # How much can be said to this person, so a message built on little is easy to spot.
     evidence: EvidenceBadge | None = None
 
@@ -137,3 +139,22 @@ class BatchSkipped(BaseModel):
 class BatchApproveOut(BaseModel):
     scheduled: list[BatchSlot]
     skipped: list[BatchSkipped]
+
+
+class ScheduledEmail(BaseModel):
+    """An email queued to go out on its own."""
+
+    id: UUID
+    person_id: UUID
+    person_name: str
+    company_name: str | None = None
+    email: str | None = None
+    sequence_index: int
+    subject: str | None = None
+    send_at: datetime
+    # True when automatic sending queued it, False when the person did.
+    automatic: bool
+
+
+class ScheduledEmailList(BaseModel):
+    items: list[ScheduledEmail]

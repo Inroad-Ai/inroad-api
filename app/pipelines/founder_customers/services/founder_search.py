@@ -24,6 +24,7 @@ from app.pipelines.founder_customers.schemas.founder import (
     RunStats,
 )
 from app.pipelines.founder_customers.schemas.sourcing import (
+    SourcingAlreadyFound,
     SourcingCustomerSearch,
     SourcingCustomerSearchRequest,
     SourcingFoundCustomer,
@@ -39,7 +40,12 @@ def open_client() -> CustomerSearchClient:
         raise FounderSearchUnavailable() from None
 
 
-def search_request(profile: FounderProfile, *, run_id: UUID) -> SourcingCustomerSearchRequest:
+def search_request(
+    profile: FounderProfile,
+    *,
+    run_id: UUID,
+    already_found: SourcingAlreadyFound | None = None,
+) -> SourcingCustomerSearchRequest:
     """The run id is sourcing's idempotency key, so a retried job finds the
     same search instead of starting a second one."""
     return SourcingCustomerSearchRequest(
@@ -48,23 +54,36 @@ def search_request(profile: FounderProfile, *, run_id: UUID) -> SourcingCustomer
         customer_types=profile.customer_types,
         where=profile.where,
         exclude=profile.exclude,
+        already_found=already_found or SourcingAlreadyFound(),
     )
 
 
 async def start_search(
-    client: CustomerSearchClient, profile: FounderProfile, *, run_id: UUID
+    client: CustomerSearchClient,
+    profile: FounderProfile,
+    *,
+    run_id: UUID,
+    already_found: SourcingAlreadyFound | None = None,
 ) -> SourcingCustomerSearch:
-    return await client.submit_customer_search(search_request(profile, run_id=run_id))
+    return await client.submit_customer_search(
+        search_request(profile, run_id=run_id, already_found=already_found)
+    )
 
 
 async def wait_for_search(
     client: CustomerSearchClient,
     search: SourcingCustomerSearch,
     on_progress: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
+    on_customers: Callable[[list[Customer]], Awaitable[None]] | None = None,
 ) -> SourcingCustomerSearch:
+    """While the search runs, sourcing's `customers` are the ones found so far,
+    and `on_customers` gets them on each read; the final list comes back."""
+
     async def relay(read: SourcingCustomerSearch) -> None:
         if on_progress is not None and read.progress:
             await on_progress(read.progress)
+        if on_customers is not None and read.customers and not read.is_terminal:
+            await on_customers(customers_of(read))
 
     if not search.is_terminal:
         search = await client.wait_for_customer_search(
@@ -101,6 +120,10 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
     )
 
 
+def customers_of(search: SourcingCustomerSearch) -> list[Customer]:
+    return [_customer(found) for found in search.customers]
+
+
 def _seconds(started: datetime | None, finished: datetime | None) -> int | None:
     if started is None or finished is None:
         return None
@@ -111,7 +134,8 @@ def to_result(search: SourcingCustomerSearch) -> FounderResultBody:
     usage = search.usage or {}
     return FounderResultBody(
         competitors=search.competitors,
-        customers=[_customer(found) for found in search.customers],
+        investors=search.investors,
+        customers=customers_of(search),
         stats=RunStats(
             candidates=search.candidates_seen,
             removed=Removed(

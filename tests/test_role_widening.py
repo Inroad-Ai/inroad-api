@@ -63,6 +63,14 @@ def test_suggestions_point_at_the_persons_own_profile():
     assert "such as Full Stack Engineer" in lines[1]
 
 
+def test_openings_we_could_not_place_read_as_a_sentence():
+    nowhere = PERSON.model_copy(update={"location": None})
+    [one] = suggest(nowhere, {"fit.location": 1})
+    [two] = suggest(nowhere, {"fit.location": 2})
+    assert one.startswith("1 opening could not be checked against where you can work.")
+    assert two.startswith("2 openings could not be checked against where you can work.")
+
+
 def test_a_person_already_open_to_moving_is_not_told_to_turn_it_on():
     moving = PERSON.model_copy(
         update={"work_preference": ["remote", "relocation"], "regions": ["uk"]}

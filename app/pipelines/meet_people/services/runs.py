@@ -4,6 +4,7 @@ search used, with its plan."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -20,12 +21,10 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
-from app.outreach_evidence.badge import badge_for
+from app.outreach_evidence import db as evidence_db
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
-from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.pipelines.meet_people.schemas.meet import (
-    FitCheck,
     MeetCounts,
     MeetGoalPeople,
     MeetPeopleRun,
@@ -33,11 +32,10 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetPreviewPerson,
     MeetRunIntent,
     MeetSearchGroup,
-    MeetSource,
     RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
-from app.pipelines.meet_people.services import people_search, preview, progress
+from app.pipelines.meet_people.services import people_search, preview, progress, views
 
 KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
@@ -201,30 +199,6 @@ async def _latest(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Pipeline
     return runs[0] if runs else None
 
 
-def _person(person: Person, sources: list[PersonSource], latest: PipelineRun | None) -> MeetPerson:
-    return MeetPerson(
-        id=person.id,
-        name=person.name,
-        title=person.title,
-        org=person.org_name,
-        org_domain=person.org_domain,
-        place=person.location,
-        links=person.links or {},
-        found_by=person.found_by or [],
-        fit=person.fit_score,
-        why=person.why,
-        fit_breakdown=[FitCheck.model_validate(c) for c in person.fit_breakdown or []],
-        email=person.email,
-        email_status=person.email_status,
-        email_provider=person.email_provider,
-        stage=person.stage,
-        outcome=person.outcome,
-        is_new=latest is not None and _is_new(person, latest),
-        sources=[MeetSource.model_validate(s) for s in sources],
-        evidence=badge_for(person, sources, None),
-    )
-
-
 def _intent(run: PipelineRun) -> MeetRunIntent | None:
     saved = (run.params or {}).get("intent")
     if not saved:
@@ -260,7 +234,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     plan = (stored.plan or {}) if stored else {}
     needs_detail = bool(plan.get("too_vague"))
     few = run.status == "completed" and len(people) < FEW
-    shown = [_person(p, s, run) for p, s in people]
+    extra = await views.beside(
+        db, user_id=user_id, goal_id=run.goal_id, people=[p for p, _ in people]
+    )
+    shown = _ordered(
+        views.person_view(p, s, extra, is_new=_is_new(p, run))
+        for p, s in people
+        if not extra.hidden(p)
+    )
     return MeetPeopleRun(
         run_id=run.id,
         status=run.status,
@@ -288,6 +269,18 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     )
 
 
+async def one_person(db: AsyncSession, *, person: Person) -> MeetPerson:
+    """One person as the lists show them."""
+    sources = await evidence_db.person_sources(db, user_id=person.user_id, person_id=person.id)
+    extra = await views.beside(db, user_id=person.user_id, goal_id=person.goal_id, people=[person])
+    runs = await _goal_runs(db, user_id=person.user_id, goal_id=person.goal_id)
+    return views.person_view(person, sources, extra, is_new=bool(runs) and _is_new(person, runs[0]))
+
+
+def _ordered(people: Iterable[MeetPerson]) -> list[MeetPerson]:
+    return sorted(people, key=lambda p: views.order(p.rank, p.fit, p.name))
+
+
 def _acting(person: Person) -> bool:
     return person.stage != meet_db.STARTING_STAGE or person.outcome is not None
 
@@ -303,10 +296,17 @@ async def goal_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Meet
     runs = await _goal_runs(db, user_id=user_id, goal_id=goal_id)
     latest = runs[0] if runs else None
     people = await meet_db.goal_people(db, user_id=user_id, goal_id=goal_id)
-    result = MeetGoalPeople(total=len(people))
     by_run: dict[UUID | None, list[MeetPerson]] = {}
-    for person, sources in people:
-        shown = _person(person, sources, latest)
+    extra = await views.beside(db, user_id=user_id, goal_id=goal_id, people=[p for p, _ in people])
+    people = [(p, s) for p, s in people if not extra.hidden(p)]
+    result = MeetGoalPeople(total=len(people))
+    views_by_id = {
+        p.id: views.person_view(p, s, extra, is_new=latest is not None and _is_new(p, latest))
+        for p, s in people
+    }
+    by_id = {p.id: p for p, _ in people}
+    for shown in _ordered(views_by_id.values()):
+        person = by_id[shown.id]
         if _acting(person):
             result.in_progress.append(shown)
         else:

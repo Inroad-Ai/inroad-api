@@ -12,12 +12,21 @@ from sqlalchemy import and_, case, delete, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.goal import Goal
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
-from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
+from app.pipelines.meet_people.models.meet_people import (
+    MeetPeoplePreferences,
+    MeetPeopleResult,
+    PersonSource,
+)
 from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.services.gates import Known
+from app.pipelines.meet_people.services.ranking import left_out
 
 SOURCE = "meet_people"
+# Extra rows read so that left out titles do not empty the list.
+_LEFT_OUT_ROOM = 100
 STARTING_STAGE = "found"
 # A person the user turned down: marked wrong, or closed.
 _DISMISSED = or_(Person.outcome == "wrong_person", Person.stage == "closed")
@@ -30,20 +39,24 @@ def dedup_key(goal_id: UUID, name: str, org: str | None) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
-async def goal_people_names(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID
-) -> list[tuple[str, str]]:
-    """(name, status) for every person already in this goal, turned down
-    first, then contacted, then the rest. Status is "dismissed", "contacted"
-    or "saved"."""
+async def goal_known(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[Known]:
+    """Every person already in this goal, turned down first, then contacted,
+    then the rest."""
     status = case((_DISMISSED, "dismissed"), (_ACTING, "contacted"), else_="saved")
     order = case((_DISMISSED, 0), (_ACTING, 1), else_=2)
     rows = await db.execute(
-        select(Person.name, status)
+        select(Person.name, status, Person.org_name, Person.org_domain)
         .where(Person.user_id == user_id, Person.goal_id == goal_id)
         .order_by(order, Person.created_at)
     )
-    return [(row[0], str(row[1])) for row in rows.all()]
+    return [Known(name=r[0], status=str(r[1]), org=r[2], domain=r[3]) for r in rows.all()]
+
+
+async def goal_people_names(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> list[tuple[str, str]]:
+    """(name, status) in goal_known's order."""
+    return [(k.name, k.status) for k in await goal_known(db, user_id=user_id, goal_id=goal_id)]
 
 
 def _row(
@@ -67,10 +80,13 @@ def _row(
         "fit_score": person.fit,
         "why": person.why,
         "fit_breakdown": [c.model_dump() for c in person.fit_breakdown] or None,
+        "common_ground": [c.model_dump() for c in person.common_ground] or None,
+        "open_to_talk": person.open_to_talk.model_dump() if person.open_to_talk else None,
+        "rank_score": person.rank,
         "email": person.email,
         "email_status": person.email_status if person.email else None,
         "email_provider": person.email_provider if person.email else None,
-        "email_checked_at": person.email_checked_at if person.email else None,
+        "email_checked_at": person.email_checked_at,
         "source": SOURCE,
         "source_url": first.url if first else None,
         "first_found_at": now,
@@ -127,12 +143,13 @@ async def _upsert_people(
             "fit_score": new.fit_score,
             "why": new.why,
             "fit_breakdown": new.fit_breakdown,
+            "common_ground": new.common_ground,
+            "open_to_talk": func.coalesce(new.open_to_talk, Person.open_to_talk),
+            "rank_score": new.rank_score,
             "email": case((keep_email, Person.email), else_=new.email),
             "email_status": case((keep_email, Person.email_status), else_=new.email_status),
             "email_provider": case((keep_email, Person.email_provider), else_=new.email_provider),
-            "email_checked_at": case(
-                (keep_email, Person.email_checked_at), else_=new.email_checked_at
-            ),
+            "email_checked_at": func.coalesce(new.email_checked_at, Person.email_checked_at),
             "source_url": func.coalesce(new.source_url, Person.source_url),
             "last_seen_at": new.last_seen_at,
             "updated_at": func.now(),
@@ -185,6 +202,7 @@ async def save_run(
     plan: dict[str, Any] | None,
     counts: dict[str, Any],
     notes: list[str],
+    just_missed: list[dict[str, Any]] | None = None,
 ) -> None:
     """People, their sources and the run's result, in one transaction. This
     run's previews that did not make it are deleted, unless the user already
@@ -209,13 +227,19 @@ async def save_run(
         )
     )
     result = insert(MeetPeopleResult).values(
-        user_id=user_id, goal_id=goal_id, run_id=run_id, plan=plan, counts=counts, notes=notes
+        user_id=user_id,
+        goal_id=goal_id,
+        run_id=run_id,
+        plan=plan,
+        counts=counts,
+        notes=notes,
+        just_missed=just_missed or [],
     )
     await db.execute(
         result.on_conflict_do_update(
             index_elements=[MeetPeopleResult.run_id],
             set_={"plan": result.excluded.plan, "counts": result.excluded.counts,
-                  "notes": result.excluded.notes},
+                  "notes": result.excluded.notes, "just_missed": result.excluded.just_missed},
             where=MeetPeopleResult.user_id == user_id,
         )
     )  # fmt: skip
@@ -307,6 +331,58 @@ async def save_found(
     return len(ids)
 
 
+async def latest_result(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID
+) -> MeetPeopleResult | None:
+    """The newest finished search of the goal."""
+    return await db.scalar(
+        select(MeetPeopleResult)
+        .where(MeetPeopleResult.user_id == user_id, MeetPeopleResult.goal_id == goal_id)
+        .order_by(MeetPeopleResult.created_at.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def saved_as(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person: Candidate
+) -> Person | None:
+    """The row a search would have saved this person in."""
+    return await db.scalar(
+        select(Person).where(
+            Person.user_id == user_id,
+            Person.goal_id == goal_id,
+            Person.company_id.is_(None),
+            Person.dedup_key == dedup_key(goal_id, person.name, person.org_domain or person.org),
+        )
+    )
+
+
+async def add_person(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID, person: Candidate
+) -> None:
+    """One person added to a finished search, with their sources."""
+    await _upsert_people(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        run_id=run_id,
+        by_key=_by_key(goal_id, [person]),
+        preview=False,
+    )
+    await db.commit()
+
+
+async def meet_persons(db: AsyncSession, *, user_id: UUID) -> list[Person]:
+    """Everyone saved by the user's meet people goals."""
+    rows = await db.scalars(
+        select(Person)
+        .join(Goal, Goal.id == Person.goal_id)
+        .where(Person.user_id == user_id, Goal.user_id == user_id, Goal.journey == "meet_people")
+    )
+    return list(rows)
+
+
 async def run_people(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, run_id: UUID
 ) -> list[tuple[Person, list[PersonSource]]]:
@@ -328,18 +404,25 @@ async def draft_candidates(
     written = select(OutreachDraft.person_id).where(
         OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
     )
-    rows = await db.scalars(
-        select(Person.id)
+    titles = await db.scalar(
+        select(MeetPeoplePreferences.leave_out_titles).where(
+            MeetPeoplePreferences.user_id == user_id, MeetPeoplePreferences.goal_id == goal_id
+        )
+    )
+    rows = await db.execute(
+        select(Person.id, Person.title)
         .where(
             Person.user_id == user_id,
             Person.goal_id == goal_id,
             Person.stage == STARTING_STAGE,
             Person.outcome.is_(None),
+            Person.not_now_since.is_(None),
             Person.email.is_not(None),
+            Person.email_status.is_distinct_from("bounced"),
             Person.fit_score.is_not(None),
             Person.id.not_in(written),
         )
-        .order_by(Person.fit_score.desc(), Person.name)
-        .limit(limit)
+        .order_by(Person.rank_score.desc().nulls_last(), Person.fit_score.desc(), Person.name)
+        .limit(limit + _LEFT_OUT_ROOM)
     )
-    return list(rows)
+    return [r.id for r in rows.all() if not left_out(r.title, titles or [])][:limit]

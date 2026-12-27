@@ -114,7 +114,10 @@ async def add_emails(
                 logger.warning("meet people email lookup failed: %s", type(exc).__name__)
                 missed = True
                 return
-            if match is not None and match.email:
+            if match is None or not match.email:
+                # Looked and found nothing: the app can say so instead of offering to look.
+                person.email_checked_at = datetime.now(UTC)
+            else:
                 person.email = match.email
                 person.email_status = _enriched_status(match.email, match.email_status, person)
                 person.email_provider = provider

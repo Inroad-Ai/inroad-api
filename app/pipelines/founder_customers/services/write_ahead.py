@@ -21,7 +21,7 @@ from app.pipelines.founder_customers.services.outreach_contacts import (
     listing_competitors,
 )
 from app.services import outreach as outreach_service
-from app.services import outreach_founder, outreach_founder_ready
+from app.services import outreach_founder, outreach_founder_ready, writing_rules
 from app.services import profile as profile_service
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,7 @@ async def write_ahead(
     if not intent.get("product"):
         return 0
     profile = await profile_service.get_profile(db, user_id=user_id)
+    rules = await writing_rules.load(db, user_id=user_id)
     written = 0
     own = sorted((c for c in view.customers if view.run_id in c.found_in), key=lambda c: c.rank)
     for customer in own[:TOP]:
@@ -92,7 +93,7 @@ async def write_ahead(
             product_id=product_id,
             site=site,
         )
-        sign = outreach_founder_ready.fingerprint(facts)
+        sign = outreach_founder_ready.fingerprint(facts, rules)
         if ready is not None and ready.fingerprint == sign:
             continue
         # A second job for the same search, or one still writing, has this customer.
@@ -100,7 +101,7 @@ async def write_ahead(
             continue
         try:
             drafted = await outreach_service.write_first_founder_message(
-                provider, facts, tries=TRIES
+                provider, facts, tries=TRIES, rules=rules
             )
         except LLMError:
             logger.warning("write-ahead stopped for run %s: model refused", view.run_id)

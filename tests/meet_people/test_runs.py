@@ -168,7 +168,7 @@ async def test_enough_people_in_round_0_means_no_widening(db_session, setup, mon
         ayesha.sources[0].url == "https://lu.ma/ayesha" and "Ayesha Khan" in ayesha.sources[0].quote
     )
     assert ayesha.fit == 100 and ayesha.why
-    assert [c.criterion for c in ayesha.fit_breakdown] == ["role", "field", "place"]
+    assert [c.criterion for c in ayesha.fit_breakdown] == ["role", "field", "place", "subject"]
     assert result.widen_prompts == []
 
 
@@ -363,8 +363,9 @@ async def test_dismissed_contacted_and_never_contact_people_are_removed(
         db_session, user_id=user_id, goal_id=goal.id, run_id=second.run_id
     )
 
-    # Only people turned down or contacted are skipped, turned down first.
-    assert fake.sent[-1]["skip_names"] == ["Ayesha Khan", "Bilal Ahmed"]
+    # Their organizations are known, so sourcing is not asked to skip by name:
+    # that would also drop a namesake elsewhere. The checks here remove them.
+    assert fake.sent[-1]["skip_names"] == []
     # People from the earlier search are found again, stored once per goal.
     assert {p.name for p in result.people} == {"Sara Malik", "Usman Tariq", "Hina Raza"}
     assert not any(p.is_new for p in result.people) and result.no_new_people
@@ -383,15 +384,15 @@ async def test_bad_scores_fall_back_to_code_scoring(db_session, setup, monkeypat
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-fallback@example.com")
 
     assert len(result.people) == 5
-    # Role match 50, field not stated 8, place Karachi 25: the same points as the model's.
-    assert all(p.fit == 83 for p in result.people)
+    # Role match 50, field not stated 8, place Karachi 25, reason not found 8: 91 of 130.
+    assert all(p.fit == 70 for p in result.people)
     assert all(p.name in (p.why or "") for p in result.people)
     assert any("ranked by their titles" in n for n in result.notes)
 
 
 async def test_low_fits_are_dropped(db_session, setup, monkeypatch):
     model, _ = setup
-    model.checks = {"Hina Raza": {"role": "no"}}
+    model.checks = {"Hina Raza": {"role": "no", "subject": "no"}}
 
     _, _, result = await _run(db_session, monkeypatch, FakeSourcing(), "meet-lowfit@example.com")
 

@@ -334,8 +334,8 @@ def check(drafted: DraftedOutreach, facts: FounderFacts, *, also_known: str = ""
     return None
 
 
-def first_prompt(facts: FounderFacts) -> str:
-    return PROMPT.format(greeting=facts.greeting, sections=sections(facts))
+def first_prompt(facts: FounderFacts, rules: str = "") -> str:
+    return PROMPT.format(greeting=facts.greeting, sections=sections(facts) + rules)
 
 
 def retry_note(reason: str) -> str:

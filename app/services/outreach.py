@@ -50,7 +50,13 @@ from app.schemas.outreach import (
 )
 from app.schemas.pipeline import RunStep
 from app.schemas.resume import ResumeParseResult
-from app.services import outreach_founder, outreach_founder_ready, outreach_meet, people_records
+from app.services import (
+    outreach_founder,
+    outreach_founder_ready,
+    outreach_meet,
+    people_records,
+    writing_rules,
+)
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
@@ -323,8 +329,10 @@ async def write_first_founder_message(
     provider: BaseLLMProvider,
     facts: outreach_founder.FounderFacts,
     tries: int = outreach_founder.MAX_TRIES,
+    rules: str = "",
 ) -> DraftedOutreach:
-    return await _generate(provider, outreach_founder.first_prompt(facts), facts, "", tries)
+    prompt = outreach_founder.first_prompt(facts, rules)
+    return await _generate(provider, prompt, facts, "", tries)
 
 
 async def _write_founder(
@@ -332,14 +340,16 @@ async def _write_founder(
     facts: outreach_founder.FounderFacts,
     prior: list[OutreachDraft],
     sequence_index: int,
+    rules: str = "",
 ) -> DraftedOutreach:
+    """`rules` are the user's own writing rules, as a part of the prompt."""
     if sequence_index == 0:
-        return await write_first_founder_message(provider, facts)
+        return await write_first_founder_message(provider, facts, rules=rules)
     also_known = _prior_section(prior)
     prompt = _FOLLOW_UP_PROMPT.format(
         step=sequence_index,
-        sections=f"{outreach_founder.sections(facts)}\n\n## Greeting\nStart the email with "
-        f"exactly: {facts.greeting}\n\n{also_known}",
+        sections=f"{outreach_founder.sections(facts)}{rules}\n\n## Greeting\nStart the email "
+        f"with exactly: {facts.greeting}\n\n{also_known}",
     )
     return await _generate(provider, prompt, facts, also_known)
 
@@ -356,6 +366,7 @@ async def _ensure_can_draft(
         db, user_id=user_id, person_id=person_id, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
 
     if sequence_index == 0:
         return person, []
@@ -505,6 +516,7 @@ async def save_message(
         db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     if keep_sent:
         existing = await outreach_db.list_drafts(
             db, user_id=user_id, person_id=person_id, goal_id=goal_id
@@ -553,17 +565,22 @@ async def draft_outreach(
     )
     facts = writing.founder
     if facts is not None:
+        rules = await writing_rules.load(db, user_id=user_id)
         ready = (
-            await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts)
+            await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts, rules)
             if sequence_index == 0 and not angle and facts.product_id is not None
             else None
         )
-        drafted = ready or await _write_founder(provider, facts, writing.prior, sequence_index)
+        drafted = ready or await _write_founder(
+            provider, facts, writing.prior, sequence_index, rules
+        )
     else:
         assert writing.pack is not None
         drafted = await compose_message(
             provider,
-            style=await learning.style_section(db, user_id=user_id),
+            style=await writing_rules.add_to(
+                db, user_id=user_id, style=await learning.style_section(db, user_id=user_id)
+            ),
             purpose=writing.purpose,
             pack=writing.pack,
             person_name=writing.person.name,

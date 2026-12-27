@@ -11,7 +11,8 @@ from typing import Any
 from app.db import send_guard as send_guard_db
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
-from app.pipelines.meet_people.services import gates, people_search
+from app.pipelines.meet_people.schemas.meet import Candidate, NearMiss
+from app.pipelines.meet_people.services import choosing, gates, just_missed, people_search
 from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.step_logging import logged_step
 
@@ -31,7 +32,21 @@ async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
         )
 
     merged = gates.dedupe([*state.people, *state.round_people], removed)
-    kept = await gates.gate(merged, known=state.known, is_blocked=is_blocked, removed=removed)
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+    over_limit: list[Candidate] = []
+    kept = await gates.gate(
+        merged,
+        known=state.known,
+        is_blocked=is_blocked,
+        removed=removed,
+        leave_out_titles=rules.leave_out_titles,
+        over_limit=over_limit,
+    )
+    missed = state.missed + [
+        NearMiss(reason=just_missed.FULL, person=p)
+        for p in over_limit
+        if state.plan is not None and just_missed.right_role(p, state.intent, state.plan)
+    ]
     await meet_db.save_preview(
         state.db,
         user_id=state.user_id,
@@ -39,7 +54,13 @@ async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
         run_id=state.pipeline_run_id,
         people=kept,
     )
-    return {"stop": stop, "people": kept, "round_people": [], "removed": dict(removed)}
+    return {
+        "stop": stop,
+        "people": kept,
+        "round_people": [],
+        "removed": dict(removed),
+        "missed": missed,
+    }
 
 
 def _next_round(state: MeetPeopleState) -> int | None:

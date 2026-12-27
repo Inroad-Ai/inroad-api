@@ -126,7 +126,7 @@ async def edit_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: Goa
     goal = await goals_service.update_goal(db, user_id=user_id, goal_id=goal_id, body=body)
     if goal.intent_version == before or goal.status != "active":
         return goal
-    await goal_research.restart_on_edit(user_id=user_id, goal=goal)
+    await goal_research.restart_on_edit(db, user_id=user_id, goal=goal)
     if not agents_client.available():
         return goal
     for kind in sorted(STARTABLE_BY_GOAL & set(get_journey(goal.journey).run_kinds)):

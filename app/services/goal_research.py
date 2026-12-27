@@ -5,17 +5,27 @@ a person can run it again or press one of the next steps it suggested."""
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import GOAL_RESEARCH_PER_USER
+from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.goals.schemas import GoalOut
 from app.models.goal import Goal
-from app.schemas.agents import PlanStatusOut, ResearchOut, SuggestionOut
+from app.pipelines.meet_people.services import runs as meet_runs
+from app.schemas.agents import (
+    FindingOut,
+    GoalResults,
+    PlanStatusOut,
+    ResearchOut,
+    SuggestionOut,
+)
 from app.services import agent_capability, agent_handoff, agent_results, agents_client
 
 logger = logging.getLogger(__name__)
@@ -51,8 +61,19 @@ async def start_on_create(*, user_id: UUID, goal: Goal | GoalOut) -> None:
         logger.warning("goal research not started for user %s: %s", user_id, exc.code)
 
 
-async def restart_on_edit(*, user_id: UUID, goal: Goal) -> None:
+async def _stop_people_search(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> None:
+    """The search running for the goal as it was: whoever it finds is for the old goal."""
+    run = await pipeline_run_db.find_active_run(
+        db, user_id=user_id, goal_id=goal_id, kind=meet_runs.KIND
+    )
+    if run is not None:
+        await meet_runs.stop_run(db, user_id=user_id, run=run, keep=False)
+
+
+async def restart_on_edit(db: AsyncSession, *, user_id: UUID, goal: Goal) -> None:
     """Never raises: the edit is saved, and the goal page can run the research."""
+    if goal.journey == "general":
+        await _stop_people_search(db, user_id=user_id, goal_id=goal.id)
     if goal.journey not in AGENT_ONLY or goal.status != "active" or not agent_handoff.enabled():
         return
     try:
@@ -69,9 +90,8 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
             plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
         )
     try:
-        plan = PlanStatusOut.model_validate(
-            await agents_client.goal_plan(user_id=user_id, goal_id=goal_id)
-        )
+        read = await agents_client.goal_plan(user_id=user_id, goal_id=goal_id)
+        plan = PlanStatusOut.model_validate(read)
         found = await agents_client.goal_suggestions(user_id=user_id, goal_id=goal_id)
     except AppError:
         return ResearchOut(
@@ -81,7 +101,24 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
         plan=plan,
         suggestions=[SuggestionOut(label=s["label"], reason=s["reason"]) for s in found],
         results=results,
+        findings=_findings(read.get("findings") or [], results),
     )
+
+
+def _findings(found: list[dict[str, Any]], results: GoalResults) -> list[FindingOut]:
+    """Those with a usable source that the results do not list already."""
+    listed = {i.name.lower() for i in results.items}
+    listed |= {i.person.lower() for i in results.items if i.person}
+    shown = []
+    for raw in found:
+        try:
+            finding = FindingOut.model_validate(raw)
+        except ValidationError:
+            logger.warning("a research finding was not usable, left out")
+            continue
+        if finding.name.lower() not in listed:
+            shown.append(finding)
+    return shown
 
 
 async def run(

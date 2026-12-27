@@ -247,6 +247,8 @@ class LinkReadOut(BaseModel):
     rows: list[DraftRow]
     name: str | None = None
     about: str | None = None
+    # A resume the page links to, read the same way as an uploaded one.
+    resume: DraftResume | None = None
 
 
 class OnboardingCompleteIn(BaseModel):

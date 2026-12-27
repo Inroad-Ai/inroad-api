@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.llm.base import BaseLLMProvider
+from app.core.llm.base import BaseLLMProvider, LLMError
 from app.core.llm.provider import get_llm_provider
 from app.core.settings import settings
 from app.db import onboarding_drafts as drafts_db
@@ -23,7 +24,7 @@ from app.services.onboarding.sources import (
     github,
     gravatar,
     personal_site,
-    site_profile,
+    portfolio,
 )
 from app.services.sourcing_client import SourcingClient, SourcingError
 from app.utils.http_client import get_client, get_public_web_client
@@ -132,15 +133,39 @@ async def run_lookup(
 
 
 async def _read_site(site: str) -> list[FoundRow]:
-    """The site's description, then role and employer as the site states them."""
-    page = await personal_site.fetch(build_public_web(), site)
-    if page is None:
-        return []
-    rows = [row for row in [personal_site.about_row(*page)] if row]
+    """The site's description, the profiles it links to, then role and employer as
+    its pages state them. A resume the site links to is not downloaded or parsed here:
+    this runs for every signup in the background, and a file read and model call per
+    person costs too much time and money. A pasted link reads it instead."""
     try:
-        rows += await site_profile.read(build_provider(), page)
-    except Exception as exc:  # noqa: BLE001 - a model failure must not lose the description
-        logger.info("onboarding lookup: site read failed (%s)", type(exc).__name__)
+        provider: BaseLLMProvider | None = build_provider()
+    except LLMError as exc:
+        logger.info("onboarding lookup: no model for the site (%s)", type(exc).__name__)
+        provider = None
+    budget = settings.onboarding_lookup_timeout_seconds
+    # The GitHub profile that named this site was already read, so it is not read again.
+    read = await portfolio.read(
+        site,
+        web_http=build_public_web(),
+        site_provider=provider,
+        pages_seconds=budget * 0.35,
+        parts_seconds=budget * 0.55,
+    )
+    if read.url is None:
+        return []
+    rows = list(read.rows)
+    if read.about:
+        rows.insert(
+            0,
+            FoundRow(
+                key="about",
+                value=read.about,
+                source="public",
+                source_name=personal_site.SOURCE_NAME,
+                source_url=read.url,
+                read_at=datetime.now(UTC),
+            ),
+        )
     return rows
 
 

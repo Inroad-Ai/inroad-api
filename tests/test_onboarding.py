@@ -1190,6 +1190,57 @@ async def test_a_failing_model_keeps_the_site_description(
     assert out is not None and out.about.startswith("Backend engineer")
 
 
+async def test_lookup_takes_profile_links_from_the_site_but_never_its_resume(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    def handler(request):
+        if request.url.path == "/search/users":
+            return httpx.Response(200, json={"total_count": 1, "items": [{"login": "ada"}]})
+        if request.url.path == "/users/ada":
+            return httpx.Response(
+                200,
+                json={
+                    "html_url": "https://github.com/ada",
+                    "blog": "https://ada.example",
+                    "email": "ada@gmail.com",
+                },
+            )
+        return nothing_public(request)
+
+    asked: list[str] = []
+
+    def site(request):
+        asked.append(request.url.path)
+        assert request.url.host == "ada.example"
+        if request.url.path.endswith(".pdf"):
+            raise AssertionError("the background lookup must not download a resume")
+        return html_ok(request) if request.url.path != "/" else page(request)
+
+    def page(request):
+        return httpx.Response(
+            200,
+            text=SITE_HTML.replace(
+                "</head>",
+                '</head><body><a href="https://www.linkedin.com/in/ada">LinkedIn</a>'
+                '<a href="/files/resume.pdf">Resume</a><a href="/about">About</a></body>',
+            ),
+            headers={"content-type": "text/html"},
+        )
+
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
+    monkeypatch.setattr(lookup, "build_public_web", lambda: public_web(site))
+    user_id = await _user_with_draft(db_session, email="ada@gmail.com")
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None
+    rows = {r.key: r for r in out.rows}
+    assert rows["linkedin"].value == "https://www.linkedin.com/in/ada"
+    assert rows["linkedin"].source_name == "Your website"
+    assert out.about == "Backend engineer building payment systems & tools."
+    assert asked == ["/", "/about"]
+
+
 def test_seniority_only_takes_a_real_level():
     with pytest.raises(ValueError):
         extraction(seniority="job_seeker")

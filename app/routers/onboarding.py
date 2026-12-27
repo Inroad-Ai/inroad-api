@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
-from app.core.llm.base import BaseLLMProvider
-from app.core.llm.provider import get_llm_provider
+from app.core.llm.base import BaseLLMProvider, LLMError
+from app.core.llm.provider import get_llm_provider, get_resume_parse_llm_provider
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import (
     ONBOARDING_COMPLETE_PER_USER,
@@ -36,6 +36,22 @@ router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
 
 def get_understand_provider() -> BaseLLMProvider:
     return get_llm_provider()
+
+
+def get_link_site_provider() -> BaseLLMProvider | None:
+    """None when no model is set up, so a pasted link still gives what needs none."""
+    try:
+        return get_llm_provider()
+    except LLMError:
+        return None
+
+
+def get_link_resume_provider() -> BaseLLMProvider | None:
+    """Always the platform key, as for an uploaded resume. None skips the resume."""
+    try:
+        return get_resume_parse_llm_provider()
+    except LLMError:
+        return None
 
 
 @router.get("/draft", response_model=OnboardingDraftOut | None)
@@ -104,9 +120,18 @@ async def understand_text(
     response_model=LinkReadOut,
     dependencies=[Depends(limit_by_user(ONBOARDING_LINK_PER_USER))],
 )
-async def read_link(body: LinkReadIn, user_id: UUID = Depends(require_user_id)) -> LinkReadOut:
+async def read_link(
+    body: LinkReadIn,
+    user_id: UUID = Depends(require_user_id),
+    site_provider: BaseLLMProvider | None = Depends(get_link_site_provider),
+    resume_provider: BaseLLMProvider | None = Depends(get_link_resume_provider),
+) -> LinkReadOut:
     return await link.read_link(
-        body.url, github_http=get_client(), web_http=get_public_web_client()
+        body.url,
+        github_http=get_client(),
+        web_http=get_public_web_client(),
+        site_provider=site_provider,
+        resume_provider=resume_provider,
     )
 
 

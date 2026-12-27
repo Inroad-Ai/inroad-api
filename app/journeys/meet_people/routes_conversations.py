@@ -14,6 +14,7 @@ from app.core.rate_limit_policies import MEET_PEOPLE_WRITE_PER_USER
 from app.db.session import get_db
 from app.journeys.meet_people import service
 from app.pipelines.meet_people.schemas.conversations import (
+    AnswerIn,
     Meeting,
     MeetingIn,
     OutcomeIn,
@@ -23,7 +24,8 @@ from app.pipelines.meet_people.schemas.conversations import (
     Summary,
     SummaryIn,
 )
-from app.pipelines.meet_people.services import conversations
+from app.pipelines.meet_people.schemas.meet import MeetPerson
+from app.pipelines.meet_people.services import answers, conversations, runs
 
 router = APIRouter(prefix="/people/{person_id}")
 _PAID = [Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))]
@@ -114,3 +116,29 @@ async def post_reply(
         db, user_id=user_id, goal_id=goal_id, person_id=person_id
     )
     return await conversations.reply(db, goal=goal, person=person, body=body)
+
+
+@router.put("/answer", response_model=MeetPerson)
+async def put_answer(
+    goal_id: UUID,
+    person_id: UUID,
+    body: AnswerIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MeetPerson:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    await answers.change(db, person=person, body=body)
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await runs.one_person(db, person=person)
+
+
+@router.delete("/answer", status_code=204)
+async def delete_answer(
+    goal_id: UUID,
+    person_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    await answers.remove(db, person=person)
+    return Response(status_code=204)

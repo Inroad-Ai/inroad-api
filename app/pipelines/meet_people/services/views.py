@@ -11,11 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.person import Person
 from app.outreach_evidence.badge import badge_for
+from app.pipelines.meet_people.db import answers as answers_db
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.db import meetings as meetings_db
+from app.pipelines.meet_people.models.meet_people import MeetAnswer, PersonSource
 from app.pipelines.meet_people.models.meet_people import Meeting as MeetingRow
-from app.pipelines.meet_people.models.meet_people import PersonSource
-from app.pipelines.meet_people.schemas.conversations import Conversation, Meeting
+from app.pipelines.meet_people.schemas.conversations import Answer, Conversation, Meeting
 from app.pipelines.meet_people.schemas.meet import (
     CommonGround,
     FitCheck,
@@ -32,6 +33,7 @@ class Beside:
     meetings: dict[UUID, MeetingRow]
     rules: choosing.Rules
     sent: dict[UUID, datetime]
+    answers: dict[UUID, MeetAnswer]
 
     def rank(self, person: Person) -> int | None:
         if person.rank_score is not None:
@@ -56,6 +58,7 @@ async def beside(db: AsyncSession, *, user_id: UUID, goal_id: UUID, people: list
         meetings=await meetings_db.meetings_by_person(db, user_id=user_id, person_ids=ids),
         rules=await choosing.rules(db, user_id=user_id, goal_id=goal_id),
         sent=await meetings_db.first_sends(db, user_id=user_id, person_ids=ids),
+        answers=await answers_db.answers_by_person(db, user_id=user_id, person_ids=ids),
     )
 
 
@@ -114,4 +117,7 @@ def person_view(
         found_at=person.first_found_at,
         contacted_at=person.contacted_at or extra.sent.get(person.id),
         answered_at=person.replied_at,
+        answer=Answer.model_validate(extra.answers[person.id])
+        if person.id in extra.answers
+        else None,
     )

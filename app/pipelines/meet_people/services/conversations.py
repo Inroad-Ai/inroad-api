@@ -37,7 +37,7 @@ from app.pipelines.meet_people.schemas.conversations import (
     Summary,
     SummaryPromise,
 )
-from app.pipelines.meet_people.services import common_ground, fact_check, model_call
+from app.pipelines.meet_people.services import answers, common_ground, fact_check, model_call
 from app.pipelines.meet_people.services.model_call import data_line
 from app.services import writing_rules
 
@@ -345,7 +345,7 @@ class _Reply(BaseModel):
 
 
 async def reply(db: AsyncSession, *, goal: Goal, person: Person, body: ReplyIn) -> Reply:
-    """Neither their message nor the reply is saved or logged."""
+    """Both texts are kept for this person only, and never logged."""
     profile = await profiles_db.get_profile_by_user_id(db, user_id=person.user_id)
     mine = common_ground.profile_facts(profile).lines()
     meeting = await meetings_db.get_meeting(db, user_id=person.user_id, person_id=person.id)
@@ -379,4 +379,5 @@ DATA"""
             "The writing model did not answer. Try again in a moment.",
             status_code=503,
         )
+    await answers.keep(db, person=person, their_text=body.their_message, draft=text)
     return Reply(text=text)

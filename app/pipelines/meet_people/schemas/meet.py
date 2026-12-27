@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.outreach_evidence.badge import EvidenceBadge
-from app.pipelines.meet_people.schemas.conversations import Conversation, Meeting
+from app.pipelines.meet_people.schemas.conversations import Answer, Conversation, Meeting
 from app.pipelines.meet_people.schemas.sourcing import SourcingPersonLinks, SourcingPersonSource
 
 CheckResult = Literal["match", "partial", "unknown", "no"]
@@ -124,6 +124,7 @@ class MeetPerson(BaseModel):
     found_at: datetime | None = None
     contacted_at: datetime | None = None
     answered_at: datetime | None = None
+    answer: Answer | None = None
 
 
 class MeetProgressStep(BaseModel):

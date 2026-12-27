@@ -21,6 +21,7 @@ from app.goals import service as goals_service
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
+from app.outreach_evidence import db as evidence_db
 from app.pipelines.meet_people.core.errors import MeetRunNotFound
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.schemas.meet import (
@@ -266,6 +267,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
             and not any(p.is_new for p in shown)
         ),
     )
+
+
+async def one_person(db: AsyncSession, *, person: Person) -> MeetPerson:
+    """One person as the lists show them."""
+    sources = await evidence_db.person_sources(db, user_id=person.user_id, person_id=person.id)
+    extra = await views.beside(db, user_id=person.user_id, goal_id=person.goal_id, people=[person])
+    runs = await _goal_runs(db, user_id=person.user_id, goal_id=person.goal_id)
+    return views.person_view(person, sources, extra, is_new=bool(runs) and _is_new(person, runs[0]))
 
 
 def _ordered(people: Iterable[MeetPerson]) -> list[MeetPerson]:

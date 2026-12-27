@@ -154,7 +154,7 @@ async def test_a_summary_saves_nothing(db_session, api, monkeypatch):
     assert (await _shown(api, base))["meeting"] is None
 
 
-async def test_neither_their_message_nor_the_reply_is_saved_or_logged(
+async def test_neither_their_message_nor_the_reply_is_logged_or_drafted(
     db_session, api, monkeypatch, caplog
 ):
     _, _, _, at, _ = await _setup(db_session, api, "meet-reply@example.com")

@@ -149,3 +149,22 @@ class ReplyIn(BaseModel):
 
 class Reply(BaseModel):
     text: str
+
+
+class Answer(BaseModel):
+    """What they answered, as the user pasted it, and the reply to it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    their_text: str
+    received_at: datetime
+    draft: str | None = None
+
+
+class AnswerIn(BaseModel):
+    """Only what is sent changes. An empty draft removes it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    their_text: str | None = Field(default=None, min_length=1, max_length=5000)
+    draft: str | None = Field(default=None, max_length=5000)

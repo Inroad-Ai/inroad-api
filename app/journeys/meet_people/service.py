@@ -15,12 +15,17 @@ from app.pipelines.meet_people.services import runs
 from app.services import people_records
 
 JOURNEY = "meet_people"
+# Journeys whose people come from this journey's search: a general goal borrows it.
+FINDS_PEOPLE = frozenset({JOURNEY, "general"})
+
+
+_NOT_FOUND = AppError("goal_not_found", "Goal not found", status_code=404)
 
 
 async def meet_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Goal:
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.journey != JOURNEY:
-        raise AppError("goal_not_found", "Goal not found", status_code=404)
+        raise _NOT_FOUND
     return goal
 
 
@@ -71,5 +76,7 @@ async def get_latest_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> M
 
 
 async def get_goal_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> MeetGoalPeople:
-    await meet_goal(db, user_id=user_id, goal_id=goal_id)
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.journey not in FINDS_PEOPLE:
+        raise _NOT_FOUND
     return await runs.goal_people(db, user_id=user_id, goal_id=goal_id)

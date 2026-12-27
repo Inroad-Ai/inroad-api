@@ -10,10 +10,12 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import runs as goal_runs
 from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate, GoalUpdate
+from app.journeys.meet_people import service as meet_service
 from app.models.goal import Goal
 from app.models.person import Person
 from app.models.profile import Profile
@@ -53,6 +55,11 @@ async def _general(db, user):
             intent={"what": "Find clients for my illustration work", "kind": "Freelance clients"},
         ),
     )
+
+
+def _person(goal: Goal, name: str, **fields) -> Person:
+    base = {"source": "agents", "role_category": "other", "dedup_key": name}
+    return Person(user_id=goal.user_id, goal_id=goal.id, name=name, **base, **fields)
 
 
 def _runs(user, goal) -> str:
@@ -152,15 +159,11 @@ async def test_scored_people_with_an_email_can_be_written_to(db_session):
     user = await make_user(db_session, "general-drafts@journeys.test")
     goal = await _general(db_session, user)
 
-    def person(name: str, **fields) -> Person:
-        base = {"source": "agents", "role_category": "other", "dedup_key": name}
-        return Person(user_id=user, goal_id=goal.id, name=name, **base, **fields)
-
     db_session.add_all(
         [
-            person("Ana Reed", email="ana@press.example", fit_score=80),
-            person("No Email", fit_score=90),
-            person("Not Scored", email="n@press.example"),
+            _person(goal, "Ana Reed", email="ana@press.example", fit_score=80),
+            _person(goal, "No Email", fit_score=90),
+            _person(goal, "Not Scored", email="n@press.example"),
         ]
     )
     await db_session.flush()
@@ -202,3 +205,31 @@ async def test_a_message_on_a_general_goal_is_never_sent_by_itself(
             db_session, user_id=owner, goal_id=goal_id, person_id=person_id, sequence_index=1
         )
         assert follow_up == "held"
+
+
+async def test_the_people_found_are_listed_with_their_address(db_session):
+    user = await make_user(db_session, "general-list@journeys.test")
+    goal = await _general(db_session, user)
+    db_session.add(_person(goal, "Ana Reed", email="ana@press.example", fit_score=80))
+    await db_session.flush()
+
+    found = await meet_service.get_goal_people(db_session, user_id=user, goal_id=goal.id)
+
+    groups = [found.current, *found.earlier]
+    listed = [p for g in groups if g for p in g.people] + found.in_progress
+    assert [(p.name, p.email) for p in listed] == [("Ana Reed", "ana@press.example")]
+    # The rest of the meet people journey stays closed to it.
+    with pytest.raises(AppError):
+        await meet_service.meet_goal(db_session, user_id=user, goal_id=goal.id)
+
+
+async def test_nothing_is_written_to_someone_without_an_address(db_session):
+    user = await make_user(db_session, "general-no-email@journeys.test")
+    goal = await _general(db_session, user)
+
+    with pytest.raises(AppError) as refused:
+        await outreach_meet.ensure_email(
+            db_session, user_id=user, goal_id=goal.id, person=_person(goal, "No Email")
+        )
+
+    assert refused.value.code == "person_has_no_email"

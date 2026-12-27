@@ -40,13 +40,13 @@ def _no_email_text(person: Person, providers: list[str]) -> str:
 
 
 async def ensure_email(db: AsyncSession, *, user_id: UUID, goal_id: UUID, person: Person) -> None:
-    """Meet people only: no usable email, no message. Other journeys are not
-    checked here. Raised before any model call."""
+    """People found by a people search (meet people and general goals): no usable
+    email, no message. Other journeys are not checked here. Raised before any model call."""
     bounced = "bounced" in (person.email_status, person.outcome)
     if person.email and not bounced:
         return
     goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
-    if goal is None or goal.journey != "meet_people":
+    if goal is None or goal.journey not in ("meet_people", "general"):
         return
     credentials = await enrichment.resolve_credentials(db, user_id=user_id)
     raise AppError(

@@ -150,7 +150,8 @@ async def test_a_message_is_changed_and_not_saved(db_session, api, monkeypatch):
     assert changed.status_code == 200, changed.json()
     assert changed.json()["text"].startswith("Hi Andrew,\n\nI use ripgrep daily.")
     assert "won't write again" in changed.json()["text"]
-    assert "WISH: Say less" in model.prompts[0] and saved in model.prompts[0]
+    assert "WISH: Say less" in model.prompts[0]
+    assert "CURRENT TEXT:\nI use ripgrep to search code." in model.prompts[0]
     assert refused.json()["error"]["code"] == "invalid_fact"
     assert both.status_code == 422 and body == saved
 

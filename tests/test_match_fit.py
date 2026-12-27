@@ -105,6 +105,22 @@ def test_seniority(title, ok):
 
 
 @pytest.mark.parametrize(
+    ("title", "ok"),
+    [
+        ("Staff Nurse ICU/HDU", True),
+        ("Staff Accountant", True),
+        ("Staff Engineer", False),
+        ("Staff Nursery Manager", False),
+        ("Chief Nurse", False),
+        ("Principal Accountant", False),
+    ],
+)
+def test_staff_nurse_is_the_ordinary_grade(title, ok):
+    person = ProfileSnapshot(target_roles=["Nurse"], stated_years=4)
+    assert seniority_fit(person, _posting(title)).ok is ok
+
+
+@pytest.mark.parametrize(
     ("roles", "title", "ok"),
     [
         (
@@ -457,6 +473,11 @@ def test_what_the_person_has_not_said_is_unknown_not_no(profile, posting, ok):
         ("Accountant", "Senior Accountant", True),
         ("Accountant", "Backend Engineer", False),
         ("Teacher", "Math Teacher", True),
+        ("Primary School Teacher", "Primary Teacher", True),
+        ("Primary Teacher", "Primary School Teacher", True),
+        ("Primary School Teacher", "Teacher of Islamic Studies (Primary)", True),
+        ("Primary School Teacher", "Secondary Teacher", False),
+        ("Primary School Teacher", "Primary School Principal", False),
         ("Marketing Manager", "Product Marketing Manager", True),
         ("Marketing Manager", "Office Manager", False),
         # A manager or analyst target is not a software target.

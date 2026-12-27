@@ -75,7 +75,7 @@ class CompanyOut(BaseModel):
     fit_reasons: list[str] | None = None
     # ats_proof or domain_check
     verified_via: str | None = None
-    # index, ats_search or register
+    # index, ats_search, live_jobs or register
     match_source: str | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None

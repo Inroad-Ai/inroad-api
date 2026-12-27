@@ -25,6 +25,7 @@ from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
 from app.pipelines.founder_customers.models.founder_contact import FounderContact
+from app.pipelines.founder_customers.models.founder_deal import FounderDeal
 from app.pipelines.founder_customers.models.founder_product import FounderProduct
 from app.pipelines.founder_customers.models.founder_result import FounderResult
 from app.pipelines.industry_explore.models.industry import (
@@ -47,6 +48,7 @@ __all__ = [
     "DoNotContact",
     "EnrichmentUsage",
     "FounderContact",
+    "FounderDeal",
     "FounderProduct",
     "ExplorePrimer",
     "FounderResult",

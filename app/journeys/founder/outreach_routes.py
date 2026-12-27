@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.db.session import get_db
-from app.journeys.founder import outreach
+from app.journeys.founder import outreach, routes_meetings, routes_replies
 from app.pipelines.founder_customers.schemas.outreach import (
     FounderContactEmailIn,
     FounderContactIn,
@@ -15,6 +15,8 @@ from app.pipelines.founder_customers.schemas.outreach import (
 )
 
 router = APIRouter(prefix="/api/goals/{goal_id}/founder", tags=["founder"])
+router.include_router(routes_replies.router)
+router.include_router(routes_meetings.router)
 
 
 @router.post("/products/{product_id}/outreach", response_model=FounderContactOut)

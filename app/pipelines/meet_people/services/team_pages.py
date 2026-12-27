@@ -84,13 +84,19 @@ def _words(text: str | None) -> list[str]:
     return out
 
 
+def _with_joined(title: list[str]) -> set[str]:
+    """The title's words, and each two side by side as one: "head teacher"
+    and "headteacher" are the same job, as are "co-founder" and "cofounder"."""
+    return {*title, *(a + b for a, b in zip(title, title[1:], strict=False))}
+
+
 def title_fits(title: str | None, roles: list[str]) -> bool:
     """All the role's words are in the title, or the title leads the role's
     field: "Head of Product" fits "Product Manager". Modifiers are not needed."""
-    have = set(_words(title))
+    have = _with_joined(_words(title))
     for role in roles:
         wanted = [w for w in _words(role) if w not in _STOP_WORDS and w not in _MODIFIERS]
-        if wanted and all(w in have for w in wanted):
+        if wanted and (all(w in have for w in wanted) or "".join(wanted) in have):
             return True
         field = [w for w in wanted if w not in _FUNCTION_WORDS]
         if field and all(w in have for w in field) and have & _LEAD_WORDS:

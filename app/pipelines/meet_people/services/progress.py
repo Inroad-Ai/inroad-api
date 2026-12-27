@@ -29,12 +29,28 @@ def clean(events: list[dict[str, Any]]) -> list[MeetProgressStep]:
     return list(steps.values())
 
 
-async def store(redis: Any, run_id: UUID, events: list[dict[str, Any]]) -> None:
-    """The latest list replaces the last one. Never fails the run."""
+def totals(steps: list[MeetProgressStep], name: str) -> int:
+    """The highest count any step gave, so a live number never goes down."""
+    return max((step.counts.get(name, 0) for step in steps), default=0)
+
+
+async def store(
+    redis: Any,
+    run_id: UUID,
+    events: list[dict[str, Any]],
+    before: dict[str, int] | None = None,
+) -> None:
+    """The latest list replaces the last one. `before` is what earlier rounds
+    counted, since sourcing counts each round from zero. Never fails the run."""
     if redis is None or not events:
         return
+    before = before or {}
     try:
-        body = json.dumps([s.model_dump() for s in clean(events)])
+        steps = clean(events)
+        for step in steps:
+            names = before.keys() | step.counts.keys()
+            step.counts = {n: before.get(n, 0) + step.counts.get(n, 0) for n in names}
+        body = json.dumps([s.model_dump() for s in steps])
         await redis.set(KEY.format(run_id), body, ex=TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 - progress is a view, the run goes on
         logger.warning("meet people progress not stored: %s", type(exc).__name__)

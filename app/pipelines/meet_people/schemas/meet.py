@@ -151,6 +151,8 @@ class MeetProgressStep(BaseModel):
     state: str
     label: str
     detail: str | None = None
+    # Searches answered and pages read so far, over every round.
+    counts: dict[str, int] = Field(default_factory=dict)
 
 
 class StopSearchIn(BaseModel):
@@ -169,6 +171,14 @@ class MeetPreviewPerson(BaseModel):
     org: str | None = None
     place: str | None = None
     source_url: str | None = None
+    # A first score from code alone. The full check can change it or drop them.
+    fit: int | None = None
+    # One thing the user and this person share, when code can prove it.
+    shared: str | None = None
+    # False means not known, never "no".
+    open_to_talk: bool = False
+    # The full check is done: `fit` is the final score and they stay.
+    checked: bool = False
 
 
 class MeetRunIntent(BaseModel):

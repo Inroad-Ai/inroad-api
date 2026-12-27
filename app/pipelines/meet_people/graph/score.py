@@ -10,7 +10,13 @@ from typing import Any
 from app.db import profiles as profiles_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
 from app.pipelines.meet_people.schemas.meet import Candidate, NearMiss
-from app.pipelines.meet_people.services import choosing, common_ground, just_missed, scoring
+from app.pipelines.meet_people.services import (
+    choosing,
+    common_ground,
+    just_missed,
+    preview,
+    scoring,
+)
 from app.pipelines.step_logging import logged_step
 from app.services import llm_resolver
 
@@ -57,6 +63,7 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
     for person in people:
         person.rank = rules.rank_checks(person)
     people.sort(key=lambda p: (-(p.rank or 0), -(p.fit or 0)))
+    await preview.store(state.redis, state.pipeline_run_id, preview.checked(people))
     missed = just_missed.pick(
         state.missed + [NearMiss(reason=just_missed.CLOSE, person=p) for p in near],
         kept=people,

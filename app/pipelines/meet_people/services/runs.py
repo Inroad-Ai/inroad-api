@@ -230,7 +230,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     stored = await meet_db.get_result(db, user_id=user_id, run_id=run.id)
     people = await meet_db.run_people(db, user_id=user_id, goal_id=run.goal_id, run_id=run.id)
     steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
-    counts = MeetCounts.model_validate(stored.counts) if stored else MeetCounts()
+    live = await _progress(run)
+    if stored:
+        counts = MeetCounts.model_validate(stored.counts)
+    else:
+        counts = MeetCounts(
+            searched=progress.totals(live, "searches"),
+            pages_read=progress.totals(live, "pages_read"),
+        )
     plan = (stored.plan or {}) if stored else {}
     needs_detail = bool(plan.get("too_vague"))
     few = run.status == "completed" and len(people) < FEW
@@ -256,7 +263,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
         refine_options=[RefineOption.model_validate(o) for o in plan.get("refine_options") or []],
         error=run.error,
         error_code=run.error_code,
-        progress=await _progress(run),
+        progress=live,
         preview=await _preview(run),
         intent=_intent(run),
         stop=(run.params or {}).get("stop"),

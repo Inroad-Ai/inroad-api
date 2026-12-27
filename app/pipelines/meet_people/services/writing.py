@@ -120,10 +120,11 @@ async def preview(
     known = [context.person.name, context.person.org_name or "", context.prompt_sender]
     known += [f.text for f in context.pack.facts if f.quotable]
     async with model_call.provider(db, user_id=user_id, calls=MAX_TRIES * TRIES) as llm:
+        note = ""
         for _ in range(TRIES):
             drafted = await compose_message(
                 llm,
-                style=style,
+                style=style + note,
                 purpose=context.purpose,
                 pack=context.pack,
                 person_name=context.person.name,
@@ -132,8 +133,15 @@ async def preview(
                 sender_context=context.prompt_sender,
             )
             written = drafted.email_body
-            if not claims.opts_out(written) and not claims.invented(written, known):
+            wrong = claims.invented(written, known)
+            if claims.opts_out(written):
+                wrong.append("a line about writing again")
+            if not wrong:
                 break
+            note = (
+                f"\n\nYour last message was refused. It claimed: {', '.join(wrong)}. "
+                f"{claims.FORBIDDEN} Write it without that."
+            )
         else:
             raise NOT_USABLE
     email = outreach_service.channel_rows(drafted, 0)[0]

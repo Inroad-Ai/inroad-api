@@ -17,6 +17,14 @@ TONE_RULES = {
 }
 
 
+# Rules such as "start warmly" or "keep it short" pull a model into praise it
+# cannot back or a text under the word limit, which the checks then refuse.
+LIMITS = (
+    "They change the style only. Keep the length asked for and use only the facts given. Be warm "
+    "without praising them or their work, and never write that something caught your eye."
+)
+
+
 def section(rules: list[str], tone: str = "like_me") -> str:
     """Empty with no rules and no tone, so a prompt without them is unchanged."""
     if tone in TONE_RULES:
@@ -24,7 +32,7 @@ def section(rules: list[str], tone: str = "like_me") -> str:
     if not rules:
         return ""
     lines = "\n".join(f"- {rule}" for rule in rules)
-    return f"\n\n## The sender's own rules for how to write\n{lines}"
+    return f"\n\n## The sender's own rules for how to write\n{LIMITS}\n{lines}"
 
 
 async def load(db: AsyncSession, *, user_id: UUID) -> str:

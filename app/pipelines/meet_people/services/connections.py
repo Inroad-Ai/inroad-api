@@ -72,7 +72,6 @@ async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Connections
     people = [
         (p, s)
         for p, s in everyone
-        if p.fit_score is not None or p.source == "agents"
         if p.outcome != "wrong_person" and p.stage != "closed" and not extra.hidden(p)
     ]
     people.sort(key=lambda row: views.order(extra.rank(row[0]), row[0].fit_score, row[0].name))

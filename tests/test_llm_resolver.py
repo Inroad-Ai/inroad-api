@@ -76,13 +76,15 @@ async def _connect(db_session, user_id, provider: str, key: str = "sk-live") -> 
 
 async def test_openai_provider_uses_a_passed_key_even_when_settings_is_blank(monkeypatch):
     # conftest blanks settings.openai_api_key; passing a key must still build.
-    provider = OpenAIProvider(api_key="sk-user", model="gpt-4o-mini")
+    provider = OpenAIProvider(api_key="sk-user", model="gpt-6-luna")
     assert provider._client.api_key == "sk-user"
-    assert provider._model == "gpt-4o-mini"
+    assert provider._model == "gpt-6-luna"
 
 
 async def test_build_llm_provider_dispatches_on_name():
-    assert isinstance(build_llm_provider(provider="openai", api_key="k", model="m"), OpenAIProvider)
+    assert isinstance(
+        build_llm_provider(provider="openai", api_key="k", model="gpt-6-luna"), OpenAIProvider
+    )
     assert isinstance(build_llm_provider(provider="groq", api_key="k", model="m"), GroqProvider)
     assert isinstance(
         build_llm_provider(provider="modelscope", api_key="k", model="m"), ModelScopeProvider
@@ -127,7 +129,7 @@ async def test_an_assigned_connected_key_resolves_to_the_user_provider(db_sessio
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     built = FakeProvider("user")
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: built)
@@ -149,7 +151,7 @@ async def test_an_assignment_whose_key_was_deleted_falls_back_to_default(db_sess
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     default = FakeProvider("default")
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: default)
@@ -172,7 +174,7 @@ async def test_a_rejected_user_key_raises_a_distinct_error_and_marks_it_invalid(
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     rejecting = FakeProvider("user", raises=LLMAuthenticationError("bad key"))
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: rejecting)
@@ -198,7 +200,7 @@ async def test_a_key_marked_invalid_keeps_failing_instead_of_using_the_default(
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     await connections_service.mark_connection_invalid(
         db_session, user_id=user_id, provider="openai"
@@ -219,7 +221,7 @@ async def test_a_rate_limited_user_key_raises_its_own_error_and_stays_connected(
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     limited = FakeProvider("user", raises=LLMRateLimitError("slow down"))
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: limited)
@@ -262,7 +264,7 @@ async def test_resolution_is_scoped_to_the_caller(db_session, monkeypatch):
     user_b = await make_user(db_session, "b@example.com")
     await _connect(db_session, user_a, "openai")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user_a, purpose="outreach_draft", provider="openai", model="gpt-4o-mini"
+        db_session, user_id=user_a, purpose="outreach_draft", provider="openai", model="gpt-6-luna"
     )
     default = FakeProvider("default")
     monkeypatch.setattr(llm_resolver, "get_llm_provider", lambda: default)
@@ -283,7 +285,7 @@ async def test_the_resolved_user_provider_closes_its_client(db_session, monkeypa
         user_id=user_id,
         purpose="outreach_draft",
         provider="openai",
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
     )
     built = FakeProvider("user")
     monkeypatch.setattr(llm_resolver, "build_llm_provider", lambda **kwargs: built)

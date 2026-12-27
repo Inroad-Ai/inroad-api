@@ -11,6 +11,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
+# The only OpenAI models InRoad runs, on the platform key or a user's own.
+# gpt-4o and gpt-4.1 shut down in the API on 14 January 2027.
+OPENAI_MODELS = frozenset({"gpt-6-luna"})
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
@@ -309,12 +313,8 @@ class Settings(BaseSettings):
     ai_chips_timeout_seconds: float = 20.0
 
     openai_api_key: str = ""
-    # Small and fast on purpose, same reasoning as groq_model: this interface
-    # does structured extraction, not open-ended reasoning. Must be a model
-    # that accepts max_tokens - OpenAI's reasoning models (the o-series and
-    # similar) reject it and want max_completion_tokens instead, which this
-    # provider does not send.
-    openai_model: str = "gpt-4o-mini"
+    # Must be in OPENAI_MODELS. Runs with reasoning off (see OpenAIProvider).
+    openai_model: str = "gpt-6-luna"
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
@@ -341,6 +341,14 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    @model_validator(mode="after")
+    def _openai_model_is_supported(self) -> Settings:
+        if self.openai_model not in OPENAI_MODELS:
+            raise ValueError(
+                f"OPENAI_MODEL must be one of {sorted(OPENAI_MODELS)}, got {self.openai_model!r}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _require_secrets_outside_development(self) -> Settings:

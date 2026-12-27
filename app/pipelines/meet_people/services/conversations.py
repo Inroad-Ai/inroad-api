@@ -190,7 +190,7 @@ DATA"""
 
 def _checked_prep(
     answer: _Prep, person: Person, goal: Goal, facts: list[Fact], mine: list[str]
-) -> Prep:
+) -> tuple[Prep, bool]:
     """A line without a saved fact behind it is dropped, and so is one that
     adds a number or name neither side has."""
     by_id = {f"F{n}": f for n, f in enumerate(facts, start=1)}
@@ -234,20 +234,22 @@ def _checked_prep(
         questions.append(PrepQuestion(question=question, answer=reply, source=source))
     aim = data_line(answer.aim)[:MAX_LINE]
     everything = [person.name, person.org_name or "", *hers, *(f.text for f in facts)]
-    if not aim or not honest(aim) or fact_check.unsupported(aim, everything):
+    kept = bool(aim) and honest(aim) and not fact_check.unsupported(aim, everything)
+    if not kept:
         aim = why or f"Get to know {person.name}."
     checklist = [
         ChecklistItem(text=text)
         for text in (data_line(t)[:MAX_LINE] for t in answer.checklist)
         if text and honest(text) and not fact_check.unsupported_phrase(text, everything)
     ]
-    return Prep(
+    prep = Prep(
         checklist=checklist[:MAX_CHECKLIST],
         aim=aim,
         say=say[:MAX_LINES],
         they_may_ask=questions[:MAX_LINES],
         made_at=datetime.now(UTC),
     )
+    return prep, kept
 
 
 async def prepare(db: AsyncSession, *, goal: Goal, person: Person) -> Meeting:
@@ -258,13 +260,23 @@ async def prepare(db: AsyncSession, *, goal: Goal, person: Person) -> Meeting:
         raise _NOT_ENOUGH
     profile = await profiles_db.get_profile_by_user_id(db, user_id=person.user_id)
     mine = common_ground.profile_facts(profile)
-    answer = await model_call.ask(
-        db,
-        user_id=person.user_id,
-        prompt=_prep_prompt(person, goal, facts, mine.lines()),
-        schema=_Prep,
-    )
-    prep = _checked_prep(answer, person, goal, facts, mine.values())
+    prompt = _prep_prompt(person, goal, facts, mine.lines())
+
+    async def written(note: str = "") -> tuple[Prep, bool]:
+        answer = await model_call.ask(
+            db, user_id=person.user_id, prompt=prompt + note, schema=_Prep
+        )
+        return _checked_prep(answer, person, goal, facts, mine.values())
+
+    prep, aim_kept = await written()
+    if not aim_kept:
+        # Once more; after that the aim stays the one built from their reason.
+        second, aim_kept = await written(
+            "\n\nYour aim said something the facts do not. Keep the user's field and the "
+            "other person's apart."
+        )
+        if aim_kept:
+            prep = second
     return await _save(db, person, {"prep": prep.model_dump(mode="json")})
 
 

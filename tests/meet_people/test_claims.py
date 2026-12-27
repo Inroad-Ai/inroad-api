@@ -195,3 +195,44 @@ async def test_a_sample_that_tells_them_not_to_write_is_refused(
     refused = await api.post(f"{base}/writing/preview", json={})
 
     assert refused.json()["error"]["code"] == "draft_not_usable" and len(writer.prompts) == 2
+
+
+def test_a_greeting_on_the_same_line_is_kept():
+    parts = letter.parts("Hi Leila, I build software.\n\nRegards,\nNadia")
+
+    assert (parts.greeting, parts.body) == ("Hi Leila,", "I build software.")
+    assert (
+        parts.with_body("New words.")
+        == f"Hi Leila, New words.\n\nRegards,\nNadia\n\n{OPT_OUT_LINE}"
+    )
+    assert letter.parts("Hi Leila,\n\nHello.").greeting == "Hi Leila,"
+
+
+async def test_a_mixed_aim_is_tried_once_more_then_built_from_the_reason(
+    db_session,
+    api,  # noqa: F811
+    monkeypatch,
+):
+    _, goal, _, at, _ = await _setup(db_session, api, "prep-aim@example.com")
+    profile = {
+        "first_name": "Nadia",
+        "last_name": "Khan",
+        "email": "nadia@example.com",
+        "summary": "I build software for heat pump installers",
+    }
+    assert (await api.put("/api/profile", json=profile)).status_code == 200
+    await api.put(f"{at}/meeting", json={"starts_at": WHEN})
+    model = use(
+        monkeypatch,
+        Model(
+            {
+                "aim": "To learn how Andrew sells software for heat pump installers.",
+                "checklist": ["Note how Andrew sells to heat pump installers"],
+            }
+        ),
+    )
+
+    prep = (await api.post(f"{at}/meeting/prep")).json()["prep"]
+
+    assert len(model.prompts) == 2
+    assert prep["aim"] == goal.intent["why"] and prep["checklist"] == []

@@ -51,6 +51,14 @@ _OWN_OPT_OUT = re.compile(
 
 _WORD = re.compile(r"[^\W\d_]{3,}")
 _POSSESSIVE = r"\b(?:their|his|her|your{names})\s+((?:[\w-]+[ \t]+){{0,2}}[\w-]+)"
+# Them as the one doing something, up to what they are said to do it to.
+_DOES = (
+    r"\b(?:they|he|she{names})\s+(?:(?:would|will|can|could|has|have|had|is|are|was|first|now"
+    r"|currently|actually)\s+)*"
+    r"(?:sell|sold|buil[dt]|make|made|run|ran|serve|offer|develop|market|price|ship|grow|grew"
+    r"|use|target|approach|work|reach|hire|design|manage|found|start|win|get|got|do|does|did)"
+    r"(?:s|es|d|ed|ing|ning)?\b([^.;?!]*)"
+)
 # Ends the thing that is owned.
 _ENDS = frozenset("of for in at on about and or to with from is are was be".split())  # noqa: SIM905
 # Words anyone's work has, so sharing one says nothing about a mix up.
@@ -93,10 +101,12 @@ def given_to_them(
     text: str, *, mine: list[str], theirs: list[str], name: str, written: str = ""
 ) -> list[str]:
     """What `text` calls the other person's that only the user's facts know:
-    "their heat pump software" when heat pumps are the user's. A phrase the
+    "their heat pump software" or "how Dev sells to heat pump installers" when
+    heat pumps are the user's. A phrase the
     user already wrote themselves (`written`) is left to them."""
     first = name.split()[0] if name.split() else ""
-    names = "".join(f"|{re.escape(n)}['’]s" for n in (name, first) if n)
+    people = [re.escape(n) for n in (name, first) if n]
+    names = "".join(f"|{n}['’]s" for n in people)
     only_mine = _words(" ".join(mine)) - _words(" ".join(theirs)) - _words(" ".join(_ANYONE))
     found = []
     for match in re.finditer(_POSSESSIVE.format(names=names), text, re.IGNORECASE):
@@ -106,5 +116,9 @@ def given_to_them(
                 break
             owned.append(word)
         if _words(" ".join(owned)) & only_mine and match.group().lower() not in written.lower():
+            found.append(match.group())
+    subjects = "".join(f"|{n}" for n in people)
+    for match in re.finditer(_DOES.format(names=subjects), text, re.IGNORECASE):
+        if _words(match.group(1)) & only_mine and match.group().lower() not in written.lower():
             found.append(match.group())
     return found

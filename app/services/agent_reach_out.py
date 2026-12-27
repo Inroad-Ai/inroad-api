@@ -27,7 +27,7 @@ from app.schemas.agents import (
     ResearchProgress,
     ResearchStarted,
 )
-from app.services import people_records, research_jobs
+from app.services import outreach_meet, people_records, research_jobs
 from app.utils.domain import normalize_domain
 
 _FACTS, _NEWS, _PEOPLE, _EVENTS = 12, 5, 8, 40
@@ -125,7 +125,10 @@ async def save_draft(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, subject: str, body: str
 ) -> None:
     """Keeps an approved message as the person's first email draft, in Review."""
-    await people_records.get_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    person = await people_records.get_person(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id
+    )
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     existing = await outreach_db.list_drafts(
         db, user_id=user_id, person_id=person_id, goal_id=goal_id
     )

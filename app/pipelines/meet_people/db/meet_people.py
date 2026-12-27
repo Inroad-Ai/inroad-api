@@ -78,7 +78,7 @@ def _row(
         "email": person.email,
         "email_status": person.email_status if person.email else None,
         "email_provider": person.email_provider if person.email else None,
-        "email_checked_at": person.email_checked_at if person.email else None,
+        "email_checked_at": person.email_checked_at,
         "source": SOURCE,
         "source_url": first.url if first else None,
         "first_found_at": now,
@@ -141,9 +141,7 @@ async def _upsert_people(
             "email": case((keep_email, Person.email), else_=new.email),
             "email_status": case((keep_email, Person.email_status), else_=new.email_status),
             "email_provider": case((keep_email, Person.email_provider), else_=new.email_provider),
-            "email_checked_at": case(
-                (keep_email, Person.email_checked_at), else_=new.email_checked_at
-            ),
+            "email_checked_at": func.coalesce(new.email_checked_at, Person.email_checked_at),
             "source_url": func.coalesce(new.source_url, Person.source_url),
             "last_seen_at": new.last_seen_at,
             "updated_at": func.now(),

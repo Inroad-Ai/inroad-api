@@ -132,6 +132,8 @@ class ContactOptedOut(Exception):
 
 
 _OPTED_OUT_STATUS = 451
+# The user's own account has no lookups left.
+_OUT_OF_CREDIT_STATUSES = frozenset({402, 429})
 
 
 async def waterfall(
@@ -164,6 +166,7 @@ async def waterfall(
 
     clean_attempt = False
     failures: list[str] = []
+    out_of_credit: str | None = None
 
     for provider in _PRIORITY:
         credential = credentials.get(provider)
@@ -182,6 +185,8 @@ async def waterfall(
                 exc.response.status_code,
                 exc.response.text,
             )
+            if exc.response.status_code in _OUT_OF_CREDIT_STATUSES:
+                out_of_credit = out_of_credit or provider
             failures.append(
                 f"{provider.capitalize()} rejected this request ({exc.response.status_code}) - "
                 "usually a missing scope/permission, or the connected account's plan not "
@@ -197,6 +202,12 @@ async def waterfall(
         if match.email or match.linkedin_url:
             return match, provider
 
+    if not clean_attempt and out_of_credit:
+        raise AppError(
+            "provider_out_of_credit",
+            f"Your {out_of_credit.capitalize()} account has no searches left.",
+            status_code=409,
+        )
     if not clean_attempt and failures:
         raise AppError("enrichment_failed", " ".join(failures), status_code=502)
     if clean_attempt and not failures:

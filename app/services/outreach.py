@@ -330,6 +330,7 @@ async def _ensure_can_draft(
         db, user_id=user_id, person_id=person_id, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
 
     if sequence_index == 0:
         return person, []
@@ -479,6 +480,7 @@ async def save_message(
         db, user_id=user_id, person_id=person_id, for_update=True, goal_id=goal_id
     )
     people_records.ensure_outreach_open(person)
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     if keep_sent:
         existing = await outreach_db.list_drafts(
             db, user_id=user_id, person_id=person_id, goal_id=goal_id

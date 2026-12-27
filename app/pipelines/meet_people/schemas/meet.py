@@ -103,6 +103,8 @@ class MeetPerson(BaseModel):
     email: str | None = None
     email_status: str | None = None
     email_provider: str | None = None
+    # The last time an email was looked up, found or not.
+    email_checked_at: datetime | None = None
     stage: str
     outcome: str | None = None
     # First found by the newest search of this goal.

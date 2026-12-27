@@ -84,3 +84,4 @@ def person_view(
         meeting=Meeting.model_validate(meeting) if meeting else None,
         conversation=conversation(person, meeting, has_draft),
     )
+        email_checked_at=person.email_checked_at,

@@ -179,16 +179,21 @@ async def enrich_person(
             )
         if match.linkedin_url and not person.linkedin_url:
             values["linkedin_url"] = match.linkedin_url
+    found = bool(values)
+    # A meet people lookup that gave no address is kept too, so we can say we looked.
+    if person.company_id is None and "email" not in values:
+        values["email_checked_at"] = datetime.now(UTC)
     if not values:
         return EnrichResult(person=person, found=False)
 
-    values["source"] = f"{person.source}+{provider}" if person.source else provider
+    if found:
+        values["source"] = f"{person.source}+{provider}" if person.source else provider
     updated = await people_db.update_person(
         db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id
     )
     if updated is None:
         raise _PERSON_NOT_FOUND
-    return EnrichResult(person=updated, found=True)
+    return EnrichResult(person=updated, found=found)
 
 
 async def set_primary_contact(

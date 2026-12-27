@@ -5,11 +5,16 @@ sender's side of it."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.goals import db as goals_db
 from app.models.person import Person
 from app.models.profile import Profile
 from app.schemas.resume import ResumeParseResult
+from app.services.connectors import enrichment
 
 _MAX_SKILLS = 12
 _MAX_EVIDENCE = 3
@@ -19,6 +24,34 @@ NO_PERSON_CONTEXT = AppError(
     "Not enough is known about this person to write to them. Search again to find more.",
     status_code=409,
 )
+
+
+def _no_email_text(person: Person, providers: list[str]) -> str:
+    if not providers:
+        return (
+            f"We found no public email for {person.name}. Connect Apollo or Hunter and we can "
+            "look there too. They do not have everyone."
+        )
+    named = " or ".join(p.capitalize() for p in providers)
+    # A bounced address was found, not missed: they can still be looked up.
+    if person.email is None and person.email_checked_at is not None:
+        return f"{named} has no email for {person.name}."
+    return f"We can look in {named}. It may not have {person.name}."
+
+
+async def ensure_email(db: AsyncSession, *, user_id: UUID, goal_id: UUID, person: Person) -> None:
+    """Meet people only: no usable email, no message. Other journeys are not
+    checked here. Raised before any model call."""
+    bounced = "bounced" in (person.email_status, person.outcome)
+    if person.email and not bounced:
+        return
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal is None or goal.journey != "meet_people":
+        return
+    credentials = await enrichment.resolve_credentials(db, user_id=user_id)
+    raise AppError(
+        "person_has_no_email", _no_email_text(person, sorted(credentials)), status_code=409
+    )
 
 
 def _section(title: str, body: str) -> str:

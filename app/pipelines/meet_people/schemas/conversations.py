@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -26,6 +26,7 @@ class Promise(BaseModel):
     done: bool = False
     # Who said they would do it.
     by: Who = "you"
+    due: date | None = None
 
 
 class Remember(BaseModel):
@@ -120,6 +121,7 @@ class SummaryIn(BaseModel):
 class SummaryPromise(BaseModel):
     text: str
     by: Who = "you"
+    due: date | None = None
 
 
 class Summary(BaseModel):

@@ -76,7 +76,7 @@ async def test_a_saved_preparation_without_the_new_parts_still_loads(db_session,
 
     assert meeting["prep"]["checklist"] == []
     assert meeting["prep"]["they_may_ask"][0]["source"] is None
-    assert meeting["promises"] == [{"text": "Send it", "done": True, "by": "you"}]
+    assert meeting["promises"] == [{"text": "Send it", "done": True, "by": "you", "due": None}]
 
 
 async def test_a_summary_holds_only_what_the_notes_say(db_session, api, monkeypatch):  # noqa: F811
@@ -105,8 +105,8 @@ async def test_a_summary_holds_only_what_the_notes_say(db_session, api, monkeypa
 
     assert body["quote"] == "keep the tool small"
     assert body["promises"] == [
-        {"text": "Send the sensor notes", "by": "you"},
-        {"text": "Share a list", "by": "them"},
+        {"text": "Send the sensor notes", "by": "you", "due": None},
+        {"text": "Share a list", "by": "them", "due": None},
     ]
     assert body["remember"] == [{"title": "Likes small tools", "detail": None}]
     # Not in the notes, and nobody else is mentioned.
@@ -124,7 +124,7 @@ async def test_the_outcome_keeps_the_quote_and_what_to_remember(db_session, api)
             "notes": NOTES,
             "quote": "keep the tool small",
             "remember": remember,
-            "promises": [{"text": "Share a list", "done": True, "by": "them"}],
+            "promises": [{"text": "Share a list", "done": True, "by": "them", "due": None}],
         },
     )
     again = await api.put(f"{at}/meeting/outcome", json={"notes": NOTES + " More."})
@@ -133,7 +133,9 @@ async def test_the_outcome_keeps_the_quote_and_what_to_remember(db_session, api)
     )
 
     assert saved.json()["quote"] == "keep the tool small"
-    assert saved.json()["promises"] == [{"text": "Share a list", "done": True, "by": "them"}]
+    assert saved.json()["promises"] == [
+        {"text": "Share a list", "done": True, "by": "them", "due": None}
+    ]
     assert again.json()["quote"] == "keep the tool small" and again.json()["remember"] == remember
     assert rewritten.json()["quote"] is None and rewritten.json()["remember"] == remember
 

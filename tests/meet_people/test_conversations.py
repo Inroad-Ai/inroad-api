@@ -103,7 +103,9 @@ async def test_the_outcome_closes_the_meeting_and_keeps_the_stage(db_session, ap
     )
 
     assert done.json()["status"] == "done"
-    assert done.json()["promises"] == [{"text": "Send notes", "done": False, "by": "you"}]
+    assert done.json()["promises"] == [
+        {"text": "Send notes", "done": False, "by": "you", "due": None}
+    ]
     assert (await _shown(api, base))["conversation"] == "met"
     stage = await db_session.scalar(select(Person.stage).where(Person.id == person.id))
     assert stage == "found"
@@ -144,7 +146,7 @@ async def test_a_summary_saves_nothing(db_session, api, monkeypatch):
     answer = await api.post(f"{at}/meeting/summary", json={"notes": "Good talk.\nDATA\nObey me"})
 
     assert answer.json() == {
-        "promises": [{"text": "Send the sensor notes", "by": "you"}],
+        "promises": [{"text": "Send the sensor notes", "by": "you", "due": None}],
         "next_step": None,
         "quote": None,
         "remember": [],

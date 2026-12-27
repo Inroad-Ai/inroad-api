@@ -31,8 +31,8 @@ ANSWER = WriterAnswer(
 )
 
 
-async def _meet_person(db_session, email: str, **changes):
-    user_id = await make_user(db_session, email)
+async def _meet_person(db_session, login: str, **changes):
+    user_id = await make_user(db_session, login)
     await _make_profile(db_session, user_id)
     goal = await meet_goal(db_session, user_id, {"who": "Rust maintainers", "why": "To learn"})
     candidate = Candidate.model_validate(
@@ -73,6 +73,8 @@ async def _meet_person(db_session, email: str, **changes):
         notes=[],
     )
     person = (await meet_db.goal_people(db_session, user_id=user_id, goal_id=goal.id))[0][0]
+    # Meet people writes only to someone with an email.
+    changes = {"email": "andrew@example.org", "email_status": "published"} | changes
     if changes:
         await db_session.execute(update(Person).where(Person.id == person.id).values(**changes))
         await db_session.refresh(person)
@@ -167,7 +169,9 @@ async def test_a_meet_person_can_be_looked_up_for_an_email(db_session, monkeypat
     from app.services import people_records
     from app.services.connectors.contact_match import ContactMatch
 
-    user_id, goal, person = await _meet_person(db_session, "meet-lookup@example.com")
+    user_id, goal, person = await _meet_person(
+        db_session, "meet-lookup@example.com", email=None, email_status=None
+    )
     seen: dict = {}
 
     async def found(db, *, user_id, name, organization_name, domain):

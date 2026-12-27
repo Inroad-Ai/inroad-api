@@ -7,8 +7,10 @@ import logging
 from collections import Counter
 from typing import Any
 
+from app.db import profiles as profiles_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
-from app.pipelines.meet_people.services import scoring
+from app.pipelines.meet_people.schemas.meet import Candidate, NearMiss
+from app.pipelines.meet_people.services import choosing, common_ground, just_missed, scoring
 from app.pipelines.step_logging import logged_step
 from app.services import llm_resolver
 
@@ -31,6 +33,9 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
         )
     except Exception as exc:  # noqa: BLE001 - a rejected key falls back to code scoring
         logger.warning("meet people scoring model unavailable: %s", type(exc).__name__)
+    profile = await profiles_db.get_profile_by_user_id(state.db, user_id=state.user_id)
+    near: list[Candidate] = []
+    me = common_ground.profile_facts(profile)
     try:
         people = await scoring.score(
             resolved.provider if resolved else None,
@@ -41,8 +46,22 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
             notes,
             # Stopped by hand: they saw these people, so none is dropped for a low fit.
             keep_all=state.stop == "keep",
+            me=me,
+            near=near,
         )
     finally:
         if resolved is not None:
             await resolved.aclose()
-    return {"people": people, "removed": dict(removed), "notes": notes}
+    # The user's weights set the order, so their top people get the email lookups.
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+    for person in people:
+        person.rank = rules.rank_checks(person)
+    people.sort(key=lambda p: (-(p.rank or 0), -(p.fit or 0)))
+    missed = just_missed.pick(
+        state.missed + [NearMiss(reason=just_missed.CLOSE, person=p) for p in near],
+        kept=people,
+        intent=state.intent,
+        plan=state.plan,
+        me=me,
+    )
+    return {"people": people, "removed": dict(removed), "notes": notes, "missed": missed}

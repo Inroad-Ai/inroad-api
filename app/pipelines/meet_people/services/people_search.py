@@ -11,14 +11,16 @@ from uuid import UUID
 from app.core.settings import settings
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.meet_people.core.errors import PeopleSearchFailed, PeopleSearchUnavailable
-from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.schemas.meet import Candidate, OpenToTalk
 from app.pipelines.meet_people.schemas.sourcing import (
     SourcingFoundPerson,
     SourcingPeopleSearch,
     SourcingPeopleSearchRequest,
     SourcingPlan,
+    web_url,
 )
 from app.pipelines.meet_people.services import gates
+from app.pipelines.meet_people.services.common_ground import MAX_QUOTE
 from app.pipelines.meet_people.services.search_client import PeopleSearchClient
 from app.services.sourcing_client import (
     SourcingAuthError,
@@ -147,6 +149,14 @@ def candidates(search: SourcingPeopleSearch) -> list[Candidate]:
                 sources=sources,
                 found_by=person.found_by,
                 context=person.context,
+                open_to_talk=OpenToTalk(
+                    quote=person.open_to_talk.quote.strip()[:MAX_QUOTE],
+                    source_url=person.open_to_talk.url,
+                )
+                if person.open_to_talk
+                and person.open_to_talk.quote.strip()
+                and web_url(person.open_to_talk.url)
+                else None,
                 email=person.email,
                 email_status=_github_email_status(person),
                 email_provider="github" if person.email else None,

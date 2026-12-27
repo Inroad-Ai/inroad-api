@@ -40,8 +40,10 @@ class ReadyMessage(BaseModel):
     site: CustomerSite | None = None
 
 
-def fingerprint(facts: outreach_founder.FounderFacts) -> str:
-    return hashlib.sha256(outreach_founder.fact_text(facts).encode()).hexdigest()
+def fingerprint(facts: outreach_founder.FounderFacts, rules: str = "") -> str:
+    """Of the facts and the user's writing rules: a message written under other
+    rules is not used."""
+    return hashlib.sha256((outreach_founder.fact_text(facts) + rules).encode()).hexdigest()
 
 
 def _key(user_id: UUID, product_id: UUID, customer: Customer) -> str:
@@ -103,11 +105,11 @@ async def find(user_id: UUID, product_id: UUID, customer: Customer) -> ReadyMess
 
 
 async def take(
-    user_id: UUID, product_id: UUID, facts: outreach_founder.FounderFacts
+    user_id: UUID, product_id: UUID, facts: outreach_founder.FounderFacts, rules: str = ""
 ) -> DraftedOutreach | None:
     """The ready message for these facts, once: a second ask writes a new one."""
     ready = await find(user_id, product_id, facts.customer)
-    if ready is None or ready.fingerprint != fingerprint(facts):
+    if ready is None or ready.fingerprint != fingerprint(facts, rules):
         return None
     if outreach_founder.check(ready.drafted, facts) is not None:
         return None
@@ -119,14 +121,14 @@ async def take(
 
 
 async def take_or_wait(
-    user_id: UUID, product_id: UUID, facts: outreach_founder.FounderFacts
+    user_id: UUID, product_id: UUID, facts: outreach_founder.FounderFacts, rules: str = ""
 ) -> DraftedOutreach | None:
     """The ready message for these facts. When it is still being written
     ahead, waits for it a while instead of writing the same message twice."""
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         writing = await _is_writing(user_id, product_id, facts.customer)
-        drafted = await take(user_id, product_id, facts)
+        drafted = await take(user_id, product_id, facts, rules)
         if drafted is not None or not writing or time.monotonic() >= deadline:
             return drafted
         await _pause(_POLL_SECONDS)

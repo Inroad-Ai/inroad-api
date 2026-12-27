@@ -30,6 +30,11 @@ from app.services.connectors.enrichment import find_contact_info
 
 _PERSON_NOT_FOUND = AppError("person_not_found", "Person not found", status_code=404)
 _COMPANY_NOT_FOUND = AppError("company_not_found", "Company not found", status_code=404)
+_NOT_NOW = AppError(
+    "person_not_now",
+    "You set this person to not now. Undo that to write to them.",
+    status_code=409,
+)
 _OUTREACH_CLOSED = AppError(
     "outreach_closed", "Outreach is closed for this contact", status_code=409
 )
@@ -55,8 +60,15 @@ async def get_person(
     return person
 
 
+def ensure_not_paused(person: PersonModel) -> None:
+    """Only a meet people person can be set to not now."""
+    if person.not_now_since is not None:
+        raise _NOT_NOW
+
+
 def ensure_outreach_open(person: PersonModel) -> None:
-    """Reject outreach mutations for contacts already marked closed."""
+    """Reject outreach mutations for contacts marked closed or not now."""
+    ensure_not_paused(person)
     if person.stage == PersonStage.closed.value:
         raise _OUTREACH_CLOSED
 
@@ -119,6 +131,10 @@ async def update_person_stage(
     values: dict[str, object] = {"stage": new_stage.value}
     if _should_set_contacted_at(current.contacted_at, new_stage.value):
         values["contacted_at"] = datetime.now(UTC)
+    if new_stage is PersonStage.replied and current.replied_at is None:
+        values["replied_at"] = datetime.now(UTC)
+    elif new_stage in (PersonStage.found, PersonStage.contacted):
+        values["replied_at"] = None
 
     updated = await people_db.update_person(
         db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id
@@ -179,16 +195,21 @@ async def enrich_person(
             )
         if match.linkedin_url and not person.linkedin_url:
             values["linkedin_url"] = match.linkedin_url
+    found = bool(values)
+    # A meet people lookup that gave no address is kept too, so we can say we looked.
+    if person.company_id is None and "email" not in values:
+        values["email_checked_at"] = datetime.now(UTC)
     if not values:
         return EnrichResult(person=person, found=False)
 
-    values["source"] = f"{person.source}+{provider}" if person.source else provider
+    if found:
+        values["source"] = f"{person.source}+{provider}" if person.source else provider
     updated = await people_db.update_person(
         db, user_id=user_id, person_id=person_id, values=values, goal_id=goal_id
     )
     if updated is None:
         raise _PERSON_NOT_FOUND
-    return EnrichResult(person=updated, found=True)
+    return EnrichResult(person=updated, found=found)
 
 
 async def set_primary_contact(

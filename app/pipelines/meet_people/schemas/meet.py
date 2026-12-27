@@ -9,19 +9,36 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.outreach_evidence.badge import EvidenceBadge
+from app.pipelines.meet_people.schemas.conversations import Answer, Conversation, Meeting, NotNow
 from app.pipelines.meet_people.schemas.sourcing import SourcingPersonLinks, SourcingPersonSource
 
 CheckResult = Literal["match", "partial", "unknown", "no"]
 
 
 class FitCheck(BaseModel):
-    """One part of a fit score: did the person's role, field or place match,
+    """One part of a fit score: did the person's role, field, place or subject match,
     the words that show it, and the points it gave."""
 
-    criterion: Literal["role", "field", "place"]
+    criterion: Literal["role", "field", "place", "subject"]
     result: CheckResult
     evidence: str
     points: int
+
+
+class CommonGround(BaseModel):
+    """Something the user and the person both have, each side in its own words."""
+
+    kind: Literal["same_problem", "same_place", "same_school", "same_work", "you_can_help"]
+    yours: str
+    theirs: str
+    text: str
+
+
+class OpenToTalk(BaseModel):
+    """A page's exact words saying the person is happy to be contacted."""
+
+    quote: str
+    source_url: str
 
 
 class Candidate(BaseModel):
@@ -44,6 +61,25 @@ class Candidate(BaseModel):
     fit: int | None = None
     why: str | None = None
     fit_breakdown: list[FitCheck] = Field(default_factory=list)
+    common_ground: list[CommonGround] = Field(default_factory=list)
+    open_to_talk: OpenToTalk | None = None
+    rank: int | None = None
+
+
+class NearMiss(BaseModel):
+    """Someone a search dropped narrowly, and why."""
+
+    reason: str
+    person: Candidate
+
+
+class JustMissed(BaseModel):
+    id: UUID
+    name: str
+    title: str | None = None
+    org: str | None = None
+    reason: str
+    source_url: str | None = None
 
 
 class MeetCounts(BaseModel):
@@ -83,12 +119,29 @@ class MeetPerson(BaseModel):
     email: str | None = None
     email_status: str | None = None
     email_provider: str | None = None
+    # The last time an email was looked up, found or not.
+    email_checked_at: datetime | None = None
     stage: str
     outcome: str | None = None
     # First found by the newest search of this goal.
     is_new: bool = False
     sources: list[MeetSource] = Field(default_factory=list)
     evidence: EvidenceBadge | None = None
+    common_ground: list[CommonGround] = Field(default_factory=list)
+    # None means not known, never "no".
+    open_to_talk: OpenToTalk | None = None
+    contact_url: str | None = None
+    has_draft: bool = False
+    # Order after the user's weights, 0 to 100.
+    rank: int | None = None
+    meeting: Meeting | None = None
+    conversation: Conversation = "none"
+    # Null when no date was stored.
+    found_at: datetime | None = None
+    contacted_at: datetime | None = None
+    answered_at: datetime | None = None
+    answer: Answer | None = None
+    not_now: NotNow | None = None
 
 
 class MeetProgressStep(BaseModel):

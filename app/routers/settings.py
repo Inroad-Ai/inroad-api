@@ -44,6 +44,8 @@ async def put_settings(
         sending_mode=body.sending_mode,
         auto_follow_ups=body.auto_follow_ups,
         routine=body.routine,
+        writing_rules=body.writing_rules,
+        writing_tone=body.writing_tone,
     )
 
 

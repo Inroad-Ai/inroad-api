@@ -6,9 +6,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.sourcing import TERMINAL_STATUSES, SourcingRunError, SourcingRunStatus
+
+
+def web_url(value: str | None) -> str | None:
+    """Only http and https links are kept: the web app shows them as links."""
+    if value and value.strip().lower().startswith(("http://", "https://")):
+        return value.strip()
+    return None
 
 
 class SourcingPlan(BaseModel):
@@ -53,6 +60,22 @@ class SourcingPersonLinks(BaseModel):
     website: str | None = None
     linkedin: str | None = None
     github: str | None = None
+    # A public contact page of the person or of the page's organization.
+    contact: str | None = None
+
+    @field_validator("contact")
+    @classmethod
+    def _web_only(cls, value: str | None) -> str | None:
+        return web_url(value)
+
+
+class SourcingOpenToTalk(BaseModel):
+    """Exact words of a page that say the person is happy to be contacted."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    quote: str
+    url: str
 
 
 class SourcingFoundPerson(BaseModel):
@@ -70,6 +93,7 @@ class SourcingFoundPerson(BaseModel):
     found_by: list[str] = Field(default_factory=list)
     # GitHub only: the bio and up to 3 repositories, for scoring.
     context: str | None = None
+    open_to_talk: SourcingOpenToTalk | None = None
 
 
 class SourcingFoundCompany(BaseModel):

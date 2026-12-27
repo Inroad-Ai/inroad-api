@@ -208,13 +208,13 @@ class FakeModel:
             if head.isdigit() and " | " in rest:
                 name, title, _org, place, quote = rest.split(" | ", 4)
                 wanted = self.checks.get(name, {})
-                evidence = {"role": title, "field": quote, "place": place}
+                evidence = {"role": title, "field": quote, "place": place, "subject": quote}
                 people.append(
                     {
                         "n": int(head),
                         **{
                             c: {"result": wanted.get(c, "match"), "evidence": evidence[c]}
-                            for c in ("role", "field", "place")
+                            for c in ("role", "field", "place", "subject")
                         },
                         "why": quote,
                     }

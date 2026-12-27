@@ -28,7 +28,7 @@ from app.outreach_governor.rules import Action, Decision, Mailbox, next_step
 from app.pipelines.meet_people.models.meet_people import PersonSource
 from app.schemas.company import CompanyStage
 from app.schemas.people import PersonOutcomeValue, PersonStage
-from app.services import outreach_gmail, people_records
+from app.services import outreach_gmail, outreach_meet, people_records
 from app.services import settings as settings_service
 from app.services.connectors.gmail_api import GmailSend
 
@@ -73,7 +73,11 @@ async def send_approved(
     """Saves the approved text as the draft for that step, then sends it. The
     send path re-checks everything (closed contact, address, Gmail, do not
     contact, daily cap) and refuses a second send of the same step."""
-    await people_records.get_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    person = await people_records.get_person(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id
+    )
+    people_records.ensure_not_paused(person)
+    await outreach_meet.ensure_email(db, user_id=user_id, goal_id=goal_id, person=person)
     drafts = {
         d.sequence_index: d
         for d in await outreach_db.list_drafts(
@@ -122,7 +126,7 @@ def _decide(
     return next_step(
         replied=(company is not None and company.stage in _ANSWERED)
         or person.stage == PersonStage.replied.value,
-        closed=person.stage == PersonStage.closed.value,
+        closed=person.stage == PersonStage.closed.value or person.not_now_since is not None,
         bounced=person.outcome == PersonOutcomeValue.bounced.value,
         follow_ups_sent=sum(1 for d in sent if d.sequence_index > 0),
         last_sent_at=last.sent_at,
@@ -259,6 +263,7 @@ async def fresh_contacts(
             Company.goal_id == goal_id,
             Person.email.is_not(None),
             Person.stage != PersonStage.closed.value,
+            Person.not_now_since.is_(None),
             Company.stage == CompanyStage.researched.value,
             Person.id.not_in(written),
         )

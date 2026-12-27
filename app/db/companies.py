@@ -167,6 +167,15 @@ async def set_match(
     )
 
 
+async def count_by_stage(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict[str, int]:
+    rows = await db.execute(
+        select(Company.stage, func.count())
+        .where(Company.user_id == user_id, Company.goal_id == goal_id)
+        .group_by(Company.stage)
+    )
+    return {str(stage): count for stage, count in rows}
+
+
 async def get_company(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
 ) -> Company | None:

@@ -18,10 +18,12 @@ This project depends on the open source packages below. Each one keeps its own l
 | charset-normalizer | 3.5.1 | MIT |
 | click | 8.5.0 | BSD-3-Clause |
 | cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause |
+| defusedxml | 0.7.1 | PSF-2.0 |
 | distro | 1.9.0 | Apache Software License |
 | dnspython | 2.9.2 | ISC |
 | docstring_parser | 0.18.0 | MIT License |
 | email-validator | 2.3.0 | The Unlicense (Unlicense) |
+| et_xmlfile | 2.0.0 | MIT |
 | fastapi | 0.141.1 | MIT |
 | google-auth | 2.58.1 | Apache Software License |
 | google-genai | 2.25.0 | Apache-2.0 |
@@ -50,6 +52,7 @@ This project depends on the open source packages below. Each one keeps its own l
 | Mako | 1.4.3 | MIT |
 | MarkupSafe | 3.0.3 | BSD-3-Clause |
 | openai | 3.19.2 | Apache-2.0 |
+| openpyxl | 3.1.5 | MIT |
 | orjson | 3.12.0 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | ormsgpack | 1.12.2 | Apache-2.0 OR MIT |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |

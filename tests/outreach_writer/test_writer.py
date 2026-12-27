@@ -100,6 +100,38 @@ def test_each_rule_is_caught(changes, fragment):
     assert reason is not None and fragment in reason
 
 
+def test_a_subject_that_is_only_the_recipient_name_is_rejected():
+    reason = checker.check(_answer(subject="Andrew Gallant"), PACK, person_name="Andrew Gallant")
+    assert reason is not None and "recipient's name" in reason
+
+
+def test_a_subject_that_is_only_the_recipient_company_is_rejected():
+    reason = checker.check(_answer(subject="openai"), PACK, person_name="Andrew", org="openai")
+    assert reason is not None and "company" in reason
+
+
+def test_a_message_with_no_sender_identity_in_the_opening_is_rejected():
+    only_about_them = (
+        "Ripgrep stays fast while other tools keep adding features. The search is simple "
+        "and quick. The project has kept a tight focus on one job. The code is clear and "
+        "the tests are fast. The design works well in a terminal and feels sturdy on big "
+        "repositories, which is nice. One question about how you keep it simple."
+    )
+    reason = checker.check(_answer(message=only_about_them), PACK)
+    assert reason is not None and "sender" in reason
+
+
+def test_an_opening_that_quotes_their_page_is_rejected():
+    quotes_page = (
+        "Looking at your GitHub, ripgrep stays fast while other tools keep adding "
+        "features. I use it every day to search code and want to understand how a tool "
+        "like that is kept simple. Could I ask you one question about how you decide what "
+        "stays out?"
+    )
+    reason = checker.check(_answer(message=quotes_page), PACK)
+    assert reason is not None and "page the fact came from" in reason
+
+
 @pytest.mark.parametrize(
     "phrase",
     ["your recent funding round", "the investors behind it", "their clean energy work"],

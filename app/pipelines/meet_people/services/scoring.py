@@ -29,6 +29,11 @@ MIN_FIT = 60
 # When nobody reaches MIN_FIT, people whose role fits still show, at their real score.
 CLOSEST_MIN_FIT = 40
 MAX_CLOSEST = 5
+# The top of the "good" band: a thin pick without any common ground never reads as strong.
+FIT_WITHOUT_REASON_CAP = 79
+# A reason that the model gave to this many people in one run is a template, not a shared
+# fact, so code drops it from every person it was given to.
+REPEATED_REASON_LIMIT = 3
 CLOSEST_NOTE = "Nobody was a strong match, so these are the closest people we found."
 STARRED = 100
 MAX_WHY = 160
@@ -360,6 +365,41 @@ async def _ask(
         return None
 
 
+# Topic words so broad they read as filler no matter whose page they sit on.
+_FILLER_TOPICS = frozenset(
+    {
+        "ai", "ml", "tech", "technology", "software", "engineering", "design", "product",
+        "startup", "startups", "business", "work", "coding", "programming", "building",
+        "developer", "development", "innovation",
+    }
+)  # fmt: skip
+
+
+def _is_filler(theirs: str) -> bool:
+    """A one-word topic too generic to count as a shared fact."""
+    words = theirs.strip().split()
+    return len(words) <= 1 and words[0].lower() in _FILLER_TOPICS if words else True
+
+
+def _drop_repeated_reasons(batch: list[Candidate]) -> None:
+    """Remove reasons the model handed out to too many people in one run, and
+    one-word filler topics. A repeated reason is a template, not a shared fact."""
+    counts: Counter[str] = Counter()
+    for person in batch:
+        for ground in person.common_ground:
+            counts[_norm_theirs(ground.theirs)] += 1
+    for person in batch:
+        person.common_ground = [
+            g
+            for g in person.common_ground
+            if not _is_filler(g.theirs) and counts[_norm_theirs(g.theirs)] < REPEATED_REASON_LIMIT
+        ]
+
+
+def _norm_theirs(theirs: str) -> str:
+    return " ".join(theirs.casefold().split())
+
+
 async def score(
     llm: BaseLLMProvider | None,
     intent: MeetPeopleIntent,
@@ -384,6 +424,19 @@ async def score(
     if answer is None and batch:
         notes.append(FALLBACK_NOTE)
     by_number = {s.n: s for s in answer.people} if answer else {}
+    for n, person in enumerate(batch, start=1):
+        given = by_number.get(n)
+        # Always run the code-built reasons so place, school and skill matches
+        # show up even when the model missed them. The model's pairs come first;
+        # a code pair is added only when its `theirs` is new.
+        from_model = (
+            common_ground.checked(given.common_ground, person, me) if given is not None else []
+        )
+        from_code = common_ground.from_code(person, me, plan)
+        seen = {_norm_theirs(g.theirs) for g in from_model}
+        extra = [g for g in from_code if _norm_theirs(g.theirs) not in seen]
+        person.common_ground = (from_model + extra)[: common_ground.MAX_COMMON]
+    _drop_repeated_reasons(batch)
     kept: list[Candidate] = []
     closest: list[Candidate] = []
     for n, person in enumerate(batch, start=1):
@@ -394,12 +447,12 @@ async def score(
         else:
             checks = {c: checked(getattr(given, c), person) for c in CRITERIA}
             person.why = checked_why(given.why, person)
-        person.common_ground = (
-            common_ground.checked(given.common_ground, person, me)
-            if given is not None
-            else common_ground.from_code(person, me, plan)
-        )
         person.fit, person.fit_breakdown = fit_from(checks, active)
+        # A person with no real reason to meet never tops the list on role + field
+        # alone. When `me` is empty, common ground cannot be found for anybody, so
+        # the cap would punish every person, and we skip it.
+        if me and not person.common_ground and person.fit > FIT_WITHOUT_REASON_CAP:
+            person.fit = FIT_WITHOUT_REASON_CAP
         # The reason to meet never makes up for the wrong role.
         wrong_role = checks["role"].result == "no"
         if (person.fit < MIN_FIT or wrong_role) and not keep_all:

@@ -154,7 +154,9 @@ async def test_scoring_saves_and_returns_what_is_shared(db_session):
     shown = await meet_service.get_goal_people(db_session, user_id=user_id, goal_id=goal.id)
     [saved] = shown.earlier[0].people
 
-    assert [c.yours for c in saved.common_ground] == ["air quality sensors"]
+    # Code's own place and school matches are merged in alongside the model's reason.
+    assert "air quality sensors" in [c.yours for c in saved.common_ground]
+    assert {"same_problem", "same_place", "same_school"} <= {c.kind for c in saved.common_ground}
     assert saved.open_to_talk.quote == "Say hello."
     assert saved.contact_url == "https://x.io/contact"
     assert saved.conversation == "none" and saved.meeting is None and not saved.has_draft

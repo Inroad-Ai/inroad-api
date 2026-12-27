@@ -213,6 +213,38 @@ async def _refresh(
     await db.commit()
 
 
+async def refresh_saved(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    product_id: UUID,
+    customers: list[Customer],
+    competitors: list[Competitor],
+) -> int:
+    """A founder can write to a customer while the search still runs, before
+    its buyer and email are found. When the result is saved, those contacts
+    take the full record, so the writer greets the buyer. Sent ones keep their
+    person as it was. How many contacts were refreshed."""
+    by_key = {customer_key(customer): customer for customer in customers}
+    saved = await contacts_db.list_by_keys(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, customer_keys=list(by_key)
+    )
+    for contact in saved:
+        customer = by_key[contact.customer_key]
+        listed = [
+            item.model_dump(mode="json") for item in listing_competitors(customer, competitors)
+        ]
+        await _refresh(
+            db,
+            contact=contact,
+            customer=customer,
+            customer_json=customer.model_dump(mode="json"),
+            listed=listed,
+        )
+    return len(saved)
+
+
 async def set_typed_email(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, email: str
 ) -> FounderContact:

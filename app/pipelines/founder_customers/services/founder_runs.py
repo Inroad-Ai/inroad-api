@@ -23,6 +23,7 @@ from app.pipelines.founder_customers.services import (
     founder_progress,
     left_out,
     live_customers,
+    outreach_contacts,
     search_history,
     write_ahead,
 )
@@ -171,4 +172,31 @@ async def save_result(
     await founder_results_db.save_founder_result(
         db, user_id=user_id, pipeline_run_id=run_id, result=result.model_dump(mode="json")
     )
+    try:
+        await _refresh_contacts(db, user_id=user_id, run_id=run_id, result=result)
+    except Exception:  # noqa: BLE001 - the result is saved; the next Write click refreshes too
+        await db.rollback()
+        logger.warning("founder contacts not refreshed for run %s", run_id, exc_info=True)
     await write_ahead.queue(run_id, user_id)
+
+
+async def _refresh_contacts(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, result: FounderResultBody
+) -> None:
+    """Contacts started while this search ran take the customer as the saved
+    list reads it, with the buyer and email found after the first read."""
+    if not result.customers:
+        return
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    if run is None or run.kind != KIND or run.goal_id is None or not run.subject:
+        return
+    view = await read_run(db, user_id=user_id, run=run)
+    found = {outreach_contacts.customer_key(c) for c in result.customers}
+    await outreach_contacts.refresh_saved(
+        db,
+        user_id=user_id,
+        goal_id=run.goal_id,
+        product_id=UUID(run.subject),
+        customers=[c for c in view.customers if outreach_contacts.customer_key(c) in found],
+        competitors=view.competitors,
+    )

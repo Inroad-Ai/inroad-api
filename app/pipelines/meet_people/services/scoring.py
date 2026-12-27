@@ -29,6 +29,8 @@ MIN_FIT = 60
 # When nobody reaches MIN_FIT, people whose role fits still show, at their real score.
 CLOSEST_MIN_FIT = 40
 MAX_CLOSEST = 5
+# The top of the "good" band: a thin pick without any common ground never reads as strong.
+FIT_WITHOUT_REASON_CAP = 79
 CLOSEST_NOTE = "Nobody was a strong match, so these are the closest people we found."
 STARRED = 100
 MAX_WHY = 160
@@ -400,6 +402,11 @@ async def score(
             else common_ground.from_code(person, me, plan)
         )
         person.fit, person.fit_breakdown = fit_from(checks, active)
+        # A person with no real reason to meet never tops the list on role + field
+        # alone. When `me` is empty, common ground cannot be found for anybody, so
+        # the cap would punish every person, and we skip it.
+        if me and not person.common_ground and person.fit > FIT_WITHOUT_REASON_CAP:
+            person.fit = FIT_WITHOUT_REASON_CAP
         # The reason to meet never makes up for the wrong role.
         wrong_role = checks["role"].result == "no"
         if (person.fit < MIN_FIT or wrong_role) and not keep_all:

@@ -32,6 +32,7 @@ from app.pipelines.meet_people.schemas.sourcing import (
     SourcingPlan,
 )
 from app.pipelines.meet_people.services import preview, runs, scoring
+from app.pipelines.meet_people.services.common_ground import ProfileFacts
 from app.pipelines.meet_people.services.scoring import Check, Score, Scores
 from app.schemas.people import PersonOutcomeValue
 from app.services import person_outcomes
@@ -606,6 +607,29 @@ def test_every_fit_comes_with_one_reason_per_check(active):
         possible.add(fit)
         assert 0 <= fit <= 100
     assert max(possible) == 100 and min(possible) == 0
+
+
+async def test_a_full_match_without_any_common_ground_is_capped_below_strong():
+    """A role + field + place match on its own does not read as a strong fit:
+    without a real reason to meet, the person is held in the good band."""
+    hina = candidate(
+        "Hina Raza",
+        "Hina Raza, Head of Product at SadaPay, a Karachi fintech.",
+        title="Head of Product",
+        org="SadaPay",
+        place="Karachi",
+    )
+    model = Answers(
+        checks(role=("match", "Head of Product"), field=("match", "fintech"),
+               place=("match", "Karachi")),
+    )  # fmt: skip
+    me = ProfileFacts(location="Lahore", skills=("python",), summary="Engineer who builds APIs.")
+
+    kept = await scoring.score(model, FINTECH_KARACHI, [hina], FINTECH_PLAN, Counter(), [], me=me)
+
+    assert kept == [hina] and hina.common_ground == []
+    # Without common ground the cap holds at the top of the good band.
+    assert hina.fit == scoring.FIT_WITHOUT_REASON_CAP
 
 
 @pytest.mark.parametrize("criterion", scoring.CRITERIA)

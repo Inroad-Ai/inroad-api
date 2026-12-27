@@ -27,8 +27,11 @@ from app.services import profile as profile_service
 logger = logging.getLogger(__name__)
 
 JOB = "write_ahead_job"
-# Each is one model call, paid whether or not the founder writes to them.
+# One model call each, paid whether or not the founder writes to them, so at
+# most TOP calls a search: a message that breaks the rules is not tried again
+# here, and the founder's own click writes it with the usual tries.
 TOP = 3
+TRIES = 1
 
 
 async def queue(run_id: UUID, user_id: UUID) -> None:
@@ -39,23 +42,18 @@ async def queue(run_id: UUID, user_id: UUID) -> None:
         logger.warning("write-ahead not queued for run %s", run_id, exc_info=True)
 
 
-async def _waiting(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, view: FounderRun
-) -> list[Customer]:
-    """The run's own best customers the founder has not started to write to."""
-    own = sorted((c for c in view.customers if view.run_id in c.found_in), key=lambda c: c.rank)
-    waiting: list[Customer] = []
-    for customer in own[:TOP]:
-        started = await contacts_db.get_by_key(
-            db,
-            user_id=user_id,
-            goal_id=goal_id,
-            product_id=product_id,
-            customer_key=customer_key(customer),
-        )
-        if started is None:
-            waiting.append(customer)
-    return waiting
+async def _started(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, customer: Customer
+) -> bool:
+    """The founder has started to write to them; their own click writes it."""
+    contact = await contacts_db.get_by_key(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product_id,
+        customer_key=customer_key(customer),
+    )
+    return contact is not None
 
 
 async def write_ahead(
@@ -77,9 +75,13 @@ async def write_ahead(
         return 0
     profile = await profile_service.get_profile(db, user_id=user_id)
     written = 0
-    for customer in await _waiting(
-        db, user_id=user_id, goal_id=goal_id, product_id=product_id, view=view
-    ):
+    own = sorted((c for c in view.customers if view.run_id in c.found_in), key=lambda c: c.rank)
+    for customer in own[:TOP]:
+        # Checked one at a time: the founder may click Write while the first is written.
+        if await _started(
+            db, user_id=user_id, goal_id=goal_id, product_id=product_id, customer=customer
+        ):
+            continue
         ready = await outreach_founder_ready.find(user_id, product_id, customer)
         site = ready.site if ready is not None else await outreach_founder.read_site(customer)
         facts = outreach_founder.facts_of(
@@ -93,19 +95,27 @@ async def write_ahead(
         sign = outreach_founder_ready.fingerprint(facts)
         if ready is not None and ready.fingerprint == sign:
             continue
+        # A second job for the same search, or one still writing, has this customer.
+        if not await outreach_founder_ready.claim(user_id, product_id, customer):
+            continue
         try:
-            drafted = await outreach_service.write_first_founder_message(provider, facts)
+            drafted = await outreach_service.write_first_founder_message(
+                provider, facts, tries=TRIES
+            )
         except LLMError:
             logger.warning("write-ahead stopped for run %s: model refused", view.run_id)
             break
         except AppError:
-            # The draft broke the rules every try: the founder's own click tries again.
+            # The draft broke the rules: the founder's own click tries again.
             continue
-        await outreach_founder_ready.keep(
-            user_id,
-            product_id,
-            customer,
-            outreach_founder_ready.ReadyMessage(fingerprint=sign, drafted=drafted, site=site),
-        )
-        written += 1
+        else:
+            await outreach_founder_ready.keep(
+                user_id,
+                product_id,
+                customer,
+                outreach_founder_ready.ReadyMessage(fingerprint=sign, drafted=drafted, site=site),
+            )
+            written += 1
+        finally:
+            await outreach_founder_ready.release(user_id, product_id, customer)
     return written

@@ -302,13 +302,14 @@ async def _generate(
     prompt: str,
     facts: outreach_founder.FounderFacts | None,
     also_known: str,
+    tries: int = outreach_founder.MAX_TRIES,
 ) -> DraftedOutreach:
     """A customer draft is checked in code and tried again with the reason. If
     it still breaks the rules it fails and nothing is saved."""
     if facts is None:
         return _validate(await provider.generate_structured(prompt, DraftedOutreach))
     note = ""
-    for _ in range(outreach_founder.MAX_TRIES):
+    for _ in range(tries):
         answer = await provider.generate_structured(prompt + note, outreach_founder.FounderDrafted)
         drafted = _validate(outreach_founder.tidy(answer))
         reason = outreach_founder.check(drafted, facts, also_known=also_known)
@@ -319,9 +320,11 @@ async def _generate(
 
 
 async def write_first_founder_message(
-    provider: BaseLLMProvider, facts: outreach_founder.FounderFacts
+    provider: BaseLLMProvider,
+    facts: outreach_founder.FounderFacts,
+    tries: int = outreach_founder.MAX_TRIES,
 ) -> DraftedOutreach:
-    return await _generate(provider, outreach_founder.first_prompt(facts), facts, "")
+    return await _generate(provider, outreach_founder.first_prompt(facts), facts, "", tries)
 
 
 async def _write_founder(
@@ -551,7 +554,7 @@ async def draft_outreach(
     facts = writing.founder
     if facts is not None:
         ready = (
-            await outreach_founder_ready.take(user_id, facts.product_id, facts)
+            await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts)
             if sequence_index == 0 and not angle and facts.product_id is not None
             else None
         )

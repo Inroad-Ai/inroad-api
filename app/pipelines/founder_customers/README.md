@@ -24,6 +24,14 @@ whole list, while people and emails are found. Reading the run shows them
 first, as the newest search, until the result is saved; a failed run never
 shows them. They are not listed in `searches` until the search finishes.
 
+Because the numbers move, the Write button sends the company key
+(`customer_key`) with the run id, and `start_contact` matches the company by
+that key in the named run's list or the product's latest one. A name alone is
+used only when no other customer has it. A rank alone is refused (409
+`founder_customer_list_changed`) unless both lists agree on it and neither is
+still changing. Saving the result refreshes contacts started meanwhile, so
+they get the buyer and email found after the first read.
+
 ## The endpoints
 
 | Call | What it does |
@@ -112,6 +120,9 @@ is one line in `PROVIDERS`.
    (`app/services/outreach_founder_ready.py`), never as a draft. Opening the
    writer then saves that text at once instead of calling the model, if the
    facts are still the same and it passes the checks; it is used once.
+   Each message gets one model call (at most 3 a search), and while one is
+   being written a Redis mark makes the writer wait for it instead of writing
+   it again.
 
 A running search can renumber its customers, so `POST .../outreach` also takes
 the customer's `name`; when sent, it picks the customer if the rank moved.

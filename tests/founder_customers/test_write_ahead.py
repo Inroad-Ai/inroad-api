@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.pipelines.founder_customers.db import founder_products as products_db
+from app.pipelines.founder_customers.schemas.founder import Customer
 from app.pipelines.founder_customers.services import founder_runs, write_ahead
 from app.services import outreach_founder_ready
 from tests.career_arc_builders import FakeRedis
@@ -21,6 +22,7 @@ from tests.founder_customers.test_outreach import (
     GOOD,
     GOVSTAR,
     GOVSTAR_PAGE,
+    Sequence,
     _contact,
     _finished_run,
     _founder,
@@ -162,3 +164,71 @@ async def test_without_redis_the_writer_still_drafts(db_session, queue):  # noqa
     provider, drafts = await _written(db_session, user_id, goal, out.person_id)
 
     assert len(provider.prompts) == 1 and len(drafts) == 2
+
+
+async def test_write_ahead_makes_one_model_call_per_customer_at_most(
+    db_session,
+    queue,  # noqa: F811
+    ready,
+):
+    user_id, goal, product = await _founder(db_session, email="ahead-cap@founder.test")
+    others = [
+        {**CUSTOMER, "name": f"Acme {i}", "url": f"https://acme{i}.io", "rank": i}
+        for i in range(2, 6)
+    ]
+    run = await _finished_run(db_session, user_id, goal, product.id, [CUSTOMER, *others])
+    wrong = GOOD.model_copy(update={"email_body": GOOD.email_body.replace("Hi Maya,", "Hi there,")})
+    provider = Sequence(*[wrong] * 9)
+
+    written = await _ahead(db_session, user_id, goal, product.id, run, provider)
+
+    # Every draft broke the rules: one try each, never the writer's three.
+    assert written == 0
+    assert len(provider.prompts) == write_ahead.TOP
+
+
+async def test_a_customer_being_written_ahead_is_not_written_twice(
+    db_session,
+    queue,  # noqa: F811
+    ready,
+):
+    user_id, goal, product = await _founder(db_session, email="ahead-busy@founder.test")
+    run = await _finished_run(db_session, user_id, goal, product.id, [CUSTOMER])
+    assert await outreach_founder_ready.claim(
+        user_id, product.id, Customer.model_validate(CUSTOMER)
+    )
+    provider = FakeProvider(GOOD)
+
+    assert await _ahead(db_session, user_id, goal, product.id, run, provider) == 0
+    assert provider.prompts == []
+
+
+async def test_opening_the_writer_waits_for_the_message_being_written_ahead(
+    db_session,
+    queue,  # noqa: F811
+    ready,
+    monkeypatch,
+):
+    user_id, goal, product = await _founder(db_session, email="ahead-wait@founder.test")
+    run = await _finished_run(db_session, user_id, goal, product.id, [CUSTOMER])
+    await _ahead(db_session, user_id, goal, product.id, run, FakeProvider(GOOD))
+    (key,) = [k for k in ready.values if k.startswith("inroad:founder-ready:")]
+    # The write-ahead is still writing when the founder opens the writer.
+    message = ready.values.pop(key)
+    customer = Customer.model_validate(CUSTOMER)
+    assert await outreach_founder_ready.claim(user_id, product.id, customer)
+    waited: list[float] = []
+
+    async def finish_writing(seconds: float) -> None:
+        waited.append(seconds)
+        ready.values[key] = message
+        await outreach_founder_ready.release(user_id, product.id, customer)
+
+    monkeypatch.setattr(outreach_founder_ready, "_pause", finish_writing)
+    out = await _contact(db_session, user_id, goal, product.id, run)
+
+    provider, drafts = await _written(db_session, user_id, goal, out.person_id, FakeProvider(GOOD))
+
+    assert len(waited) == 1
+    assert provider.prompts == []
+    assert drafts[0].subject == GOOD.email_subject

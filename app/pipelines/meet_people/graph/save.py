@@ -33,6 +33,10 @@ REMOVED_NOTES = {
         "1 person was left out because they were a weak match.",
         "{n} people were left out because they were a weak match.",
     ),
+    "left_out_title": (
+        "1 person was left out because you asked to leave out their job title.",
+        "{n} people were left out because you asked to leave out their job title.",
+    ),
     "already_saved": (
         "1 person was already in your list.",
         "{n} people were already in your list.",

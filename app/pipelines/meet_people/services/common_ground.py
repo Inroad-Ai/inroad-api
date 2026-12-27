@@ -46,6 +46,7 @@ class Work:
     title: str = ""
     company: str = ""
     description: str = ""
+    dates: str = ""
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class School:
     institution: str = ""
     degree: str = ""
     field: str = ""
+    dates: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,9 +73,9 @@ class ProfileFacts:
     def values(self) -> list[str]:
         out = [self.location, *self.skills, self.summary]
         for w in self.work:
-            out += [w.title, w.company, w.description]
+            out += [w.title, w.company, w.description, w.dates]
         for s in self.education:
-            out += [s.institution, s.degree, s.field]
+            out += [s.institution, s.degree, s.field, s.dates]
         return [v for v in out if v]
 
     def lines(self) -> str:
@@ -92,6 +94,10 @@ def _clean(text: str | None, limit: int) -> str:
     return " ".join(text.split())[:limit]
 
 
+def _dates(start: str | None, end: str | None) -> str:
+    return _clean(" to ".join(filter(None, [start, end])), 60)
+
+
 def profile_facts(profile: Profile | None) -> ProfileFacts:
     if profile is None:
         return ProfileFacts()
@@ -101,11 +107,21 @@ def profile_facts(profile: Profile | None) -> ProfileFacts:
         skills=tuple(filter(None, (_clean(s, 60) for s in resume.skills[:MAX_SKILLS]))),
         summary=_clean(resume.summary, 500),
         work=tuple(
-            Work(_clean(e.title, 80), _clean(e.company, 80), _clean(e.description, 300))
+            Work(
+                _clean(e.title, 80),
+                _clean(e.company, 80),
+                _clean(e.description, 300),
+                _dates(e.start_date, e.end_date),
+            )
             for e in resume.work_history[:MAX_WORK]
         ),
         education=tuple(
-            School(_clean(e.institution, 100), _clean(e.degree, 60), _clean(e.field, 60))
+            School(
+                _clean(e.institution, 100),
+                _clean(e.degree, 60),
+                _clean(e.field, 60),
+                _dates(e.start_date, e.end_date),
+            )
             for e in resume.education[:MAX_EDUCATION]
         ),
     )

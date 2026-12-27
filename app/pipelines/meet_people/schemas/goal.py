@@ -1,0 +1,113 @@
+"""The user's introduction, choosing rules and connections for one goal."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class Introduction(BaseModel):
+    one_line: str | None = None
+    two_lines: str | None = None
+    half_minute: str | None = None
+    # The lengths the user wrote themselves.
+    edited: list[str] = Field(default_factory=list)
+    made_at: datetime | None = None
+    facts_changed: bool = False
+
+
+class IntroductionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    one_line: str | None = Field(default=None, max_length=300)
+    two_lines: str | None = Field(default=None, max_length=600)
+    half_minute: str | None = Field(default=None, max_length=1500)
+
+
+class Weights(BaseModel):
+    """How much each question counts when the saved people are ordered."""
+
+    role: int = 50
+    field: int = 25
+    place: int = 25
+    subject: int = 30
+    open_to_talk: int = 10
+    can_help: int = 10
+
+
+class WeightsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: int | None = Field(default=None, ge=0, le=100)
+    field: int | None = Field(default=None, ge=0, le=100)
+    place: int | None = Field(default=None, ge=0, le=100)
+    subject: int | None = Field(default=None, ge=0, le=100)
+    open_to_talk: int | None = Field(default=None, ge=0, le=100)
+    can_help: int | None = Field(default=None, ge=0, le=100)
+
+
+class Choosing(BaseModel):
+    weights: Weights
+    leave_out_titles: list[str] = Field(default_factory=list)
+    defaults: Weights = Field(default_factory=Weights)
+
+
+class ChoosingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    weights: WeightsIn | None = None
+    leave_out_titles: list[str] | None = None
+
+    @field_validator("leave_out_titles")
+    @classmethod
+    def _clean(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        titles: dict[str, str] = {}
+        for item in value:
+            text = " ".join(item.split())[:100]
+            if text:
+                titles.setdefault(text.lower(), text)
+        if len(titles) > 20:
+            raise ValueError("At most 20 job titles")
+        return list(titles.values())
+
+
+class ConnectedPerson(BaseModel):
+    person_id: UUID
+    name: str
+    title: str | None = None
+    org: str | None = None
+    text: str
+    yours: str
+    theirs: str
+
+
+class ConnectionGroup(BaseModel):
+    kind: str
+    label: str
+    people: list[ConnectedPerson]
+
+
+class ConnectionPath(BaseModel):
+    to_person_id: UUID
+    to_name: str
+    via_person_id: UUID
+    via_name: str
+    text: str
+    source_url: str
+
+
+class UnconnectedPerson(BaseModel):
+    person_id: UUID
+    name: str
+    title: str | None = None
+    org: str | None = None
+
+
+class Connections(BaseModel):
+    groups: list[ConnectionGroup] = Field(default_factory=list)
+    paths: list[ConnectionPath] = Field(default_factory=list)
+    none: list[UnconnectedPerson] = Field(default_factory=list)

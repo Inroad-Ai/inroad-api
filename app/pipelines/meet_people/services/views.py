@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.person import Person
 from app.outreach_evidence.badge import badge_for
+from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.db import meetings as meetings_db
 from app.pipelines.meet_people.models.meet_people import Meeting as MeetingRow
 from app.pipelines.meet_people.models.meet_people import PersonSource
@@ -21,20 +22,43 @@ from app.pipelines.meet_people.schemas.meet import (
     MeetSource,
     OpenToTalk,
 )
+from app.pipelines.meet_people.services import choosing, ranking
 
 
 @dataclass
 class Beside:
     drafts: set[UUID]
     meetings: dict[UUID, MeetingRow]
+    rules: choosing.Rules
+
+    def rank(self, person: Person) -> int | None:
+        if person.rank_score is not None:
+            return person.rank_score
+        return self.rules.rank(person)
+
+    def hidden(self, person: Person) -> bool:
+        """A job title the user leaves out, on someone they have not acted on."""
+        acted = (
+            person.stage != meet_db.STARTING_STAGE
+            or person.outcome is not None
+            or person.id in self.drafts
+            or person.id in self.meetings
+        )
+        return not acted and ranking.left_out(person.title, self.rules.leave_out_titles)
 
 
-async def beside(db: AsyncSession, *, user_id: UUID, people: list[Person]) -> Beside:
+async def beside(db: AsyncSession, *, user_id: UUID, goal_id: UUID, people: list[Person]) -> Beside:
     ids = [p.id for p in people]
     return Beside(
         drafts=await meetings_db.unsent_email_drafts(db, user_id=user_id, person_ids=ids),
         meetings=await meetings_db.meetings_by_person(db, user_id=user_id, person_ids=ids),
+        rules=await choosing.rules(db, user_id=user_id, goal_id=goal_id),
     )
+
+
+def order(rank: int | None, fit: int | None, name: str) -> tuple[int, int, str]:
+    """By rank, then fit, then name; unscored people last."""
+    return (-(rank if rank is not None else -1), -(fit if fit is not None else -1), name)
 
 
 def conversation(person: Person, meeting: MeetingRow | None, has_draft: bool) -> Conversation:
@@ -69,6 +93,7 @@ def person_view(
         email=person.email,
         email_status=person.email_status,
         email_provider=person.email_provider,
+        email_checked_at=person.email_checked_at,
         stage=person.stage,
         outcome=person.outcome,
         is_new=is_new,
@@ -80,8 +105,7 @@ def person_view(
         else None,
         contact_url=links.get("contact"),
         has_draft=has_draft,
-        rank=person.rank_score,
+        rank=extra.rank(person),
         meeting=Meeting.model_validate(meeting) if meeting else None,
         conversation=conversation(person, meeting, has_draft),
     )
-        email_checked_at=person.email_checked_at,

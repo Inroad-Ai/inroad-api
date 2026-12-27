@@ -9,7 +9,7 @@ from typing import Any
 
 from app.db import profiles as profiles_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
-from app.pipelines.meet_people.services import common_ground, scoring
+from app.pipelines.meet_people.services import choosing, common_ground, ranking, scoring
 from app.pipelines.step_logging import logged_step
 from app.services import llm_resolver
 
@@ -48,4 +48,14 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
     finally:
         if resolved is not None:
             await resolved.aclose()
+    # The user's weights set the order, so their top people get the email lookups.
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+    for person in people:
+        person.rank = ranking.rank(
+            rules.weights,
+            [c.model_dump() for c in person.fit_breakdown],
+            open_to_talk=person.open_to_talk is not None,
+            can_help=any(c.kind == "you_can_help" for c in person.common_ground),
+        )
+    people.sort(key=lambda p: (-(p.rank or 0), -(p.fit or 0)))
     return {"people": people, "removed": dict(removed), "notes": notes}

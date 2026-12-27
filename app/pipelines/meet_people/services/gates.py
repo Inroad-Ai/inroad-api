@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.pipelines.meet_people.schemas.meet import Candidate
+from app.pipelines.meet_people.services.ranking import left_out
 
 MAX_PER_ORG = 3
 
@@ -113,6 +114,7 @@ async def gate(
     is_blocked: Callable[[str | None, str | None], Awaitable[bool]],
     removed: Counter[str],
     max_per_org: int = MAX_PER_ORG,
+    leave_out_titles: list[str] | None = None,
 ) -> list[Candidate]:
     """`known` is who is already in this goal. A "saved" one is kept, and
     stored once per goal by the save.
@@ -126,6 +128,9 @@ async def gate(
             continue
         if status == "contacted":
             removed["already_saved"] += 1
+            continue
+        if status is None and left_out(person.title, leave_out_titles or []):
+            removed["left_out_title"] += 1
             continue
         email_domain = person.email.rpartition("@")[2].lower() if person.email else None
         domains = {d for d in (person.org_domain, email_domain) if d}

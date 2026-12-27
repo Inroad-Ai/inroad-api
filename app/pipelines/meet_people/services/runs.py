@@ -4,6 +4,7 @@ search used, with its plan."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -232,8 +233,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     plan = (stored.plan or {}) if stored else {}
     needs_detail = bool(plan.get("too_vague"))
     few = run.status == "completed" and len(people) < FEW
-    extra = await views.beside(db, user_id=user_id, people=[p for p, _ in people])
-    shown = [views.person_view(p, s, extra, is_new=_is_new(p, run)) for p, s in people]
+    extra = await views.beside(
+        db, user_id=user_id, goal_id=run.goal_id, people=[p for p, _ in people]
+    )
+    shown = _ordered(
+        views.person_view(p, s, extra, is_new=_is_new(p, run))
+        for p, s in people
+        if not extra.hidden(p)
+    )
     return MeetPeopleRun(
         run_id=run.id,
         status=run.status,
@@ -261,6 +268,10 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Meet
     )
 
 
+def _ordered(people: Iterable[MeetPerson]) -> list[MeetPerson]:
+    return sorted(people, key=lambda p: views.order(p.rank, p.fit, p.name))
+
+
 def _acting(person: Person) -> bool:
     return person.stage != meet_db.STARTING_STAGE or person.outcome is not None
 
@@ -276,12 +287,17 @@ async def goal_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Meet
     runs = await _goal_runs(db, user_id=user_id, goal_id=goal_id)
     latest = runs[0] if runs else None
     people = await meet_db.goal_people(db, user_id=user_id, goal_id=goal_id)
-    result = MeetGoalPeople(total=len(people))
     by_run: dict[UUID | None, list[MeetPerson]] = {}
-    extra = await views.beside(db, user_id=user_id, people=[p for p, _ in people])
-    for person, sources in people:
-        is_new = latest is not None and _is_new(person, latest)
-        shown = views.person_view(person, sources, extra, is_new=is_new)
+    extra = await views.beside(db, user_id=user_id, goal_id=goal_id, people=[p for p, _ in people])
+    people = [(p, s) for p, s in people if not extra.hidden(p)]
+    result = MeetGoalPeople(total=len(people))
+    views_by_id = {
+        p.id: views.person_view(p, s, extra, is_new=latest is not None and _is_new(p, latest))
+        for p, s in people
+    }
+    by_id = {p.id: p for p, _ in people}
+    for shown in _ordered(views_by_id.values()):
+        person = by_id[shown.id]
         if _acting(person):
             result.in_progress.append(shown)
         else:

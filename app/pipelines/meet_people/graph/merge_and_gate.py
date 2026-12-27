@@ -11,7 +11,7 @@ from typing import Any
 from app.db import send_guard as send_guard_db
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.graph.state import MeetPeopleState
-from app.pipelines.meet_people.services import gates, people_search
+from app.pipelines.meet_people.services import choosing, gates, people_search
 from app.pipelines.meet_people.services import stop as stop_requests
 from app.pipelines.step_logging import logged_step
 
@@ -31,7 +31,14 @@ async def merge_and_gate(state: MeetPeopleState) -> dict[str, Any]:
         )
 
     merged = gates.dedupe([*state.people, *state.round_people], removed)
-    kept = await gates.gate(merged, known=state.known, is_blocked=is_blocked, removed=removed)
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+    kept = await gates.gate(
+        merged,
+        known=state.known,
+        is_blocked=is_blocked,
+        removed=removed,
+        leave_out_titles=rules.leave_out_titles,
+    )
     await meet_db.save_preview(
         state.db,
         user_id=state.user_id,

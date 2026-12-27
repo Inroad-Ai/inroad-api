@@ -14,11 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
-from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
+from app.pipelines.meet_people.models.meet_people import (
+    MeetPeoplePreferences,
+    MeetPeopleResult,
+    PersonSource,
+)
 from app.pipelines.meet_people.schemas.meet import Candidate
 from app.pipelines.meet_people.services.gates import Known
+from app.pipelines.meet_people.services.ranking import left_out
 
 SOURCE = "meet_people"
+# Extra rows read so that left out titles do not empty the list.
+_LEFT_OUT_ROOM = 100
 STARTING_STAGE = "found"
 # A person the user turned down: marked wrong, or closed.
 _DISMISSED = or_(Person.outcome == "wrong_person", Person.stage == "closed")
@@ -337,18 +344,24 @@ async def draft_candidates(
     written = select(OutreachDraft.person_id).where(
         OutreachDraft.user_id == user_id, OutreachDraft.goal_id == goal_id
     )
-    rows = await db.scalars(
-        select(Person.id)
+    titles = await db.scalar(
+        select(MeetPeoplePreferences.leave_out_titles).where(
+            MeetPeoplePreferences.user_id == user_id, MeetPeoplePreferences.goal_id == goal_id
+        )
+    )
+    rows = await db.execute(
+        select(Person.id, Person.title)
         .where(
             Person.user_id == user_id,
             Person.goal_id == goal_id,
             Person.stage == STARTING_STAGE,
             Person.outcome.is_(None),
             Person.email.is_not(None),
+            Person.email_status.is_distinct_from("bounced"),
             Person.fit_score.is_not(None),
             Person.id.not_in(written),
         )
-        .order_by(Person.fit_score.desc(), Person.name)
-        .limit(limit)
+        .order_by(Person.rank_score.desc().nulls_last(), Person.fit_score.desc(), Person.name)
+        .limit(limit + _LEFT_OUT_ROOM)
     )
-    return list(rows)
+    return [r.id for r in rows.all() if not left_out(r.title, titles or [])][:limit]

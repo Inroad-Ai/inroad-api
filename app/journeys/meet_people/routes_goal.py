@@ -1,0 +1,92 @@
+"""Connections, the introduction and the choosing rules of a meet people goal.
+Mounted on the journey's router (routes.py)."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_user_id
+from app.core.rate_limit import limit_by_user
+from app.core.rate_limit_policies import MEET_PEOPLE_WRITE_PER_USER
+from app.db.session import get_db
+from app.journeys.meet_people import service
+from app.pipelines.meet_people.schemas.goal import (
+    Choosing,
+    ChoosingIn,
+    Connections,
+    Introduction,
+    IntroductionIn,
+)
+from app.pipelines.meet_people.services import choosing, connections, introduction
+
+router = APIRouter()
+
+
+@router.get("/connections", response_model=Connections)
+async def get_connections(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Connections:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await connections.read(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get("/introduction", response_model=Introduction)
+async def get_introduction(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Introduction:
+    goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await introduction.read(db, user_id=user_id, goal=goal)
+
+
+@router.post(
+    "/introduction/write",
+    response_model=Introduction,
+    dependencies=[Depends(limit_by_user(MEET_PEOPLE_WRITE_PER_USER))],
+)
+async def write_introduction(
+    goal_id: UUID,
+    replace: bool = Query(default=False, description="Also replace the lengths you edited."),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Introduction:
+    goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await introduction.write(db, user_id=user_id, goal=goal, replace=replace)
+
+
+@router.put("/introduction", response_model=Introduction)
+async def put_introduction(
+    goal_id: UUID,
+    body: IntroductionIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Introduction:
+    goal = await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await introduction.edit(db, user_id=user_id, goal=goal, body=body)
+
+
+@router.get("/choosing", response_model=Choosing)
+async def get_choosing(
+    goal_id: UUID,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Choosing:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await choosing.read(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.put("/choosing", response_model=Choosing)
+async def put_choosing(
+    goal_id: UUID,
+    body: ChoosingIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Choosing:
+    await service.meet_goal(db, user_id=user_id, goal_id=goal_id)
+    return await choosing.change(db, user_id=user_id, goal_id=goal_id, body=body)

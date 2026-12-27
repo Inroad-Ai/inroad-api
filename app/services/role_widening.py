@@ -10,6 +10,7 @@ _ALSO_SEARCH: dict[str, tuple[str, ...]] = {
     "frontend": ("Full Stack Engineer",),
     "backend": ("Full Stack Engineer",),
     "fullstack": ("Frontend Engineer", "Backend Engineer"),
+    "ml": ("AI Engineer", "Machine Learning Engineer", "Data Scientist"),
 }
 # "Software Engineer" fits these targets and no specialist one.
 _TAKES_SOFTWARE_ENGINEER = frozenset({"frontend", "backend", "fullstack"})

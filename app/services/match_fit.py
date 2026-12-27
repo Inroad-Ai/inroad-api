@@ -8,8 +8,9 @@ country passes remote postings with a reason that asks for it; an unknown
 preference with a known country counts as remote or in that country:
 - onsite / hybrid: the posting is in the person's country;
 - remote: a remote posting open to the person's country - it names that
-  country, or a region or "worldwide" that includes it. A remote posting
-  that names only other countries, or no place at all, does not fit;
+  country, or a region or "worldwide" that includes it, in its location or
+  as "remote worldwide" in its title. A remote posting that names only other
+  countries, or no place at all, does not fit;
 - in every case: a posting whose countries are all ones the person left out
   (excluded_places) never fits, onsite, relocation or remote alike;
 - relocation: a posting in one of the person's chosen regions (anywhere
@@ -72,6 +73,14 @@ EXCLUDED_REGION_COUNTRIES: dict[str, frozenset[str]] = {
     "north_america": _NORTH_AMERICA,
 }
 _EVERYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
+# In a title the word needs "remote" beside it and nothing after it: "100%
+# Remote Worldwide" and "[Remote / Global]" say where the job is open, "Remote
+# Global Payments Engineer" does not.
+_REMOTE_EVERYWHERE = re.compile(
+    r"\bremote\W{1,4}(?:from\s+)?(?:worldwide|anywhere|global|globally|international)"
+    r"\s*(?:$|[^\w\s])",
+    re.I,
+)
 _REGIONS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"\bemea\b", re.I), _EUROPE | _MIDDLE_EAST | _AFRICA),
     (re.compile(r"\b(europe|european union|eu)\b", re.I), _EUROPE),
@@ -122,8 +131,10 @@ _FAMILIES: dict[str, re.Pattern[str]] = {
     ),
     "data_engineering": re.compile(r"data engineer|analytics engineer|\betl\b", re.I),
     "ml": re.compile(
-        r"machine learning|\bml\b|mlops|\bai engineer|data scientist|deep learning|\bnlp\b|"
-        r"computer vision|\bperception\b",
+        r"machine[- ]learning|\bml\b|mlops|data scientist|deep[- ]learning|\bnlp\b|"
+        r"computer vision|\bperception\b|applied scientist|\bllm engineer|"
+        r"\bai (?:(?!qa|product|sales|support|test|solutions|content|automation)\w+ )?"
+        r"(?:engineer(?!ing manager)|developer|scientist|researcher)",
         re.I,
     ),
     "devops": re.compile(
@@ -308,7 +319,7 @@ def location_fit(
     home = country_code(profile.location or "")
     preferences = {p.lower() for p in profile.work_preference}
     countries = _posting_countries(posting)
-    place = ", ".join(posting.locations) or country_name(posting.country or "") or "not stated"
+    place = _place_named(posting)
     remote = posting.workplace_type == "remote" or any(
         _REMOTE.search(location) for location in posting.locations
     )
@@ -525,11 +536,26 @@ def _posting_countries(posting: SourcingDiscoveredPosting) -> set[str]:
     return codes
 
 
+_PLACES_SHOWN = 3
+
+
+def _place_named(posting: SourcingDiscoveredPosting) -> str:
+    """The posting's place in the reason a person reads. A job open worldwide
+    can be filed under twenty cities."""
+    if _REMOTE_EVERYWHERE.search(posting.title):
+        return "worldwide"
+    shown = ", ".join(posting.locations[:_PLACES_SHOWN])
+    more = len(posting.locations) - _PLACES_SHOWN
+    if more > 0:
+        return f"{shown} and {more} more"
+    return shown or country_name(posting.country or "") or "not stated"
+
+
 def _open_to(posting: SourcingDiscoveredPosting, countries: set[str], home: str) -> bool:
     if home in countries:
         return True
     text = " ".join(posting.locations)
-    if _EVERYWHERE.search(text):
+    if _EVERYWHERE.search(text) or _REMOTE_EVERYWHERE.search(posting.title):
         return True
     return any(pattern.search(text) and home in members for pattern, members in _REGIONS)
 

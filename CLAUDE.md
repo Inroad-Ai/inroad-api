@@ -316,6 +316,8 @@ Docs change in the same PR as the code, or in a linked PR to `inroad-docs`.
 - Do not query a user-data table without a `user_id` filter.
 - Do not send email over SMTP, bypass `send_guard`, or request wider Gmail scopes.
 - Do not import a provider SDK (OpenAI, Anthropic, Gemini) outside `core/llm/`.
+- Do not run or offer an OpenAI model outside `OPENAI_MODELS` in `core/settings.py`
+  (today only `gpt-6-luna`; gpt-4o and gpt-4.1 shut down on 14 January 2027).
 - Do not send user ids, resume text or saved companies to sourcing.
 - Do not derive one secret from another, or log or return a stored key.
 - Do not crawl or extract company data here, or run long work in a request.

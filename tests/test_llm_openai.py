@@ -13,10 +13,11 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.llm.base import (
     LLMAuthenticationError,
+    LLMBadRequestError,
     LLMError,
     LLMIncompleteResponseError,
     LLMInvalidResponseError,
@@ -25,6 +26,7 @@ from app.core.llm.base import (
 )
 from app.core.llm.chat_completion_provider import MAX_ATTEMPTS, MAX_WAIT_SECONDS
 from app.core.llm.openai_provider import OpenAIProvider
+from app.core.settings import Settings
 
 pytestmark = pytest.mark.asyncio
 
@@ -68,7 +70,7 @@ def completion(content: str | None, *, finish_reason: str = "stop") -> SimpleNam
 def provider_for(responses: list[object]) -> tuple[OpenAIProvider, FakeCompletions]:
     completions = FakeCompletions(responses)
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-    provider = OpenAIProvider(model="gpt-4o-mini", client=client, max_output_tokens=4096)
+    provider = OpenAIProvider(model="gpt-6-luna", client=client, max_output_tokens=4096)
     return provider, completions
 
 
@@ -108,7 +110,7 @@ async def test_valid_response_is_validated_and_returned():
     result = await provider.generate_structured("parse this resume", Extraction)
 
     assert result == Extraction(name="Ada", headline="Backend engineer", years_experience=9)
-    assert completions.calls[0]["model"] == "gpt-4o-mini"
+    assert completions.calls[0]["model"] == "gpt-6-luna"
 
 
 async def test_every_call_sets_an_explicit_output_limit():
@@ -116,7 +118,33 @@ async def test_every_call_sets_an_explicit_output_limit():
 
     await provider.generate_structured("parse this resume", Extraction)
 
-    assert completions.calls[0]["max_tokens"] == 4096
+    # gpt-6-luna refuses max_tokens, so only the new name is sent.
+    assert completions.calls[0]["max_completion_tokens"] == 4096
+    assert "max_tokens" not in completions.calls[0]
+
+
+async def test_every_call_turns_reasoning_off():
+    provider, completions = provider_for([completion(VALID_JSON)])
+
+    await provider.generate_structured("parse this resume", Extraction)
+
+    assert completions.calls[0]["reasoning_effort"] == "none"
+
+
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"])
+async def test_a_retired_model_is_refused_before_any_request(model):
+    completions = FakeCompletions([])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+    with pytest.raises(LLMBadRequestError):
+        OpenAIProvider(model=model, client=client)
+
+    assert completions.calls == []
+
+
+async def test_settings_refuse_a_retired_openai_model():
+    with pytest.raises(ValidationError, match="OPENAI_MODEL"):
+        Settings(_env_file=None, openai_model="gpt-4o-mini")
 
 
 async def test_json_object_mode_is_requested():
@@ -299,7 +327,7 @@ async def test_usage_and_latency_are_logged_without_the_prompt(usage_records):
     record = usage_records.records[0]
     fields = record.extra_fields
     assert fields["provider"] == "openai"
-    assert fields["model"] == "gpt-4o-mini"
+    assert fields["model"] == "gpt-6-luna"
     assert fields["input_tokens"] == 1200
     assert fields["output_tokens"] == 340
     assert fields["total_tokens"] == 1540

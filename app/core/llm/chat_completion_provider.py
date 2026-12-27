@@ -102,9 +102,14 @@ class ChatCompletionProvider(BaseLLMProvider):
 
     def _extra_create_kwargs(self) -> dict[str, Any]:
         """Extra keyword arguments only one provider's SDK needs on every
-        completion call. Empty for everyone except ModelScope, which adds
-        `extra_body` for the reasoning toggle."""
+        completion call. Empty except for ModelScope (`extra_body`, for the
+        reasoning toggle) and OpenAI (`reasoning_effort`)."""
         return {}
+
+    def _output_limit_kwargs(self) -> dict[str, Any]:
+        """The output cap, under the name this provider accepts. OpenAI
+        overrides it: its current models refuse max_tokens."""
+        return {"max_tokens": self._max_output_tokens}
 
     def _extra_usage_fields(self) -> dict[str, Any]:
         """Extra fields only one provider wants in its usage log line.
@@ -125,7 +130,7 @@ class ChatCompletionProvider(BaseLLMProvider):
                 },
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=self._max_output_tokens,
+            **self._output_limit_kwargs(),
             # json_object, not the stricter json_schema mode. Measured on a
             # real two-page resume against ModelScope's model, strict mode
             # silently dropped most of the extraction (skills 48 to 0,

@@ -8,7 +8,7 @@ from app.core.llm.gemini_provider import GeminiProvider
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
 from app.core.llm.openai_provider import OpenAIProvider
-from app.core.settings import settings
+from app.core.settings import OPENAI_MODELS, settings
 
 _PROVIDERS = {
     "modelscope": ModelScopeProvider,
@@ -57,6 +57,18 @@ def default_model_for(provider: str) -> str:
         "modelscope": settings.modelscope_model,
         "gemini": settings.gemini_model,
     }[provider]
+
+
+def models_for(provider: str) -> list[str]:
+    """The models a user may pick for their own key: only ones we run and
+    know still work, so no one can choose a model that is being retired."""
+    if provider == "openai":
+        return sorted(OPENAI_MODELS)
+    return [default_model_for(provider)]
+
+
+def user_key_providers() -> list[str]:
+    return list(_USER_KEY_PROVIDERS)
 
 
 def build_llm_provider(*, provider: str, api_key: str, model: str) -> BaseLLMProvider:

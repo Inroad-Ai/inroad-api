@@ -323,7 +323,7 @@ async def test_agent_purposes_can_be_saved(db_session):
 
     user = await make_user(db_session, "purpose@example.com")
     await llm_assignments_db.upsert_assignment(
-        db_session, user_id=user, purpose="agent_concierge", provider="openai", model="gpt-4o-mini"
+        db_session, user_id=user, purpose="agent_concierge", provider="openai", model="gpt-6-luna"
     )
 
 

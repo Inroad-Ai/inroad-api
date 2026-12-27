@@ -29,7 +29,7 @@ pytestmark = pytest.mark.asyncio
 
 _ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 _PREVIOUS_REVISION = "8c2f6d4b1e57"
-_BEFORE_LUNA_REVISION = "7c2e9a4f1d38"
+_BEFORE_LUNA_REVISION = "d7b3f09a4c18"
 
 
 @pytest.fixture(autouse=True)

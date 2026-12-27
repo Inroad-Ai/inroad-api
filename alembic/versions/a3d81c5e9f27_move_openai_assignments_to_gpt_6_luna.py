@@ -4,7 +4,7 @@ gpt-4o and gpt-4.1 shut down in the OpenAI API on 14 January 2027. Saved
 user choices move to gpt-6-luna, the only OpenAI model InRoad now runs.
 
 Revision ID: a3d81c5e9f27
-Revises: 7c2e9a4f1d38
+Revises: d7b3f09a4c18
 Create Date: 2026-12-27 19:10:00.000000
 
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = "a3d81c5e9f27"
-down_revision: Union[str, Sequence[str], None] = "7c2e9a4f1d38"
+down_revision: Union[str, Sequence[str], None] = "d7b3f09a4c18"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

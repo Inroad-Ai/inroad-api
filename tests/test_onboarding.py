@@ -29,10 +29,12 @@ from app.models.pipeline_run import PipelineRun
 from app.models.profile import Profile
 from app.routers.onboarding import get_understand_provider
 from app.schemas.onboarding import (
+    DraftResume,
     DraftRowIn,
     FoundRow,
     OnboardingDraftIn,
 )
+from app.schemas.resume import EducationEntry, WorkHistoryEntry
 from app.services import pipeline_runs
 from app.services import sourcing_client as sc
 from app.services.onboarding import drafts, link, lookup, understand
@@ -351,6 +353,58 @@ async def test_retry_is_allowed_when_the_lookup_job_died(db_session, queue):
     )
     out = await drafts.retry_lookup(db_session, user_id=user_id)
     assert out.lookup_status == "pending" and len(queue) == 2
+
+
+_RESUME = DraftResume(
+    skills=["Go", "Postgres"],
+    work_history=[WorkHistoryEntry(company="Paylane", title="Backend Engineer")],
+    education=[EducationEntry(institution="Example University", degree="BSc")],
+)
+
+
+async def _save(db_session, user_id, resume: DraftResume | None, step: int = 1):
+    return await drafts.save_draft(
+        db_session, user_id=user_id, body=OnboardingDraftIn(step=step, resume=resume)
+    )
+
+
+async def test_a_resume_is_kept_in_the_draft(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+
+    out = await _save(db_session, user_id, _RESUME)
+
+    assert out.resume == _RESUME
+    assert (await drafts.get_draft(db_session, user_id=user_id)).resume == _RESUME
+
+
+async def test_a_save_without_a_resume_keeps_the_stored_one(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+
+    out = await _save(db_session, user_id, None, step=2)
+
+    assert out.step == 2 and out.resume == _RESUME
+
+
+async def test_a_resume_with_every_list_empty_removes_it(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+
+    out = await _save(db_session, user_id, DraftResume())
+
+    assert out.resume is None
+
+
+async def test_a_lookup_retry_keeps_the_resume(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _save(db_session, user_id, _RESUME)
+    await pipeline_run_db.mark_finished(
+        db_session, run_id=UUID(queue[0][1]), status="failed", error="x", error_code="internal"
+    )
+
+    out = await drafts.retry_lookup(db_session, user_id=user_id)
+
+    assert out.lookup_status == "pending" and out.resume == _RESUME
 
 
 async def _age_run(db_session, run_id: UUID, *, seconds: int, started: bool = False) -> None:

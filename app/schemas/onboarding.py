@@ -13,6 +13,13 @@ from app.schemas.profile import (
     RegionOption,
     WorkPreferenceOption,
 )
+from app.schemas.resume import (
+    CertificateEntry,
+    EducationEntry,
+    LanguageEntry,
+    ProjectEntry,
+    WorkHistoryEntry,
+)
 
 JourneyKey = Literal["job_seeker", "founder", "explore", "meet_people", "general"]
 RowKey = Literal[
@@ -78,6 +85,29 @@ class ConfirmedAnswers(BaseModel):
     intent: dict[str, Any] = Field(default_factory=dict)
 
 
+class DraftResume(BaseModel):
+    """What a resume parse found, held in the draft until the profile is saved."""
+
+    skills: list[str] = Field(default_factory=list, max_length=100)
+    work_history: list[WorkHistoryEntry] = Field(default_factory=list, max_length=30)
+    education: list[EducationEntry] = Field(default_factory=list, max_length=10)
+    projects: list[ProjectEntry] = Field(default_factory=list, max_length=20)
+    certificates: list[CertificateEntry] = Field(default_factory=list, max_length=30)
+    languages: list[LanguageEntry] = Field(default_factory=list, max_length=20)
+
+    def is_empty(self) -> bool:
+        return not any(
+            (
+                self.skills,
+                self.work_history,
+                self.education,
+                self.projects,
+                self.certificates,
+                self.languages,
+            )
+        )
+
+
 class IntakeSlotOut(BaseModel):
     value: str
     basis: Basis
@@ -135,6 +165,8 @@ class OnboardingDraftOut(BaseModel):
     goal: str
     journey: JourneyKey | None
     confirmed: ConfirmedAnswers | None = None
+    # A resume read during setup, kept until the profile is saved.
+    resume: DraftResume | None = None
     # The intake conversation, so a refresh picks it up where it stopped.
     intake: IntakeCardOut | None = None
     intake_question: IntakeQuestionOut | None = None
@@ -175,6 +207,8 @@ class OnboardingDraftIn(BaseModel):
     goal: str = Field(default="", max_length=2000)
     journey: JourneyKey | None = None
     confirmed: ConfirmedAnswers | None = None
+    # Omitted or null keeps the stored resume; all lists empty removes it.
+    resume: DraftResume | None = None
 
 
 class UnderstandIn(BaseModel):

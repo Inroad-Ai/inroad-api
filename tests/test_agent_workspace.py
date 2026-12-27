@@ -15,6 +15,7 @@ from app.core.auth import require_user_id
 from app.db import companies as companies_db
 from app.journeys.founder import service as founder_service
 from app.main import app
+from app.models.company import Company
 from app.models.do_not_contact import DoNotContact
 from app.models.person import Person
 from app.pipelines.founder_customers.db import founder_products
@@ -92,6 +93,19 @@ async def test_a_search_narrows_companies_and_people(client, db_session):
     assert [c["domain"] for c in seen["companies"]] == ["acme.com"]
     assert {p["name"] for p in seen["people"]} == {"Ada Acme", "Founder of acme.com"}
     assert not (await _read(client, user, goal, search="%"))["companies"]
+
+
+async def test_a_search_finds_a_company_by_its_name(client, db_session):
+    user = await _owner(db_session, "name@workspace.test")
+    goal = await goal_id_for(db_session, user)
+    company = await db_session.get(Company, await _company(db_session, user, "cht.example"))
+    company.homepage_title = "Calderdale and Huddersfield Trust"
+    await db_session.commit()
+    await _company(db_session, user, "other.example")
+
+    seen = await _read(client, user, goal, search="calderdale")
+
+    assert [c["domain"] for c in seen["companies"]] == ["cht.example"]
 
 
 async def test_companies_move_together(client, db_session):

@@ -15,9 +15,25 @@ MeetingStatus = Literal["planned", "done"]
 
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+Who = Literal["you", "them"]
+
+MAX_CHECKLIST = 4
+MAX_REMEMBER = 5
 
 
 class Promise(BaseModel):
+    text: Line
+    done: bool = False
+    # Who said they would do it.
+    by: Who = "you"
+
+
+class Remember(BaseModel):
+    title: Line
+    detail: str | None = Field(default=None, max_length=300)
+
+
+class ChecklistItem(BaseModel):
     text: Line
     done: bool = False
 
@@ -30,13 +46,25 @@ class PrepLine(BaseModel):
 class PrepQuestion(BaseModel):
     question: str
     answer: str | None = None
+    # Where the answer comes from, in plain words.
+    source: str | None = None
 
 
 class Prep(BaseModel):
     aim: str
     say: list[PrepLine] = Field(default_factory=list)
     they_may_ask: list[PrepQuestion] = Field(default_factory=list)
+    checklist: list[ChecklistItem] = Field(default_factory=list)
     made_at: datetime
+
+
+class PrepIn(BaseModel):
+    """What the user changes on a preparation. Only what is sent changes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    aim: Line | None = None
+    checklist: list[ChecklistItem] | None = Field(default=None, max_length=MAX_CHECKLIST)
 
 
 class Meeting(BaseModel):
@@ -53,6 +81,8 @@ class Meeting(BaseModel):
     notes: str | None = None
     promises: list[Promise] = Field(default_factory=list)
     next_step: str | None = None
+    quote: str | None = None
+    remember: list[Remember] = Field(default_factory=list)
 
     @field_validator("starts_at")
     @classmethod
@@ -87,9 +117,16 @@ class SummaryIn(BaseModel):
     notes: Note
 
 
+class SummaryPromise(BaseModel):
+    text: str
+    by: Who = "you"
+
+
 class Summary(BaseModel):
-    promises: list[str] = Field(default_factory=list)
+    promises: list[SummaryPromise] = Field(default_factory=list)
     next_step: str | None = None
+    quote: str | None = None
+    remember: list[Remember] = Field(default_factory=list)
 
 
 class OutcomeIn(BaseModel):
@@ -98,6 +135,9 @@ class OutcomeIn(BaseModel):
     notes: str = Field(default="", max_length=2000)
     promises: list[Promise] = Field(default_factory=list, max_length=20)
     next_step: str | None = Field(default=None, max_length=300)
+    # Left out, the saved ones are kept.
+    quote: str | None = Field(default=None, max_length=300)
+    remember: list[Remember] | None = Field(default=None, max_length=MAX_REMEMBER)
 
 
 class ReplyIn(BaseModel):

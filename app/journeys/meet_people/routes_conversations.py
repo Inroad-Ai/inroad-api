@@ -17,6 +17,7 @@ from app.pipelines.meet_people.schemas.conversations import (
     Meeting,
     MeetingIn,
     OutcomeIn,
+    PrepIn,
     Reply,
     ReplyIn,
     Summary,
@@ -63,6 +64,18 @@ async def post_prep(
         db, user_id=user_id, goal_id=goal_id, person_id=person_id
     )
     return await conversations.prepare(db, goal=goal, person=person)
+
+
+@router.put("/meeting/prep", response_model=Meeting)
+async def put_prep(
+    goal_id: UUID,
+    person_id: UUID,
+    body: PrepIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> Meeting:
+    _, person = await service.meet_person(db, user_id=user_id, goal_id=goal_id, person_id=person_id)
+    return await conversations.change_prep(db, person=person, body=body)
 
 
 @router.post("/meeting/summary", response_model=Summary, dependencies=_PAID)

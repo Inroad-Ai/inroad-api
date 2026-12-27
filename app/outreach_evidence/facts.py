@@ -8,6 +8,8 @@ from app.outreach_evidence.strength import source_strength
 from app.pipelines.meet_people.models.meet_people import PersonSource
 
 _MAX_FIT_FACTS = 3
+# What a check writes when it found nothing (meet people scoring). Never a fact.
+_NOTHING_FOUND = {"not stated"}
 
 
 def _source_fact(index: int, source: PersonSource) -> Fact:
@@ -26,7 +28,8 @@ def _source_fact(index: int, source: PersonSource) -> Fact:
 def _fit_evidence(person: Person) -> list[str]:
     checks = [c for c in (person.fit_breakdown or []) if isinstance(c, dict)]
     found = [str(c["evidence"]).strip() for c in checks if c.get("evidence")]
-    return [text for text in found if text][:_MAX_FIT_FACTS]
+    real = [t for t in found if t and t.casefold().rstrip(".") not in _NOTHING_FOUND]
+    return real[:_MAX_FIT_FACTS]
 
 
 def build_facts(

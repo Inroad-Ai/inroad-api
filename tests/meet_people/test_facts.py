@@ -103,20 +103,6 @@ async def test_the_profile_block_has_no_email_or_phone():
     assert "example.com" not in block and "1234567" not in block and "Nadia" not in block
 
 
-async def test_open_to_talk_is_an_exact_quote_or_nothing():
-    said = omar(
-        context="Bio: I build sensors. Happy to chat about air quality.",
-        links=SourcingPersonLinks(github="https://github.com/omar"),
-    )
-
-    found = common_ground.open_to_talk(said)
-
-    assert found == OpenToTalk(
-        quote="Happy to chat about air quality.", source_url="https://github.com/omar"
-    )
-    assert common_ground.open_to_talk(omar()) is None
-
-
 async def test_sourcings_contact_link_and_quote_are_taken():
     found = person("Sara Malik") | {
         "links": {"contact": "https://x.io/contact"},

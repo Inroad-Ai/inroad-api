@@ -152,7 +152,7 @@ def prompt(
             '\n- "subject": does their own data relate to WHY the user wants to meet, such as '
             "something\n  they built, did or said about it?"
         )
-        subject_shape = ' "subject": {{...}},'
+        subject_shape = ' "subject": {...},'
     shared, shared_shape, about_user = "", "", ""
     if me:
         shared = (
@@ -397,9 +397,10 @@ async def score(
             if given is not None
             else common_ground.from_code(person, me, plan)
         )
-        person.open_to_talk = common_ground.open_to_talk(person)
         person.fit, person.fit_breakdown = fit_from(checks, active)
-        if person.fit < MIN_FIT and not keep_all:
+        # The reason to meet never makes up for the wrong role.
+        wrong_role = checks["role"].result == "no"
+        if (person.fit < MIN_FIT or wrong_role) and not keep_all:
             logger.info(
                 "meet people low fit",
                 extra={"fit": person.fit, **{c: checks[c].result for c in CRITERIA}},

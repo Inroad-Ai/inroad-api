@@ -8,9 +8,10 @@ import pytest
 
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.meet_people.schemas.meet import Candidate
-from app.pipelines.meet_people.schemas.sourcing import SourcingPersonSource
+from app.pipelines.meet_people.schemas.sourcing import SourcingPersonSource, SourcingPlan
 from app.pipelines.meet_people.services import gates, scoring
 from app.pipelines.meet_people.services.gates import Known
+from tests.meet_people.fakes import FakeModel
 
 pytestmark = pytest.mark.asyncio
 
@@ -57,6 +58,20 @@ async def test_the_reason_adds_thirty_points_of_the_sum():
     assert breakdown[-1].criterion == "subject"
 
 
+async def test_the_reason_never_makes_up_for_the_wrong_role():
+    model = FakeModel()
+    model.checks = {"Omar Ali": {"role": "no"}}
+    omar = candidate("Omar Ali", "Omar Ali tests air quality sensors.", place="Karachi")
+    sara = candidate("Sara Malik", "Sara Malik builds air quality sensors.", place="Karachi")
+    plan = SourcingPlan(topics=["air quality"])
+    removed: Counter[str] = Counter()
+
+    kept = await scoring.score(model, INTENT, [omar, sara], plan, removed, [])
+
+    assert omar.fit >= scoring.MIN_FIT
+    assert [p.name for p in kept] == ["Sara Malik"] and removed["low_fit"] == 1
+
+
 async def test_the_models_reason_needs_evidence_from_the_persons_data():
     person = candidate("Omar Ali", "Omar Ali builds air monitors.", title="Founder")
 
@@ -69,7 +84,7 @@ async def test_the_models_reason_needs_evidence_from_the_persons_data():
 
 async def test_the_prompt_asks_about_the_reason():
     text = scoring.prompt(INTENT, [candidate("Omar Ali", "Omar Ali.")], None)
-    assert '"subject"' in text
+    assert '"subject": {...},' in text
     assert '"subject"' not in scoring.prompt(
         MeetPeopleIntent(who="Founders"), [candidate("Omar Ali", "Omar Ali.")], None
     )

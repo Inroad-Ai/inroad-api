@@ -9,17 +9,17 @@ import re
 from dataclasses import dataclass, field
 
 from app.models.profile import Profile
-from app.pipelines.meet_people.schemas.meet import Candidate, CommonGround, OpenToTalk
+from app.pipelines.meet_people.schemas.meet import Candidate, CommonGround
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
 from app.schemas.resume import ResumeParseResult
 
 MAX_COMMON = 3
+MAX_QUOTE = 300
 MAX_SKILLS = 20
 MAX_WORK = 4
 MAX_EDUCATION = 3
 MAX_TEXT = 160
 MAX_PAIR = 80
-MAX_QUOTE = 300
 KINDS = ("same_problem", "same_place", "same_school", "same_work", "you_can_help")
 
 _EMAIL = re.compile(r"\S+@\S+")
@@ -33,12 +33,6 @@ _GLUE = frozenset(
         "studied", "live", "lives", "based", "help", "them", "could", "about",
     }
 )  # fmt: skip
-_INVITES = re.compile(
-    r"(happy to (?:chat|talk|connect|hear|help|meet)|feel free to (?:reach|contact|message|email)"
-    r"|open to (?:coffee )?(?:chats|talking|conversations)|dms? (?:are )?(?:always )?open"
-    r"|reach out to me|always up for a (?:chat|coffee))",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -232,17 +226,3 @@ def from_code(person: Candidate, me: ProfileFacts, plan: SourcingPlan | None) ->
                 )
             )
     return found[:MAX_COMMON]
-
-
-def open_to_talk(person: Candidate) -> OpenToTalk | None:
-    """Sourcing's quote, else a sentence of the person's own context that says
-    so in plain words. Never inferred."""
-    if person.open_to_talk is not None:
-        return person.open_to_talk
-    url = person.links.github or (person.sources[0].url if person.sources else None)
-    if not url:
-        return None
-    for line in re.split(r"\n|(?<=[.!?])\s", person.context or ""):
-        if _INVITES.search(line):
-            return OpenToTalk(quote=line.strip().lstrip("- ")[:MAX_QUOTE], source_url=url)
-    return None

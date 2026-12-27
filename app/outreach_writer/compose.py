@@ -63,7 +63,9 @@ async def compose_message(
         answer = checker.tidy(
             await provider.generate_structured(base + note, WriterAnswer, instructions=rules)
         )
-        reason = checker.check(answer, pack, known=sender_context)
+        reason = checker.check(
+            answer, pack, known=sender_context, person_name=person_name, org=org or ""
+        )
         if reason is None:
             return render(answer, person_name=person_name, sender_name=sender_name)
         logger.warning("outreach draft rejected: %s", reason)

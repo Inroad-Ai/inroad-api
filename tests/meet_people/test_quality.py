@@ -609,6 +609,118 @@ def test_every_fit_comes_with_one_reason_per_check(active):
     assert max(possible) == 100 and min(possible) == 0
 
 
+async def test_a_reason_the_model_gave_to_too_many_people_is_dropped_from_all():
+    """A reason the model gives to three people in one run reads as a template:
+    nobody keeps it. A reason given to two people still stands."""
+    me = ProfileFacts(
+        location="Karachi",
+        skills=("cloud infrastructure", "kubernetes"),
+        summary="Head of platform in cloud infrastructure.",
+    )
+    people = [
+        candidate(
+            f"Person {i}",
+            f"Person {i} runs cloud infrastructure at a Karachi fintech.",
+            title="Head of Product",
+            org=f"Firm{i}",
+            place="Karachi",
+            context="They talk about cloud infrastructure and kubernetes.",
+        )
+        for i in range(1, 4)
+    ]
+    model = Answers(
+        *[
+            Score(
+                n=i,
+                role=Check(result="match", evidence="Head of Product"),
+                field=Check(result="match", evidence="fintech"),
+                place=Check(result="match", evidence="Karachi"),
+                why="",
+                common_ground=[
+                    {
+                        "kind": "same_problem",
+                        "yours": "cloud infrastructure",
+                        "theirs": "cloud infrastructure",
+                        "text": "You both work on cloud infrastructure.",
+                    }
+                ],
+            )
+            for i in range(1, 4)
+        ],
+    )
+
+    kept = await scoring.score(model, FINTECH_KARACHI, people, FINTECH_PLAN, Counter(), [], me=me)
+
+    assert len(kept) == 3
+    # Nobody keeps the repeated reason.
+    assert all(p.common_ground == [] for p in kept)
+
+
+async def test_a_one_word_filler_topic_is_never_kept_as_a_reason():
+    """A one-word topic too generic to carry meaning (AI, tech) is dropped even
+    when it clears the two-sided check, because it reads as filler."""
+    me = ProfileFacts(location="Berlin", skills=("ai",), summary="I work on AI.")
+    anna = candidate(
+        "Anna Tester",
+        "Anna Tester, AI researcher in Berlin.",
+        title="Researcher",
+        org="Lab",
+        place="Berlin",
+        context="Works on AI and machine learning.",
+    )
+    model = Answers(
+        Score(
+            n=1,
+            role=Check(result="match", evidence="Researcher"),
+            field=Check(result="match", evidence="AI"),
+            place=Check(result="match", evidence="Berlin"),
+            why="",
+            common_ground=[
+                {"kind": "same_problem", "yours": "AI", "theirs": "AI", "text": "Both AI."}
+            ],
+        ),
+    )
+
+    kept = await scoring.score(
+        model,
+        MeetPeopleIntent(who="Researchers", where=["Berlin"]),
+        [anna],
+        SourcingPlan(roles=["Researcher"], topics=["AI"], places=["Berlin"]),
+        Counter(),
+        [],
+        me=me,
+    )
+
+    # Code may still add a same-place match, but the filler AI topic is not kept.
+    assert kept == [anna]
+    assert all(g.theirs.lower() != "ai" for g in anna.common_ground)
+
+
+async def test_code_reasons_are_always_merged_in_even_when_the_model_gave_none():
+    """When the model does not surface any shared ground, code's own place, school
+    and skill matches still show up on the person."""
+    me = ProfileFacts(location="Karachi", skills=("Python",))
+    hina = candidate(
+        "Hina Raza",
+        "Hina Raza, Head of Product at SadaPay, a Karachi fintech.",
+        title="Head of Product",
+        org="SadaPay",
+        place="Karachi",
+    )
+    # Model answers scores but hands back an empty common_ground list.
+    model = Answers(
+        checks(role=("match", "Head of Product"), field=("match", "fintech"),
+               place=("match", "Karachi")),
+    )  # fmt: skip
+
+    kept = await scoring.score(model, FINTECH_KARACHI, [hina], FINTECH_PLAN, Counter(), [], me=me)
+
+    assert kept == [hina]
+    # Code added a same-place reason, so Hina has common ground after all.
+    kinds = [g.kind for g in hina.common_ground]
+    assert "same_place" in kinds
+
+
 async def test_a_full_match_without_any_common_ground_is_capped_below_strong():
     """A role + field + place match on its own does not read as a strong fit:
     without a real reason to meet, the person is held in the good band."""

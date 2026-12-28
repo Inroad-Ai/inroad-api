@@ -6,13 +6,15 @@ take to answer, who was left out, and what to do next. Reads only from
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Any, get_args
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import settings as settings_db
 from app.models.person import Person
 from app.models.person_outcome import PersonOutcome
 from app.schemas.meet_report import (
@@ -23,11 +25,17 @@ from app.schemas.meet_report import (
     ReportResponseTime,
     ReportTotals,
     ReportWeek,
+    Weekday,
 )
 
 WINDOW_DAYS = 90
 MAX_RESPONSE_TIMES = 8
 MAX_LEFT_OUT = 6
+# Fewer messages than this say nothing about a day or a reason.
+MIN_SENT = 3
+MIN_ANSWERED = 2
+MIN_LEFT_OUT = 5
+WEEKDAYS: tuple[Weekday, ...] = get_args(Weekday)
 
 REASON_LABELS: dict[str, str] = {
     "same_problem": "Same problem",
@@ -37,8 +45,15 @@ REASON_LABELS: dict[str, str] = {
     "you_can_help": "You can help them",
 }
 
+HEADLINES: dict[str, str] = {
+    "same_problem": "you work on the same problem",
+    "same_place": "you live in the same city",
+    "same_school": "you went to the same school",
+    "same_work": "you do the same work",
+    "you_can_help": "you can help them",
+}
+
 LEFT_OUT_LABELS: dict[str, str] = {
-    "wrong_person": "Wrong person",
     "bounced": "Email bounced",
     "no_reply": "Never answered",
     "dismissed": "You left them out",
@@ -113,14 +128,21 @@ def _response_times(people: list[Person]) -> list[ReportResponseTime]:
     return rows[:MAX_RESPONSE_TIMES]
 
 
+def _turned_down(person: Person) -> bool:
+    """What the People page lists under Not relevant."""
+    return person.outcome == "wrong_person"
+
+
 def _left_out(people: list[Person], outcomes: list[PersonOutcome]) -> list[ReportLeftOut]:
     """Why people are out of the pipeline: a per-reason count, biggest first."""
     counts: Counter[str] = Counter()
     for person in people:
-        if person.stage == "closed":
+        if _turned_down(person) or person.stage == "closed":
             counts["dismissed"] += 1
     for outcome in outcomes:
-        counts[outcome.outcome] += 1
+        # The log keeps a turned down person after the user brings them back.
+        if outcome.outcome != "wrong_person":
+            counts[outcome.outcome] += 1
     rows = sorted(counts.items(), key=lambda row: (-row[1], row[0]))
     return [
         ReportLeftOut(
@@ -133,58 +155,101 @@ def _left_out(people: list[Person], outcomes: list[PersonOutcome]) -> list[Repor
     ]
 
 
+def _best_reason(reasons: list[ReportReason]) -> ReportReason | None:
+    """The reason with the highest share of answers, among those tried often
+    enough to compare; the most used one on a tie."""
+    enough = [r for r in reasons if r.answered > 0 and r.sent >= MIN_SENT]
+    return max(enough, key=lambda r: (r.answered / r.sent, r.sent), default=None)
+
+
+def _best_day(people: list[Person], zone: tzinfo) -> tuple[int, str] | None:
+    """The weekday that got a higher share of answers than the other days, and
+    the counts that show it. None when there is too little to compare."""
+    sent: Counter[int] = Counter()
+    answered: Counter[int] = Counter()
+    for person in people:
+        if person.contacted_at is None:
+            continue
+        day = person.contacted_at.astimezone(zone).weekday()
+        sent[day] += 1
+        answered[day] += person.replied_at is not None
+    enough = [d for d in sent if sent[d] >= MIN_SENT and answered[d] >= MIN_ANSWERED]
+    if not enough:
+        return None
+    best = max(enough, key=lambda d: (answered[d] / sent[d], sent[d], -d))
+    other_sent = sent.total() - sent[best]
+    other_answered = answered.total() - answered[best]
+    if other_sent < MIN_SENT or answered[best] / sent[best] <= other_answered / other_sent:
+        return None
+    return best, (
+        f"{answered[best]} of {sent[best]} people you wrote to on a "
+        f"{WEEKDAYS[best].capitalize()} answered. On other days it was "
+        f"{other_answered} of {other_sent}."
+    )
+
+
 def _headline(sent: int, answered: int, reasons: list[ReportReason]) -> str:
     """One sub-line under the big fraction, in product voice."""
     if sent == 0:
         return "Nobody has been written to yet."
     if answered == 0:
         return "Nobody has answered yet. Keep writing; the first answers take time."
-    top = next((r for r in reasons if r.answered > 0), None)
-    if top is None:
+    top = _best_reason(reasons)
+    if top is None or top.kind not in HEADLINES:
         return "People answered. We did not see one shared reason drive it."
-    return f"People answer most when {top.label.lower()}."
+    return f"People answer most when {HEADLINES[top.kind]}."
 
 
-def _actions(
-    sent: int, answered: int, reasons: list[ReportReason], left_out: list[ReportLeftOut]
-) -> list[ReportAction]:
+def _actions(people: list[Person], reasons: list[ReportReason], zone: tzinfo) -> list[ReportAction]:
     """Product-voice cards under the charts. Only ones the data supports."""
     out: list[ReportAction] = []
-    strong = next((r for r in reasons if r.answered > 0 and r.kind == "you_can_help"), None)
-    if strong:
+    top = _best_reason(reasons)
+    if top and top.kind == "you_can_help":
         out.append(
             ReportAction(
                 kind="offer_help",
                 title="Offer help first",
-                detail="People you can help answered most.",
+                detail=f"{top.answered} of {top.sent} people you can help answered.",
                 button_text="Show who I can help",
             )
         )
-    if answered >= 2:
+    best_day = _best_day(people, zone)
+    if best_day:
+        day = WEEKDAYS[best_day[0]]
         out.append(
             ReportAction(
-                kind="send_tuesdays",
-                title="Try Tuesday mornings",
-                detail="Your answered messages lean to early-week sends.",
-                button_text="Send on Tuesdays",
+                kind="send_day",
+                title=f"Write on a {day.capitalize()}",
+                detail=best_day[1],
+                button_text=f"Send on {day.capitalize()}s",
+                day=day,
             )
         )
-    heavy_dismissed = next(
-        (row for row in left_out if row.reason == "dismissed" and row.count >= 5), None
-    )
-    if heavy_dismissed:
+    turned_down = sum(_turned_down(p) for p in people)
+    if turned_down >= MIN_LEFT_OUT:
         out.append(
             ReportAction(
                 kind="review_dismissed",
                 title="Revisit who you left out",
                 detail=(
-                    f"You left out {heavy_dismissed.count} people recently. A quick second "
+                    f"You left out {turned_down} people recently. A quick second "
                     "look can find a good one."
                 ),
                 button_text="See left out",
             )
         )
     return out
+
+
+async def _zone(db: AsyncSession, user_id: UUID) -> tzinfo:
+    """The user's own time zone, so a late send counts on the day it was for them."""
+    row = await settings_db.get_settings_by_user_id(db, user_id=user_id)
+    if row is None:
+        return UTC
+    try:
+        return ZoneInfo(row.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return UTC
 
 
 async def report(
@@ -226,5 +291,5 @@ async def report(
         reasons_working=reasons,
         response_times=_response_times(people),
         left_out=left_out,
-        actions=_actions(len(sent_dates), len(answered_dates), reasons, left_out),
+        actions=_actions(people, reasons, await _zone(db, user_id)),
     )

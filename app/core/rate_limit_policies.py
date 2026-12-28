@@ -21,9 +21,6 @@ LOGIN_PER_EMAIL = RateLimit("login:email", limit=10, window_seconds=15 * _MINUTE
 # Each request sends a real email: low, so nobody can flood an inbox.
 AUTH_EMAIL_PER_EMAIL = RateLimit("auth-email:email", limit=3, window_seconds=_HOUR)
 
-# Keeps a session alive, so set well above what a shared office would reach.
-AUTH_SESSION_PER_IP = RateLimit("auth-session:ip", limit=600, window_seconds=15 * _MINUTE)
-
 # Every signed-in request that changes something (core/auth.py). One a second,
 # so only a script reaches it; routes that cost money have lower limits below.
 WRITE_PER_USER = RateLimit("write:user", limit=3600, window_seconds=_HOUR)

@@ -78,14 +78,14 @@ class UnreadableResume(AppError):
 
 
 class ResumeTooLarge(AppError):
-    def __init__(self, size: int, limit: int = MAX_RESUME_BYTES) -> None:
+    def __init__(self, limit: int = MAX_RESUME_BYTES) -> None:
         super().__init__(
             "resume_too_large",
-            f"That file is {size // (1024 * 1024)}MB. The limit is "
-            f"{limit // (1024 * 1024)}MB. Export it again without "
-            "images, or save it as a text file.",
+            # Not the file's size: routes read only just past the limit.
+            f"That file is over the {limit // (1024 * 1024)}MB limit. Export it again "
+            "without images, or save it as a text file.",
             status_code=413,
-            details={"size": size, "limit": limit},
+            details={"limit": limit},
         )
 
 
@@ -110,7 +110,7 @@ def extract_text(
     Never returns an empty string: the caller can't tell that apart from a
     resume that legitimately said nothing."""
     if len(data) > max_bytes:
-        raise ResumeTooLarge(len(data), max_bytes)
+        raise ResumeTooLarge(max_bytes)
 
     formats = formats if formats is not None else RESUME_FORMATS
     media_type = resolve_media_type(content_type, filename)

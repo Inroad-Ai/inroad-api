@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core import rate_limit
 from app.core.body_limit import MAX_BODY_BYTES
-from app.core.rate_limit_policies import WRITE_PER_USER
+from app.core.rate_limit_policies import MATCH_PER_USER, WRITE_PER_USER
 from app.core.security import create_access_token
 from app.main import app
 from app.utils.resume_text import DOCX_CONTENT_TYPE, UnreadableResume, extract_text
@@ -81,11 +81,21 @@ def test_one_person_cannot_write_without_end(rate_limit_store):
     assert other.status_code != 429
 
 
-@pytest.mark.parametrize("path", ["/api/auth/refresh", "/api/auth/logout"])
-def test_session_routes_are_limited_by_address(path, rate_limit_store):
+def test_refreshing_a_session_is_not_limited_by_address(rate_limit_store):
+    """The web server refreshes for everyone, so one address is many people."""
     client = TestClient(app, raise_server_exceptions=False)
-    client.post(path, json={})
-    assert any("auth-session:ip" in key for key in rate_limit_store.counts)
+    client.post("/api/auth/refresh", json={"refresh_token": "nope"})
+    assert rate_limit_store.counts == {}
+
+
+def test_resuming_a_project_spends_the_match_allowance(rate_limit_store):
+    user = uuid.uuid4()
+    headers = {"Authorization": f"Bearer {create_access_token(user)}"}
+    key = rate_limit._key(MATCH_PER_USER, str(user))
+    rate_limit_store.counts[key], rate_limit_store.ttl[key] = MATCH_PER_USER.limit, 60
+    client = TestClient(app, raise_server_exceptions=False)
+    refused = client.post(f"/api/projects/{uuid.uuid4()}/resume", headers=headers)
+    assert refused.status_code == 429
 
 
 async def test_a_refusal_is_logged_with_its_code_and_no_content(client, caplog):

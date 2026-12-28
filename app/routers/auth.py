@@ -16,7 +16,6 @@ from app.core.rate_limit import enforce, limit_by_ip, limit_by_user, normalized_
 from app.core.rate_limit_policies import (
     AUTH_EMAIL_PER_EMAIL,
     AUTH_EMAIL_PER_IP,
-    AUTH_SESSION_PER_IP,
     AUTH_TOKEN_PER_IP,
     CHANGE_PASSWORD_PER_USER,
     DELETE_ACCOUNT_PER_USER,
@@ -205,21 +204,13 @@ async def delete_account(
     return MessageResponse(detail="Your account has been deleted.")
 
 
-@router.post(
-    "/refresh",
-    response_model=RefreshResponse,
-    dependencies=[Depends(limit_by_ip(AUTH_SESSION_PER_IP))],
-)
+@router.post("/refresh", response_model=RefreshResponse)
 async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_db)) -> RefreshResponse:
     access_token = await auth_service.refresh(db, refresh_token=body.refresh_token)
     return RefreshResponse(access_token=access_token)
 
 
-@router.post(
-    "/logout",
-    response_model=MessageResponse,
-    dependencies=[Depends(limit_by_ip(AUTH_SESSION_PER_IP))],
-)
+@router.post("/logout", response_model=MessageResponse)
 async def logout(body: LogoutRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
     await auth_service.logout(db, refresh_token=body.refresh_token)
     return MessageResponse(detail="Logged out")

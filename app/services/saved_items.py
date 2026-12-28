@@ -43,6 +43,7 @@ async def save(
         raise AppError(
             "not_followable", "Only people and communities are followed.", status_code=422
         )
+    await saved_db.lock_user_saves(db, user_id=user_id)
     if await saved_db.count(db, user_id=user_id) >= MAX_SAVED_PER_USER and not (
         await saved_db.exists(db, user_id=user_id, kind=kind, key=key, relation=body.relation)
     ):

@@ -264,6 +264,13 @@ async def test_job_writes_a_company_row_and_a_name_for_a_work_email(
         ("github", "succeeded"),
         ("gravatar", "succeeded"),
     ]
+    assert steps[0].output == {"rows": 1, "keys": ["company"]}
+    assert [(s.key, s.state, s.keys) for s in out.sources] == [
+        ("google", "found", ["name"]),
+        ("company_site", "found", ["company"]),
+        ("github", "nothing", []),
+        ("gravatar", "nothing", []),
+    ]
 
 
 async def test_free_mail_address_never_reaches_sourcing(
@@ -310,6 +317,147 @@ async def test_a_source_that_times_out_is_recorded_and_the_lookup_still_finishes
     assert [(s.status, s.error) for s in steps][0] == ("failed", "timed_out")
     out = await drafts.get_draft(db_session, user_id=user_id)
     assert out is not None and out.lookup_status == "nothing"
+
+
+async def test_each_source_saves_its_rows_while_the_lookup_still_runs(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    user_id = await _user_with_draft(db_session, google_name="Ada Lovelace")
+    monkeypatch.setattr(lookup, "build_client", lambda: sourcing(profile_ok))
+    seen = []
+
+    async def gravatar_read(http, email):
+        seen.append(await drafts.get_draft(db_session, user_id=user_id))
+        return []
+
+    monkeypatch.setattr(gravatar, "read", gravatar_read)
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    mid = seen[0]
+    assert mid.lookup_status == "pending" and mid.name == "Ada Lovelace"
+    assert [(r.key, r.value) for r in mid.rows] == [("company", "Acme Robotics")]
+    assert [(s.key, s.state, s.keys) for s in mid.sources] == [
+        ("google", "found", ["name"]),
+        ("company_site", "found", ["company"]),
+        ("github", "nothing", []),
+        ("gravatar", "reading", []),
+    ]
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and out.lookup_status == "thin"
+    assert [(s.key, s.state) for s in out.sources][-1] == ("gravatar", "nothing")
+
+
+async def test_a_timed_out_source_shows_nothing_and_the_rest_still_run(
+    db_session, queue, session_for_jobs, monkeypatch
+):
+    user_id = await _user_with_draft(db_session)
+    monkeypatch.setattr(settings, "onboarding_lookup_timeout_seconds", 0.5)
+
+    async def slow(client, domain):
+        await asyncio.sleep(5)
+
+    def handler(request):
+        if request.url.host == "api.gravatar.com":
+            return httpx.Response(200, json=GRAVATAR)
+        return nothing_public(request)
+
+    monkeypatch.setattr(domain_site, "read", slow)
+    monkeypatch.setattr(lookup, "build_client", lambda: sourcing(profile_ok))
+    monkeypatch.setattr(lookup, "build_http", lambda: public_web(handler))
+    monkeypatch.setattr(lookup, "build_public_web", lambda: public_web(nothing_public))
+    await lookup_job.onboarding_lookup_job({}, queue[0][1], str(user_id))
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and out.lookup_status == "found"
+    states = {s.key: (s.state, s.keys) for s in out.sources}
+    assert states["company_site"] == ("nothing", [])
+    assert states["github"] == ("nothing", [])
+    assert states["gravatar"] == ("found", ["name", "github", "website"])
+    assert states["personal_site"] == ("nothing", [])
+    assert [s.key for s in out.sources] == ["company_site", "github", "gravatar", "personal_site"]
+
+
+async def _step(db_session, run_id: UUID, name: str, status: str | None = None, output=None):
+    step = await pipeline_step_db.start_step(db_session, pipeline_run_id=run_id, step_name=name)
+    if status is not None:
+        await pipeline_step_db.finish_step(
+            db_session, step_id=step.id, status=status, output=output
+        )
+
+
+async def test_sources_follow_the_lookup_steps(db_session, queue):
+    user_id = await _user_with_draft(db_session, google_name="Ada Lovelace")
+    run_id = UUID(queue[0][1])
+    await _step(db_session, run_id, "company_site")
+    await _step(db_session, run_id, "github", "succeeded", {"rows": 2, "keys": ["x", "website"]})
+    await _step(db_session, run_id, "gravatar", "succeeded", {"rows": 0, "keys": []})
+    await _step(db_session, run_id, "personal_site", "failed")
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+
+    assert out is not None
+    assert [(s.key, s.state, s.keys) for s in out.sources] == [
+        ("google", "found", ["name"]),
+        ("company_site", "reading", []),
+        ("github", "found", ["x", "website"]),
+        ("gravatar", "nothing", []),
+        ("personal_site", "nothing", []),
+    ]
+
+
+async def test_a_step_saved_before_keys_were_kept_still_shows_found(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _step(db_session, UUID(queue[0][1]), "github", "succeeded", {"rows": 1})
+    out = await drafts.get_draft(db_session, user_id=user_id)
+    assert out is not None and ("github", "found", []) in [
+        (s.key, s.state, s.keys) for s in out.sources
+    ]
+
+
+async def test_sources_wait_only_for_what_will_run(db_session, queue, monkeypatch):
+    monkeypatch.setattr(lookup, "build_client", lambda: sourcing(profile_ok))
+    work = await _user_with_draft(db_session, email="ada@acme.test")
+    free = await _user_with_draft(db_session, email="bo@gmail.com")
+
+    async def states(user_id):
+        out = await drafts.get_draft(db_session, user_id=user_id)
+        assert out is not None and out.lookup_status == "pending"
+        return [(s.key, s.state) for s in out.sources]
+
+    assert await states(work) == [
+        ("company_site", "waiting"),
+        ("github", "waiting"),
+        ("gravatar", "waiting"),
+    ]
+    assert await states(free) == [("github", "waiting"), ("gravatar", "waiting")]
+    monkeypatch.setattr(lookup, "build_client", lambda: None)
+    assert await states(work) == [("github", "waiting"), ("gravatar", "waiting")]
+    monkeypatch.setattr(settings, "onboarding_person_lookup_enabled", False)
+    assert await states(work) == []
+
+
+async def test_a_finished_lookup_leaves_out_sources_that_never_ran(db_session, queue):
+    user_id = await _user_with_draft(db_session, email="ada@acme.test")
+    await _step(db_session, UUID(queue[0][1]), "company_site", "succeeded", {"rows": 0})
+    await _found(db_session, user_id)
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+
+    assert out is not None and out.lookup_status == "found"
+    assert [(s.key, s.state) for s in out.sources] == [("company_site", "nothing")]
+
+
+async def test_a_step_left_reading_by_a_dead_lookup_shows_nothing(db_session, queue):
+    user_id = await _user_with_draft(db_session)
+    await _step(db_session, UUID(queue[0][1]), "company_site")
+    await pipeline_run_db.mark_finished(
+        db_session, run_id=UUID(queue[0][1]), status="failed", error="x", error_code="internal"
+    )
+
+    out = await drafts.get_draft(db_session, user_id=user_id)
+
+    assert out is not None and out.lookup_status == "failed"
+    assert [(s.key, s.state) for s in out.sources] == [("company_site", "nothing")]
 
 
 async def test_a_retried_job_finds_the_run_claimed_and_does_nothing(
@@ -949,6 +1097,8 @@ async def test_a_site_without_html_or_a_description_gives_nothing():
 
 async def test_pasted_github_link_fills_rows_and_about_from_the_profile():
     def handler(request):
+        if request.url.path == "/users/ada/social_accounts":
+            return httpx.Response(200, json=[])
         assert request.url.path == "/users/ada"
         return httpx.Response(
             200,
@@ -1163,6 +1313,8 @@ async def test_lookup_reads_the_site_for_role_and_employer(
     rows = {r.key: r for r in out.rows}
     assert rows["company"].value == "Analytical Engines"
     assert rows["role"].source_name == "Your website"
+    site = next(s for s in out.sources if s.key == "personal_site")
+    assert site.state == "found" and {"role", "company"} <= set(site.keys)
 
 
 async def test_a_failing_model_keeps_the_site_description(

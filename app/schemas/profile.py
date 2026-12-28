@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -106,11 +107,25 @@ def known_places(values: list[str] | None) -> list[str] | None:
     return kept
 
 
+_PHOTO_HOSTS = frozenset({"avatars.githubusercontent.com", "gravatar.com", "www.gravatar.com"})
+
+
 class ProfileUpsert(BaseModel):
     first_name: str = Field(min_length=1, max_length=200)
     last_name: str = Field(min_length=1, max_length=200)
     email: EmailStr
     phone: str | None = Field(default=None, min_length=1, max_length=50)
+    headline: str | None = Field(
+        default=None, max_length=200, description="Omit to keep the saved value; null clears it."
+    )
+    company: str | None = Field(
+        default=None, max_length=200, description="Omit to keep the saved value; null clears it."
+    )
+    photo_url: str | None = Field(
+        default=None,
+        max_length=500,
+        description="A GitHub or Gravatar picture. Omit to keep the saved one; null removes it.",
+    )
     location: str | None = Field(default=None, max_length=200)
     linkedin_url: str | None = Field(default=None, max_length=500)
     github_url: str | None = Field(default=None, max_length=500)
@@ -173,6 +188,17 @@ class ProfileUpsert(BaseModel):
         default=None, description="Omit to keep the saved list; send [] to clear it."
     )
 
+    @field_validator("photo_url")
+    @classmethod
+    def _picture_host(cls, value: str | None) -> str | None:
+        # The browser loads this address, so only the two sites we read pictures from.
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme != "https" or (parts.hostname or "") not in _PHOTO_HOSTS:
+            raise ValueError("photo_url must be a GitHub or Gravatar picture")
+        return value
+
     @field_validator("specialties")
     @classmethod
     def _specialties(cls, values: list[str] | None) -> list[str] | None:
@@ -205,6 +231,9 @@ class ProfileOut(BaseModel):
     last_name: str
     email: str
     phone: str | None
+    headline: str | None = None
+    company: str | None = None
+    photo_url: str | None = None
     location: str | None
     linkedin_url: str | None
     github_url: str | None

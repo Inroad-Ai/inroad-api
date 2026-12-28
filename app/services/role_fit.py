@@ -103,11 +103,16 @@ def of_targeted_kind(profile: ProfileSnapshot, postings: list[RolePosting]) -> l
     ]
 
 
-def is_old(posting: RolePosting | SourcingDiscoveredPosting, now: datetime | None = None) -> bool:
+def is_old(
+    posting: RolePosting | SourcingDiscoveredPosting,
+    now: datetime | None = None,
+    *,
+    max_age: timedelta = MAX_AGE,
+) -> bool:
     """No date says nothing, so an undated posting is never old."""
     if posting.posted_at is None:
         return False
-    return (now or datetime.now(UTC)) - posting.posted_at > MAX_AGE
+    return (now or datetime.now(UTC)) - posting.posted_at > max_age
 
 
 def old_roles(postings: list[RolePosting]) -> int:

@@ -73,7 +73,7 @@ def test_a_file_over_the_size_limit_is_a_413_with_a_way_forward(client):
     error = response.json()["error"]
     assert response.status_code == 413
     assert error["code"] == "resume_too_large"
-    assert "25MB" in error["message"]
+    assert "20MB" in error["message"]
     assert "save it as a text file" in error["message"]
 
 

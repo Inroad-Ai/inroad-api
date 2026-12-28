@@ -47,11 +47,12 @@ async def compose_message(
     style: str = "",
     step: int = 0,
     earlier: str = "",
+    job: str = "",
 ) -> DraftedOutreach:
     """One message core, checked in code and repaired with the reason up to
     MAX_TRIES times, then rendered for each channel. Raises rather than
     returning a draft that breaks the rules. `step` above 0 writes a follow-up
-    to the `earlier` messages."""
+    to the `earlier` messages. `job` is the open job the message must name."""
     rules = instructions(purpose=purpose, angle=choose_angle(pack), step=step)
     base = user_message(
         facts=facts_section(person_name, org, pack),
@@ -64,7 +65,12 @@ async def compose_message(
             await provider.generate_structured(base + note, WriterAnswer, instructions=rules)
         )
         reason = checker.check(
-            answer, pack, known=sender_context, person_name=person_name, org=org or ""
+            answer,
+            pack,
+            known=sender_context,
+            person_name=person_name,
+            org=org or "",
+            job=job,
         )
         if reason is None:
             return render(answer, person_name=person_name, sender_name=sender_name)

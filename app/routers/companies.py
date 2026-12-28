@@ -19,6 +19,7 @@ from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import (
     CONTACT_SEARCH_PER_USER,
+    JOB_PEOPLE_PER_USER,
     RESEARCH_PER_USER,
 )
 from app.core.settings import settings
@@ -41,10 +42,13 @@ from app.schemas.company import (
     StageUpdate,
 )
 from app.schemas.funded import RecentlyFundedOut
+from app.schemas.job_match import Workplace
+from app.schemas.job_people import JobPeopleRun
 from app.schemas.match_rating import RatingIn, RatingOut
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
 from app.services import funded_companies as funded_companies_service
+from app.services import job_people as job_people_service
 from app.services import match_ratings as match_ratings_service
 from app.services import overview_insights as overview_insights_service
 from app.services import people_records as people_records_service
@@ -77,9 +81,11 @@ async def list_companies(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
     search: str | None = Query(
-        default=None, max_length=253, description="Substring match on domain"
+        default=None, max_length=253, description="Part of a job title, company, website or place"
     ),
     stage: CompanyStage | None = Query(default=None),
+    workplace: Workplace | None = Query(default=None),
+    posted_within_days: int | None = Query(default=None, ge=1, le=365),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -93,6 +99,8 @@ async def list_companies(
         page=page,
         page_size=page_size,
         goal_id=goal_id,
+        workplace=workplace,
+        posted_within_days=posted_within_days,
     )
 
 
@@ -392,6 +400,38 @@ async def search_more_contacts(
         db, user_id=user_id, company_id=company_id, goal_id=goal_id
     )
     return await companies_service.get_company_detail(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
+
+
+@router.post(
+    "/{company_id}/people/search",
+    response_model=JobPeopleRun,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(JOB_PEOPLE_PER_USER))],
+)
+async def search_job_people(
+    company_id: UUID,
+    goal_id: UUID = Depends(current_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> JobPeopleRun:
+    """Looks for someone to write to about this job on public pages. No key of the
+    caller's is used. Pressed twice, it is the same search."""
+    return await job_people_service.start(
+        db, user_id=user_id, company_id=company_id, goal_id=goal_id
+    )
+
+
+@router.get("/{company_id}/people/search", response_model=JobPeopleRun | None)
+async def get_job_people_search(
+    company_id: UUID,
+    goal_id: UUID = Depends(current_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> JobPeopleRun | None:
+    """The latest such search for this company; null when there was none."""
+    return await job_people_service.latest(
         db, user_id=user_id, company_id=company_id, goal_id=goal_id
     )
 

@@ -74,14 +74,8 @@ async def _research_or_replace(state: ResearchCandidateInput) -> dict[str, Any]:
         await companies_service.discard_unresearched_match(
             state.db, user_id=state.user_id, goal_id=state.goal_id, company_id=current.company_id
         )
-        company = await companies_service.save_matched_company(
-            state.db,
-            user_id=state.user_id,
-            goal_id=state.goal_id,
-            domain=spare.domain,
-            matched_role_title=spare.matched_role_title,
-            matched_role_url=spare.matched_role_url,
-            matched_posted_text=spare.matched_posted_text,
+        company = await companies_service.save_candidate(
+            state.db, user_id=state.user_id, goal_id=state.goal_id, candidate=spare
         )
         current = state.model_copy(
             update={"company_id": company.id, "candidate": spare, "replaces": current.company_id}

@@ -26,7 +26,7 @@ from app.pipelines.build_search_queries import build_search_queries
 from app.pipelines.company_match_graph import build_save_and_research_graph, match_provider
 from app.pipelines.discover_candidates import discover_candidates
 from app.pipelines.state import CompanyMatchState, MatchCandidate
-from app.services import agent_runs
+from app.services import agent_runs, match_widen
 
 logger = logging.getLogger(__name__)
 
@@ -126,13 +126,15 @@ async def _state(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Compan
     profile = JobSeekerIntent.model_validate(goal.intent)
     if not profile.target_roles:
         raise _NO_ROLES
+    widen = match_widen.asked(run.params)
     return CompanyMatchState(
         db=db,
         provider=match_provider(),
         pipeline_run_id=run.id,
         user_id=user_id,
         goal_id=goal.id,
-        profile=profile,
+        profile=match_widen.profile_for(profile, widen),
+        widen=widen,
     )
 
 

@@ -7,16 +7,17 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Path, Response, status
+from fastapi import APIRouter, Depends, File, Header, Path, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import ASK_PER_USER
+from app.core.rate_limit_policies import ASK_FILE_PER_USER, ASK_PER_USER
 from app.db.session import async_session_factory
-from app.schemas.agents import AskMessageIn, AskResumeIn
-from app.services import agent_capability, agent_workspace, agents_client
+from app.schemas.agents import AskFileOut, AskMessageIn, AskResumeIn
+from app.services import agent_capability, agent_workspace, agents_client, ask_files
 
 router = APIRouter(prefix="/api/ask", tags=["ask"])
 
@@ -26,6 +27,27 @@ _SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": 
 
 def _sse(stream: Any) -> StreamingResponse:
     return StreamingResponse(stream, media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+def get_redis() -> Any:
+    return get_arq_pool()
+
+
+@router.post(
+    "/files",
+    status_code=status.HTTP_201_CREATED,
+    response_model=AskFileOut,
+    dependencies=[Depends(limit_by_user(ASK_FILE_PER_USER))],
+)
+async def attach_file(
+    file: UploadFile = File(...),
+    user_id: UUID = Depends(require_user_id),
+    redis: Any = Depends(get_redis),
+) -> AskFileOut:
+    if not agents_client.available():
+        raise agents_client.AGENTS_UNAVAILABLE
+    data = await file.read(ask_files.MAX_BYTES + 1)
+    return await ask_files.read(redis, user_id=user_id, data=data, filename=file.filename)
 
 
 @router.get("/threads")
@@ -82,6 +104,11 @@ async def send_message(
 ) -> StreamingResponse:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
+    files = (
+        await ask_files.attached(get_redis(), user_id=user_id, file_ids=body.file_ids)
+        if body.file_ids
+        else []
+    )
     viewing = None
     if body.goal_id and body.viewing_id:
         # A session of its own: get_db would hold one for as long as the answer streams.
@@ -100,6 +127,7 @@ async def send_message(
                 "text": body.text,
                 "goal_id": str(body.goal_id) if body.goal_id else None,
                 "viewing": viewing,
+                "files": files,
                 "capability": capability,
             },
         )

@@ -26,6 +26,8 @@ PROFILE = {
     "last_name": "Khan",
     "email": "nadia@example.com",
     "location": "Karachi",
+    "headline": "Sensor maker",
+    "company": "Airlab",
     "skills": ["Rust"],
     "projects": [{"name": "Air sensor"}, {"name": "Search tool"}],
 }
@@ -49,6 +51,7 @@ async def test_the_profile_is_listed_and_one_part_forgotten(db_session, api):  #
     projects = [i for i in body["told"] if i["id"].startswith("project:")]
     after = await api.delete(f"{base}/knows/{projects[0]['id']}")
     await api.delete(f"{base}/knows/location")
+    without_company = await api.delete(f"{base}/knows/company")
     gone = await api.delete(f"{base}/knows/story:{story}")
     again = await api.delete(f"{base}/knows/{projects[0]['id']}")
     name = await api.delete(f"{base}/knows/email")
@@ -61,6 +64,10 @@ async def test_the_profile_is_listed_and_one_part_forgotten(db_session, api):  #
     assert after.status_code == 200 and gone.json()["read"] == []
     assert [p["name"] for p in profile["projects"]] == ["Search tool"]
     assert profile["location"] is None and profile["skills"] == ["Rust"]
+    told = [i["text"] for i in body["told"]]
+    assert "Your headline: Sensor maker" in told and "Your company: Airlab" in told
+    assert without_company.status_code == 200
+    assert profile["company"] is None and profile["headline"] == "Sensor maker"
     assert profile["career_arc"]["roles"][0]["stories"] == []
     assert again.status_code == 409 and name.status_code == 422
 

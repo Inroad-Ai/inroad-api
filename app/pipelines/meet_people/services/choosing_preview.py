@@ -43,6 +43,9 @@ async def preview(
                 before=place.get(p.id, len(before) + 1),
                 after=n,
                 rank=sent.rules.rank(p),
+                rank_before=saved.rank(p),
+                new_here=p.id not in place,
+                signals=sent.rules.signals(p, saved.rules),
             )
             for n, p in enumerate(after, start=1)
         ],

@@ -6,10 +6,15 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import async_session_factory
-from app.jobs.pipeline_job import run_pipeline_job
+from app.jobs.pipeline_job import HANDED_OFF, run_pipeline_job
 from app.pipelines.founder_customers.graph.build import build_founder_customers_graph
 from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.services import agent_stages, founder_runs, founder_search
+from app.pipelines.founder_customers.services import (
+    agent_stages,
+    founder_runs,
+    founder_search,
+    search_stop,
+)
 from app.services import agent_handoff
 
 
@@ -37,9 +42,14 @@ async def find_customers_job(ctx: dict[str, Any], run_id: str, user_id: str, goa
                 profile=profile,
             )
             await build_founder_customers_graph().ainvoke(state)
+        except Exception:
+            await db.rollback()
+            if not await search_stop.is_stopped(db, run_uuid):
+                raise
         finally:
             await sourcing.aclose()
-        return None
+        # A stopped run has already ended: HANDED_OFF leaves its row as it is.
+        return HANDED_OFF if await search_stop.is_stopped(db, run_uuid) else None
 
     await run_pipeline_job("find_customers_job", run_uuid, work)
 

@@ -18,15 +18,32 @@ from app.models.person_outcome import PersonOutcome
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
+from app.models.profile_lookup import ProfileLookup
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
 from app.models.saved_item import SavedItem
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
+from app.pipelines.founder_customers.models.founder_check_set import FounderCheckSet
 from app.pipelines.founder_customers.models.founder_contact import FounderContact
+from app.pipelines.founder_customers.models.founder_deal import FounderDeal
 from app.pipelines.founder_customers.models.founder_product import FounderProduct
+from app.pipelines.founder_customers.models.founder_reminder import (
+    FounderNoticeState,
+    FounderReminder,
+    FounderSentEmail,
+)
 from app.pipelines.founder_customers.models.founder_result import FounderResult
+from app.pipelines.founder_customers.models.founder_scheduled_reply import (
+    FounderScheduledReply,
+)
+from app.pipelines.founder_customers.models.founder_search_setting import (
+    FounderAlert,
+    FounderSearchSetting,
+)
+from app.pipelines.founder_customers.models.founder_sent_reply import FounderSentReply
+from app.pipelines.founder_customers.models.founder_writing import FounderWriting
 from app.pipelines.industry_explore.models.industry import (
     ExplorePrimer,
     Industry,
@@ -41,15 +58,22 @@ __all__ = [
     "IndustryRequest",
     "AuthToken",
     "Base",
+    "FounderWriting",
     "Company",
     "Connection",
     "ContactLedger",
     "DoNotContact",
     "EnrichmentUsage",
+    "FounderAlert",
     "FounderContact",
+    "FounderDeal",
+    "FounderCheckSet",
     "FounderProduct",
     "ExplorePrimer",
     "FounderResult",
+    "FounderSearchSetting",
+    "FounderScheduledReply",
+    "FounderSentReply",
     "Goal",
     "Industry",
     "IndustryCompany",
@@ -58,6 +82,9 @@ __all__ = [
     "LLMAssignment",
     "MatchRating",
     "MeetPeopleResult",
+    "FounderNoticeState",
+    "FounderReminder",
+    "FounderSentEmail",
     "Notification",
     "OnboardingDraft",
     "OpportunitySnapshot",
@@ -69,6 +96,7 @@ __all__ = [
     "PipelineRun",
     "PipelineStep",
     "Profile",
+    "ProfileLookup",
     "RatingSync",
     "RefreshToken",
     "ResearchRun",

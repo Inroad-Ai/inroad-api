@@ -4,20 +4,27 @@ client is a fake."""
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.errors import AppError
+from app.db import saved_items as saved_db
 from app.jobs.worker import WorkerSettings
+from app.models.user import User
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.jobs import copy_industries as copy_job
 from app.pipelines.industry_explore.schemas.sourcing import (
     IndustryDetail,
     IndustryVersion,
     IndustryVersionList,
+    PublishedLatestFunding,
 )
 from app.pipelines.industry_explore.services import ask, copy, explore
 from app.schemas.saved import SaveIn
@@ -181,6 +188,71 @@ async def test_a_copy_writes_every_table_and_never_steps_back(db_session):
     assert [p.slug for p in page.problems] == ["grid-storage"]
     assert page.problems[0].company_count == 2
     assert page.primer_ready and page.version == 1
+
+
+async def test_company_card_facts_and_counts_survive_the_copy(db_session):
+    detail = _detail(1)
+    alpha = detail.package.companies[0]
+    alpha.founded_year = 2025
+    alpha.team_size = 22
+    alpha.country = "Pakistan"
+    alpha.charge = "charges clinics per patient"
+    alpha.charge_url = "https://alpha.com/pricing"
+    alpha.latest_funding = PublishedLatestFunding(
+        amount_usd=2_000_000, announced_on=date(2026, 7, 1), stage="seed", is_first=True
+    )
+    detail.package.counts.known_year = 3
+    detail.package.counts.started_recent = 1
+    detail.package.counts.by_sub_industry[0].known_year = 3
+    detail.package.counts.by_sub_industry[0].started_recent = 1
+
+    await industries_db.replace(db_session, detail)
+    page = await explore.get_industry(db_session, "climate-tech")
+
+    card = {c.domain: c for c in page.companies}["alpha.com"]
+    assert card.founded_year == 2025
+    assert card.team_size == 22
+    assert card.country == "Pakistan"
+    assert card.charge == "charges clinics per patient"
+    assert card.charge_url == "https://alpha.com/pricing"
+    assert card.latest_funding is not None
+    assert card.latest_funding.amount_usd == 2_000_000 and card.latest_funding.is_first
+    # A company that carried no facts keeps them null, never a guessed zero.
+    gamma = {c.domain: c for c in page.companies}["gamma.com"]
+    assert gamma.founded_year is None and gamma.latest_funding is None
+    # The per-part counts the map sizes by ride along in the counts JSONB.
+    assert page.sub_industries[0].known_year == 3
+    assert page.sub_industries[0].started_recent == 1
+
+
+async def test_count_history_tracks_each_version(db_session):
+    v1 = _detail(1)
+    v1.package.counts.companies = 3
+    v1.package.counts.known_year = 2
+    await industries_db.replace(db_session, v1)
+    v2 = _detail(2)
+    v2.package.counts.companies = 5
+    v2.package.counts.known_year = 4
+    v2.package.counts.started_recent = 2
+    await industries_db.replace(db_session, v2)
+    # Re-copying the same version adds no second snapshot.
+    assert not await industries_db.replace(db_session, _detail(2))
+
+    changes = await explore.get_changes(db_session, "climate-tech")
+    assert [p.version for p in changes.history] == [2, 1]
+    assert changes.current.companies == 5 and changes.current.started_recent == 2
+    assert changes.previous is not None and changes.previous.companies == 3
+
+
+async def test_changes_fall_back_to_live_counts_without_a_snapshot(db_session):
+    from sqlalchemy import text
+
+    await industries_db.replace(db_session, _detail(1))
+    # Older copies may predate the history table; the page still opens.
+    await db_session.execute(text("DELETE FROM industry_count_history"))
+    changes = await explore.get_changes(db_session, "climate-tech")
+    assert changes.previous is None
+    assert changes.current.version == 1 and changes.current.companies == 3
 
 
 async def test_a_newer_version_keeps_old_events_and_gone_problems(db_session):
@@ -465,6 +537,53 @@ async def test_saved_items_are_capped_per_person_and_the_list_says_when_cut(
     monkeypatch.setattr(saved_items, "MAX_LISTED", 1)
     cut = await saved_items.list_items(db_session, user_id=me)
     assert (len(cut.items), cut.total, cut.truncated) == (1, 2, True)
+
+
+async def test_two_saves_at_once_cannot_both_pass_the_cap(test_database_url, monkeypatch):
+    """Each save runs in its own session, and counting is slowed down so both
+    would read the same count if nothing made them wait for each other."""
+    engine = create_async_engine(test_database_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    email = f"explore-cap-race-{uuid.uuid4()}@example.com"
+    monkeypatch.setattr(saved_items, "MAX_SAVED_PER_USER", 2)
+    real_count = saved_db.count
+
+    async def slow_count(db, *, user_id):
+        found = await real_count(db, user_id=user_id)
+        await asyncio.sleep(0.2)
+        return found
+
+    def body(title: str) -> SaveIn:
+        return SaveIn(title=title, href="/explore/climate-tech")
+
+    try:
+        async with sessions() as setup:
+            me = await make_user(setup, email)
+            await saved_items.save(
+                setup, user_id=me, kind="company", key="alpha.com", body=body("Alpha")
+            )
+        monkeypatch.setattr(saved_db, "count", slow_count)
+
+        async def save(key: str) -> str:
+            async with sessions() as session:
+                try:
+                    await saved_items.save(
+                        session, user_id=me, kind="company", key=key, body=body(key)
+                    )
+                except AppError as err:
+                    await session.rollback()
+                    return err.code
+                return "saved"
+
+        results = await asyncio.gather(save("beta.com"), save("gamma.com"))
+        assert sorted(results) == ["saved", "saved_limit"]
+        async with sessions() as check:
+            assert await real_count(check, user_id=me) == 2
+    finally:
+        async with sessions() as cleanup:
+            await cleanup.execute(delete(User).where(User.email == email))
+            await cleanup.commit()
+        await engine.dispose()
 
 
 def test_a_saved_link_must_stay_inside_the_app():

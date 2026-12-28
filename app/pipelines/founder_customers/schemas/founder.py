@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.pipelines.founder_customers.schemas.fit import CheckResult, Fit
 from app.schemas.pipeline import PipelineRunStatus
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -215,6 +216,9 @@ class Customer(BaseModel):
     why: str
     rank: int
     proof: list[Proof]
+    # Found by a running search and not researched yet: name, website and which
+    # search found it. A finished search's result never has one.
+    checking: bool = False
     # Which sources found it (job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture).
     found_by: list[str] = Field(default_factory=list)
@@ -223,11 +227,16 @@ class Customer(BaseModel):
     # A place's listed address and business phone.
     address: str | None = None
     phone: str | None = None
+    # An estimate of how many people work there, 0 when unknown.
+    staff: int = 0
     contact: Contact
     # The searches that found it, newest first, and when the first of them
     # finished. Filled when a run is read.
     found_in: list[UUID] = Field(default_factory=list)
     found_at: datetime | None = None
+    # Worked out when a run is read (services/fit.py), never stored by a search.
+    fit: Fit | None = None
+    checks: list[CheckResult] = Field(default_factory=list)
 
 
 class Removed(BaseModel):

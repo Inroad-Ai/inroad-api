@@ -100,6 +100,36 @@ def test_default_weights_keep_the_order_of_the_fit():
     assert better == worse
 
 
+def test_signals_say_what_each_changed_weight_did_to_the_score():
+    known = {"open_to_talk": True, "can_help": False}
+    before, after = Weights(), Weights(place=90)
+
+    near = {s.key: s for s in ranking.signals(before, after, checks("match", "match"), **known)}
+    far = {s.key: s for s in ranking.signals(before, after, checks("match", "no"), **known)}
+
+    assert [(s.key, s.result) for s in far.values()] == [
+        ("role", "match"),
+        ("place", "no"),
+        ("open_to_talk", "match"),
+        ("can_help", "unknown"),
+    ]
+    assert near["place"].effect > 0 > far["place"].effect
+    # Only the weight that changed has an effect, and it is the whole move.
+    assert [k for k, s in far.items() if s.effect] == ["place"]
+    move = ranking.rank(after, checks("match", "no"), **known) - ranking.rank(
+        before, checks("match", "no"), **known
+    )
+    assert abs(far["place"].effect - move) <= 1
+
+
+def test_signals_are_empty_for_someone_never_checked_and_safe_at_zero():
+    nothing = {"role": 0, "place": 0, "field": 0, "subject": 0, "open_to_talk": 0, "can_help": 0}
+    known = {"open_to_talk": False, "can_help": False}
+
+    assert ranking.signals(Weights(), Weights(place=90), [], **known) == []
+    assert len(ranking.signals(Weights(), Weights(**nothing), checks("match", "no"), **known)) == 4
+
+
 async def test_new_weights_reorder_saved_people_at_once(db_session):
     user_id, goal = await _saved(db_session, "choose@example.com")
 
@@ -298,7 +328,24 @@ async def test_choices_are_tried_without_saving_them(db_session):
         ("Sana Noor", 2, 1),
         ("Omar Ali", 1, 2),
     ]
+    sana, omar = moved.people
+    assert sana.rank > sana.rank_before and omar.rank < omar.rank_before
+    assert next(s for s in sana.signals if s.key == "place").result == "match"
+    assert next(s for s in sana.signals if s.key == "place").effect > 0
+    assert not sana.new_here
     assert [p.name for p in out.people] == ["Omar Ali"]
     assert [(p.name, p.title) for p in out.left_out] == [("Sana Noor", "Investor")]
     assert counted.people_to_meet == 12 and counted.weights.role == 100
     assert await _names(db_session, user_id, goal.id) == ["Omar Ali", "Sana Noor"]
+
+
+async def test_someone_let_back_in_is_marked_as_new_here(db_session):
+    user_id, goal = await _saved(db_session, "back@example.com")
+    ids = {"user_id": user_id, "goal_id": goal.id}
+    await choosing.change(db_session, **ids, body=ChoosingIn(leave_out_titles=["Investor"]))
+
+    back = await choosing_preview.preview(
+        db_session, **ids, body=ChoosingPreviewIn(leave_out_titles=[])
+    )
+
+    assert {p.name: p.new_here for p in back.people} == {"Omar Ali": False, "Sana Noor": True}

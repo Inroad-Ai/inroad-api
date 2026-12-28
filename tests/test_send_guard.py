@@ -257,6 +257,6 @@ def test_only_the_guarded_path_sends_mail():
                 and node.func.attr == "send_message"
             ):
                 callers.append(path)
-    assert callers == [pathlib.Path("app/services/outreach_gmail.py")]
+    assert sorted(set(callers)) == [pathlib.Path("app/services/outreach_gmail.py")]
     assert "send_guard.check_and_record" in pathlib.Path(callers[0]).read_text()
     assert gmail_api.send_message

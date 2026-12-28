@@ -16,12 +16,13 @@ from app.core.llm.base import BaseLLMProvider, LLMError
 from app.pipelines.founder_customers.db import founder_contacts as contacts_db
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.schemas.founder import Customer, FounderRun
+from app.pipelines.founder_customers.services import writing_style
 from app.pipelines.founder_customers.services.outreach_contacts import (
     customer_key,
     listing_competitors,
 )
 from app.services import outreach as outreach_service
-from app.services import outreach_founder, outreach_founder_ready, writing_rules
+from app.services import outreach_founder, outreach_founder_ready
 from app.services import profile as profile_service
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ async def write_ahead(
     if not intent.get("product"):
         return 0
     profile = await profile_service.get_profile(db, user_id=user_id)
-    rules = await writing_rules.load(db, user_id=user_id)
+    rules = await writing_style.load(db, user_id=user_id, goal_id=goal_id)
     written = 0
     own = sorted((c for c in view.customers if view.run_id in c.found_in), key=lambda c: c.rank)
     for customer in own[:TOP]:

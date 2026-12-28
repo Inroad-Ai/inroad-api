@@ -67,6 +67,8 @@ async def read(
             for c in companies.items
         ],
         companies_total=companies.total,
+        companies_by_stage=await companies_db.count_by_stage(db, user_id=user_id, goal_id=goal_id),
+        people_by_stage=await people_db.count_by_stage(db, user_id=user_id, goal_id=goal_id),
         people=[
             WorkspacePerson(
                 id=person.id,

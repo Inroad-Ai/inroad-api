@@ -9,11 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.pipelines.industry_explore.db import industries as industries_db
-from app.pipelines.industry_explore.models.industry import Industry, IndustryCompany
+from app.pipelines.industry_explore.models.industry import (
+    Industry,
+    IndustryCompany,
+    IndustryCountSnapshot,
+)
 from app.pipelines.industry_explore.schemas.explore import (
     ApproachOut,
     CompanyCard,
+    CountPoint,
     IndustryCard,
+    IndustryChangesOut,
     IndustryList,
     IndustryOut,
     MoveOut,
@@ -28,6 +34,7 @@ from app.pipelines.industry_explore.schemas.sourcing import (
     PublishedCommunity,
     PublishedCounts,
     PublishedCourse,
+    PublishedLatestFunding,
     PublishedPerson,
     PublishedPrimerSection,
     PublishedPrimerSource,
@@ -67,6 +74,14 @@ def _card(c: IndustryCompany) -> CompanyCard:
         software_roles_90d=c.software_roles_90d,
         funding_rounds_12m=c.funding_rounds_12m,
         hiring_posts_90d=c.hiring_posts_90d,
+        founded_year=c.founded_year,
+        team_size=c.team_size,
+        country=c.country,
+        charge=c.charge,
+        charge_url=c.charge_url,
+        latest_funding=(
+            PublishedLatestFunding.model_validate(c.latest_funding) if c.latest_funding else None
+        ),
     )
 
 
@@ -178,6 +193,47 @@ async def get_problem(db: AsyncSession, slug: str, problem_slug: str) -> Problem
         software_roles=[SoftwareRoleOut.model_validate(r) for r in problem.software_roles or []],
         approaches=approaches,
         other_companies=[c for d, c in sorted(cards.items()) if d not in placed],
+    )
+
+
+def _point(s: IndustryCountSnapshot) -> CountPoint:
+    return CountPoint(
+        version=s.version,
+        read_on=s.read_on,
+        published_at=s.published_at,
+        companies=s.companies,
+        funding_rounds_12m=s.funding_rounds_12m,
+        hiring_posts_90d=s.hiring_posts_90d,
+        known_year=s.known_year,
+        started_recent=s.started_recent,
+    )
+
+
+async def get_changes(db: AsyncSession, slug: str) -> IndustryChangesOut:
+    row = await _industry(db, slug)
+    points = [_point(s) for s in await industries_db.count_history(db, slug)]
+    if not points:
+        # An industry copied before this feature shipped has no snapshot yet;
+        # fall back to its live counts so the page still opens.
+        counts = PublishedCounts.model_validate(row.counts)
+        points = [
+            CountPoint(
+                version=row.version,
+                read_on=counts.read_on,
+                published_at=row.published_at,
+                companies=counts.companies,
+                funding_rounds_12m=counts.funding_rounds_12m,
+                hiring_posts_90d=counts.hiring_posts_90d,
+                known_year=counts.known_year,
+                started_recent=counts.started_recent,
+            )
+        ]
+    return IndustryChangesOut(
+        industry_slug=slug,
+        name=row.name,
+        current=points[0],
+        previous=points[1] if len(points) > 1 else None,
+        history=points,
     )
 
 

@@ -37,7 +37,8 @@ from app.outreach_evidence.company_facts import company_facts
 from app.outreach_evidence.schemas import EvidencePack, EvidenceStatus
 from app.outreach_learning import service as learning
 from app.outreach_writer.compose import compose_message
-from app.outreach_writer.purpose import GENERIC, Purpose
+from app.outreach_writer.purpose import GENERIC, JOB_SEEKER, Purpose
+from app.pipelines.founder_customers.services import writing_style
 from app.schemas.career_arc import CareerArcDocument
 from app.schemas.dossier import CompanyProfile
 from app.schemas.outreach import (
@@ -60,6 +61,7 @@ from app.services import (
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
+from app.utils.places import city_and_country
 
 _DRAFT_KIND = "outreach_draft"
 DRAFT_STEP_NAME = "draft_outreach"
@@ -171,6 +173,7 @@ def _company_context(company: Company) -> str:
         filter(
             None,
             [
+                company.matched_role_title,
                 profile.what_it_does,
                 profile.problem_solved,
                 profile.biggest_challenge,
@@ -218,7 +221,7 @@ def _career_stories(profile: Profile, company: Company) -> str:
 def _sender_section(profile: Profile, company: Company) -> str:
     resume = ResumeParseResult.model_validate(profile.resume_parsed_json or {})
     body = (
-        _line("Location", profile.location)
+        _line("Location", city_and_country(profile.location) or profile.location)
         + _line("Looking for", ", ".join(profile.target_roles))
         + _line("Work preference", ", ".join(profile.work_preference))
         + _line("Summary", resume.summary)
@@ -417,6 +420,9 @@ class Writing:
     founder: outreach_founder.FounderFacts | None = None
     # What the sender asked the message to be about. Kept apart from who they are.
     angle: str = ""
+    # The open job a first message must name. Empty when none is known, or when
+    # the sender said what the message should be about.
+    job: str = ""
 
     @property
     def prompt_sender(self) -> str:
@@ -455,6 +461,7 @@ async def writing_context(
         if facts is not None:
             return Writing(**base, founder=facts, sender_context="")
     intent = goal.intent if goal else None
+    job = ""
     if person.company_id is None:
         if founder:
             raise outreach_founder.NO_FOUNDER_CONTEXT
@@ -475,12 +482,14 @@ async def writing_context(
             if not company_facts(company):
                 raise _NO_COMPANY_CONTEXT
             sender = _sender_section(profile, company)
+            if sequence_index == 0 and not angle and base["purpose"] is JOB_SEEKER:
+                job = " ".join((company.matched_role_title or "").split())
     pack = await evidence_service.get_evidence_pack(
         db, user_id=user_id, goal_id=goal_id, person_id=person.id
     )
     if pack.status is EvidenceStatus.needs_context:
         raise outreach_meet.NO_PERSON_CONTEXT
-    return Writing(**base, pack=pack, sender_context=sender.strip())
+    return Writing(**base, pack=pack, sender_context=sender.strip(), job=job)
 
 
 def channel_rows(drafted: DraftedOutreach, sequence_index: int) -> list[dict[str, Any]]:
@@ -565,7 +574,7 @@ async def draft_outreach(
     )
     facts = writing.founder
     if facts is not None:
-        rules = await writing_rules.load(db, user_id=user_id)
+        rules = await writing_style.load(db, user_id=user_id, goal_id=goal_id)
         ready = (
             await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts, rules)
             if sequence_index == 0 and not angle and facts.product_id is not None
@@ -589,6 +598,7 @@ async def draft_outreach(
             sender_context=writing.prompt_sender,
             step=sequence_index,
             earlier=_prior_section(writing.prior),
+            job=writing.job,
         )
     return await save_message(
         db,

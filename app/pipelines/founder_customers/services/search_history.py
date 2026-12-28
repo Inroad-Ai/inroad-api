@@ -49,7 +49,8 @@ def _name_key(name: str) -> str:
 def combine(searches: Sequence[FinishedSearch]) -> Combined:
     """`searches` newest first. The newest copy of anything found twice wins,
     found_at is when it was first found, and customers are numbered again
-    from 1 in this order, so a number names one customer in the whole list."""
+    from 1 in this order, so a number names one customer in the whole list.
+    Ones still being checked come last."""
     customers: dict[str, Customer] = {}
     competitors: dict[str, Competitor] = {}
     investors: dict[str, Investor] = {}
@@ -58,6 +59,11 @@ def combine(searches: Sequence[FinishedSearch]) -> Combined:
             key = customer_key(customer)
             if key in customers:
                 kept = customers[key]
+                if kept.checking and not customer.checking:
+                    # A company an earlier search already decided stays decided.
+                    kept = customers[key] = customer.model_copy(
+                        update={"found_in": kept.found_in, "found_at": kept.found_at}
+                    )
                 kept.found_in.append(search.run_id)
                 kept.found_at = search.finished_at or kept.found_at
             else:
@@ -81,7 +87,9 @@ def combine(searches: Sequence[FinishedSearch]) -> Combined:
                 investors[key] = investor.model_copy(
                     update={"backs": list(investor.backs), "found_in": [search.run_id]}
                 )
-    numbered = [c.model_copy(update={"rank": i}) for i, c in enumerate(customers.values(), 1)]
+    # Companies still being checked are numbered last, so decided ones keep theirs.
+    ordered = sorted(customers.values(), key=lambda c: c.checking)
+    numbered = [c.model_copy(update={"rank": i}) for i, c in enumerate(ordered, 1)]
     return Combined(
         customers=numbered,
         competitors=list(competitors.values()),

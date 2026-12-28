@@ -88,8 +88,17 @@ class Settings(BaseSettings):
     onboarding_person_lookup_enabled: bool = Field(
         default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
     )
+    # Both optional. A GitHub token with no scopes and a Gravatar API key raise the
+    # providers' limits from dozens to thousands of requests an hour.
+    github_token: str = Field(default="", validation_alias="INROAD_GITHUB_TOKEN")
+    gravatar_api_key: str = Field(default="", validation_alias="INROAD_GRAVATAR_API_KEY")
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
+    )
+    # Suggested answers under the setup questions, one model call each. Off: the screens
+    # show their fixed suggestions.
+    onboarding_suggest_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_SUGGEST_ENABLED"
     )
     # The adaptive intake conversation on the first screen, run by inroad-agents on its own
     # key. Off: onboarding keeps its two fixed questions.
@@ -153,6 +162,11 @@ class Settings(BaseSettings):
     # One email when a person's first scan has researched companies for them.
     match_ready_email_enabled: bool = Field(
         default=True, validation_alias="INROAD_MATCH_READY_EMAIL_ENABLED"
+    )
+    # The founder's emails: a new answer, a morning summary and the Friday
+    # report (app/journeys/founder/emails.py). Off until the operator turns it on.
+    founder_email_enabled: bool = Field(
+        default=False, validation_alias="INROAD_FOUNDER_EMAIL_ENABLED"
     )
     match_research_concurrency: int = Field(
         default=2, ge=1, le=5, validation_alias="INROAD_MATCH_RESEARCH_CONCURRENCY"

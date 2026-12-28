@@ -338,6 +338,31 @@ async def _people(
     return ("ok", await client.list_people(domain))
 
 
+async def collect_people(
+    domain: str, request_id: str, *, timeout: float, unless_read_since: datetime
+) -> SourcingPeopleList:
+    """Who the company's own pages list now. Read again only when the last good
+    read is older than `unless_read_since`. Raises SourcingError when it cannot."""
+    client = SourcingClient.from_settings()
+    try:
+        listing = await client.list_people(domain)
+        if any(
+            c.last_attempt_at
+            and c.last_attempt_at >= unless_read_since
+            and c.last_attempt_outcome in _READ_OUTCOMES
+            for c in listing.coverage
+        ):
+            return listing
+        run = await submit_people_when_free(client, domain, request_id, patience=timeout)
+        run = await _finish(client.get_people_run, client, run, POLL_INTERVAL_SECONDS, timeout)
+        if run.status is SourcingRunStatus.failed:
+            raise SourcingUnavailable(run.error.code if run.error else "unknown")
+        return await client.list_people(domain)
+    finally:
+        await client.aclose()
+
+
+_READ_OUTCOMES = frozenset({"succeeded", "no_sources", "partial"})
 PEOPLE_CAPACITY_CODE = "people_capacity_exhausted"
 PEOPLE_CAPACITY_WAIT_SECONDS = 5.0
 

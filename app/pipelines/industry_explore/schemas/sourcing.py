@@ -19,6 +19,13 @@ class PublishedSourceRef(_Read):
     url: str | None = None
 
 
+class PublishedLatestFunding(_Read):
+    amount_usd: int | None = None
+    announced_on: date
+    stage: str | None = None
+    is_first: bool = False
+
+
 class PublishedCompany(_Read):
     domain: str
     name: str
@@ -34,6 +41,12 @@ class PublishedCompany(_Read):
     software_roles_90d: int = 0
     funding_rounds_12m: int = 0
     hiring_posts_90d: int = 0
+    founded_year: int | None = None
+    team_size: int | None = None
+    country: str | None = None
+    charge: str | None = None
+    charge_url: str | None = None
+    latest_funding: PublishedLatestFunding | None = None
 
 
 class PublishedSubIndustryCounts(_Read):
@@ -42,6 +55,8 @@ class PublishedSubIndustryCounts(_Read):
     companies: int
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
+    known_year: int = 0
+    started_recent: int = 0
 
 
 class PublishedCounts(_Read):
@@ -49,6 +64,8 @@ class PublishedCounts(_Read):
     funding_rounds_12m: int | None
     hiring_posts_90d: int | None
     by_sub_industry: list[PublishedSubIndustryCounts]
+    known_year: int = 0
+    started_recent: int = 0
     sources_note: str
     read_on: date
 

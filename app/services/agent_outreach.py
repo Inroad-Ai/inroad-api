@@ -16,6 +16,7 @@ from app.outreach_learning import service as learning
 from app.outreach_writer import checker
 from app.outreach_writer.compose import render
 from app.outreach_writer.schemas import WriterAnswer
+from app.pipelines.founder_customers.services import writing_style
 from app.schemas.agents import (
     EarlierMessage,
     OutreachBrief,
@@ -60,7 +61,7 @@ async def brief(
     if writing.founder is not None:
         founder = replace(writing.founder, sender="")
         sender, greeting = outreach_founder.sections(founder), founder.greeting
-        sender += await writing_rules.load(db, user_id=user_id)
+        sender += await writing_style.load(db, user_id=user_id, goal_id=goal_id)
     elif writing.pack is not None:
         facts = [
             OutreachFact(
@@ -85,7 +86,10 @@ async def brief(
         ask_rules=writing.purpose.ask_rules,
         facts=facts,
         sender=sender,
-        style=await writing_rules.add_to(
+        # A founder's rules are already in `sender`.
+        style=""
+        if writing.founder
+        else await writing_rules.add_to(
             db, user_id=user_id, style=await learning.style_section(db, user_id=user_id)
         ),
         greeting=greeting,
@@ -131,7 +135,7 @@ async def submit(
                 fact_id=body.fact_id, noticed="", ask="", subject=body.subject, message=body.message
             )
         )
-        reason = checker.check(answer, writing.pack, known=writing.sender_context)
+        reason = checker.check(answer, writing.pack, known=writing.sender_context, job=writing.job)
         # The angle comes from the writer, not the person's profile: what only it
         # supports is never sent without them looking.
         if (

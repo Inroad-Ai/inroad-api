@@ -88,6 +88,35 @@ async def test_each_running_read_passes_on_the_customers_so_far(
     assert [c.name for c in final.customers] == ["Docker Lahore"]
 
 
+async def test_an_empty_read_after_shown_rows_clears_them(
+    db_session,
+    queue,  # noqa: F811
+    monkeypatch,
+):
+    seen: list[list[str]] = []
+
+    async def remember(customers) -> None:
+        seen.append([c.name for c in customers])
+
+    user_id = await make_user(db_session, "live-empty@example.com")
+    _goal, run = await _start(db_session, user_id)
+    fake = FakeSourcing(
+        _search_body(str(run.id), "running"),  # the read before waiting
+        _search_body(str(run.id), "running"),
+        _search_body(str(run.id), "running", customers=[FIRST]),
+        _search_body(str(run.id), "running"),
+        _search_body(str(run.id), "running"),
+        _search_body(str(run.id), "completed", **FOUND),
+    )
+    _use_sourcing(monkeypatch, fake)
+    client = founder_search.open_client()
+    first = await client.get_customer_search(UUID(SEARCH_ID))
+
+    await founder_search.wait_for_search(client, first, on_customers=remember)
+
+    assert seen == [["Docker Lahore"], []]
+
+
 async def test_a_running_search_reads_back_with_the_customers_so_far_first(
     db_session,
     queue,  # noqa: F811
@@ -318,3 +347,73 @@ async def test_a_contact_started_while_the_search_ran_gets_the_buyer_when_saved(
     await db_session.refresh(person)
     assert person.name == "Maya Rao"
     assert person.email == "maya@acmecloud.io"
+
+
+# What sourcing sends for a company it found but has not researched yet.
+EARLY = {
+    "kind": "company",
+    "name": "Early Labs",
+    "url": "https://earlylabs.dev",
+    "found_by": ["web_search"],
+    "checking": True,
+}
+
+
+async def test_a_company_still_being_checked_reads_back_marked_and_numbered_last(
+    db_session,
+    queue,  # noqa: F811
+    monkeypatch,
+    redis,
+):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, "live-checking@example.com")
+    goal, first = await _start(db_session, user_id)
+    _use_sourcing(monkeypatch, FakeSourcing(_search_body(str(first.id), **FOUND)))
+    await job_module.find_customers_job({}, str(first.id), str(user_id), str(goal.id))
+    second = await _search(db_session, user_id, goal, UUID(first.subject))
+    await pipeline_run_db.claim_run(db_session, run_id=second.id)
+    # The second early row is one an earlier search already decided.
+    await _keep(second.id, [EARLY, {**FIRST, "checking": True, "why": "", "proof": []}])
+
+    result = await _read(db_session, user_id, goal, second)
+
+    assert [(c.name, c.rank, c.checking) for c in result.customers] == [
+        ("Docker Lahore", 1, False),
+        ("Early Labs", 2, True),
+    ]
+    assert result.customers[0].why == FIRST["why"]
+
+
+async def test_nobody_can_write_to_a_company_still_being_checked(
+    db_session,
+    queue,  # noqa: F811
+    redis,
+):
+    user_id = await make_user(db_session, "live-checking-write@example.com")
+    await _make_profile(db_session, user_id)
+    goal, run = await _start(db_session, user_id)
+    await pipeline_run_db.claim_run(db_session, run_id=run.id)
+    await _keep(run.id, [EARLY])
+
+    with pytest.raises(AppError) as caught:
+        await _write(db_session, user_id, goal, run, rank=1, name="Early Labs")
+
+    assert caught.value.code == "founder_customer_checking"
+
+
+async def test_a_company_still_being_checked_is_never_saved(
+    db_session,
+    queue,  # noqa: F811
+    monkeypatch,
+    redis,
+):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, "live-checking-final@example.com")
+    goal, run = await _start(db_session, user_id)
+    body = _search_body(str(run.id), **{**FOUND, "customers": [FIRST, EARLY]})
+    _use_sourcing(monkeypatch, FakeSourcing(body))
+    await job_module.find_customers_job({}, str(run.id), str(user_id), str(goal.id))
+
+    result = await _read(db_session, user_id, goal, run)
+
+    assert [c.name for c in result.customers] == ["Docker Lahore"]

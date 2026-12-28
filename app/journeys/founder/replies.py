@@ -26,7 +26,8 @@ from app.models.person import Person
 from app.pipelines.founder_customers.db import founder_contacts as contacts_db
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.schemas.founder import Customer
-from app.services import people_records, reply_writer, writing_rules
+from app.pipelines.founder_customers.services import writing_style
+from app.services import people_records, reply_writer
 from app.services.model_call import data_line
 
 MAX_QUOTES = 3
@@ -181,7 +182,7 @@ THEIR MESSAGE: {data_line(body.their_message)}"""
         customer.name,
     ]
     adds_numbers = _adds_numbers(" ".join(known))
-    rules = await writing_rules.load(db, user_id=user_id)
+    rules = await writing_style.load(db, user_id=user_id, goal_id=goal_id)
     drafted, text = await reply_writer.write(
         db,
         user_id=user_id,

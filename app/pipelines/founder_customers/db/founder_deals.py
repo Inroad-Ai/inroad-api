@@ -36,6 +36,7 @@ async def upsert_deal(
     previous_stage: str,
     previous_company_stage: str | None,
     decided_at: datetime,
+    lost_reason: str | None = None,
 ) -> FounderDeal:
     changes = {
         "result": result,
@@ -43,6 +44,7 @@ async def upsert_deal(
         "previous_stage": previous_stage,
         "previous_company_stage": previous_company_stage,
         "decided_at": decided_at,
+        "lost_reason": lost_reason,
     }
     statement = (
         insert(FounderDeal)

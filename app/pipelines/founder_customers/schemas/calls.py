@@ -20,6 +20,8 @@ class FounderDealIn(BaseModel):
 
     result: DealResult
     agreed: str | None = Field(default=None, max_length=300)
+    # Why they said no. Left out keeps what is saved; empty clears it.
+    reason: str | None = Field(default=None, max_length=200)
 
 
 class FounderDealOut(BaseModel):
@@ -27,6 +29,7 @@ class FounderDealOut(BaseModel):
 
     result: DealResult
     agreed: str | None = None
+    lost_reason: str | None = None
     decided_at: datetime
 
 
@@ -34,6 +37,32 @@ class TimelineStep(BaseModel):
     key: StepKey
     at: datetime
     detail: str | None = None
+
+
+class LearntPoint(BaseModel):
+    title: str
+    detail: str | None = None
+
+
+class KindResult(BaseModel):
+    """How one kind of customer has answered so far, counted from saved records."""
+
+    kind: str
+    written: int
+    answered: int
+    said_yes: int
+    # The middle number of days from the first message to their answer.
+    days_to_answer: int | None = None
+
+
+class FounderLearnt(BaseModel):
+    """What a yes taught: the reason they were chosen, what the founder noted
+    from the call, and how each kind of customer answers."""
+
+    why_chosen: str | None = None
+    mattered: list[LearntPoint] = Field(default_factory=list)
+    kinds: list[KindResult] = Field(default_factory=list)
+    has_notes: bool = False
 
 
 class FounderCallOut(BaseModel):
@@ -58,6 +87,8 @@ class FounderCallOut(BaseModel):
     customer_number: int | None = None
     # Companies of the same kind the founder has not written to yet.
     similar_count: int = 0
+    # Only once they said yes.
+    learnt: FounderLearnt | None = None
 
 
 class FounderCallSummary(BaseModel):
@@ -65,3 +96,4 @@ class FounderCallSummary(BaseModel):
     starts_at: datetime | None = None
     meeting_status: str | None = None
     result: DealResult | None = None
+    lost_reason: str | None = None

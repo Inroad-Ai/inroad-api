@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class FounderReplyIn(BaseModel):
@@ -45,3 +46,31 @@ class FounderReply(BaseModel):
     greeting: str | None = None
     lines: list[ReplyLine] = Field(default_factory=list)
     basis: list[ReplyBasis] = Field(default_factory=list)
+
+
+class FounderReplySendIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The answer on screen, as the founder left it.
+    text: str = Field(min_length=1, max_length=3000, pattern=r"\S")
+    # Set by a second click, for an address that is not checked.
+    allow_risky: bool = False
+
+
+class FounderReplySentOut(BaseModel):
+    to: str
+    sent_at: datetime
+    thread_id: str
+
+
+class FounderReplyScheduleIn(FounderReplySendIn):
+    send_at: AwareDatetime
+
+
+class FounderScheduledReplyOut(BaseModel):
+    text: str
+    # None: it was not sent, and `error` says why.
+    send_at: datetime | None
+    error: str | None = None
+    # Whether a new message from them in Gmail stops the send.
+    watched: bool

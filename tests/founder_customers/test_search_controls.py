@@ -1,0 +1,250 @@
+# ruff: noqa: F811 - pytest fixtures are imported by name, then taken as arguments
+"""Stopping a search, searching from an example company, searching again on a
+schedule, and being told when a later search finds somebody new."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.errors import AppError
+from app.db import pipeline_run as pipeline_run_db
+from app.db import users as users_db
+from app.journeys.founder import search_controls
+from app.main import app
+from app.pipelines.founder_customers.db import founder_results as founder_results_db
+from app.pipelines.founder_customers.schemas.founder import Customer, FounderResultBody
+from app.pipelines.founder_customers.schemas.search_controls import (
+    LikeCompanyIn,
+    SearchSettingsIn,
+)
+from app.pipelines.founder_customers.services import founder_runs, live_customers, search_stop
+from tests.career_arc_builders import FakeRedis
+from tests.founder_customers.test_runs import (
+    _first_product,
+    _goal,
+    _start,
+    queue,  # noqa: F401
+)
+from tests.helpers import make_user
+
+NOW = datetime(2027, 1, 4, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def redis(monkeypatch) -> FakeRedis:
+    fake = FakeRedis()
+    monkeypatch.setattr(live_customers, "get_arq_pool", lambda: fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def no_write_ahead(monkeypatch):
+    async def queued(run_id, user_id):
+        return None
+
+    monkeypatch.setattr(founder_runs.write_ahead, "queue", queued)
+
+
+def customer(name: str, rank: int = 1) -> Customer:
+    return Customer(
+        kind="company",
+        name=name,
+        url=f"https://{name.lower().replace(' ', '')}.example.com",
+        customer_type="moving-to-containers",
+        why="Hiring for Docker",
+        rank=rank,
+        proof=[],
+        contact={"route": "none"},
+    )
+
+
+def ids(user_id, goal, run):
+    return {"user_id": user_id, "goal_id": goal.id, "product_id": _product_id(run)}
+
+
+def _product_id(run):
+    from uuid import UUID
+
+    return UUID(run.subject)
+
+
+async def _finish(db_session, user_id, run, *names):
+    result = FounderResultBody(customers=[customer(n, i) for i, n in enumerate(names, 1)])
+    await founder_runs.save_result(db_session, user_id=user_id, run_id=run.id, result=result)
+    await pipeline_run_db.mark_finished(db_session, run_id=run.id, status="completed")
+
+
+async def test_stopping_keeps_what_was_found_and_ignores_the_rest(db_session, queue):
+    user_id = await make_user(db_session, "stop@example.com")
+    goal, run = await _start(db_session, user_id)
+    await live_customers.save(run.id, [customer("Larkspur")])
+
+    view = await search_controls.stop_search(db_session, run_id=run.id, **ids(user_id, goal, run))
+
+    assert (view.status, view.error_code) == ("completed", "stopped")
+    assert [c.name for c in view.customers] == ["Larkspur"]
+    with pytest.raises(search_stop.SearchStopped):
+        await search_stop.ensure_not_stopped(db_session, run.id)
+    # The job finishing later must not replace what the founder kept.
+    await founder_runs.save_result(
+        db_session,
+        user_id=user_id,
+        run_id=run.id,
+        result=FounderResultBody(customers=[customer("Late One")]),
+    )
+    stored = await founder_results_db.get_founder_result(
+        db_session, user_id=user_id, pipeline_run_id=run.id
+    )
+    assert [c["name"] for c in stored["customers"]] == ["Larkspur"]
+
+
+async def test_stopping_an_ended_search_changes_nothing(db_session, queue):
+    user_id = await make_user(db_session, "stop-late@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run, "Larkspur")
+
+    view = await search_controls.stop_search(db_session, run_id=run.id, **ids(user_id, goal, run))
+
+    assert view.error_code is None
+
+
+async def test_another_user_cannot_stop_or_read_settings(db_session, queue):
+    user_id = await make_user(db_session, "owner@example.com")
+    other = await make_user(db_session, "other@example.com")
+    goal, run = await _start(db_session, user_id)
+
+    with pytest.raises(AppError) as stop:
+        await search_controls.stop_search(db_session, run_id=run.id, **ids(other, goal, run))
+    with pytest.raises(AppError) as read:
+        await search_controls.get_settings(db_session, **ids(other, goal, run))
+    assert (stop.value.status_code, read.value.status_code) == (404, 404)
+
+
+async def test_searching_like_a_company_puts_it_first_in_each_description(db_session, queue):
+    user_id = await make_user(db_session, "like@example.com")
+    goal = await _goal(db_session, user_id)
+    product = await _first_product(db_session, user_id, goal)
+    kwargs = {"user_id": user_id, "goal_id": goal.id, "product_id": product.id}
+
+    run = await search_controls.start_like(db_session, company="Larkspur Hotels", **kwargs)
+
+    types = run.params["profile"]["customer_types"]
+    assert all(
+        t["description"].startswith("The founder would love a customer like Larkspur Hotels.")
+        for t in types
+    )
+    with pytest.raises(AppError) as again:
+        await search_controls.start_like(db_session, company="Other", **kwargs)
+    assert again.value.code == "search_running"
+
+
+def test_an_example_company_cannot_be_an_email_address():
+    with pytest.raises(ValueError):
+        LikeCompanyIn(company="sara@example.com")
+
+
+async def test_choosing_how_often_and_asking_to_be_told(db_session, queue):
+    user_id = await make_user(db_session, "often@example.com")
+    goal, run = await _start(db_session, user_id)
+    kwargs = ids(user_id, goal, run)
+
+    assert (await search_controls.get_settings(db_session, **kwargs)).frequency == "off"
+    told = await search_controls.save_settings(
+        db_session, body=SearchSettingsIn(watching=True), now=NOW, **kwargs
+    )
+    assert (told.frequency, told.next_run_at) == ("weekly", NOW + timedelta(days=7))
+    daily = await search_controls.save_settings(
+        db_session, body=SearchSettingsIn(frequency="daily"), now=NOW, **kwargs
+    )
+    assert (daily.next_run_at, daily.watching) == (NOW + timedelta(days=1), True)
+    off = await search_controls.save_settings(
+        db_session, body=SearchSettingsIn(frequency="off"), now=NOW, **kwargs
+    )
+    assert (off.next_run_at, off.watching) == (None, True)
+
+
+async def test_a_due_search_starts_once_and_moves_on(db_session, queue, monkeypatch):
+    user_id = await make_user(db_session, "due@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run, "Larkspur")
+    kwargs = ids(user_id, goal, run)
+    await search_controls.save_settings(
+        db_session, body=SearchSettingsIn(frequency="daily"), now=NOW, **kwargs
+    )
+
+    async def signed_in(db, *, since):
+        return {user_id}
+
+    monkeypatch.setattr(users_db, "users_signed_in_since", signed_in)
+
+    assert await search_controls.run_due(db_session, now=NOW) == 0
+    later = NOW + timedelta(days=1)
+    assert await search_controls.run_due(db_session, now=later) == 1
+    assert await search_controls.run_due(db_session, now=later) == 0
+    settings = await search_controls.get_settings(db_session, **kwargs)
+    assert settings.next_run_at == later + timedelta(days=1)
+
+
+async def test_nobody_away_has_searches_started(db_session, queue, monkeypatch):
+    user_id = await make_user(db_session, "away@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run)
+    await search_controls.save_settings(
+        db_session,
+        body=SearchSettingsIn(frequency="daily"),
+        now=NOW,
+        **ids(user_id, goal, run),
+    )
+
+    async def nobody(db, *, since):
+        return set()
+
+    monkeypatch.setattr(users_db, "users_signed_in_since", nobody)
+
+    assert await search_controls.run_due(db_session, now=NOW + timedelta(days=2)) == 0
+
+
+async def test_a_watched_product_gets_a_notice_only_for_new_companies(db_session, queue):
+    user_id = await make_user(db_session, "watch@example.com")
+    goal, first = await _start(db_session, user_id)
+    kwargs = ids(user_id, goal, first)
+    await _finish(db_session, user_id, first, "Larkspur")
+    await search_controls.save_settings(db_session, body=SearchSettingsIn(watching=True), **kwargs)
+
+    second = await founder_runs.start_run(
+        db_session,
+        profile=founder_runs.FounderProfile.model_validate(first.params["profile"]),
+        **kwargs,
+    )
+    await _finish(db_session, user_id, second, "Larkspur", "Harbor Health")
+
+    alerts = await search_controls.list_alerts(db_session, user_id=user_id, goal_id=goal.id)
+    assert [(a.run_id, a.found, a.names) for a in alerts.items] == [
+        (second.id, 1, ["Harbor Health"])
+    ]
+    assert alerts.items[0].product_name == "LabSprint"
+
+
+async def test_no_notice_without_asking(db_session, queue):
+    user_id = await make_user(db_session, "quiet@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run, "Larkspur")
+
+    alerts = await search_controls.list_alerts(db_session, user_id=user_id, goal_id=goal.id)
+    assert alerts.items == []
+
+
+def test_the_routes_need_a_sign_in():
+    base = f"/api/goals/{uuid4()}/founder"
+    product = f"{base}/products/{uuid4()}"
+    with TestClient(app) as client:
+        assert client.get(f"{base}/search-alerts").status_code == 401
+        assert client.get(f"{product}/search-settings").status_code == 401
+        assert client.put(f"{product}/search-settings", json={}).status_code == 401
+        assert client.post(f"{product}/customers/{uuid4()}/stop").status_code == 401
+        liked = client.post(f"{product}/customers/like", json={"company": "Larkspur"})
+        assert liked.status_code == 401

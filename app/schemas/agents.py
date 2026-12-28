@@ -174,6 +174,9 @@ class ResultItem(BaseModel):
     person: str | None = None
     person_title: str | None = None
     has_email: bool = False
+    # Founder customers only: where their email and deal stand, and the draft's subject.
+    email_status: str | None = None
+    email_subject: str | None = None
 
 
 class GoalResults(BaseModel):

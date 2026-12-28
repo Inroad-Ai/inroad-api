@@ -56,6 +56,10 @@ GOAL_RESEARCH_PER_USER = RateLimit("goal-research:user", limit=10, window_second
 FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_HOUR)
 # A reply to a customer: one or two model calls.
 FOUNDER_WRITE_PER_USER = RateLimit("founder-write:user", limit=40, window_seconds=_HOUR)
+# A check fetches up to ten pages of the founder's own site.
+FOUNDER_SITE_CHECK_PER_USER = RateLimit("founder-site-check:user", limit=30, window_seconds=_HOUR)
+# Reminders and notification switches: database writes only.
+FOUNDER_REMINDER_PER_USER = RateLimit("founder-reminder:user", limit=200, window_seconds=_HOUR)
 # Each meet people search spends up to about 200 Olostep credits.
 MEET_PEOPLE_RUN_PER_USER = RateLimit(
     "meet-people-run:user", limit=settings.meet_people_runs_per_day, window_seconds=24 * _HOUR

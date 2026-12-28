@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -250,6 +251,7 @@ async def test_the_node_uses_the_founders_accounts_and_counts_lookups(
     monkeypatch.setattr(enrichment_budget, "spend_lookup", spend)
     state = FounderCustomersState.model_construct(
         db=db_session, user_id=user, profile=FounderProfile.model_validate(PROFILE),
+        pipeline_run_id=uuid4(),
         result=result(named()),
     )  # fmt: skip
     out = await node.find_emails.__wrapped__(state)

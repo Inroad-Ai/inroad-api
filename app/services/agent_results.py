@@ -12,7 +12,9 @@ from app.db import companies as companies_db
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.models.pipeline_run import PipelineRun
-from app.pipelines.founder_customers.services import founder_runs
+from app.pipelines.founder_customers.db import founder_contacts as contacts_db
+from app.pipelines.founder_customers.db import founder_deals as deals_db
+from app.pipelines.founder_customers.services import founder_runs, outreach_contacts
 from app.pipelines.meet_people.db import meet_people as meet_db
 from app.pipelines.meet_people.services import runs as meet_runs
 from app.schemas.agents import GoalResults, ResultItem
@@ -57,9 +59,11 @@ async def _customers(
     if run is None:
         return []
     found = await founder_runs.read_run(db, user_id=user_id, run=run)
+    written = await _written(db, user_id=user_id, goal_id=goal_id, product_id=run.subject)
     items = []
     for c in found.customers[:_LIMIT]:
         person, email = c.contact.person, c.contact.email
+        status, subject = written.get(outreach_contacts.customer_key(c), (None, None))
         items.append(
             ResultItem(
                 name=c.name,
@@ -69,9 +73,44 @@ async def _customers(
                 person=person.name if person else None,
                 person_title=person.title if person else None,
                 has_email=bool(email and email.value),
+                email_status=status,
+                email_subject=subject,
             )
         )
     return items
+
+
+async def _written(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: str | None
+) -> dict[str, tuple[str, str | None]]:
+    """By customer: where the email or deal stands, and the first email's subject."""
+    rows = await contacts_db.list_rows(db, user_id=user_id, goal_id=goal_id)
+    rows = [row for row in rows if str(row[0].product_id) == product_id]
+    drafts = await contacts_db.drafts_by_person(
+        db, user_id=user_id, goal_id=goal_id, person_ids=[person.id for _, person, _ in rows]
+    )
+    calls = {
+        person_id: (meeting, deal)
+        for person_id, meeting, deal in await deals_db.calls(db, user_id=user_id, goal_id=goal_id)
+    }
+    result = {}
+    for contact, person, _ in rows:
+        mine = drafts.get(person.id, [])
+        meeting, deal = calls.get(person.id, (None, None))
+        if deal:
+            status = f"deal {deal.result}"
+        elif meeting:
+            status = "call planned"
+        elif person.stage == "replied":
+            status = "they answered"
+        elif any(d.sent_at for d in mine):
+            status = "sent, no answer yet"
+        elif mine:
+            status = "written, waiting for the founder to send"
+        else:
+            status = "not written yet"
+        result[contact.customer_key] = (status, mine[0].subject if mine else None)
+    return result
 
 
 def _customer_type(run: PipelineRun, type_id: str) -> str:

@@ -28,7 +28,7 @@ from app.pipelines.founder_customers.schemas.calls import (
 )
 from app.pipelines.founder_customers.schemas.founder import Customer, FounderProduct
 from app.pipelines.founder_customers.schemas.outreach import CustomerSite
-from app.pipelines.founder_customers.services import call_prep
+from app.pipelines.founder_customers.services import call_prep, learnt
 from app.pipelines.founder_customers.services.outreach_contacts import customer_key, host_of
 from app.schemas.company import CompanyStage
 from app.schemas.meeting import Meeting
@@ -175,6 +175,15 @@ async def page(
         if won
         else None,
         similar_count=await _similar_count(db, found=found) if won else 0,
+        learnt=await learnt.learnt(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            why=customer.why,
+            meeting=meeting,
+        )
+        if won
+        else None,
     )
 
 
@@ -198,6 +207,12 @@ async def decide(
     previous_company = existing.previous_company_stage if was_won else company and company[1]
     # A second "yes" keeps the day they first said it.
     decided_at = existing.decided_at if was_won and body.result == "won" else datetime.now(UTC)
+    reason = None
+    if body.result == "no":
+        if body.reason is not None:
+            reason = " ".join(body.reason.split()) or None
+        elif existing is not None and existing.result == "no":
+            reason = existing.lost_reason
     await deals_db.upsert_deal(
         db,
         user_id=user_id,
@@ -208,6 +223,7 @@ async def decide(
         previous_stage=previous,
         previous_company_stage=previous_company,
         decided_at=decided_at,
+        lost_reason=reason,
     )
     if body.result == "won":
         await _move(db, found=found, stage=PersonStage.closed)
@@ -279,6 +295,7 @@ async def calls(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[Found
             starts_at=meeting.starts_at if meeting else None,
             meeting_status=meeting.status if meeting else None,
             result=deal.result if deal else None,
+            lost_reason=deal.lost_reason if deal else None,
         )
         for person_id, meeting, deal in await deals_db.calls(db, user_id=user_id, goal_id=goal_id)
     ]

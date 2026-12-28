@@ -35,6 +35,8 @@ class FounderDeal(Base):
     result: Mapped[str] = mapped_column(Text, nullable=False)
     # What they agreed to, in the founder's words.
     agreed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Why they said no, as the founder picked or typed it. Only with result "no".
+    lost_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The person's stage before "won", to put back if the founder undoes it.
     previous_stage: Mapped[str] = mapped_column(Text, nullable=False)
     # Null when the customer has no saved company.

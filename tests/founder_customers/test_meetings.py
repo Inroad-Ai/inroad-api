@@ -83,6 +83,7 @@ async def test_a_call_is_planned_listed_and_removed(db_session, api):
             "starts_at": "2027-01-06T06:00:00Z",
             "meeting_status": "planned",
             "result": None,
+            "lost_reason": None,
         }
     ]
     assert (await api.delete(f"{at}/meeting")).status_code == 204

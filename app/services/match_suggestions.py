@@ -7,6 +7,7 @@ from __future__ import annotations
 from app.pipelines.state import ProfileSnapshot
 from app.services import career_fields, role_widening
 from app.services.coach.core import Candidate
+from app.services.match_fit import OTHER_CITY
 from app.utils.countries import country_code
 
 MAX_SUGGESTIONS = 3
@@ -82,6 +83,15 @@ def signals(profile: ProfileSnapshot, rejected: dict[str, int]) -> list[Candidat
     where = rejected.get("fit.location", 0)
     if where and (line := _location_line(profile, where)):
         lines.append(Candidate(line[0], line[1], where))
+    if away := rejected.get(f"fit.{OTHER_CITY}", 0):
+        lines.append(
+            Candidate(
+                f"{_plural(away, 'opening was', 'openings were')} in person in another city. "
+                "Turn on Open to relocation to see jobs like these.",
+                "open_relocation",
+                away,
+            )
+        )
     if roles := _role_family_count(rejected):
         near = role_widening.adjacent_roles(profile.target_roles, limit=1)
         hint = f" such as {near[0]}" if near else ""

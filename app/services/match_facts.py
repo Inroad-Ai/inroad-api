@@ -10,7 +10,7 @@ from app.pipelines.state import ProfileSnapshot
 from app.schemas.job_match import JobFacts, Workplace
 from app.schemas.sourcing import SourcingDiscoveredPosting
 from app.services.match_score import MatchScore
-from app.utils.countries import country_name
+from app.utils.countries import country_name, one_commute
 from app.utils.places import city_and_country, city_of
 
 _MAX_PLACE = 80
@@ -37,15 +37,20 @@ _SALARY = re.compile(
 def facts(
     posting: SourcingDiscoveredPosting, result: MatchScore | None, profile: ProfileSnapshot
 ) -> JobFacts:
-    workplace = _WORKPLACES.get((posting.workplace_type or "").strip().lower())
-    if workplace is None and any(_REMOTE.search(place) for place in posting.locations):
-        workplace = "remote"
+    workplace = workplace_of(posting)
     return JobFacts(
         place=place(posting),
         workplace=workplace,
         salary=salary(posting.description),
-        gap=_elsewhere(posting, workplace, profile) or (gap(result) if result else None),
+        gap=elsewhere(posting, workplace, profile) or (gap(result) if result else None),
     )
+
+
+def workplace_of(posting: SourcingDiscoveredPosting) -> Workplace | None:
+    stated = _WORKPLACES.get((posting.workplace_type or "").strip().lower())
+    if stated is None and any(_REMOTE.search(place) for place in posting.locations):
+        return "remote"
+    return stated
 
 
 def place(posting: SourcingDiscoveredPosting) -> str | None:
@@ -66,7 +71,7 @@ def place(posting: SourcingDiscoveredPosting) -> str | None:
     return (country_name(posting.country) or None) if posting.country else None
 
 
-def _elsewhere(
+def elsewhere(
     posting: SourcingDiscoveredPosting, workplace: Workplace | None, profile: ProfileSnapshot
 ) -> str | None:
     """A job done in person in another city of the person's own country fits their
@@ -80,6 +85,8 @@ def _elsewhere(
     cities = [city for city in map(city_of, places) if city]
     # Boards write "Berlin Office" and "Berlin HQ": the name anywhere in the place counts.
     listed = " ".join(posting.locations)
+    if any(one_commute(home, city) for city in cities):
+        return None
     if not cities or re.search(rf"\b{re.escape(home)}\b", listed, re.I):
         return None
     return f"In {cities[0].title() if cities[0].isupper() else cities[0]}, not {home}"

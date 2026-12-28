@@ -28,7 +28,7 @@ from app.schemas.pipeline import (
     Nudge,
     RunStep,
 )
-from app.services import agents_client, match_rescore, match_widen
+from app.services import agents_client, match_fit, match_rescore, match_widen
 from app.services.match_notes import search_notes
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,10 @@ _LEFT_OUT_REASONS = {
     "fit.location": (
         "listing is not open where you can work",
         "listings are not open where you can work",
+    ),
+    f"fit.{match_fit.OTHER_CITY}": (
+        "listing is in person in another city",
+        "listings are in person in another city",
     ),
     "fit.staff-level role": _LEVEL,
     "fit.senior role": _LEVEL,

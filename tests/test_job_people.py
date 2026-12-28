@@ -11,6 +11,7 @@ import pytest
 from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import pipeline_run as pipeline_run_db
+from app.models.person import Person as PersonModel
 from app.pipelines.state import MatchCandidate
 from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult, Person
 from app.schemas.sourcing import SourcingPeopleList
@@ -92,11 +93,39 @@ def test_a_branch_abroad_or_another_employers_team_page_is_not_the_company():
     assert not kept(news, ("https://www.globex.org/about/our-team/ada", name))
 
 
+def test_someone_confirmed_to_be_there_leaves_out_those_who_could_not_be():
+    ada, bo = (_found(name, "Recruiter", "Acme") for name in ("Ada Lovelace", "Bo Diddley"))
+    ada.at_employer = bo.at_employer = "unclear"
+
+    def kept():
+        return [
+            p.name for p in people_search.people_at([ada, bo], company="Acme", domain="acme.org")
+        ]
+
+    assert kept() == ["Ada Lovelace", "Bo Diddley"]
+    bo.at_employer = "current"
+    assert kept() == ["Bo Diddley"]
+
+
+def test_only_the_companys_own_team_page_needs_no_warning():
+    def said(url, source=people_search.SOURCE):
+        person = PersonModel(name="Ada Lovelace", source=source, source_url=url)
+        return people_search.reason("Leads data here.", person, domain="acme.org")
+
+    assert said("https://www.acme.org/our-team/ada") == "Leads data here."
+    assert said("https://acme.org/people") == "Leads data here."
+    assert said("https://acme.org/about", source="company-site") == "Leads data here."
+    blog = said("https://tech.acme.org/a-talk-from-years-ago")
+    assert blog.endswith("Named on tech.acme.org, so check they still work there.")
+    assert "Named on talks.example" in said("https://talks.example/team/ada")
+
+
 def test_the_question_carries_the_company_and_the_job_only():
     body = people_search.request_body(
         run_id=uuid4(), company="Acme", domain="acme.org", title="Finance Manager"
     )
-    assert set(body) == {"request_id", "who", "why", "plan"}
+    assert set(body) == {"request_id", "who", "why", "plan", "employer"}
+    assert body["employer"] == {"name": "Acme", "domain": "acme.org"}
     assert body["who"] == "Finance Manager or recruiter at Acme"
 
 

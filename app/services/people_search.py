@@ -65,6 +65,8 @@ class FoundOnWeb(BaseModel):
     title: str | None = None
     org: str | None = None
     org_domain: str | None = None
+    # "current" when a page shows them there now, "unclear" when none says.
+    at_employer: str | None = None
     links: _Links = Field(default_factory=_Links)
     sources: list[_Source] = Field(default_factory=list)
 
@@ -115,6 +117,8 @@ def request_body(*, run_id: UUID, company: str, domain: str, title: str) -> dict
         "request_id": f"job-people:{run_id}",
         "who": f"{title} or recruiter at {company}"[:200],
         "why": "",
+        # Each person found is looked up by name, and left out when they moved on.
+        "employer": {"name": company[:200], "domain": domain},
         "plan": {
             "kinds": ["other"],
             "roles": [title],
@@ -135,8 +139,10 @@ def people_at(
 ) -> list[Person]:
     """Only people a page places at this very company: "WaterAid Nigeria" is not
     WaterAid, and a shared first word is not the same employer. `country` is the job's:
-    a page about the company's branch there is about the right one."""
+    a page about the company's branch there is about the right one. Someone confirmed
+    to be there now leaves out those who could not be."""
     kept: list[Person] = []
+    confirmed: list[Person] = []
     for person in found:
         if any(_works_elsewhere(s, domain) or _branch(s, company, country) for s in person.sources):
             continue
@@ -147,33 +153,38 @@ def people_at(
         same_site = bool(person.org_domain) and normalize_domain(person.org_domain) == domain
         if not same_site and _name(person.org) not in {_name(company), _name(domain.split(".")[0])}:
             continue
-        kept.append(
-            Person(
-                name=person.name.strip(),
-                role_category=contact_picker.role_category(person.title),
-                title=person.title,
-                linkedin_url=person.links.linkedin,
-                source=SOURCE,
-                source_url=page,
-            )
+        listed = Person(
+            name=person.name.strip(),
+            role_category=contact_picker.role_category(person.title),
+            title=person.title,
+            linkedin_url=person.links.linkedin,
+            source=SOURCE,
+            source_url=page,
         )
-    return kept
+        kept.append(listed)
+        if person.at_employer == "current":
+            confirmed.append(listed)
+    return confirmed or kept
 
 
 def reason(text: str, person: PersonModel, *, domain: str) -> str:
-    """Another site named them, not the company: said, so nobody writes to someone
-    who has moved on without checking."""
+    """Named somewhere else than the company's own team page, its blog included:
+    said, so nobody writes to someone who has moved on without checking."""
     if person.source != SOURCE:
         return text
     where = normalize_domain(person.source_url) if person.source_url else None
-    if where and where == domain:
+    if where and _own(where, domain) and _TEAM_PAGE.search(f"{urlsplit(person.source_url).path}/"):
         return text
     return f"{text} Named on {where or 'a public page'}, so check they still work there."
 
 
+def _own(site: str, domain: str) -> bool:
+    return site == domain or site.endswith(f".{domain}")
+
+
 def _speaks_for(source: _Source, person: FoundOnWeb, company: str, domain: str) -> bool:
     site = normalize_domain(source.url)
-    if site == domain or site.endswith(f".{domain}"):
+    if _own(site, domain):
         return _still_there(source, company)
     # A city's or a university's own directory lists its own staff.
     if _OTHER_DIRECTORY.search(site):
@@ -187,8 +198,7 @@ def _speaks_for(source: _Source, person: FoundOnWeb, company: str, domain: str) 
 
 def _works_elsewhere(source: _Source, domain: str) -> bool:
     """Another organisation's own team page: that is where they work now."""
-    site = normalize_domain(source.url)
-    if site == domain or site.endswith(f".{domain}"):
+    if _own(normalize_domain(source.url), domain):
         return False
     return bool(_TEAM_PAGE.search(urlsplit(source.url).path))
 

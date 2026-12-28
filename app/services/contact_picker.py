@@ -402,7 +402,7 @@ def _reason(rank: _Rank, size: CompanySize, department: str) -> str:
         _Rank.FOUNDER: f"Founder or CEO {at}, usually the one deciding on hires.",
         _Rank.CHIEF: f"Runs {department} {at}, usually involved in {department} hires.",
         _Rank.HEAD: f"Leads {department} {at}, likely the hiring manager.",
-        _Rank.MANAGER: f"Manages a {department} team {at}, likely close to this hire.",
+        _Rank.MANAGER: f"Manages the {department} team {at}, likely close to this hire.",
         _Rank.RECRUITER: f"Recruiter {at}, handles hiring for roles like this.",
         _Rank.PEOPLE: f"People team {at}, can point you to the right person.",
     }[rank]

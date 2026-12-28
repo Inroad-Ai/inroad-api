@@ -235,7 +235,7 @@ def rank(
     learned = learned or Learned()
     who = match_score.person(profile)
     rejected: dict[str, int] = {}
-    scored: list[tuple[float, MatchCandidate]] = []
+    scored: list[tuple[bool, float, MatchCandidate]] = []
     for candidate in candidates:
         if is_agency(candidate):
             rejected["staffing agency"] = rejected.get("staffing agency", 0) + 1
@@ -245,7 +245,7 @@ def rank(
             if lead is None:
                 rejected["no_posting"] = rejected.get("no_posting", 0) + 1
             else:
-                scored.append((REGISTER_LEAD_SCORE, lead))
+                scored.append((True, REGISTER_LEAD_SCORE, lead))
             continue
         # The searched posting and the board's other postings for the same
         # roles: of those that fit, the best scoring is the match.
@@ -299,6 +299,8 @@ def rank(
             continue
         scored.append(
             (
+                match_facts.elsewhere(posting, match_facts.workplace_of(posting), profile)
+                is not None,
                 score,
                 MatchCandidate(
                     domain=candidate.domain,
@@ -316,8 +318,9 @@ def rank(
                 ),
             )
         )
-    scored.sort(key=lambda item: (-item[0], item[1].domain))
-    ordered = [candidate for _, candidate in scored]
+    # A job done in person somewhere else comes after every job they could take from home.
+    scored.sort(key=lambda item: (item[0], -item[1], item[2].domain))
+    ordered = [candidate for *_, candidate in scored]
     return Ranked(ordered[:wanted], ordered[wanted : wanted + MAX_SPARES], rejected)
 
 

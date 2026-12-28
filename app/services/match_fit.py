@@ -6,7 +6,9 @@ one-line reason out.
 Location, per work preference (matching v2 design, section 4). An unknown
 country passes remote postings with a reason that asks for it; an unknown
 preference with a known country counts as remote or in that country:
-- onsite / hybrid: the posting is in the person's country;
+- onsite / hybrid: the posting is in the person's country, and not in another
+  big city of it (Manchester does not take London). A smaller town may be next
+  door, so it is kept and ranked last (match_facts);
 - remote: a remote posting open to the person's country - it names that
   country, or a region or "worldwide" that includes it, in its location or
   as "remote worldwide" in its title. A remote posting that names only other
@@ -28,7 +30,8 @@ from datetime import UTC, datetime
 from app.pipelines.state import ProfileSnapshot
 from app.schemas.sourcing import SourcingCompanyEvidence, SourcingDiscoveredPosting
 from app.services import career_fields
-from app.utils.countries import country_code, country_name
+from app.utils.countries import country_code, country_name, is_hub_city, one_commute
+from app.utils.places import city_of
 from app.utils.skills import skill_key
 
 
@@ -63,6 +66,8 @@ REGION_COUNTRIES: dict[str, frozenset[str] | None] = {
     "canada": frozenset({"CA"}),
     "worldwide": None,
 }
+OTHER_CITY = "in another city"
+_OFFICE = re.compile(r"\s+(?:office|hq|headquarters)\b", re.I)
 # Regions a person can leave out (models/profile.EXCLUDED_REGION_VALUES).
 EXCLUDED_REGION_COUNTRIES: dict[str, frozenset[str]] = {
     "europe": _EUROPE,
@@ -333,7 +338,11 @@ def location_fit(
     if not preferences and home:
         preferences = {"remote", "onsite", "hybrid"}
     in_home = bool(home) and home in countries
-    if preferences & {"onsite", "hybrid"} and in_home and posting.workplace_type != "remote":
+    in_person = bool(preferences & {"onsite", "hybrid"}) and posting.workplace_type != "remote"
+    other_city = "relocation" not in preferences and in_another_city(
+        profile.location, posting.locations
+    )
+    if in_person and in_home and not other_city:
         return Fit(True, f"{_mode(posting)} in {place}")
     if "remote" in preferences and remote and home and _open_to(posting, countries, home):
         return Fit(True, f"Remote, open to {country_name(home)} ({place})")
@@ -341,7 +350,24 @@ def location_fit(
     if "relocation" in preferences and offer and _in_regions(countries, profile.regions):
         label = "; UK licensed sponsor" if company and company.uk_licensed_sponsor else ""
         return Fit(True, f"{place}, with {offer}{label}")
+    if in_person and in_home:
+        return Fit(False, OTHER_CITY)
     return Fit(False, f"location {place} does not fit {', '.join(sorted(preferences)) or 'any'}")
+
+
+def in_another_city(home: str | None, locations: list[str]) -> bool:
+    """Every place it names is another big city than the person's own. Both must be
+    cities we know: a smaller town may be next door, and is never ruled out here."""
+    own = city_of(home)
+    if own is None or not is_hub_city(own):
+        return False
+    text = " ".join(locations)
+    if re.search(rf"\b{re.escape(own)}\b", text, re.I):
+        return False
+    cities = [city_of(_OFFICE.sub("", location)) for location in locations]
+    return bool(cities) and all(
+        city is not None and is_hub_city(city) and not one_commute(own, city) for city in cities
+    )
 
 
 def skills_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:

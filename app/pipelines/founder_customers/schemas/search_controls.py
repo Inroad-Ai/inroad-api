@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 Frequency = Literal["off", "daily", "weekly"]
 
@@ -38,12 +38,21 @@ class SearchSettingsIn(BaseModel):
 
     frequency: Frequency | None = None
     watching: bool | None = None
+    # The hour in the founder's own time, and the days, Monday being 0.
+    hour: int | None = Field(default=None, ge=0, le=23)
+    days: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(
+        default=None, min_length=1, max_length=7
+    )
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class SearchSettingsOut(BaseModel):
     frequency: Frequency = "off"
     next_run_at: datetime | None = None
     watching: bool = False
+    hour: int | None = None
+    days: list[int] = []
+    timezone: str | None = None
 
 
 class FounderAlertOut(BaseModel):

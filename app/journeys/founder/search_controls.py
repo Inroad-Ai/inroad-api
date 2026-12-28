@@ -17,6 +17,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import users as users_db
 from app.goals import runs as goal_runs
 from app.journeys.founder import service
+from app.journeys.founder.emails import local
 from app.journeys.founder.schemas import FounderIntent
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.core.errors import (
@@ -37,6 +38,8 @@ from app.pipelines.founder_customers.services import founder_runs, search_stop
 logger = logging.getLogger(__name__)
 
 INTERVALS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
+DEFAULT_HOUR = 8
+WEEKDAYS = [0, 1, 2, 3, 4]
 # Nobody who stopped using Inroad keeps having searches paid for.
 ACTIVE_WITHIN = timedelta(days=14)
 MAX_ALERTS = 50
@@ -97,6 +100,29 @@ async def start_like(
     )
 
 
+def next_run(
+    frequency: str,
+    *,
+    hour: int | None,
+    days: list[int] | None,
+    zone: str | None,
+    now: datetime,
+) -> datetime:
+    """A day or a week from now, unless a time was picked: then the next picked
+    day at that hour in the founder's own time, and for weekly about a week on."""
+    if hour is None:
+        return now + INTERVALS[frequency]
+    here = local(now, zone or "UTC")
+    earliest = here if frequency == "daily" else here + timedelta(days=6)
+    allowed = days or WEEKDAYS
+    for offset in range(8):
+        day = earliest.date() + timedelta(days=offset)
+        at = datetime(day.year, day.month, day.day, hour, tzinfo=here.tzinfo)
+        if at > earliest and day.weekday() in allowed:
+            return at.astimezone(UTC)
+    return now + INTERVALS[frequency]
+
+
 async def get_settings(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
 ) -> SearchSettingsOut:
@@ -108,6 +134,9 @@ async def get_settings(
         frequency=setting.frequency,
         next_run_at=setting.next_run_at,
         watching=setting.watching,
+        hour=setting.run_hour,
+        days=setting.run_days or [],
+        timezone=setting.run_zone,
     )
 
 
@@ -127,10 +156,20 @@ async def save_settings(
     frequency = body.frequency or current.frequency
     if body.watching and body.frequency is None and frequency == "off":
         frequency = "weekly"
+    hour = current.hour if body.hour is None else body.hour
+    days = sorted(set(body.days)) if body.days else current.days
+    zone = body.timezone or current.timezone
+    if body.days and hour is None:
+        hour = DEFAULT_HOUR
+    if hour is not None and not days:
+        days = WEEKDAYS
+    moved = (hour, days, zone) != (current.hour, current.days, current.timezone)
     if frequency == "off":
         next_run_at = None
-    elif frequency != current.frequency or current.next_run_at is None:
-        next_run_at = (now or datetime.now(UTC)) + INTERVALS[frequency]
+    elif frequency != current.frequency or current.next_run_at is None or moved:
+        next_run_at = next_run(
+            frequency, hour=hour, days=days, zone=zone, now=now or datetime.now(UTC)
+        )
     else:
         next_run_at = current.next_run_at
     await settings_db.save_setting(
@@ -138,9 +177,23 @@ async def save_settings(
         user_id=user_id,
         goal_id=goal_id,
         product_id=product_id,
-        values={"frequency": frequency, "next_run_at": next_run_at, "watching": watching},
+        values={
+            "frequency": frequency,
+            "next_run_at": next_run_at,
+            "watching": watching,
+            "run_hour": hour,
+            "run_days": days or None,
+            "run_zone": zone,
+        },
     )
-    return SearchSettingsOut(frequency=frequency, next_run_at=next_run_at, watching=watching)
+    return SearchSettingsOut(
+        frequency=frequency,
+        next_run_at=next_run_at,
+        watching=watching,
+        hour=hour,
+        days=days,
+        timezone=zone,
+    )
 
 
 async def list_alerts(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> FounderAlertList:
@@ -169,21 +222,26 @@ async def run_due(db: AsyncSession, *, now: datetime | None = None) -> int:
     same hourly limit and one-search-per-product rule as the button apply."""
     now = now or datetime.now(UTC)
     due = [
-        (s.user_id, s.goal_id, s.product_id, s.frequency)
+        (
+            s.user_id,
+            s.goal_id,
+            s.product_id,
+            next_run(s.frequency, hour=s.run_hour, days=s.run_days, zone=s.run_zone, now=now),
+        )
         for s in await settings_db.list_due(db, now=now)
     ]
     if not due:
         return 0
     active = await users_db.users_signed_in_since(db, since=now - ACTIVE_WITHIN)
     started = 0
-    for user_id, goal_id, product_id, frequency in due:
+    for user_id, goal_id, product_id, following in due:
         # Moved on first: a crash halfway must not run the same search again and again.
         await settings_db.save_setting(
             db,
             user_id=user_id,
             goal_id=goal_id,
             product_id=product_id,
-            values={"next_run_at": now + INTERVALS[frequency]},
+            values={"next_run_at": following},
         )
         if user_id not in active:
             continue

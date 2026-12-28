@@ -79,10 +79,18 @@ async def wait_for_search(
     """While the search runs, sourcing's `customers` are the ones found so far,
     and `on_customers` gets them on each read; the final list comes back."""
 
+    shown = False
+
     async def relay(read: SourcingCustomerSearch) -> None:
+        nonlocal shown
         if on_progress is not None and read.progress:
             await on_progress(read.progress)
-        if on_customers is not None and read.customers and not read.is_terminal:
+        if on_customers is None or read.is_terminal:
+            return
+        # An empty list after a shown one means every early row was dropped:
+        # pass it on so the founder stops seeing them.
+        if read.customers or shown:
+            shown = bool(read.customers)
             await on_customers(customers_of(read))
 
     if not search.is_terminal:
@@ -106,6 +114,7 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         why=found.why,
         rank=found.rank,
         proof=found.proof,
+        checking=found.checking,
         found_by=found.found_by,
         found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
         address=found.address,
@@ -135,7 +144,8 @@ def to_result(search: SourcingCustomerSearch) -> FounderResultBody:
     return FounderResultBody(
         competitors=search.competitors,
         investors=search.investors,
-        customers=customers_of(search),
+        # Only decided companies are ever saved.
+        customers=[c for c in customers_of(search) if not c.checking],
         stats=RunStats(
             candidates=search.candidates_seen,
             removed=Removed(

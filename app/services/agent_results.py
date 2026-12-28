@@ -59,7 +59,7 @@ async def _customers(
         return []
     found = await founder_runs.read_run(db, user_id=user_id, run=run)
     items = []
-    for c in found.customers[:_LIMIT]:
+    for c in [c for c in found.customers if not c.checking][:_LIMIT]:
         person, email = c.contact.person, c.contact.email
         items.append(
             ResultItem(

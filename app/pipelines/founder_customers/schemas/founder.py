@@ -215,6 +215,9 @@ class Customer(BaseModel):
     why: str
     rank: int
     proof: list[Proof]
+    # Found by a running search and not researched yet: name, website and which
+    # search found it. A finished search's result never has one.
+    checking: bool = False
     # Which sources found it (job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture).
     found_by: list[str] = Field(default_factory=list)

@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.dossier import CompanyDossier, CompanyProfile, PeopleStatus
+from app.schemas.job_match import JobFacts
 from app.schemas.match_rating import RatingOut
 from app.schemas.people import PersonOut
 
@@ -29,6 +30,8 @@ class CompanySort(StrEnum):
     created_asc = "created_asc"
     domain_asc = "domain_asc"
     domain_desc = "domain_desc"
+    fit_desc = "fit_desc"
+    posted_desc = "posted_desc"
 
 
 class FundingRoundOut(BaseModel):
@@ -77,6 +80,8 @@ class CompanyOut(BaseModel):
     verified_via: str | None = None
     # index, ats_search, live_jobs or register
     match_source: str | None = None
+    # What the opening says about itself; null on rows saved before it was kept.
+    match_facts: JobFacts | None = None
     stage: CompanyStage
     contacted_at: datetime | None = None
     notes: str | None = None

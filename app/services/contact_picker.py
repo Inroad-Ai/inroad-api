@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from app.schemas.dossier import Person, PersonRole, RolePosting, SourcedLeader
+from app.services import career_fields
 from app.services.match_fit import role_families
 
 MAX_PICKS = 3
@@ -56,6 +57,7 @@ _ACRONYMS = {
     "vp": "vice president",
 }
 _FILLER = frozenset({"of", "the", "and", "for", "a", "an", "our"})
+_PEOPLE_TEAM_WORDS = _set("hr people human resources talent")
 _DEPARTMENT_WORDS: dict[str, frozenset[str]] = {
     "engineering": _set(
         "engineering engineer engineers technology technical tech software platform "
@@ -66,6 +68,16 @@ _DEPARTMENT_WORDS: dict[str, frozenset[str]] = {
     "product": _set("product cpo"),
     "sales": _set("sales revenue commercial business partnerships cro"),
     "support": _set("support success customer service"),
+    "finance": _set("finance financial accounting accounts accountant controller treasury cfo"),
+    "marketing": _set("marketing brand communications content growth cmo"),
+    "legal": _set("legal counsel compliance"),
+    "operations": _set("operations operational supply logistics procurement plant facilities coo"),
+    "healthcare": _set("nursing nurse clinical medical care patient pharmacy matron"),
+    "education": _set("school academic education teaching principal headteacher faculty"),
+    "people": _PEOPLE_TEAM_WORDS,
+    # A job of no known kind has no team of its own: only a recruiter, the people
+    # team or a founder can be named for it.
+    "general": frozenset(),
 }
 _FAMILY_DEPARTMENT = {
     "data_analysis": "data",
@@ -74,6 +86,29 @@ _FAMILY_DEPARTMENT = {
     "product": "product",
     "sales": "sales",
     "support": "support",
+}
+_FIELD_DEPARTMENT = {
+    "software": "engineering",
+    "civil_engineering": "engineering",
+    "mechanical_engineering": "engineering",
+    "electrical_engineering": "engineering",
+    "chemical_engineering": "engineering",
+    "other_engineering": "engineering",
+    "data": "data",
+    "product": "product",
+    "design": "design",
+    "sales": "sales",
+    "support": "support",
+    "finance": "finance",
+    "marketing": "marketing",
+    "legal": "legal",
+    "operations": "operations",
+    "trades": "operations",
+    "nursing": "healthcare",
+    "medicine": "healthcare",
+    "allied_health": "healthcare",
+    "education": "education",
+    "hr": "people",
 }
 _RECRUITING = _set("recruiter recruiting recruitment talent sourcer acquisition")
 _PEOPLE_TEAM = _set("hr people human resources")
@@ -301,10 +336,17 @@ def posting_for(role: str, postings: list[RolePosting]) -> RolePosting | None:
 
 
 def department(role: str) -> str:
-    for family in sorted(role_families(role)):
+    """The team that hires for this title; "general" when the title says nothing
+    known. It used to be engineering, so an accountant was sent to an engineer."""
+    families = sorted(role_families(role))
+    for family in families:
         if family in _FAMILY_DEPARTMENT:
             return _FAMILY_DEPARTMENT[family]
-    return "engineering"
+    field = career_fields.detect([role])
+    if field is not None and field.key in _FIELD_DEPARTMENT:
+        return _FIELD_DEPARTMENT[field.key]
+    technical = families or _words(role) & _DEPARTMENT_WORDS["engineering"]
+    return "engineering" if technical else "general"
 
 
 def _rank(person: Person, department: str) -> _Rank:
@@ -325,11 +367,11 @@ def _rank(person: Person, department: str) -> _Rank:
         return _Rank.PEOPLE
     if not _in_department(words, department):
         return _Rank.OTHER
-    if "chief" in words or words & {"cto", "cdo", "cpo"}:
+    if "chief" in words or words & {"cto", "cdo", "cpo", "cfo", "cmo", "coo"}:
         return _Rank.CHIEF
     if words & {"head", "vp", "vice", "director"}:
         return _Rank.HEAD
-    if words & {"manager", "lead"}:
+    if words & {"manager", "lead", "controller", "matron"}:
         return _Rank.MANAGER
     return _Rank.OTHER
 
@@ -379,6 +421,14 @@ def _usual_contact(size: CompanySize, department: str) -> str:
         "product": "Head of Product",
         "sales": "Head of Sales",
         "support": "Head of Customer Success",
+        "finance": "Finance Manager",
+        "marketing": "Head of Marketing",
+        "legal": "General Counsel",
+        "operations": "Operations Manager",
+        "healthcare": "Clinical Manager",
+        "education": "Head of School",
+        "people": "Head of People",
+        "general": "Recruiter",
     }[department]
     if size is CompanySize.SMALL:
         return "Founder"

@@ -544,14 +544,31 @@ def _place_named(posting: SourcingDiscoveredPosting) -> str:
     can be filed under twenty cities."""
     if _REMOTE_EVERYWHERE.search(posting.title):
         return "worldwide"
-    shown = ", ".join(posting.locations[:_PLACES_SHOWN])
+    # Boards leave gaps in a place: "Berlin, , Germany".
+    named = [", ".join(p.strip() for p in x.split(",") if p.strip()) for x in posting.locations]
+    shown = ", ".join(named[:_PLACES_SHOWN])
     more = len(posting.locations) - _PLACES_SHOWN
     if more > 0:
         return f"{shown} and {more} more"
     return shown or country_name(posting.country or "") or "not stated"
 
 
+_TITLE_PLACE = re.compile(r"\(([^()]+)\)\s*$")
+
+
+def _titled_elsewhere(title: str, home: str) -> bool:
+    """ "Full Stack Engineer (China)" is for China, whatever wider region its board lists."""
+    named = _TITLE_PLACE.search(title)
+    if named is None:
+        return False
+    parts = re.split(r"\s*(?:,|/|&|\bor\b|\band\b)\s*", named.group(1))
+    codes = {code for code in map(country_code, parts) if code}
+    return bool(codes) and home not in codes
+
+
 def _open_to(posting: SourcingDiscoveredPosting, countries: set[str], home: str) -> bool:
+    if _titled_elsewhere(posting.title, home):
+        return False
     if home in countries:
         return True
     text = " ".join(posting.locations)

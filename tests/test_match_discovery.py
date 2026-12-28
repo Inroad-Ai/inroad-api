@@ -93,6 +93,15 @@ async def test_the_request_carries_only_minimized_criteria():
         assert private not in body
 
 
+async def test_saved_companies_make_the_search_deeper_and_are_never_named():
+    def asked(saved_count: int) -> int:
+        request = md.discovery_request(PROFILE, run_id=uuid4(), wanted=5, saved_count=saved_count)
+        assert request.exclude_domains == []
+        return request.max_candidates
+
+    assert [asked(n) for n in (0, 1, 15, 16, 200)] == [15, 30, 30, 45, 60]
+
+
 async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     candidates = [
         SourcingDiscoveredCompany.model_validate(c)

@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.db import pipeline_run as pipeline_run_db
 from app.db.session import async_session_factory
 from app.goals import service as goals_service
 from app.jobs.pipeline_job import run_pipeline_job
@@ -17,7 +18,7 @@ from app.journeys.job_seeker.schemas import JobSeekerIntent
 from app.pipelines.company_match_graph import build_company_match_graph, match_provider
 from app.pipelines.job_seeker.services import agent_search
 from app.pipelines.state import CompanyMatchState
-from app.services import agent_handoff, match_ready_email
+from app.services import agent_handoff, match_ready_email, match_widen
 from app.services import matching as matching_service
 
 
@@ -44,13 +45,16 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
                 "Add the job titles you want in your profile, then look again.",
                 status_code=422,
             )
+        run = await pipeline_run_db.get_pipeline_run(db, user_id=UUID(user_id), run_id=UUID(run_id))
+        widen = match_widen.asked(run.params if run else None)
         state = CompanyMatchState(
             db=db,
             provider=_provider_if_needed(),
             pipeline_run_id=UUID(run_id),
             user_id=UUID(user_id),
             goal_id=goal.id,
-            profile=profile,
+            profile=match_widen.profile_for(profile, widen),
+            widen=widen,
         )
         await build_company_match_graph().ainvoke(state)
         result = await matching_service.get_match_run(

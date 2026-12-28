@@ -103,6 +103,10 @@ _BY_NAME = (
 _SPLIT = re.compile(r"[,/|()\-–&;]")
 
 
+def is_hub_city(name: str) -> bool:
+    return name.strip().lower() in _CITIES
+
+
 def country_name(code: str) -> str | None:
     return _NAMES.get(code.upper())
 

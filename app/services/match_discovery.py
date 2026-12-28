@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -24,11 +25,13 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
 )
-from app.services import match_fit, match_score, preference_fit, role_fit
+from app.services import match_facts, match_fit, match_score, preference_fit, role_fit
+from app.services.match_widen import OLD_REASON
 from app.services.preference_fit import Learned
 from app.services.skill_selection import skills_for_roles
 from app.services.sourcing_client import SourcingClient
 from app.utils.countries import country_code, country_name
+from app.utils.places import city_of
 from app.utils.timing import elapsed_ms
 
 _GENERIC = re.compile(r"^[\w .,'/&()+#-]+$")
@@ -48,6 +51,11 @@ _DISCOVERY_FAILURE_MESSAGES = {
     "abandoned": "The company search was interrupted. Try again.",
 }
 _DISCOVERY_FAILURE_DEFAULT = "The company search failed. Try again in a moment."
+
+
+# How many companies one request asks for, and the most a deeper one may.
+_ASKED = 15
+_ASKED_MOST = 60
 
 
 class DiscoveryFailed(AppError):
@@ -108,10 +116,13 @@ def discovery_request(
     wanted: int,
     search_roles: list[str] | None = None,
     pass_name: str = "",
+    saved_count: int = 0,
 ) -> SourcingDiscoveryRequest:
     """`search_roles` replaces the profile's roles in the request only; the
-    fit checks keep reading the profile's own."""
-    city = (profile.location or "").split(",")[0].strip()
+    fit checks keep reading the profile's own. `saved_count` makes the
+    request deeper: the best 15 are the same every day, so someone who saved them
+    would never be shown a sixteenth."""
+    city = city_of(profile.location) or ""
     code = country_code(profile.location or "")
     country = country_name(code) if code else None
     preferences = {pref.lower() for pref in profile.work_preference}
@@ -136,9 +147,14 @@ def discovery_request(
         # Room for Stage B's fit check, which rejects most of what the open
         # web offers (2026-10-31 baseline). The user's saved companies are
         # filtered out here, after discovery: which companies someone is
-        # pursuing is theirs, not sourcing's.
-        max_candidates=min(15, wanted * 3),
+        # pursuing is theirs, not sourcing's. Only a depth in steps of 15 leaves.
+        max_candidates=_depth(min(_ASKED, wanted * 3), saved_count),
     )
+
+
+def _depth(asked: int, saved_count: int) -> int:
+    steps = -(-saved_count // _ASKED)
+    return min(_ASKED_MOST, asked + steps * _ASKED)
 
 
 async def discover(
@@ -210,6 +226,7 @@ def rank(
     *,
     wanted: int,
     learned: Learned | None = None,
+    max_age: timedelta = role_fit.MAX_AGE,
 ) -> Ranked:
     """Only postings that fit the person (match_fit) and that their ratings
     do not rule out are kept, never padded. Among them, deterministic and
@@ -261,13 +278,15 @@ def rank(
         def score_of(option) -> int:
             return full_score(option).score
 
-        fresh_fits = [(o, v) for o, v in verdicts if v.ok and not role_fit.is_old(o)]
+        fresh_fits = [
+            (o, v) for o, v in verdicts if v.ok and not role_fit.is_old(o, max_age=max_age)
+        ]
         if fresh_fits:
             posting, verdict = max(fresh_fits, key=lambda item: score_of(item[0]))
         else:
             posting, verdict = next(((o, v) for o, v in verdicts if v.ok), verdicts[0])
             if verdict.ok:
-                verdict = match_fit.Fit(False, "posted over 90 days ago")
+                verdict = match_fit.Fit(False, OLD_REASON)
         if not verdict.ok:
             # "location ... does not fit ..." varies by posting: count it once.
             key = "location" if verdict.reason.startswith("location") else verdict.reason
@@ -293,6 +312,7 @@ def rank(
                     fit_reasons=fit_reasons(result, verdict.reason),
                     verified_via=candidate.verified_via or "ats_proof",
                     match_source=_match_source(candidate),
+                    facts=match_facts.facts(posting, result, profile),
                 ),
             )
         )
@@ -329,6 +349,9 @@ def fit_reasons(result: match_score.MatchScore, where: str) -> list[str]:
     reasons: list[str] = []
     for part in result.parts:
         if part.value is None or part.value < 0.5:
+            continue
+        # A level next to theirs is what to know about the job, not why it fits (JobFacts.gap).
+        if part.name == "Level" and part.value < 1:
             continue
         if part.name in ("Role", "Skills", "Level", "Posted"):
             reasons.append(part.detail)

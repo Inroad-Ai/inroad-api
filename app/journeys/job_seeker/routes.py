@@ -13,7 +13,7 @@ from app.goals import service as goals_service
 from app.journeys.job_seeker.readiness_routes import router as readiness_router
 from app.journeys.job_seeker.scope import current_goal_id
 from app.schemas.match_rating import LearningOut
-from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
+from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, MatchStartIn, PipelineRunOut
 from app.services import match_ratings as match_ratings_service
 from app.services import matching as matching_service
 
@@ -29,10 +29,13 @@ router.include_router(readiness_router)
 )
 async def start_match(
     goal_id: UUID,
+    body: MatchStartIn | None = None,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
-    run = await matching_service.start_match_run(db, user_id=user_id, goal_id=goal_id)
+    run = await matching_service.start_match_run(
+        db, user_id=user_id, goal_id=goal_id, widen=body.widen if body else None
+    )
     return PipelineRunOut.model_validate(run)
 
 

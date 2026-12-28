@@ -25,7 +25,7 @@ from app.schemas.dossier import (
     Person,
     RolePosting,
 )
-from app.services import contact_picker, role_fit
+from app.services import contact_picker, people_search, role_fit
 from app.services.connectors import enrichment, enrichment_budget, hunter
 from app.services.people_records import enrich_person
 from app.services.profile import find_snapshot
@@ -42,7 +42,14 @@ _HUNTER_DEPARTMENTS = {
     "product": ("product", "management", "executive", "hr"),
     "sales": ("sales", "management", "executive", "hr"),
     "support": ("support", "management", "executive", "hr"),
+    "finance": ("finance", "management", "executive", "hr"),
+    "marketing": ("marketing", "communication", "management", "executive", "hr"),
+    "legal": ("legal", "management", "executive", "hr"),
+    "operations": ("operations", "management", "executive", "hr"),
+    "healthcare": ("health", "management", "executive", "hr"),
+    "education": ("education", "management", "executive", "hr"),
 }
+_HUNTER_HIRING = ("management", "executive", "hr")
 _HUNTER_NOT_CONNECTED = AppError(
     "hunter_not_connected",
     "Connect Hunter on the Integrations page to search for more people.",
@@ -66,7 +73,16 @@ async def choose_contacts(
     role = target_role(company.matched_role_title, profile, postings)
     if role is None:
         return
-    people = dossier.people.people if dossier.people else []
+    people = list(dossier.people.people) if dossier.people else []
+    # Research never lists who the web search found: without them it would drop the pick.
+    named = {person.name.lower() for person in people}
+    people += [
+        _as_person(row)
+        for row in await people_db.list_people_for_company(
+            db, user_id=user_id, company_id=company.id, goal_id=goal_id
+        )
+        if row.source == people_search.SOURCE and row.name.lower() not in named
+    ]
     not_picked = frozenset(p.name for p in dossier.sourced_people if p.kind in _NOT_PICKED_KINDS)
     wrong_people = await people_db.wrong_person_names(
         db, user_id=user_id, company_id=company.id, goal_id=goal_id
@@ -89,11 +105,12 @@ async def choose_contacts(
     rows = await people_db.list_people_for_company(
         db, user_id=user_id, company_id=company.id, goal_id=goal_id
     )
-    id_by_name = {row.name.lower(): row.id for row in rows}
+    by_name = {row.name.lower(): row for row in rows}
+    chosen = [(by_name.get(pick.person.name.lower()), pick.reason) for pick in choice.picks]
     picks = [
-        (id_by_name[pick.person.name.lower()], pick.reason)
-        for pick in choice.picks
-        if pick.person.name.lower() in id_by_name
+        (row.id, people_search.reason(reason, row, domain=company.domain))
+        for row, reason in chosen
+        if row
     ]
     await people_db.set_contact_picks(
         db,
@@ -196,7 +213,7 @@ async def find_more_contacts(
     try:
         found = await hunter.domain_search(
             domain=company.domain,
-            departments=_HUNTER_DEPARTMENTS[contact_picker.department(role)],
+            departments=_HUNTER_DEPARTMENTS.get(contact_picker.department(role), _HUNTER_HIRING),
             api_key=credentials["hunter"],
             client=get_client(),
         )
@@ -241,11 +258,16 @@ async def find_more_contacts(
 
 
 async def repick_contacts(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, company_id: UUID
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    company_id: UUID,
+    unread: CompanyDossier | None = None,
 ) -> None:
     """Chooses who to contact again over everyone stored, from the latest
     research. Does not commit. Nothing to choose from before the first
-    research."""
+    research, unless `unread` stands in for a company that could not be read."""
     company = await companies_db.get_company(
         db, user_id=user_id, company_id=company_id, goal_id=goal_id
     )
@@ -254,9 +276,9 @@ async def repick_contacts(
     runs, _count = await research_run_db.list_research_runs(
         db, user_id=user_id, company_id=company_id, limit=1, goal_id=goal_id
     )
-    if not runs:
+    if not runs and unread is None:
         return
-    dossier = CompanyDossier.model_validate(runs[0].raw_response)
+    dossier = CompanyDossier.model_validate(runs[0].raw_response) if runs else unread
     rows = await people_db.list_people_for_company(
         db, user_id=user_id, company_id=company_id, goal_id=goal_id
     )

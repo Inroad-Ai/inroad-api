@@ -24,7 +24,13 @@ from app.schemas.sourcing import (
     SourcingDiscoveryRequest,
     SourcingDiscoveryRun,
 )
-from app.services import match_discovery, match_ratings, match_suggestions, role_widening
+from app.services import (
+    match_discovery,
+    match_ratings,
+    match_suggestions,
+    match_widen,
+    role_widening,
+)
 from app.services import matching as matching_service
 from app.services.coach import registry as coach
 from app.services.match_notes import DISCOVERY_FAILED_WARNING, WIDER_SEARCH_FAILED_WARNING
@@ -152,6 +158,10 @@ async def _resolve_domain(posting: ExtractedPosting) -> str | None:
     return None
 
 
+# The index cannot skip saved companies, so it is asked for that many more. Its own limit.
+MAX_INDEX_ROWS = 100
+
+
 @dataclass(frozen=True)
 class _Pass:
     ranked: match_discovery.Ranked
@@ -248,6 +258,7 @@ async def _discover_pass(
         wanted=wanted,
         search_roles=search_roles,
         pass_name=pass_name,
+        saved_count=len(skip),
     )
     if not request.roles:
         return None
@@ -256,7 +267,9 @@ async def _discover_pass(
         # The first pass also reads the job seeker's opportunity index, at the
         # same time; it is off unless INROAD_JOB_SEEKER_EVIDENCE_ENABLED.
         index = (
-            job_seeker_evidence.index_candidates(client, request, limit=wanted * 3)
+            job_seeker_evidence.index_candidates(
+                client, request, limit=min(MAX_INDEX_ROWS, wanted * 3 + len(saved))
+            )
             if not pass_name
             else _no_index()
         )
@@ -264,7 +277,13 @@ async def _discover_pass(
     found = _merge_index(outcome.candidates if outcome else [], indexed.companies)
     fresh = [c for c in found if c.domain not in skip]
     taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
-    ranked = match_discovery.rank(fresh, state.profile, wanted=wanted, learned=taught.learned)
+    ranked = match_discovery.rank(
+        fresh,
+        state.profile,
+        wanted=wanted,
+        learned=taught.learned,
+        max_age=match_widen.max_age(state.widen),
+    )
     ranked = _with_evidence(ranked, indexed.notes)
     # Only the person's own companies: the wider pass also skips what the first one saw.
     already_saved = sum(1 for c in found if c.domain in saved)
@@ -328,6 +347,7 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     }
     if not ranked.candidates:
         result["suggestions"] = match_suggestions.suggest(state.profile, rejected)
+    result["widen_options"] = match_widen.options(state.profile, rejected, state.widen)
     result["nudges"] = [
         {"text": c.text, "action": c.action}
         for c in coach.nudges_for("matching", state.profile, rejected)

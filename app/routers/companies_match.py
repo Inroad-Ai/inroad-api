@@ -15,7 +15,7 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import MATCH_PER_USER
 from app.db.session import get_db
 from app.journeys.job_seeker.scope import current_goal_id, current_job_search
-from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, PipelineRunOut
+from app.schemas.pipeline import MatchRunListResponse, MatchRunResult, MatchStartIn, PipelineRunOut
 from app.services import matching as matching_service
 from app.services import profile as profile_service
 
@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api/companies", tags=["companies"])
 )
 async def start_match(
     request: Request,
+    body: MatchStartIn | None = None,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
@@ -39,7 +40,9 @@ async def start_match(
     fail once picked up."""
     await profile_service.get_profile(db, user_id=user_id)
     goal_id = await current_goal_id(request, user_id, db)
-    run = await matching_service.start_match_run(db, user_id=user_id, goal_id=goal_id)
+    run = await matching_service.start_match_run(
+        db, user_id=user_id, goal_id=goal_id, widen=body.widen if body else None
+    )
     return PipelineRunOut.model_validate(run)
 
 

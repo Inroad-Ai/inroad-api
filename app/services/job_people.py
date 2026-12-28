@@ -35,6 +35,7 @@ from app.services.sourcing_research import (
     collect_people,
     research_via_sourcing,
 )
+from app.utils.countries import country_code
 from app.utils.domain import company_name
 
 logger = logging.getLogger(__name__)
@@ -116,12 +117,15 @@ class _Search:
         self._company = company
         self._company_id = company.id
         self._domain = company.domain
+        self._country = country_code((company.match_facts or {}).get("place"))
         self._unread: set[PeopleSearchStage] = set()
 
     async def run(self) -> None:
         dossier = await self._dossier()
         listing: SourcingPeopleList | None = None
         before = await self._names()
+        # Picks saved under older rules are chosen again before they end the search.
+        await self._save(None, dossier)
         if not await self._someone_fits():
             listing = await self._step(PeopleSearchStage.team_page, self._team_page(dossier))
             if not await self._someone_fits():
@@ -208,7 +212,9 @@ class _Search:
             )
         finally:
             await client.aclose()
-        people = people_search.people_at(result.people, company=name, domain=self._domain)
+        people = people_search.people_at(
+            result.people, company=name, domain=self._domain, country=self._country
+        )
         await self._save(PeopleResult(people=people), dossier)
 
     async def _save(self, found: PeopleResult | None, dossier: CompanyDossier) -> None:

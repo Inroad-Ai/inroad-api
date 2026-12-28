@@ -8,10 +8,11 @@ from uuid import uuid4
 
 import pytest
 
+from app.db import companies as companies_db
 from app.db import people as people_db
 from app.db import pipeline_run as pipeline_run_db
 from app.pipelines.state import MatchCandidate
-from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult
+from app.schemas.dossier import CompanyDossier, HiringResult, HomepageResult, Person
 from app.schemas.sourcing import SourcingPeopleList
 from app.services import companies as companies_service
 from app.services import contact_picker, contacts, job_people, people_search
@@ -63,6 +64,32 @@ def test_someone_a_page_shows_has_left_is_not_kept():
     assert not kept("RD Ada Lovelace Acme Finance Manager")
     assert kept("Ada Lovelace - Finance Director | Acme", "https://www.acme.org/team/ada")
     assert kept(url=f"https://news.example/{datetime.now(UTC).year}/05/ada")
+
+
+def test_a_branch_abroad_or_another_employers_team_page_is_not_the_company():
+    def kept(*pages, country="GB"):
+        person = FoundOnWeb(
+            name="Ada Lovelace",
+            title="Head of Finance",
+            org="Acme",
+            sources=[{"url": url, "quote": quote} for url, quote in pages],
+        )
+        return bool(
+            people_search.people_at([person], company="Acme", domain="acme.org", country=country)
+        )
+
+    name = "Ada Lovelace"
+    news = ("https://news.example/ada-acme", name)
+    assert kept(news)
+    assert kept(("https://slides.example/p/acme-uk/", name))
+    assert kept(("https://news.example/1", "Ada Lovelace of Acme in Berlin"))
+    assert kept(("https://news.example/1", "Ada Lovelace, Acme IT director"))
+    assert kept(("https://www.acme.org/our-team/ada", name))
+    assert not kept(("https://slides.example/p/acme-nigeria/", name))
+    assert kept(("https://slides.example/p/acme-nigeria/", name), country="NG")
+    assert not kept(("https://slides.example/p/1", "Ada Lovelace, Acme South Africa"))
+    # One page saying where they work now outweighs an older article.
+    assert not kept(news, ("https://www.globex.org/about/our-team/ada", name))
 
 
 def test_the_question_carries_the_company_and_the_job_only():
@@ -137,6 +164,25 @@ async def job(db_session, monkeypatch):
             return await job_people.latest(
                 db_session, user_id=user, goal_id=goal, company_id=company_id
             )
+
+        async def company(self):
+            return await companies_db.get_company(
+                db_session, user_id=user, goal_id=goal, company_id=company_id
+            )
+
+        async def list_person(self, name, title, url):
+            person = Person(
+                name=name,
+                role_category="executive",
+                title=title,
+                source="company-site",
+                source_url=url,
+            )
+            await people_db.upsert_people(
+                db_session, user_id=user, goal_id=goal, company_id=company_id, people=[person]
+            )
+            await self.repick()
+            await db_session.commit()
 
         async def picks(self):
             rows = await people_db.list_people_for_company(
@@ -229,6 +275,16 @@ async def test_a_company_that_cannot_be_read_is_still_looked_up_on_the_web(job, 
     monkeypatch.setattr(job_people.research_run_db, "list_research_runs", never_read)
     monkeypatch.setattr(job_people, "research_via_sourcing", refused)
     job.page = SourcingUnavailable("busy")
+    job.web = [_found("Ada Lovelace", "Finance Manager", "Acme")]
+    await job.run()
+    assert await job.picks() == ["Ada Lovelace"]
+
+
+async def test_another_countrys_office_is_not_picked_for_a_job_here(job, db_session):
+    company = await job.company()
+    company.match_facts = {"place": "London, United Kingdom"}
+    await db_session.commit()
+    await job.list_person("Bo Diddley", "Finance Director", "https://acme.org/bd/our-people")
     job.web = [_found("Ada Lovelace", "Finance Manager", "Acme")]
     await job.run()
     assert await job.picks() == ["Ada Lovelace"]

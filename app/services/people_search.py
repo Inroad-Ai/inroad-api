@@ -8,6 +8,7 @@ import re
 import time
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +22,7 @@ from app.services.sourcing_client import (
     SCOPE_RESEARCH_READ,
     SourcingClient,
 )
+from app.utils.countries import country_code
 from app.utils.domain import normalize_domain
 
 SOURCE = "web-search"
@@ -35,6 +37,8 @@ _APPOINTED = re.compile(
 _YEAR = re.compile(r"(?<!\d)(20[0-3]\d)(?!\d)")
 _DATE_STAMP = re.compile(r"/(\d{2})(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])[_-]")
 _OLDEST_PAGE_YEARS = 2
+_TEAM_PAGE = re.compile(r"/(?:our|the|meet-the|meet-our)?-?(?:team|people|staff|leadership)/", re.I)
+_JOINING = frozenset({"in", "at", "for", "and", "on", "to", "from", "with", "near"})
 _OTHER_DIRECTORY = re.compile(r"\.(?:gov|edu|mil|ac)(?:\.[a-z]{2})?$")
 # Written after a name on one page and left off on the next.
 _LEGAL_WORDS = "inc llc ltd limited gmbh ag se sa sas bv nv plc corp corporation co company"
@@ -126,11 +130,16 @@ def request_body(*, run_id: UUID, company: str, domain: str, title: str) -> dict
     }
 
 
-def people_at(found: list[FoundOnWeb], *, company: str, domain: str) -> list[Person]:
+def people_at(
+    found: list[FoundOnWeb], *, company: str, domain: str, country: str | None = None
+) -> list[Person]:
     """Only people a page places at this very company: "WaterAid Nigeria" is not
-    WaterAid, and a shared first word is not the same employer."""
+    WaterAid, and a shared first word is not the same employer. `country` is the job's:
+    a page about the company's branch there is about the right one."""
     kept: list[Person] = []
     for person in found:
+        if any(_works_elsewhere(s, domain) or _branch(s, company, country) for s in person.sources):
+            continue
         proof = next((s for s in person.sources if _speaks_for(s, person, company, domain)), None)
         page = proof.url if proof else None
         if not page or not person.title or len(person.name.split()) < 2:
@@ -174,6 +183,37 @@ def _speaks_for(source: _Source, person: FoundOnWeb, company: str, domain: str) 
     if re.search(surname, source.quote, re.I):
         return False
     return _still_there(source, company)
+
+
+def _works_elsewhere(source: _Source, domain: str) -> bool:
+    """Another organisation's own team page: that is where they work now."""
+    site = normalize_domain(source.url)
+    if site == domain or site.endswith(f".{domain}"):
+        return False
+    return bool(_TEAM_PAGE.search(urlsplit(source.url).path))
+
+
+def _branch(source: _Source, company: str, country: str | None) -> bool:
+    """ "wateraid-nigeria" in the address or the text: the company's branch in another
+    country than the job's."""
+    text = f"{unquote(urlsplit(source.url).path)} {source.quote}"
+    words = " ".join(_WORD.findall(text.lower()))
+    name = " ".join(_WORD.findall(company.lower()))
+    for found in re.finditer(rf"\b{re.escape(name)} (\w+)(?: (\w+))?", words):
+        first, second = found.group(1), found.group(2)
+        if first in _JOINING:
+            continue
+        code = _named_country(f"{first} {second}" if second else first) or _named_country(first)
+        if code and code != country:
+            return True
+    return False
+
+
+def _named_country(words: str) -> str | None:
+    # A two-letter word is a word ("it", "in"), not a country's code.
+    if words == "uk":
+        return "GB"
+    return country_code(words) if len(words) > 2 else None
 
 
 def _still_there(source: _Source, company: str) -> bool:

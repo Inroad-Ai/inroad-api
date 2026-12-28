@@ -25,7 +25,7 @@ from app.schemas.dossier import (
     Person,
     RolePosting,
 )
-from app.services import contact_picker, people_search, role_fit
+from app.services import contact_picker, other_office, people_search, role_fit
 from app.services.connectors import enrichment, enrichment_budget, hunter
 from app.services.people_records import enrich_person
 from app.services.profile import find_snapshot
@@ -87,6 +87,13 @@ async def choose_contacts(
     wrong_people = await people_db.wrong_person_names(
         db, user_id=user_id, company_id=company.id, goal_id=goal_id
     )
+    facts = company.match_facts or {}
+    elsewhere = other_office.names(
+        [*people, *dossier.leadership],
+        domain=company.domain,
+        place=facts.get("place"),
+        workplace=facts.get("workplace"),
+    )
     choice = contact_picker.choose(
         role=role,
         people=people,
@@ -94,7 +101,7 @@ async def choose_contacts(
         postings=postings,
         size_text=dossier.profile.company_size if dossier.profile else None,
         open_roles=dossier.hiring.open_roles if dossier.hiring else None,
-        excluded_names=not_picked | wrong_people,
+        excluded_names=not_picked | wrong_people | elsewhere,
     )
     listed = {person.name.lower() for person in people}
     added = [pick.person for pick in choice.picks if pick.person.name.lower() not in listed]
@@ -296,4 +303,5 @@ def _as_person(row: PersonModel) -> Person:
         email=row.email,
         linkedin_url=row.linkedin_url,
         source=row.source or "company-site",
+        source_url=row.source_url,
     )

@@ -14,9 +14,7 @@ from app.db import pipeline_run as pipeline_run_db
 from app.db import pipeline_step as pipeline_step_db
 from app.db import profiles as profiles_db
 from app.db import users as users_db
-from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.onboarding_draft import OnboardingDraft
-from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.schemas.onboarding import (
     ROW_KEYS,
@@ -31,7 +29,7 @@ from app.schemas.onboarding import (
 from app.services.onboarding import intake_state, lookup
 from app.services.onboarding.basis import basis_for
 from app.services.onboarding.sources import domain_site, google
-from app.services.pipeline_runs import start_run
+from app.services.pipeline_runs import stalled, start_run
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +42,6 @@ _WAITING_SOURCES = ("company_site", "github", "gravatar")
 
 _IN_PROGRESS = AppError("lookup_in_progress", "The lookup is still running.", status_code=409)
 _NO_DRAFT = AppError("onboarding_draft_not_found", "Nothing to look up again.", status_code=404)
-
-# A working worker starts the lookup within seconds. Still waiting after this, no worker took it.
-_PICKUP_LIMIT = timedelta(seconds=30)
 
 
 def _ttl() -> timedelta:
@@ -197,17 +192,7 @@ async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID
     run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=draft.run_id)
     if run is None:
         return False
-    return run.status == "failed" or _stuck(run, now=datetime.now(UTC))
-
-
-def _stuck(run: PipelineRun, *, now: datetime) -> bool:
-    """A run no worker took, or one past its time limit, never finishes by itself. The sweep
-    fails it too, but the sweep runs on the same worker, so it never comes when that is down."""
-    if run.status == "pending" and run.started_at is None:
-        return run.created_at < now - _PICKUP_LIMIT
-    if run.status == "running" and run.started_at is not None:
-        return run.started_at < now - STALE_RUN_AFTER[LOOKUP_KIND]
-    return False
+    return run.status == "failed" or stalled(run, now=datetime.now(UTC))
 
 
 def present(draft: OnboardingDraft, *, lookup_failed: bool = False) -> OnboardingDraftOut:

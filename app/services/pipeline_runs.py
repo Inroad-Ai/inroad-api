@@ -3,6 +3,7 @@ for the same subject, otherwise record a new one and queue its job."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
+from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.pipeline_run import PipelineRun
 
 QUEUE_UNAVAILABLE = AppError(
@@ -19,6 +21,19 @@ QUEUE_UNAVAILABLE = AppError(
     "Background work is unavailable right now. Try again in a moment.",
     status_code=503,
 )
+
+# A working worker starts a lookup within seconds. Still waiting after this, no worker took it.
+_PICKUP_LIMIT = timedelta(seconds=30)
+
+
+def stalled(run: PipelineRun, *, now: datetime) -> bool:
+    """A run no worker took, or one past its time limit, never finishes by itself. The sweep
+    fails it too, but the sweep runs on the same worker, so it never comes when that is down."""
+    if run.status == "pending" and run.started_at is None:
+        return run.created_at < now - _PICKUP_LIMIT
+    if run.status == "running" and run.started_at is not None:
+        return run.started_at < now - STALE_RUN_AFTER[run.kind]
+    return False
 
 
 async def start_run(

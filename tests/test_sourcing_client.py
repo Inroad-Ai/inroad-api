@@ -349,6 +349,7 @@ async def test_only_the_sourcing_research_service_imports_the_client():
         "services/onboarding/lookup.py",
         "services/onboarding/sources/domain_site.py",
         "services/people_search.py",
+        "services/profile_found.py",
         "services/sourcing_research.py",
     ]
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
@@ -16,6 +17,7 @@ from app.schemas.profile import (
     anywhere_stands_alone,
     known_places,
 )
+from app.schemas.resume import ProjectEntry, WorkHistoryEntry
 from app.services import career_fields
 from app.utils.countries import country_code
 
@@ -39,7 +41,12 @@ class GoalBrief(BaseModel):
 
 class ProfileBrief(BaseModel):
     """The minimum an agent needs: never resume text, history, name, contact
-    details or licences."""
+    details or licences. `filled` names what is on the profile without saying what
+    it says, so Ask knows what is missing."""
+
+    headline: str | None = None
+    company: str | None = None
+    filled: list[str] = Field(default_factory=list)
 
     target_roles: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
@@ -69,8 +76,62 @@ class ReadinessBrief(BaseModel):
     asks: list[str] = Field(default_factory=list, max_length=3)
 
 
+def _link(value: str) -> str:
+    """A web address with its scheme, or "" to clear the field."""
+    text = value.strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = f"https://{text}"
+    parts = urlsplit(text)
+    if parts.scheme not in {"http", "https"} or "." not in (parts.hostname or ""):
+        raise PydanticCustomError("bad_link", "give a full web address")
+    return text
+
+
+def _check_entry(entry: BaseModel, *, needs: tuple[str, ...]) -> None:
+    values = entry.model_dump()
+    if not any((values.get(name) or "").strip() for name in needs):
+        raise PydanticCustomError("entry_unnamed", "each entry needs a name")
+    if any(len(value or "") > 2000 for value in values.values()):
+        raise PydanticCustomError("entry_too_long", "an entry is too long")
+
+
+class ProfileLookIn(BaseModel):
+    """A page the person asked Ask to read; none looks up what is public about them."""
+
+    url: str | None = Field(default=None, min_length=3, max_length=300)
+
+
 class ProfileDetailsIn(BaseModel):
-    """Field details a person confirmed in chat, each only when it changes."""
+    """Profile details a person confirmed in chat, each only when it changes.
+    An empty string clears a field."""
+
+    first_name: str | None = Field(default=None, min_length=1, max_length=200)
+    last_name: str | None = Field(default=None, min_length=1, max_length=200)
+    headline: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=50)
+    linkedin_url: str | None = Field(default=None, max_length=500)
+    github_url: str | None = Field(default=None, max_length=500)
+    website_url: str | None = Field(default=None, max_length=500)
+    x_url: str | None = Field(default=None, max_length=500)
+    summary: str | None = Field(default=None, max_length=5000)
+    add_skills: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
+        default=None, max_length=30
+    )
+    remove_skills: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
+        default=None, max_length=30
+    )
+    add_projects: list[ProjectEntry] | None = Field(default=None, max_length=10)
+    remove_projects: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
+        default=None, max_length=10
+    )
+    add_experience: list[WorkHistoryEntry] | None = Field(default=None, max_length=10)
+    remove_experience: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(
+        default=None, max_length=10
+    )
 
     career_field: str | None = Field(default=None, pattern=r"^[a-z_]+$", max_length=40)
     specialties: list[Annotated[str, Field(min_length=1, max_length=60)]] | None = Field(
@@ -78,6 +139,27 @@ class ProfileDetailsIn(BaseModel):
     )
     shifts: list[ShiftOption] | None = Field(default=None, max_length=9)
     years: int | None = Field(default=None, ge=0, le=60)
+
+    @field_validator("linkedin_url", "github_url", "website_url", "x_url")
+    @classmethod
+    def _web_address(cls, value: str | None) -> str | None:
+        return None if value is None else _link(value)
+
+    @field_validator("add_projects")
+    @classmethod
+    def _projects(cls, values: list[ProjectEntry] | None) -> list[ProjectEntry] | None:
+        for entry in values or []:
+            _check_entry(entry, needs=("name",))
+            entry.url = _link(entry.url) or None if entry.url is not None else None
+            entry.live_url = _link(entry.live_url) or None if entry.live_url is not None else None
+        return values
+
+    @field_validator("add_experience")
+    @classmethod
+    def _experience(cls, values: list[WorkHistoryEntry] | None) -> list[WorkHistoryEntry] | None:
+        for entry in values or []:
+            _check_entry(entry, needs=("company", "title"))
+        return values
 
     @field_validator("career_field")
     @classmethod

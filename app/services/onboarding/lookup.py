@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -56,7 +57,7 @@ def status_for(rows: list[FoundRow]) -> LookupStatus:
     return "found" if len(rows) >= _THIN_BELOW else "thin"
 
 
-async def _timed_step(db: AsyncSession, run_id: UUID, name: str, work, budget: float):
+async def timed_step(db: AsyncSession, run_id: UUID, name: str, work, budget: float):
     step = await pipeline_step_db.start_step(db, pipeline_run_id=run_id, step_name=name)
     try:
         async with asyncio.timeout(budget):
@@ -73,7 +74,10 @@ async def _timed_step(db: AsyncSession, run_id: UUID, name: str, work, budget: f
         db,
         step_id=step.id,
         status="succeeded",
-        output={"rows": len(rows), "keys": [row.key for row in rows]},
+        output={
+            "rows": len(rows),
+            "keys": [row.key for row in rows if isinstance(row, FoundRow)],
+        },
     )
     return rows
 
@@ -96,42 +100,12 @@ async def run_lookup(
     # The name row came from Google at sign-in; everything else is read again.
     rows = [FoundRow.model_validate(item) for item in draft.found if item.get("key") == "name"]
 
-    domain = domain_site.work_domain(user.email)
-    if domain is not None and client is not None:
-        rows += await _timed_step(
-            db,
-            run_id,
-            "company_site",
-            lambda: domain_site.read(client, domain),
-            settings.onboarding_lookup_timeout_seconds,
-        )
-        await _save_so_far(db, user_id=user_id, rows=rows)
+    async def save_so_far(so_far: list[FoundRow]) -> None:
+        await _save_so_far(db, user_id=user_id, rows=so_far)
 
-    if settings.onboarding_person_lookup_enabled:
-        http = build_http()
-        for step, source in (("github", github.read), ("gravatar", gravatar.read)):
-            rows += await _timed_step(
-                db,
-                run_id,
-                step,
-                lambda source=source: source(http, user.email),
-                settings.onboarding_lookup_timeout_seconds,
-            )
-            await _save_so_far(db, user_id=user_id, rows=rows)
-
-        site = next((row.value for row in rows if row.key == "website"), None)
-        if site and site.startswith(("http://", "https://")):
-            page = await _timed_step(
-                db,
-                run_id,
-                "personal_site",
-                lambda: _read_site(site),
-                settings.onboarding_lookup_timeout_seconds,
-            )
-            rows += page
-            await _save_so_far(db, user_id=user_id, rows=rows)
-
-    found = normalise(rows)
+    found = await collect(
+        db, email=user.email, run_id=run_id, client=client, rows=rows, on_source=save_so_far
+    )
     await drafts_db.set_found(
         db,
         user_id=user_id,
@@ -143,6 +117,60 @@ async def run_lookup(
         len(found),
         sorted({row.source_name for row in found}),
     )
+
+
+async def collect(
+    db: AsyncSession,
+    *,
+    email: str,
+    run_id: UUID,
+    client: SourcingClient | None,
+    rows: list[FoundRow],
+    on_source: Callable[[list[FoundRow]], Awaitable[None]] | None = None,
+) -> list[FoundRow]:
+    """Every public source for one proven address, each timed as a step of the run.
+    Signup and the profile page both read through here, so they cannot drift apart.
+    `on_source` gets everything read so far each time a source finishes."""
+    rows = list(rows)
+    domain = domain_site.work_domain(email)
+    if domain is not None and client is not None:
+        rows += await timed_step(
+            db,
+            run_id,
+            "company_site",
+            lambda: domain_site.read(client, domain),
+            settings.onboarding_lookup_timeout_seconds,
+        )
+        if on_source is not None:
+            await on_source(rows)
+
+    if settings.onboarding_person_lookup_enabled:
+        http = build_http()
+        for step, source in (("github", github.read), ("gravatar", gravatar.read)):
+            rows += await timed_step(
+                db,
+                run_id,
+                step,
+                lambda source=source: source(http, email),
+                settings.onboarding_lookup_timeout_seconds,
+            )
+            if on_source is not None:
+                await on_source(rows)
+
+        site = next((row.value for row in rows if row.key == "website"), None)
+        if site and site.startswith(("http://", "https://")):
+            page = await timed_step(
+                db,
+                run_id,
+                "personal_site",
+                lambda: _read_site(site),
+                settings.onboarding_lookup_timeout_seconds,
+            )
+            rows += page
+            if on_source is not None:
+                await on_source(rows)
+
+    return normalise(rows)
 
 
 async def _read_site(site: str) -> list[FoundRow]:

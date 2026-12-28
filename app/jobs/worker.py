@@ -21,6 +21,7 @@ from app.jobs.founder_emails import cron_job as founder_emails_cron
 from app.jobs.founder_scheduled_searches import cron_job as founder_scheduled_searches_cron
 from app.jobs.onboarding_lookup import onboarding_lookup_job
 from app.jobs.parse_career_arc import parse_career_arc_job
+from app.jobs.profile_lookup import profile_lookup_job
 from app.jobs.rescore_matches import rescore_matches
 from app.jobs.research_agent_matches import (
     TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
@@ -39,6 +40,7 @@ from app.jobs.timeouts import (
     JOB_TIMEOUT_SECONDS,
     ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS,
     OUTREACH_DRAFT_TIMEOUT_SECONDS,
+    PROFILE_LOOKUP_JOB_TIMEOUT_SECONDS,
 )
 from app.journeys.loader import worker_functions
 from app.pipelines.industry_explore.jobs.copy_industries import copy_industries
@@ -67,6 +69,7 @@ class WorkerSettings:
         func(rescore_matches, keep_result=0),
         func(draft_outreach_job, timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
         func(onboarding_lookup_job, timeout=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS),
+        func(profile_lookup_job, timeout=PROFILE_LOOKUP_JOB_TIMEOUT_SECONDS),
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),
         func(research_agent_matches, timeout=RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS),
         # Never retried: an email that may have gone out must not go twice. No kept

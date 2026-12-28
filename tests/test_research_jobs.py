@@ -52,6 +52,16 @@ class FakeRedis:
     async def delete(self, key):
         self.hashes.pop(key, None)
 
+    async def zadd(self, key, mapping):
+        self.recent = {**getattr(self, "recent", {}), **mapping}
+
+    async def zremrangebyrank(self, key, start, end):
+        return 0
+
+    async def zrevrange(self, key, start, end):
+        recent = getattr(self, "recent", {})
+        return sorted(recent, key=recent.get, reverse=True)[start : end + 1]
+
 
 class FakeSession:
     async def __aenter__(self):
@@ -127,10 +137,9 @@ async def test_users_never_share_progress_or_results(stubs):
     assert a.created and b.created and a.events_key != b.events_key
     await _run_job(redis, rj.job_id(alice, GOAL, "acme.com", a.request_id))
 
-    assert await rj.status(redis, user_id=bob, domain="acme.com", goal_id=GOAL) == {
-        "status": "queued",
-        "request_id": b.request_id,
-    }
+    state = await rj.status(redis, user_id=bob, domain="acme.com", goal_id=GOAL)
+    assert state is not None and state.pop("started_at")
+    assert state == {"status": "queued", "request_id": b.request_id}
     assert stubs.saved == [(alice, "acme.com")]
     # Shared public research: both jobs ask sourcing under the same request id.
     await _run_job(redis, rj.job_id(bob, GOAL, "acme.com", b.request_id))

@@ -14,9 +14,11 @@ from app.journeys.job_seeker.scope import current_goal_id
 from app.schemas.llm import LLMAssignmentOut, LLMAssignmentUpsert, LLMModelsOut, LLMPurpose
 from app.schemas.match_rating import LearningOut
 from app.schemas.settings import UserSettingsOut, UserSettingsUpdate
+from app.schemas.work import UsageOut
 from app.services import llm_assignments as llm_assignments_service
 from app.services import match_ratings as match_ratings_service
 from app.services import settings as settings_service
+from app.services import usage as usage_service
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -27,6 +29,12 @@ async def get_settings(
     db: AsyncSession = Depends(get_db),
 ) -> UserSettingsOut:
     return await settings_service.get_settings(db, user_id=user_id)
+
+
+@router.get("/usage", response_model=UsageOut)
+async def get_usage(user_id: UUID = Depends(require_user_id)) -> UsageOut:
+    """How much of each limit is used; reading it uses none."""
+    return await usage_service.read(user_id=user_id)
 
 
 @router.put("", response_model=UserSettingsOut)

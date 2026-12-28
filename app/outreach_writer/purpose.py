@@ -44,6 +44,8 @@ JOB_SEEKER = Purpose(
         "like to work for."
     ),
     ask_rules=(
+        "When the facts list one open job, that is the job the sender wants: name it in the "
+        "message in plain words, so the reader knows which one it is about. "
         "Connect one concrete thing from the sender's background to something this company "
         "needs (an open role, the tech stack, the challenge listed): one connection made "
         "well, not a list. If the sender's career stories are given, prefer them over recent "

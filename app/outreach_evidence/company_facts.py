@@ -19,6 +19,20 @@ def _fact(id: str, text: str | None, strength: Strength, company: Company) -> Fa
     )
 
 
+def _opening(company: Company) -> Fact | None:
+    """The one job the person was matched to, with its own posting as the source."""
+    title = " ".join((company.matched_role_title or "").split())
+    fact = _fact(
+        "company-opening",
+        f"Open job: {title}" if title else None,
+        Strength.pointer,
+        company,
+    )
+    if fact is not None and company.matched_role_url:
+        fact.source_url = company.matched_role_url
+    return fact
+
+
 def company_facts(company: Company) -> list[Fact]:
     """What research stored about the company, labelled by how specific it is:
     a recent reason to write beats a description of what the company does."""
@@ -26,6 +40,7 @@ def company_facts(company: Company) -> list[Fact]:
     roles = ", ".join(company.sample_roles[:_MAX_ROLES])
     candidates = [
         _fact("company-now", profile.why_reach_out_now, Strength.specific, company),
+        _opening(company),
         _fact("company-challenge", profile.biggest_challenge, Strength.pointer, company),
         _fact(
             "company-roles", f"Hiring for: {roles}" if roles else None, Strength.pointer, company

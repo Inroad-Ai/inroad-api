@@ -88,8 +88,17 @@ class Settings(BaseSettings):
     onboarding_person_lookup_enabled: bool = Field(
         default=True, validation_alias="INROAD_ONBOARDING_PERSON_LOOKUP_ENABLED"
     )
+    # Both optional. A GitHub token with no scopes and a Gravatar API key raise the
+    # providers' limits from dozens to thousands of requests an hour.
+    github_token: str = Field(default="", validation_alias="INROAD_GITHUB_TOKEN")
+    gravatar_api_key: str = Field(default="", validation_alias="INROAD_GRAVATAR_API_KEY")
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
+    )
+    # Suggested answers under the setup questions, one model call each. Off: the screens
+    # show their fixed suggestions.
+    onboarding_suggest_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_SUGGEST_ENABLED"
     )
     # The adaptive intake conversation on the first screen, run by inroad-agents on its own
     # key. Off: onboarding keeps its two fixed questions.

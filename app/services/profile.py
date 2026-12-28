@@ -27,7 +27,15 @@ _RESUME_FIELDS = {
 }
 
 # Columns a caller may leave out to keep what is saved.
-_KEPT_WHEN_OMITTED = ("stated_years", "career_field", "specialties", "shifts")
+_KEPT_WHEN_OMITTED = (
+    "stated_years",
+    "career_field",
+    "specialties",
+    "shifts",
+    "headline",
+    "company",
+    "photo_url",
+)
 
 
 async def get_profile(db: AsyncSession, *, user_id: UUID) -> Profile:

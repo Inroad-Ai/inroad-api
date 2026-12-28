@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.core.settings import settings
 from app.schemas.onboarding import FoundRow
 
 logger = logging.getLogger(__name__)
@@ -64,10 +65,11 @@ def rows_from(profile: dict[str, Any], now: datetime) -> list[FoundRow]:
 
 async def read(http: httpx.AsyncClient, email: str) -> list[FoundRow]:
     """What the person published on their own Gravatar profile, if they have one."""
+    headers = {"Accept": "application/json"}
+    if settings.gravatar_api_key:
+        headers["Authorization"] = f"Bearer {settings.gravatar_api_key}"
     try:
-        response = await http.get(
-            _API + profile_hash(email), headers={"Accept": "application/json"}
-        )
+        response = await http.get(_API + profile_hash(email), headers=headers)
     except httpx.HTTPError as exc:
         logger.info("onboarding lookup: gravatar unreachable (%s)", type(exc).__name__)
         return []

@@ -156,6 +156,15 @@ class IntakeResultOut(BaseModel):
     options: list[IntakeOptionOut] = Field(default_factory=list)
 
 
+class LookupSource(BaseModel):
+    """One place the signup lookup reads, and how far it got."""
+
+    key: Literal["google", "company_site", "github", "gravatar", "personal_site"]
+    state: Literal["waiting", "reading", "found", "nothing"]
+    # Row keys this source returned.
+    keys: list[str] = Field(default_factory=list)
+
+
 class OnboardingDraftOut(BaseModel):
     lookup_status: LookupStatus
     name: str | None
@@ -174,6 +183,8 @@ class OnboardingDraftOut(BaseModel):
     intake_questions: int = 0
     # What the person wrote, in order, shown back only to them.
     intake_answers: list[str] = Field(default_factory=list)
+    # Where the signup lookup reads, in order, so step 1 can show each one arrive.
+    sources: list[LookupSource] = Field(default_factory=list)
 
 
 class IntakeTurnIn(BaseModel):

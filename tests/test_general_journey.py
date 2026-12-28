@@ -5,11 +5,14 @@ next steps to run, and sees what was found."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
+from sqlalchemy import select, update
 
 from app.core.security import create_access_token
 from app.core.settings import settings
+from app.models.person import Person
 from app.schemas.agents import GoalResults, ResultItem
 from app.services import agent_capability, agent_handoff, agents_client, goal_research
 from tests import test_internal_agents as internal
@@ -55,6 +58,18 @@ def agents(monkeypatch) -> _Agents:
     monkeypatch.setattr(agents_client, "goal_suggestions", fake.goal_suggestions)
     monkeypatch.setattr("app.services.agent_capability.mint", _mint)
     return fake
+
+
+def _person(user, goal_id: str, name: str, org: str = "Volt Grid") -> Person:
+    return Person(
+        user_id=user,
+        goal_id=UUID(goal_id),
+        name=name,
+        role_category="other",
+        org_name=org,
+        source="agents",
+        dedup_key=f"{name}:{org}",
+    )
 
 
 async def _mint(user_id, **kwargs) -> str:
@@ -162,7 +177,58 @@ async def test_what_research_found_is_shown_once_with_a_link_that_is_safe(
             "why": "You need a sponsor",
             "title": None,
             "org": None,
+            "person_id": None,
+            "has_email": False,
         }
+    ]
+
+
+async def test_a_person_research_found_can_be_written_to_once_the_goal_holds_them(
+    client, db_session, agents, monkeypatch
+):
+    user = await make_user(db_session, "found-person@journeys.test")
+    goal = await _make_goal(client, user)
+    other_goal = await _make_goal(client, user, "explore")
+    for goal_id, name in [
+        (goal["id"], "Ana  Climate"),
+        (goal["id"], "Two Same"),
+        (goal["id"], "Turned Down"),
+        (other_goal["id"], "Other Goal"),
+    ]:
+        db_session.add(_person(user, goal_id, name))
+    db_session.add(_person(user, goal["id"], "Two Same", org="Elsewhere"))
+    await db_session.commit()
+    await db_session.execute(
+        update(Person).where(Person.name == "Turned Down").values(outcome="wrong_person")
+    )
+    await db_session.execute(
+        update(Person).where(Person.name == "Ana  Climate").values(email="ana@volt.example")
+    )
+    await db_session.commit()
+    names = ["ana climate", "Two Same", "Turned Down", "Other Goal", "Not Held"]
+
+    async def plan(*, user_id, goal_id) -> dict[str, Any]:
+        found = {"quote": "Runs the grid team", "url": "https://volt.example/team"}
+        return {
+            "status": "running",
+            "steps": [],
+            "summary": "",
+            "findings": [{**found, "kind": "person", "name": name} for name in names]
+            + [{**found, "kind": "fact", "name": "Ana Climate wins a prize"}],
+        }
+
+    async def results(*args, **kwargs) -> GoalResults:
+        return GoalResults(status="none", items=[])
+
+    monkeypatch.setattr(agents_client, "goal_plan", plan)
+    monkeypatch.setattr("app.services.agent_results.results", results)
+
+    body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
+
+    ana = await db_session.scalar(select(Person.id).where(Person.name == "Ana  Climate"))
+    assert [(f["person_id"], f["has_email"]) for f in body["findings"]] == [
+        (str(ana), True),
+        *[(None, False)] * 5,
     ]
 
 

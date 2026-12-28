@@ -397,6 +397,26 @@ async def goal_people(
     return await _people_with_sources(db, user_id=user_id, goal_id=goal_id, run_id=None)
 
 
+async def people_by_name(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, names: set[str]
+) -> dict[str, list[tuple[UUID, bool]]]:
+    """(id, has an email) of the goal's people with these names, by name in small letters.
+    Anyone the user turned down is left out."""
+    rows = await db.execute(
+        select(Person.name, Person.id, Person.email.is_not(None)).where(
+            Person.user_id == user_id,
+            Person.goal_id == goal_id,
+            func.lower(func.regexp_replace(func.btrim(Person.name), r"\s+", " ", "g")).in_(names),
+            Person.outcome.is_distinct_from("wrong_person"),
+            Person.stage != "closed",
+        )
+    )
+    held: dict[str, list[tuple[UUID, bool]]] = {}
+    for name, person_id, has_email in rows.all():
+        held.setdefault(" ".join(name.lower().split()), []).append((person_id, has_email))
+    return held
+
+
 async def draft_candidates(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
 ) -> list[UUID]:

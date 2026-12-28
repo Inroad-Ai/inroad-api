@@ -26,6 +26,7 @@ def _out(row: SavedItem) -> SavedItemOut:
         relation=row.relation,  # type: ignore[arg-type]
         title=row.title,
         href=row.href,
+        source_url=row.source_url,
         saved_at=row.created_at,
     )
 
@@ -55,7 +56,7 @@ async def save(
         )
     row = await saved_db.save(
         db, user_id=user_id, kind=kind, key=key, relation=body.relation,
-        title=body.title, href=body.href,
+        title=body.title, href=body.href, source_url=body.source_url,
     )  # fmt: skip
     await db.commit()
     return _out(row)

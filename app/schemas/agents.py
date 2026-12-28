@@ -646,6 +646,9 @@ class FindingOut(BaseModel):
     why: str | None = None
     title: str | None = None
     org: str | None = None
+    # Set when this person is already in the goal's people, to open or write to.
+    person_id: UUID | None = None
+    has_email: bool = False
 
 
 class ResearchOut(BaseModel):

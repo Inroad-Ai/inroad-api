@@ -53,12 +53,28 @@ async def exists(db: AsyncSession, *, user_id: UUID, kind: str, key: str, relati
 
 
 async def save(
-    db: AsyncSession, *, user_id: UUID, kind: str, key: str, relation: str, title: str, href: str
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    kind: str,
+    key: str,
+    relation: str,
+    title: str,
+    href: str,
+    source_url: str | None = None,
 ) -> SavedItem:
     """Saving again changes nothing and returns the first row."""
     await db.execute(
         insert(SavedItem)
-        .values(user_id=user_id, kind=kind, key=key, relation=relation, title=title, href=href)
+        .values(
+            user_id=user_id,
+            kind=kind,
+            key=key,
+            relation=relation,
+            title=title,
+            href=href,
+            source_url=source_url,
+        )
         .on_conflict_do_nothing(constraint="saved_items_user_item_key")
     )
     row = await db.scalar(

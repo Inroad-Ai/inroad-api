@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -505,6 +506,18 @@ async def test_saving_is_idempotent_per_user_and_follow_is_for_people(db_session
         db_session, user_id=me, kind="problem", key="climate-tech:grid-storage", relation="saved"
     )
     assert (await saved_items.list_items(db_session, user_id=me)).items == []
+
+
+async def test_something_research_found_is_saved_with_the_page_it_came_from(db_session):
+    me = await make_user(db_session, "saved-finding@explore.test")
+    body = SaveIn(title="Climate prize", href="/saved", source_url="https://prize.example/2026")
+
+    saved = await saved_items.save(db_session, user_id=me, kind="finding", key="k1", body=body)
+
+    assert saved.source_url == "https://prize.example/2026"
+    assert (await saved_items.list_items(db_session, user_id=me)).items == [saved]
+    with pytest.raises(ValidationError):
+        SaveIn(title="Bad", href="/saved", source_url="javascript:alert(1)")
 
 
 async def test_saved_items_are_capped_per_person_and_the_list_says_when_cut(

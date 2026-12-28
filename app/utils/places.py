@@ -32,17 +32,21 @@ _REGION_CODE = re.compile(r"^[A-Z]{2,3}$")
 _STREET = re.compile(
     r"\d|\b(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|house|flat|"
     r"apartment|apt|suite|unit|floor|block|phase|sector|plot|building|tower|colony|town|"
-    r"society|villa|p\.?\s?o\.?\s?box)\b",
+    r"society|villa|court|close|gardens|terrace|residency|residences|heights|mews|"
+    r"crescent|square|p\.?\s?o\.?\s?box)\b",
     re.IGNORECASE,
 )
 # "Cape Town" and "George Town" are cities; "Model Town" is a neighbourhood.
 _TOWN_CITIES = frozenset({"cape town", "george town", "st louis", "st petersburg"})
 # "Lahore 54000", "London SW1A 1AA": the city with its postal code.
+_LEADING_POSTCODE = re.compile(r"^\d{4,6}\s+(?=\D)")
+# "St Albans" is a town, not a street.
+_SAINT = re.compile(r"^st\.?\s+(?=\D)", re.IGNORECASE)
 _POSTCODE = re.compile(r"[\s-]+(?=[A-Z0-9 -]*\d)[A-Z0-9]{2,8}(?:[ -][A-Z0-9]{2,4})?$")
 
 
 def _is_street(part: str) -> bool:
-    return part.lower() not in _TOWN_CITIES and bool(_STREET.search(part))
+    return part.lower() not in _TOWN_CITIES and bool(_STREET.search(_SAINT.sub("", part)))
 
 
 def city_of(location: str | None) -> str | None:
@@ -71,6 +75,25 @@ def city_and_country(location: str | None) -> str | None:
     code = country_code(location or "")
     shown = [city_of(location), country_name(code) if code else None]
     return ", ".join(dict.fromkeys(p for p in shown if p)) or None
+
+
+def home_place(location: str | None) -> str | None:
+    """City, region and country as they were written, without the street:
+    "House 12, Street 4, DHA, Lahore, Punjab, Pakistan" is "Lahore, Punjab, Pakistan".
+    What a profile keeps and shows; a street says nothing a search can use."""
+    parts = [" ".join(p.split()) for p in (location or "").split(",") if p.strip()]
+    parts = [_LEADING_POSTCODE.sub("", _POSTCODE.sub("", p)) for p in parts]
+    if not parts:
+        return None
+    hub = next((i for i in reversed(range(len(parts))) if is_hub_city(parts[i])), None)
+    if hub is not None:
+        kept = [parts[hub], *(p for p in parts[hub + 1 :] if not _is_street(p))]
+    else:
+        country = [parts.pop()] if len(parts) > 1 and _is_country(parts[-1]) else []
+        # A town and its region at most: anything before them is a street or a neighbourhood.
+        kept = [p for p in parts if not _is_street(p)][-2:] + country
+    # A street with no commas still says which country it is in.
+    return ", ".join(kept) or city_and_country(location)
 
 
 def _is_country(part: str) -> bool:

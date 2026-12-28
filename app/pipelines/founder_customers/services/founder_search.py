@@ -137,6 +137,7 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
         address=found.address,
         phone=found.phone,
+        staff=found.staff,
         contact=Contact(
             route=found.contact.route,
             person=found.contact.person,

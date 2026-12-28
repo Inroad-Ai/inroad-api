@@ -81,6 +81,7 @@ class SourcingFoundCustomer(BaseModel):
     address: str | None = None
     phone: str | None = None
     contact: SourcingContactRoute = Field(default_factory=SourcingContactRoute)
+    staff: int = 0
 
 
 class SourcingCustomerSearch(BaseModel):

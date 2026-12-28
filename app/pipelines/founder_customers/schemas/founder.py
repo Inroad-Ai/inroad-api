@@ -227,6 +227,8 @@ class Customer(BaseModel):
     # A place's listed address and business phone.
     address: str | None = None
     phone: str | None = None
+    # An estimate of how many people work there, 0 when unknown.
+    staff: int = 0
     contact: Contact
     # The searches that found it, newest first, and when the first of them
     # finished. Filled when a run is read.

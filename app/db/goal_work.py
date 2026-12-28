@@ -3,9 +3,11 @@ filters by user_id: that filter is the authorization boundary."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
@@ -33,6 +35,84 @@ async def list_goal_runs(
         .limit(finished)
     )
     return [*active, *ended]
+
+
+async def list_ended_runs(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, kinds: list[str], since: datetime, limit: int
+) -> list[PipelineRun]:
+    """The runs that ended since then, newest first."""
+    ended_at = func.coalesce(PipelineRun.finished_at, PipelineRun.created_at)
+    rows = await db.scalars(
+        select(PipelineRun)
+        .where(
+            PipelineRun.user_id == user_id,
+            PipelineRun.goal_id == goal_id,
+            PipelineRun.kind.in_(kinds),
+            PipelineRun.status.not_in(_ACTIVE),
+            ended_at >= since,
+        )
+        .order_by(ended_at.desc(), PipelineRun.id)
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def people_found(
+    db: AsyncSession, *, user_id: UUID, run_ids: list[UUID]
+) -> list[tuple[UUID, UUID, str]]:
+    """(run, person, name) for everyone these runs found, best first."""
+    if not run_ids:
+        return []
+    rows = await db.execute(
+        select(Person.run_id, Person.id, Person.name)
+        .where(Person.user_id == user_id, Person.run_id.in_(run_ids), Person.name.is_not(None))
+        .order_by(Person.rank_score.desc().nulls_last(), Person.name)
+    )
+    return [(run_id, person_id, name) for run_id, person_id, name in rows.all()]
+
+
+async def customers_found(
+    db: AsyncSession, *, user_id: UUID, run_ids: list[UUID]
+) -> dict[UUID, list[str]]:
+    """The names of the customers each run found, in its own order."""
+    if not run_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            FounderResult.pipeline_run_id,
+            func.jsonb_path_query_array(
+                FounderResult.result, cast("$.customers[*].name", JSONPATH)
+            ),
+        ).where(FounderResult.user_id == user_id, FounderResult.pipeline_run_id.in_(run_ids))
+    )
+    return {run_id: [n for n in names or [] if isinstance(n, str)] for run_id, names in rows.all()}
+
+
+async def companies_saved(db: AsyncSession, *, run_ids: list[UUID]) -> dict[UUID, list[UUID]]:
+    """The companies each job search saved. The caller's own runs only."""
+    if not run_ids:
+        return {}
+    saved = PipelineStep.output["saved_company_ids"]
+    rows = await db.execute(
+        select(PipelineStep.pipeline_run_id, saved)
+        .where(
+            PipelineStep.pipeline_run_id.in_(run_ids),
+            PipelineStep.status == "succeeded",
+            func.jsonb_typeof(saved) == "array",
+        )
+        .order_by(PipelineStep.started_at)
+    )
+    return {run_id: _uuids(ids) for run_id, ids in rows.all()}
+
+
+def _uuids(values: list[str]) -> list[UUID]:
+    ids = []
+    for value in values:
+        try:
+            ids.append(UUID(str(value)))
+        except ValueError:
+            continue
+    return ids
 
 
 async def company_domains(db: AsyncSession, *, user_id: UUID, ids: list[UUID]) -> dict[UUID, str]:

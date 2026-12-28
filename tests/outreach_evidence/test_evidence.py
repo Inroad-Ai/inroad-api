@@ -208,6 +208,26 @@ def test_company_facts_are_labelled_by_how_specific_they_are():
     assert all(f.source_url == "https://acme.test" for f in by_id.values())
 
 
+def test_the_matched_job_is_a_fact_with_its_posting_as_the_source():
+    from app.models.company import Company
+    from app.outreach_evidence.company_facts import company_facts
+
+    posting = "https://jobs.example.test/acme/1"
+    company = Company(
+        domain="acme.test",
+        sample_roles=[],
+        matched_role_title=" Backend  Engineer ",
+        matched_role_url=posting,
+    )
+    [fact] = company_facts(company)
+    assert fact.id == "company-opening" and fact.quotable
+    assert fact.text == "Open job: Backend Engineer"
+    assert fact.source_url == posting
+
+    company.matched_role_url = None
+    assert company_facts(company)[0].source_url == "https://acme.test"
+
+
 def test_a_company_with_nothing_researched_has_no_facts():
     from app.models.company import Company
     from app.outreach_evidence.company_facts import company_facts

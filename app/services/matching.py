@@ -20,6 +20,7 @@ from app.goals import runs as goal_runs
 from app.journeys.job_seeker import service as job_seeker_service
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
+from app.schemas.job_match import Widen, WidenOption
 from app.schemas.pipeline import (
     LeftOut,
     MatchRunListResponse,
@@ -27,7 +28,7 @@ from app.schemas.pipeline import (
     Nudge,
     RunStep,
 )
-from app.services import agents_client
+from app.services import agents_client, match_fit, match_rescore, match_widen
 from app.services.match_notes import search_notes
 
 logger = logging.getLogger(__name__)
@@ -36,11 +37,26 @@ _KIND = "company_match"
 _RUN_NOT_FOUND = AppError("match_run_not_found", "Match run not found", status_code=404)
 
 
-async def start_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
+async def start_match_run(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, widen: list[Widen] | None = None
+) -> PipelineRun:
     """A second click while a run is still pending/running gets back that
-    same run rather than queueing a duplicate."""
+    same run rather than queueing a duplicate. `widen` loosens this run only."""
     await job_seeker_service.refresh_if_default(db, user_id=user_id, goal_id=goal_id)
-    return await goal_runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
+    # The new jobs are ranked beside the old ones, so those must be up to date.
+    await match_rescore.request(user_id, goal_id)
+    if not widen:
+        return await goal_runs.start_goal_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
+    active = await pipeline_run_db.find_active_run(db, user_id=user_id, goal_id=goal_id, kind=_KIND)
+    if active is not None:
+        return active
+    return await goal_runs.start_goal_run(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=_KIND,
+        params={match_widen.PARAM: [option.value for option in widen]},
+    )
 
 
 async def start_first_match(db: AsyncSession, *, user_id: UUID) -> None:
@@ -109,6 +125,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     notes: list[str] = []
     suggestions: list[str] = []
     nudges: list[Nudge] = []
+    widen_options: list[WidenOption] = []
     discovered = False
     for step in steps:
         if step.status != "succeeded" or not step.output:
@@ -118,6 +135,9 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             notes = search_notes(step.output.get("search_warnings") or [])
             suggestions = list(step.output.get("suggestions") or [])
             nudges = [Nudge.model_validate(n) for n in step.output.get("nudges") or []]
+            widen_options = [
+                WidenOption.model_validate(o) for o in step.output.get("widen_options") or []
+            ]
             discovered = True
         if step.step_name == "save_matches":
             matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
@@ -136,6 +156,8 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "notes": notes,
             "suggestions": suggestions,
             "nudges": nudges,
+            "widen_options": widen_options,
+            "widened": match_widen.asked(run.params),
             "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
         }
     )
@@ -159,6 +181,10 @@ _LEFT_OUT_REASONS = {
     "fit.location": (
         "listing is not open where you can work",
         "listings are not open where you can work",
+    ),
+    f"fit.{match_fit.OTHER_CITY}": (
+        "listing is in person in another city",
+        "listings are in person in another city",
     ),
     "fit.staff-level role": _LEVEL,
     "fit.senior role": _LEVEL,

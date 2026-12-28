@@ -14,6 +14,7 @@ _COPIED_WORDS = 12
 _MIN_SHARED_WORD_CHARS = 5
 
 _WORD = re.compile(r"[^\W_]+")
+_JOB_EXTRA = re.compile(r"\s*[(\[|,\u2013\u2014]|\s+[-/]\s+")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _PLACEHOLDER = re.compile(r"\[[^\]\n]{1,60}\]|\{[^}\n]{1,60}\}|<[A-Za-z][^>\n]{0,60}>")
 _WEB_ADDRESS = re.compile(r"https?://|www\.", re.IGNORECASE)
@@ -97,6 +98,20 @@ def _copies(message: str, sources: list[str]) -> bool:
     return False
 
 
+def _job_words(job: str) -> set[str]:
+    """The words of a job title that name it: what a board adds in brackets or
+    after a dash (a place, a team, a contract type) is left out."""
+    name = _JOB_EXTRA.split(job, maxsplit=1)[0]
+    return set(_words(name)) or set(_words(job))
+
+
+def names_job(text: str, job: str) -> bool:
+    """At least half of the title's own words: "your backend engineer role"
+    names a "Senior Backend Engineer (Remote)"."""
+    wanted = _job_words(job)
+    return 2 * len(wanted & set(_words(text))) >= len(wanted)
+
+
 def check(
     answer: WriterAnswer,
     pack: EvidencePack,
@@ -104,11 +119,12 @@ def check(
     known: str = "",
     person_name: str = "",
     org: str = "",
+    job: str = "",
 ) -> str | None:
     """The first rule the answer breaks, worded so the model can fix it, or
     None. `known` is everything else the message may rely on (the sender's own
     details and wishes): a number is allowed only if it appears there or in
-    the facts."""
+    the facts. `job` is the open job the message is about, when there is one."""
     facts = {f.id: f for f in pack.facts}
     chosen = facts.get(answer.fact_id)
     if chosen is None or not chosen.quotable:
@@ -150,6 +166,8 @@ def check(
     invented = _numbers(message) - allowed
     if invented:
         return f"it states {sorted(invented)[0]}, which is not in the facts"
+    if job and not names_job(message, job):
+        return f"it does not say which job it is about; name the job: {job}"
     sender_words = {w for w in _words(known) if len(w) >= _MIN_SHARED_WORD_CHARS}
     sentences = _SENTENCE.split(message)
     first_sentence = sentences[0] if sentences else ""

@@ -44,6 +44,10 @@ class CounterStore(Protocol):
         """Counts one hit; returns (hits in the current window, seconds left in it)."""
         ...
 
+    async def peek(self, keys: list[str]) -> list[tuple[int, int]]:
+        """(hits, seconds left) for each key, counting nothing. (0, 0) without a window."""
+        ...
+
 
 class RedisCounterStore:
     async def increment(self, key: str, window_seconds: int) -> tuple[int, int]:
@@ -62,6 +66,24 @@ class RedisCounterStore:
         except (RedisError, OSError) as exc:
             raise RateLimitStoreUnavailable(str(exc)) from exc
         return int(count), int(ttl) if ttl and ttl > 0 else window_seconds
+
+    async def peek(self, keys: list[str]) -> list[tuple[int, int]]:
+        try:
+            redis = get_arq_pool()
+        except RuntimeError as exc:
+            raise RateLimitStoreUnavailable("arq pool not started") from exc
+        try:
+            async with redis.pipeline(transaction=False) as pipe:
+                for key in keys:
+                    pipe.get(key)
+                    pipe.ttl(key)
+                read = await pipe.execute()
+        except (RedisError, OSError) as exc:
+            raise RateLimitStoreUnavailable(str(exc)) from exc
+        return [
+            (int(hits or 0), max(int(ttl or 0), 0))
+            for hits, ttl in zip(read[::2], read[1::2], strict=True)
+        ]
 
 
 store: CounterStore = RedisCounterStore()
@@ -102,6 +124,11 @@ async def enforce(limit: RateLimit, identity: str) -> None:
             details={"retry_after_seconds": retry_after},
             headers={"Retry-After": str(retry_after)},
         )
+
+
+async def used(limits: list[RateLimit], identity: str) -> list[tuple[int, int]]:
+    """How much of each limit is spent, and the seconds until it starts again."""
+    return await store.peek([_key(limit, identity) for limit in limits])
 
 
 def client_ip(request: Request) -> str:

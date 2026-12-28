@@ -344,9 +344,11 @@ async def test_only_the_sourcing_research_service_imports_the_client():
         "services/company_funding.py",
         "services/discover_queries.py",
         "services/funded_companies.py",
+        "services/job_people.py",
         "services/match_discovery.py",
         "services/onboarding/lookup.py",
         "services/onboarding/sources/domain_site.py",
+        "services/people_search.py",
         "services/sourcing_research.py",
     ]
 

@@ -26,6 +26,7 @@ from app.services import companies as companies_service
 from app.services import match_discovery as md
 from app.services import matching as matching_service
 from app.services import sourcing_client as sc
+from app.services.match_suggestions import suggest
 from app.services.preference_fit import Learned
 from tests.goal_helpers import goal_for, goal_id_for
 from tests.helpers import make_user
@@ -93,6 +94,15 @@ async def test_the_request_carries_only_minimized_criteria():
         assert private not in body
 
 
+async def test_saved_companies_make_the_search_deeper_and_are_never_named():
+    def asked(saved_count: int) -> int:
+        request = md.discovery_request(PROFILE, run_id=uuid4(), wanted=5, saved_count=saved_count)
+        assert request.exclude_domains == []
+        return request.max_candidates
+
+    assert [asked(n) for n in (0, 1, 15, 16, 200)] == [15, 30, 30, 45, 60]
+
+
 async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     candidates = [
         SourcingDiscoveredCompany.model_validate(c)
@@ -120,6 +130,30 @@ async def test_ranking_keeps_only_postings_that_fit_and_explains_why():
     assert ranked.candidates[0].matched_role_url == "https://boards.greenhouse.io/best.com/1"
     assert ranked.candidates[0].fit_reason.startswith("Remote, open to Pakistan")
     assert ranked.rejected == {"sales role": 1, "location": 1, "no_posting": 1}
+
+
+async def test_a_job_in_person_elsewhere_comes_last_or_not_at_all():
+    def there(domain, place, snippet=None):
+        found = _candidate(domain, ["Backend Engineer"], snippet=snippet, locations=[place])
+        found["posting"] |= {"workplace_type": "onsite", "country": "PK"}
+        return SourcingDiscoveredCompany.model_validate(found)
+
+    person = PROFILE.model_copy(
+        update={"location": "Lahore, Pakistan", "work_preference": ["onsite"]}
+    )
+    ranked = md.rank(
+        [
+            there("town.com", "Sahiwal, Pakistan", "Python and Kafka at scale"),
+            there("home.com", "Lahore, Pakistan"),
+            there("away.com", "Karachi, Pakistan", "Python and Kafka at scale"),
+        ],
+        person,
+        wanted=5,
+    )
+    assert [c.domain for c in ranked.candidates] == ["home.com", "town.com"]
+    assert ranked.candidates[1].facts.gap == "In Sahiwal, not Lahore"
+    assert ranked.rejected == {"in another city": 1}
+    assert "in person in another city" in suggest(person, {"fit.in another city": 1})[0]
 
 
 async def test_ranking_leaves_out_a_role_that_only_barely_matches(monkeypatch):

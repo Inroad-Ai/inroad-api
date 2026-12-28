@@ -10,6 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.job_match import Widen, WidenOption
+
 
 class PipelineRunStatus(StrEnum):
     pending = "pending"
@@ -55,6 +57,12 @@ class Nudge(BaseModel):
     ]
 
 
+class MatchStartIn(BaseModel):
+    """Wider for this one search; the profile stays as it is."""
+
+    widen: list[Widen] = Field(default_factory=list, max_length=len(Widen))
+
+
 class RunStep(BaseModel):
     """One thing inroad-agents did or is doing for a handed-off run."""
 
@@ -83,6 +91,10 @@ class MatchRunResult(PipelineRunOut):
     # The same changes as suggestions, kept even when matches were found, each with
     # the profile action that does it.
     nudges: list[Nudge] = Field(default_factory=list)
+    # Wider searches that would have kept something this one left out.
+    widen_options: list[WidenOption] = Field(default_factory=list)
+    # What this search was widened by.
+    widened: list[Widen] = Field(default_factory=list)
     # Where the scan is, for a progress line: "searching" until the job-board
     # search and checks are done, "ranking" until the matches are saved,
     # "researching" while their reports are written, "done" when it ended.

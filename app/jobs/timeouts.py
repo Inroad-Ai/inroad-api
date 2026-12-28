@@ -40,6 +40,7 @@ STALE_RUN_AFTER = {
     "founder_product_read": timedelta(seconds=JOB_TIMEOUT_SECONDS + 600),
     # A meet people run killed by a restart would block its goal's next search.
     "meet_people_find": timedelta(seconds=JOB_TIMEOUT_SECONDS + 600),
+    "job_people_find": timedelta(seconds=JOB_TIMEOUT_SECONDS + 600),
     "outreach_draft": timedelta(seconds=OUTREACH_DRAFT_TIMEOUT_SECONDS + 300),
     "onboarding_lookup": timedelta(seconds=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS + 300),
     "career_arc_parse": timedelta(seconds=CAREER_ARC_PARSE_TIMEOUT_SECONDS + 300),

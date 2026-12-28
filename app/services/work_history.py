@@ -44,7 +44,8 @@ async def read(
     q: str = "",
     kind: WorkKind | None = None,
     status: WorkStatus | None = None,
-    day: date | None = None,
+    from_day: date | None = None,
+    to_day: date | None = None,
     limit: int = 20,
     offset: int = 0,
     now: datetime | None = None,
@@ -71,7 +72,8 @@ async def read(
         for item in items
         if (kind is None or item.kind == kind)
         and (status is None or item.status == status)
-        and (day is None or _day(item, ahead) == day)
+        and (from_day is None or _day(item, ahead) >= from_day)
+        and (to_day is None or _day(item, ahead) <= to_day)
         and _matches(words, [item.about, looked_for[item.id], *(f.name for f in found[item.id])])
     ]
     return WorkHistoryOut(

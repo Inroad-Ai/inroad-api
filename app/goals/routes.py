@@ -134,8 +134,9 @@ async def goal_work_history(
     utc_offset: Annotated[int, Query(ge=-840, le=840)] = 0,
     q: Annotated[str, Query(max_length=100)] = "",
     kind: WorkKind | None = None,
-    # Only what ended on this day, the caller's own.
-    day: date | None = None,
+    # Only what ended on these days, both included, in the caller's own time.
+    from_day: date | None = None,
+    to_day: date | None = None,
     outcome: Literal["completed", "failed"] | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -152,7 +153,8 @@ async def goal_work_history(
         q=q,
         kind=kind,
         status=outcome,
-        day=day,
+        from_day=from_day,
+        to_day=to_day,
         limit=limit,
         offset=offset,
     )

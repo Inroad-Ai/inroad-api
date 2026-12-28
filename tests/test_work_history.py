@@ -130,7 +130,11 @@ async def test_search_and_filters_narrow_the_list_and_not_the_totals(db_session)
     assert await ids(q="nobody") == (0, [])
     assert await ids(status="failed") == (1, ["people_search"])
     assert await ids(kind="draft") == (1, ["draft"])
-    assert await ids(day=date(2026, 12, 26)) == (1, ["draft"])
+    assert await ids(to_day=date(2026, 12, 26)) == (1, ["draft"])
+    assert await ids(from_day=date(2026, 12, 27), to_day=date(2026, 12, 27)) == (
+        1,
+        ["people_search"],
+    )
     assert await ids(limit=1, offset=1) == (3, ["people_search"])
 
 

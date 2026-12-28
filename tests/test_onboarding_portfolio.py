@@ -278,7 +278,7 @@ async def test_a_github_link_on_the_page_reads_that_profile():
     seen: list[str] = []
     web = site({"/": page('<a href="https://github.com/ada">Code</a>')})
     out = await portfolio.read(HOME, web_http=web, github_http=github_profile(seen))
-    assert seen == ["/users/ada"]
+    assert seen == ["/users/ada", "/users/ada/social_accounts"]
     rows = {r.key: r for r in out.rows}
     assert rows["github"].source_name == "Your website"
     assert rows["company"].value == "engines" and rows["location"].value == "London"
@@ -314,7 +314,7 @@ async def test_a_linked_resume_is_downloaded_parsed_and_fills_the_profile():
     assert rows["website"].source_name == "Your website"
     # The resume named a GitHub profile the site did not, so that profile is read too,
     # but the resume's own GitHub link and location outrank it.
-    assert seen == ["/users/ada"]
+    assert seen == ["/users/ada", "/users/ada/social_accounts"]
     assert rows["github"].source_name == "Your resume"
     assert rows["location"].value == "Berlin, Germany"
     assert rows["company"].value == "engines"

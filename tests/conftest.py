@@ -115,6 +115,8 @@ def no_paid_providers(monkeypatch):
         "apollo_client_secret",
         "google_client_secret",
         "gmail_refresh_token",
+        "github_token",
+        "gravatar_api_key",
     ):
         monkeypatch.setattr(pg_settings, name, "")
     monkeypatch.setattr(pg_settings, "sourcing_base_url", "")

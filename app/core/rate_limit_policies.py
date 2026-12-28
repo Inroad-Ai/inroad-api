@@ -71,6 +71,9 @@ PERSON_OUTCOME_PER_USER = RateLimit("person-outcome:user", limit=120, window_sec
 # free oracle for testing stolen keys.
 KEY_SAVE_PER_USER = RateLimit("key-save:user", limit=10, window_seconds=_HOUR)
 
+# "Found for you" on the profile page: a lookup, or one pasted page and maybe its resume.
+PROFILE_LOOKUP_PER_USER = RateLimit("profile-lookup:user", limit=5, window_seconds=_HOUR)
+PROFILE_LINK_PER_USER = RateLimit("profile-link:user", limit=20, window_seconds=_HOUR)
 # The signup lookup rerun and the free-text read each cost a fetch or a model call.
 ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
     "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR

@@ -18,15 +18,18 @@ from app.goals.schemas import GoalCreate, GoalOut
 from app.journeys.registry import get_journey
 from app.models.goal import Goal
 from app.models.pipeline_run import PipelineRun
+from app.models.profile import Profile
 from app.schemas.onboarding import OnboardingCompleteIn, OnboardingCompleteOut
 from app.schemas.pipeline import PipelineRunOut
 from app.schemas.profile import ProfileOut
-from app.services import goal_research
+from app.services import goal_research, profile_edits
 from app.services import profile as profile_service
 from app.services.onboarding import drafts
 from app.services.pipeline_runs import QUEUE_UNAVAILABLE
 
 logger = logging.getLogger(__name__)
+
+_FROM_DRAFT = {"company": "company", "role": "headline"}
 
 
 async def _existing_goal(db: AsyncSession, *, user_id: UUID, journey: str) -> Goal | None:
@@ -80,6 +83,25 @@ async def _start_first_search(
         return None
 
 
+async def _keep_found_work(db: AsyncSession, *, user_id: UUID, profile: Profile) -> Profile:
+    """Setup shows the company and role it found, or the person typed, but the profile
+    they are saved with has no place for them in the request. Empty fields take them."""
+    draft = await drafts.get_draft(db, user_id=user_id)
+    if draft is None:
+        return profile
+    values = {
+        column: row.value[:200]
+        for row in draft.rows
+        if (column := _FROM_DRAFT.get(row.key))
+        and row.value
+        and row.basis != "guess"
+        and not getattr(profile, column)
+    }
+    if not values:
+        return profile
+    return await profile_edits.apply(db, user_id=user_id, columns=values)
+
+
 async def complete(
     db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn, start_search: bool = True
 ) -> OnboardingCompleteOut:
@@ -93,6 +115,7 @@ async def complete(
         profile = await profile_service.get_profile(db, user_id=user_id)
     else:
         profile = await profile_service.save_profile(db, user_id=user_id, data=body.profile)
+        profile = await _keep_found_work(db, user_id=user_id, profile=profile)
     is_new = goal is None
     if goal is None:
         goal = await _create_goal(db, user_id=user_id, body=body)

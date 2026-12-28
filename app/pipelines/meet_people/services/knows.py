@@ -32,6 +32,8 @@ _CANNOT = AppError("fact_required", "Your name and email cannot be forgotten.", 
 # 409 and not 404: the web reads a 404 as "this action does not exist".
 _CHANGED = AppError("fact_changed", "This is no longer here. Reload the page.", status_code=409)
 _TEXTS = {
+    "headline": "Your headline: {}",
+    "company": "Your company: {}",
     "location": "You are in {}.",
     "summary": "{}",
     "linkedin_url": "Your LinkedIn page: {}",

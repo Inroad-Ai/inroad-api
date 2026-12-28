@@ -15,12 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
+from app.core.llm.base import BaseLLMProvider
+from app.core.rate_limit import enforce
+from app.core.rate_limit_policies import PROFILE_LINK_PER_USER
 from app.db.session import get_db
 from app.goals.schemas import GoalCreate
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.founder_customers.services import agent_stages
 from app.pipelines.job_seeker.services import agent_search
 from app.pipelines.meet_people.services import agent_stage as meet_stage
+from app.routers.onboarding import get_link_resume_provider, get_link_site_provider
 from app.schemas.agents import (
     AgentRunOut,
     CompanyBrief,
@@ -48,6 +52,7 @@ from app.schemas.agents import (
     PeopleOutcomes,
     ProfileBrief,
     ProfileDetailsIn,
+    ProfileLookIn,
     QuietThreadOut,
     QuietThreads,
     ReachOutDomain,
@@ -64,6 +69,7 @@ from app.schemas.agents import (
 )
 from app.schemas.outreach import OutreachDraftRunResult
 from app.schemas.pipeline import PipelineRunOut
+from app.schemas.profile_found import FoundDecisionIn, ProfileFoundOut
 from app.services import (
     agent_capability,
     agent_founder_brief,
@@ -75,8 +81,10 @@ from app.services import (
     agent_sending,
     agent_tailor,
     agent_tools,
+    profile_found,
 )
 from app.services import outreach as outreach_service
+from app.utils.http_client import get_client, get_public_web_client
 
 router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
@@ -163,6 +171,43 @@ async def update_search_preferences(
     user_id: UUID, body: SearchPreferencesIn, db: AsyncSession = Depends(get_db)
 ) -> SearchPreferencesOut:
     return await agent_tools.update_search_preferences(db, user_id=user_id, body=body)
+
+
+@router.post("/users/{user_id}/profile-found", response_model=ProfileFoundOut, dependencies=_write)
+async def profile_found_look(
+    user_id: UUID,
+    body: ProfileLookIn,
+    db: AsyncSession = Depends(get_db),
+    site_provider: BaseLLMProvider | None = Depends(get_link_site_provider),
+    resume_provider: BaseLLMProvider | None = Depends(get_link_resume_provider),
+) -> ProfileFoundOut:
+    if body.url is None:
+        return await agent_tools.profile_found_for_ask(db, user_id=user_id)
+    # Reading a page can cost a model call: the same allowance as pasting it on the profile.
+    await enforce(PROFILE_LINK_PER_USER, str(user_id))
+    return await profile_found.add_link(
+        db,
+        user_id=user_id,
+        url=body.url,
+        github_http=get_client(),
+        web_http=get_public_web_client(),
+        site_provider=site_provider,
+        resume_provider=resume_provider,
+    )
+
+
+@router.post(
+    "/users/{user_id}/profile-found/decide",
+    response_model=ProfileFoundOut,
+    dependencies=_write,
+)
+async def profile_found_accept(
+    user_id: UUID, body: FoundDecisionIn, db: AsyncSession = Depends(get_db)
+) -> ProfileFoundOut:
+    decided = await profile_found.decide(
+        db, user_id=user_id, accept=body.accept, dismiss=body.dismiss
+    )
+    return decided.found
 
 
 @router.patch("/users/{user_id}/profile-details", response_model=ProfileBrief, dependencies=_write)

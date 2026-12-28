@@ -4,6 +4,7 @@ slow stays a background job. Every query is filtered by the user id."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -51,6 +52,7 @@ from app.schemas.agents import (
     UserContext,
 )
 from app.schemas.company import CompanyStage
+from app.schemas.profile_found import ProfileFoundOut
 from app.schemas.today import TodayItem, TodayKind
 from app.services import (
     agent_research,
@@ -58,6 +60,8 @@ from app.services import (
     goal_research,
     match_ready_email,
     outreach_meet,
+    profile_edits,
+    profile_found,
 )
 from app.services import companies as companies_service
 from app.services import contacts as contacts_service
@@ -89,6 +93,7 @@ RUN_NOT_HANDED_OFF = AppError(
 
 async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
     snapshot = await profile_service.find_snapshot(db, user_id=user_id)
+    profile = await profiles_db.get_profile_by_user_id(db, user_id=user_id)
     goals = await goals_db.list_goals(db, user_id=user_id)
     rows = await db.execute(
         select(Company.domain, Company.homepage_title, Company.stage, Company.goal_id)
@@ -97,7 +102,7 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
         .limit(_SAVED_LIMIT)
     )
     return UserContext(
-        profile=_profile_brief(snapshot) if snapshot else None,
+        profile=_profile_brief(snapshot, profile) if snapshot else None,
         goals=[await _goal_brief(db, user_id=user_id, goal=g) for g in goals],
         saved_companies=[
             SavedCompany(domain=d, name=n, stage=s, goal_id=g) for d, n, s, g in rows.all()
@@ -125,14 +130,29 @@ async def _goal_brief(db: AsyncSession, *, user_id: UUID, goal: Goal) -> GoalBri
     return brief.model_copy(update={"intent": product.intent})
 
 
-def _profile_brief(snapshot: ProfileSnapshot) -> ProfileBrief:
+def _profile_brief(snapshot: ProfileSnapshot, profile: Profile | None) -> ProfileBrief:
     field, _ = career_fields.field_of(snapshot)
+    filled = {
+        "linkedin": profile and profile.linkedin_url,
+        "github": profile and profile.github_url,
+        "website": profile and profile.portfolio_url,
+        "x": profile and profile.x_url,
+        "phone": profile and profile.phone,
+        "photo": profile and profile.photo_url,
+        "about": snapshot.summary,
+        "experience": snapshot.work_history,
+        "projects": snapshot.projects,
+        "education": snapshot.education,
+    }
     return ProfileBrief.model_validate(
         {
             **snapshot.model_dump(),
             "experience_years": experience_years(snapshot),
             "career_field": field.key if field else None,
             "field_label": field.label if field else None,
+            "headline": profile.headline if profile else None,
+            "company": profile.company if profile else None,
+            "filled": [name for name, value in filled.items() if value],
         }
     )
 
@@ -146,13 +166,48 @@ async def _readiness(db: AsyncSession, *, user_id: UUID) -> ReadinessBrief | Non
     )
 
 
+# What Ask may set, and the profile column each one is stored in.
+_DETAIL_COLUMNS = {
+    "first_name": "first_name",
+    "last_name": "last_name",
+    "headline": "headline",
+    "company": "company",
+    "location": "location",
+    "phone": "phone",
+    "linkedin_url": "linkedin_url",
+    "github_url": "github_url",
+    "website_url": "portfolio_url",
+    "x_url": "x_url",
+}
+
+
 async def update_profile_details(
     db: AsyncSession, *, user_id: UUID, body: ProfileDetailsIn
 ) -> ProfileBrief:
-    """Saves the details through the readiness answers, so chat and the profile
-    page check them the same way."""
+    """Field, specialties, shifts and years are saved through the readiness answers,
+    so chat and the profile page check them the same way. The rest changes only what
+    was sent."""
     if await profiles_db.get_profile_by_user_id(db, user_id=user_id) is None:
-        raise AppError("profile_required", "Finish your profile first.", status_code=409)
+        raise profile_edits.PROFILE_REQUIRED
+    # First, so a name that matches nothing fails before anything is saved.
+    await profile_edits.apply(
+        db,
+        user_id=user_id,
+        columns={
+            column: value or None
+            for name, column in _DETAIL_COLUMNS.items()
+            if (value := getattr(body, name)) is not None
+        },
+        lists=profile_edits.ListChanges(
+            summary=body.summary,
+            add_skills=body.add_skills or (),
+            remove_skills=body.remove_skills or (),
+            add_projects=body.add_projects or (),
+            remove_projects=body.remove_projects or (),
+            add_experience=body.add_experience or (),
+            remove_experience=body.remove_experience or (),
+        ),
+    )
     answers: dict[str, Any] = {}
     if "career_field" in body.model_fields_set:
         answers["field"] = body.career_field
@@ -162,12 +217,23 @@ async def update_profile_details(
         answers["shifts"] = body.shifts
     if body.years is not None:
         answers["years"] = body.years
-    await readiness_service.save_answers(
-        db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
+    if answers:
+        await readiness_service.save_answers(
+            db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
+        )
+    profile = await profile_service.get_profile(db, user_id=user_id)
+    return _profile_brief(profile_service.snapshot(profile), profile)
+
+
+async def profile_found_for_ask(db: AsyncSession, *, user_id: UUID) -> ProfileFoundOut:
+    """What the lookup offers, starting one when there is none or it is a day old."""
+    found = await profile_found.get(db, user_id=user_id)
+    stale = found.checked_at is not None and found.checked_at < datetime.now(UTC) - timedelta(
+        days=1
     )
-    snapshot = await profile_service.find_snapshot(db, user_id=user_id)
-    assert snapshot is not None
-    return _profile_brief(snapshot)
+    if found.status in ("never", "failed") or (found.status == "ready" and stale):
+        return await profile_found.refresh(db, user_id=user_id)
+    return found
 
 
 async def llm_choice(db: AsyncSession, *, user_id: UUID, purpose: str) -> LLMChoiceOut:

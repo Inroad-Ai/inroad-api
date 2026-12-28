@@ -4,14 +4,20 @@ client is a fake."""
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.errors import AppError
+from app.db import saved_items as saved_db
 from app.jobs.worker import WorkerSettings
+from app.models.user import User
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.jobs import copy_industries as copy_job
 from app.pipelines.industry_explore.schemas.sourcing import (
@@ -531,6 +537,53 @@ async def test_saved_items_are_capped_per_person_and_the_list_says_when_cut(
     monkeypatch.setattr(saved_items, "MAX_LISTED", 1)
     cut = await saved_items.list_items(db_session, user_id=me)
     assert (len(cut.items), cut.total, cut.truncated) == (1, 2, True)
+
+
+async def test_two_saves_at_once_cannot_both_pass_the_cap(test_database_url, monkeypatch):
+    """Each save runs in its own session, and counting is slowed down so both
+    would read the same count if nothing made them wait for each other."""
+    engine = create_async_engine(test_database_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    email = f"explore-cap-race-{uuid.uuid4()}@example.com"
+    monkeypatch.setattr(saved_items, "MAX_SAVED_PER_USER", 2)
+    real_count = saved_db.count
+
+    async def slow_count(db, *, user_id):
+        found = await real_count(db, user_id=user_id)
+        await asyncio.sleep(0.2)
+        return found
+
+    def body(title: str) -> SaveIn:
+        return SaveIn(title=title, href="/explore/climate-tech")
+
+    try:
+        async with sessions() as setup:
+            me = await make_user(setup, email)
+            await saved_items.save(
+                setup, user_id=me, kind="company", key="alpha.com", body=body("Alpha")
+            )
+        monkeypatch.setattr(saved_db, "count", slow_count)
+
+        async def save(key: str) -> str:
+            async with sessions() as session:
+                try:
+                    await saved_items.save(
+                        session, user_id=me, kind="company", key=key, body=body(key)
+                    )
+                except AppError as err:
+                    await session.rollback()
+                    return err.code
+                return "saved"
+
+        results = await asyncio.gather(save("beta.com"), save("gamma.com"))
+        assert sorted(results) == ["saved", "saved_limit"]
+        async with sessions() as check:
+            assert await real_count(check, user_id=me) == 2
+    finally:
+        async with sessions() as cleanup:
+            await cleanup.execute(delete(User).where(User.email == email))
+            await cleanup.commit()
+        await engine.dispose()
 
 
 def test_a_saved_link_must_stay_inside_the_app():

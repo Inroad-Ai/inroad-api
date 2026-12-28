@@ -16,6 +16,7 @@ from app.pipelines.meet_people.schemas.goal import (
     Choosing,
     ChoosingIn,
     ChoosingPreviewIn,
+    PreviewSignal,
     Weights,
 )
 from app.pipelines.meet_people.schemas.meet import Candidate
@@ -47,12 +48,23 @@ class Rules:
         )
 
     def rank(self, person: Person) -> int | None:
-        return ranking.rank(
+        return ranking.rank(self.weights, person.fit_breakdown or [], **self._extras(person))
+
+    def signals(self, person: Person, saved: Rules) -> list[PreviewSignal]:
+        """Why this person ranks as they do here, next to the saved rules."""
+        return ranking.signals(
+            saved.weights,
             self.weights,
             person.fit_breakdown or [],
-            open_to_talk=bool(person.open_to_talk),
-            can_help=any(c.get("kind") == "you_can_help" for c in person.common_ground or []),
+            **self._extras(person),
         )
+
+    @staticmethod
+    def _extras(person: Person) -> dict[str, bool]:
+        return {
+            "open_to_talk": bool(person.open_to_talk),
+            "can_help": any(c.get("kind") == "you_can_help" for c in person.common_ground or []),
+        }
 
 
 async def rules(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Rules:

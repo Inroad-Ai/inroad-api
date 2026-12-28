@@ -4,13 +4,43 @@ they leave out. Pure: worked out from stored checks, no model call."""
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
-from app.pipelines.meet_people.schemas.goal import Weights
+from app.pipelines.meet_people.schemas.goal import PreviewSignal, Weights
 from app.pipelines.meet_people.services.scoring import POINTS
 
 # Not knowing whether someone is open to talk, or whether the user can help
 # them, costs a little. It is not a "no".
 UNKNOWN_EXTRA = 0.7
+
+
+class _Part(NamedTuple):
+    key: str
+    result: str
+    share: float
+
+
+def _parts(breakdown: list[dict], *, open_to_talk: bool, can_help: bool) -> list[_Part]:
+    """What was found on each question, and the share of its weight that earns.
+    Empty for someone who was never checked."""
+    parts = []
+    for check in breakdown:
+        key, result = str(check.get("criterion")), str(check.get("result"))
+        points = POINTS.get(key)
+        if points:
+            parts.append(_Part(key, result, points.get(result, 0) / points["match"]))
+    if not parts:
+        return []
+    for key, known in (("open_to_talk", open_to_talk), ("can_help", can_help)):
+        parts.append(_Part(key, *(("match", 1.0) if known else ("unknown", UNKNOWN_EXTRA))))
+    return parts
+
+
+def _score(weights: Weights, parts: list[_Part], breakdown: list[dict]) -> float:
+    total = sum(getattr(weights, p.key) for p in parts)
+    if not total:
+        return min(100, sum(int(c.get("points") or 0) for c in breakdown))
+    return sum(getattr(weights, p.key) * p.share for p in parts) * 100 / total
 
 
 def rank(
@@ -19,20 +49,23 @@ def rank(
     """0 to 100, higher is better. None for someone who was never checked.
     Role, field, place and subject keep the shares their points give, so the
     default weights keep the order of the fit."""
-    parts: list[tuple[int, float]] = []
-    for check in breakdown:
-        points = POINTS.get(str(check.get("criterion")))
-        if points:
-            share = points.get(str(check.get("result")), 0) / points["match"]
-            parts.append((getattr(weights, check["criterion"]), share))
-    if not parts:
-        return None
-    parts.append((weights.open_to_talk, 1.0 if open_to_talk else UNKNOWN_EXTRA))
-    parts.append((weights.can_help, 1.0 if can_help else UNKNOWN_EXTRA))
-    total = sum(w for w, _ in parts)
-    if not total:
-        return min(100, sum(int(c.get("points") or 0) for c in breakdown))
-    return round(sum(w * share for w, share in parts) * 100 / total)
+    parts = _parts(breakdown, open_to_talk=open_to_talk, can_help=can_help)
+    return round(_score(weights, parts, breakdown)) if parts else None
+
+
+def signals(
+    before: Weights, after: Weights, breakdown: list[dict], *, open_to_talk: bool, can_help: bool
+) -> list[PreviewSignal]:
+    """What was found on each question, and what changing its weight did to the
+    score: the score now, less the score if only that weight had stayed."""
+    parts = _parts(breakdown, open_to_talk=open_to_talk, can_help=can_help)
+    score = _score(after, parts, breakdown)
+    found = []
+    for part in parts:
+        kept = after.model_copy(update={part.key: getattr(before, part.key)})
+        effect = round(score - _score(kept, parts, breakdown), 1)
+        found.append(PreviewSignal(key=part.key, result=part.result, effect=effect))
+    return found
 
 
 def _words(text: str) -> str:

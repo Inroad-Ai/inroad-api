@@ -23,6 +23,14 @@ async def list_items(db: AsyncSession, *, user_id: UUID, limit: int) -> list[Sav
     return list(rows)
 
 
+async def lock_user_saves(db: AsyncSession, *, user_id: UUID) -> None:
+    """Serialises saves for one user until the transaction ends, so two saves
+    at once cannot both pass the cap."""
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"saved:{user_id}", 0)))
+    )
+
+
 async def count(db: AsyncSession, *, user_id: UUID) -> int:
     return (
         await db.scalar(

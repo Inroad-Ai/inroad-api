@@ -61,7 +61,17 @@ class FounderNotices(BaseModel):
     upcoming: list[FounderNotice]
     unread_count: int
     muted: list[NoticeGroup]
+    # False when this server sends no founder emails; the choices below then
+    # have nothing to act on.
+    email_available: bool = False
+    weekends: bool = False
+    weekly_report: bool = False
+    emails_last_week: int = 0
 
 
 class FounderNoticeSettingsIn(BaseModel):
-    muted: list[NoticeGroup] = Field(max_length=3)
+    """Only what is given changes."""
+
+    muted: list[NoticeGroup] | None = Field(default=None, max_length=3)
+    weekends: bool | None = None
+    weekly_report: bool | None = None

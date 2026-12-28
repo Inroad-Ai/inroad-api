@@ -95,4 +95,4 @@ async def put_notice_settings(
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> FounderNotices:
-    return await reminders.set_muted(db, user_id=user_id, goal_id=goal_id, muted=body.muted)
+    return await reminders.change_settings(db, user_id=user_id, goal_id=goal_id, body=body)

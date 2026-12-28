@@ -9,10 +9,12 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.journeys.founder import service
 from app.pipelines.founder_customers.db import founder_contacts as contacts_db
 from app.pipelines.founder_customers.db import founder_deals as deals_db
+from app.pipelines.founder_customers.db import founder_emails as emails_db
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.db import founder_reminders as reminders_db
 from app.pipelines.founder_customers.db import founder_results as results_db
@@ -21,12 +23,14 @@ from app.pipelines.founder_customers.db import founder_search_settings as settin
 from app.pipelines.founder_customers.schemas.reminders import (
     FounderNotice,
     FounderNotices,
+    FounderNoticeSettingsIn,
     FounderReminderChange,
     FounderReminderIn,
     FounderReminderOut,
     NoticeGroup,
 )
 from app.pipelines.founder_customers.services import founder_runs, outreach_contacts
+from app.services import email as email_service
 
 MAX_OPEN = 300
 DONE_DAYS = 14
@@ -313,6 +317,12 @@ async def notices(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> FounderN
         upcoming=upcoming[:MAX_UPCOMING],
         unread_count=sum(n.unread for n in items),
         muted=muted,
+        email_available=settings.founder_email_enabled and email_service.is_configured(),
+        weekends=bool(state and state.weekends),
+        weekly_report=bool(state and state.weekly_report),
+        emails_last_week=await emails_db.count_since(
+            db, user_id=user_id, goal_id=goal_id, since=now - timedelta(days=7)
+        ),
     )
 
 
@@ -324,11 +334,13 @@ async def mark_read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Founde
     return await notices(db, user_id=user_id, goal_id=goal_id)
 
 
-async def set_muted(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, muted: list[NoticeGroup]
+async def change_settings(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: FounderNoticeSettingsIn
 ) -> FounderNotices:
     await service._founder_goal(db, user_id=user_id, goal_id=goal_id)
-    await reminders_db.save_notice_state(
-        db, user_id=user_id, goal_id=goal_id, values={"muted": sorted(set(muted))}
-    )
+    values = body.model_dump(exclude_none=True)
+    if body.muted is not None:
+        values["muted"] = sorted(set(body.muted))
+    if values:
+        await reminders_db.save_notice_state(db, user_id=user_id, goal_id=goal_id, values=values)
     return await notices(db, user_id=user_id, goal_id=goal_id)

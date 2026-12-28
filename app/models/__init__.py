@@ -31,6 +31,7 @@ from app.pipelines.founder_customers.models.founder_product import FounderProduc
 from app.pipelines.founder_customers.models.founder_reminder import (
     FounderNoticeState,
     FounderReminder,
+    FounderSentEmail,
 )
 from app.pipelines.founder_customers.models.founder_result import FounderResult
 from app.pipelines.founder_customers.models.founder_scheduled_reply import (
@@ -82,6 +83,7 @@ __all__ = [
     "MeetPeopleResult",
     "FounderNoticeState",
     "FounderReminder",
+    "FounderSentEmail",
     "Notification",
     "OnboardingDraft",
     "OpportunitySnapshot",

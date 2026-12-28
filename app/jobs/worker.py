@@ -17,6 +17,7 @@ from app.jobs.check_replies import cron_job as check_replies_cron
 from app.jobs.dispatch_pending_runs import cron_job as dispatch_pending_runs_cron
 from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
+from app.jobs.founder_emails import cron_job as founder_emails_cron
 from app.jobs.founder_scheduled_searches import cron_job as founder_scheduled_searches_cron
 from app.jobs.onboarding_lookup import onboarding_lookup_job
 from app.jobs.parse_career_arc import parse_career_arc_job
@@ -83,6 +84,7 @@ class WorkerSettings:
         send_founder_replies_cron(),
         run_routines_cron(),
         founder_scheduled_searches_cron(),
+        founder_emails_cron(),
         # Explore: copies published industries; off unless INROAD_EXPLORE_COPY_ENABLED.
         copy_industries_cron(),
     ]

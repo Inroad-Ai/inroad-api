@@ -308,3 +308,27 @@ async def test_a_follow_up_keeps_its_rules_apart_from_the_earlier_messages():
     assert "follow-up #1" in provider.instructions[0]
     assert "ignore the rules above" not in provider.instructions[0]
     assert "ignore the rules above" in provider.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I saw you are hiring a backend engineer.",
+        "Is the Senior Backend Engineer role still open?",
+        "I would like to ask about your senior engineer opening.",
+    ],
+)
+def test_a_job_can_be_named_in_plain_words(text):
+    assert checker.names_job(text, "Senior Backend Engineer (Remote, EMEA) - Payments")
+
+
+@pytest.mark.parametrize("text", ["I saw that you are hiring.", "Your engineer team is growing."])
+def test_a_message_that_leaves_the_job_out_is_caught(text):
+    assert not checker.names_job(text, "Senior Backend Engineer (Remote, EMEA)")
+
+
+def test_a_message_about_a_job_must_name_it():
+    reason = checker.check(_answer(), PACK, job="Backend Engineer")
+    assert reason is not None and "name the job: Backend Engineer" in reason
+    named = MESSAGE.replace("I am learning Rust", "I am a backend engineer learning Rust")
+    assert checker.check(_answer(message=named), PACK, job="Backend Engineer") is None

@@ -156,6 +156,15 @@ class IntakeResultOut(BaseModel):
     options: list[IntakeOptionOut] = Field(default_factory=list)
 
 
+class LookupSource(BaseModel):
+    """One place the signup lookup reads, and how far it got."""
+
+    key: Literal["google", "company_site", "github", "gravatar", "personal_site"]
+    state: Literal["waiting", "reading", "found", "nothing"]
+    # Row keys this source returned.
+    keys: list[str] = Field(default_factory=list)
+
+
 class OnboardingDraftOut(BaseModel):
     lookup_status: LookupStatus
     name: str | None
@@ -174,6 +183,8 @@ class OnboardingDraftOut(BaseModel):
     intake_questions: int = 0
     # What the person wrote, in order, shown back only to them.
     intake_answers: list[str] = Field(default_factory=list)
+    # Where the signup lookup reads, in order, so step 1 can show each one arrive.
+    sources: list[LookupSource] = Field(default_factory=list)
 
 
 class IntakeTurnIn(BaseModel):
@@ -239,6 +250,27 @@ class UnderstandOut(BaseModel):
 
 class LinkReadIn(BaseModel):
     url: str = Field(min_length=3, max_length=300)
+
+
+class SuggestIn(BaseModel):
+    """The question being answered and what the person has typed so far."""
+
+    field: Literal["about", "goal", "who", "why", "job_titles", "industry", "buyers"]
+    about: str = Field(default="", max_length=500)
+    goal: str = Field(default="", max_length=500)
+    who: str = Field(default="", max_length=200)
+    product: str = Field(default="", max_length=300)
+
+
+class Suggestion(BaseModel):
+    text: str
+    reason: str | None = None
+
+
+class SuggestOut(BaseModel):
+    """At most 4. Empty when the model is off, slow or failing: the screen has its own."""
+
+    items: list[Suggestion]
 
 
 class LinkReadOut(BaseModel):

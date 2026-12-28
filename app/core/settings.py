@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )
+    # Suggested answers under the setup questions, one model call each. Off: the screens
+    # show their fixed suggestions.
+    onboarding_suggest_enabled: bool = Field(
+        default=True, validation_alias="INROAD_ONBOARDING_SUGGEST_ENABLED"
+    )
     # The adaptive intake conversation on the first screen, run by inroad-agents on its own
     # key. Off: onboarding keeps its two fixed questions.
     intake_enabled: bool = Field(default=False, validation_alias="INROAD_INTAKE_ENABLED")

@@ -11,28 +11,36 @@ from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import onboarding_drafts as drafts_db
 from app.db import pipeline_run as pipeline_run_db
+from app.db import pipeline_step as pipeline_step_db
 from app.db import profiles as profiles_db
+from app.db import users as users_db
 from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.onboarding_draft import OnboardingDraft
 from app.models.pipeline_run import PipelineRun
+from app.models.pipeline_step import PipelineStep
 from app.schemas.onboarding import (
     ROW_KEYS,
     ConfirmedAnswers,
     DraftResume,
     DraftRow,
     FoundRow,
+    LookupSource,
     OnboardingDraftIn,
     OnboardingDraftOut,
 )
 from app.services.onboarding import intake_state, lookup
 from app.services.onboarding.basis import basis_for
-from app.services.onboarding.sources import google
+from app.services.onboarding.sources import domain_site, google
 from app.services.pipeline_runs import start_run
 
 logger = logging.getLogger(__name__)
 
 LOOKUP_KIND = "onboarding_lookup"
 LOOKUP_JOB = "onboarding_lookup_job"
+
+# The lookup's steps, in the order it runs them.
+_JOB_SOURCES = ("company_site", "github", "gravatar", "personal_site")
+_WAITING_SOURCES = ("company_site", "github", "gravatar")
 
 _IN_PROGRESS = AppError("lookup_in_progress", "The lookup is still running.", status_code=409)
 _NO_DRAFT = AppError("onboarding_draft_not_found", "Nothing to look up again.", status_code=404)
@@ -119,7 +127,67 @@ async def get_draft(db: AsyncSession, *, user_id: UUID) -> OnboardingDraftOut | 
     draft = await _live_draft(db, user_id=user_id)
     if draft is None:
         return None
-    return _present(draft, lookup_failed=await _run_failed(db, draft, user_id=user_id))
+    out = _present(draft, lookup_failed=await _run_failed(db, draft, user_id=user_id))
+    sources = await _sources(db, draft, user_id=user_id, pending=out.lookup_status == "pending")
+    return out.model_copy(update={"sources": sources})
+
+
+async def _sources(
+    db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID, pending: bool
+) -> list[LookupSource]:
+    """Each place the lookup reads, from its steps. A source with no step yet shows as
+    waiting only while the lookup runs and only if it will run; the personal site is
+    only known once GitHub or Gravatar names it, so it shows once its step exists."""
+    sources: list[LookupSource] = []
+    if any(item.get("key") == "name" and item.get("source") == "connected" for item in draft.found):
+        sources.append(LookupSource(key="google", state="found", keys=["name"]))
+
+    steps: dict[str, PipelineStep] = {}
+    if draft.run_id is not None:
+        # Oldest first, so a step that ran twice shows its latest row.
+        for step in await pipeline_step_db.list_steps(db, pipeline_run_id=draft.run_id):
+            steps[step.step_name] = step
+
+    missing = {key for key in _WAITING_SOURCES if key not in steps}
+    waiting = await _will_run(db, user_id=user_id, keys=missing) if pending and missing else set()
+    for key in _JOB_SOURCES:
+        step = steps.get(key)
+        if step is not None:
+            sources.append(_from_step(key, step, pending=pending))
+        elif key in waiting:
+            sources.append(LookupSource(key=key, state="waiting"))
+    return sources
+
+
+def _from_step(key: str, step: PipelineStep, *, pending: bool) -> LookupSource:
+    output = step.output or {}
+    if step.status == "started":
+        # A lookup that died leaves its step started for good, so it reads as nothing.
+        return LookupSource(key=key, state="reading" if pending else "nothing")
+    if step.status == "succeeded" and output.get("rows", 0) > 0:
+        return LookupSource(key=key, state="found", keys=list(output.get("keys", [])))
+    return LookupSource(key=key, state="nothing")
+
+
+async def _will_run(db: AsyncSession, *, user_id: UUID, keys: set[str]) -> set[str]:
+    """The same checks `lookup.run_lookup` makes, on the account email from the user row."""
+    running: set[str] = set()
+    if "company_site" in keys and await _company_site_runs(db, user_id=user_id):
+        running.add("company_site")
+    if settings.onboarding_person_lookup_enabled:
+        running |= keys & {"github", "gravatar"}
+    return running
+
+
+async def _company_site_runs(db: AsyncSession, *, user_id: UUID) -> bool:
+    user = await users_db.get_user_by_id(db, user_id=user_id)
+    if user is None or domain_site.work_domain(user.email) is None:
+        return False
+    client = lookup.build_client()
+    if client is None:
+        return False
+    await client.aclose()
+    return True
 
 
 async def _run_failed(db: AsyncSession, draft: OnboardingDraft, *, user_id: UUID) -> bool:

@@ -64,6 +64,8 @@ class GmailDraft:
 class ThreadActivity:
     replied: bool = False
     bounced: bool = False
+    # The mailbox owner sent something.
+    answered: bool = False
 
 
 def draft_url(message_id: str, account_email: str | None) -> str:
@@ -245,6 +247,8 @@ async def thread_activity(
         kind = mail_headers.classify(headers, own_address=own_address)
         if kind == "reply":
             activity.replied = True
+        elif kind == "own" and "DRAFT" not in message.get("labelIds", []):
+            activity.answered = True
         elif kind == "bounce" and mail_headers.bounced_for(headers, recipient):
             activity.bounced = True
     return activity

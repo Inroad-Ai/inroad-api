@@ -20,11 +20,14 @@ from app.pipelines.founder_customers.schemas.founder import (
 )
 from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
 from app.pipelines.founder_customers.services import (
+    founder_checks,
     founder_progress,
     left_out,
     live_customers,
     outreach_contacts,
+    search_alerts,
     search_history,
+    search_stop,
     write_ahead,
 )
 from app.pipelines.founder_customers.services.search_history import FinishedSearch
@@ -136,11 +139,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
     live = await _live_search(run, finished)
     combined = search_history.combine(finished if live is None else [live, *finished])
     not_a_fit = await left_out.of_run(db, user_id=user_id, run=run)
+    rated = await founder_checks.rate_run(
+        db, user_id=user_id, run=run, customers=combined.customers
+    )
     gone = {left.name.casefold() for left in not_a_fit}
     result = result.model_copy(
         update={
             # Filtered after numbering, so the other companies keep their numbers.
-            "customers": [c for c in combined.customers if c.name.casefold() not in gone],
+            "customers": [c for c in rated if c.name.casefold() not in gone],
             "competitors": combined.competitors,
             "investors": combined.investors,
         }
@@ -169,6 +175,9 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
 async def save_result(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, result: FounderResultBody
 ) -> None:
+    if await search_stop.is_stopped(db, run_id):
+        # What was found when the founder stopped is already saved.
+        return
     await founder_results_db.save_founder_result(
         db, user_id=user_id, pipeline_run_id=run_id, result=result.model_dump(mode="json")
     )
@@ -177,7 +186,25 @@ async def save_result(
     except Exception:  # noqa: BLE001 - the result is saved; the next Write click refreshes too
         await db.rollback()
         logger.warning("founder contacts not refreshed for run %s", run_id, exc_info=True)
+    try:
+        await _tell_watcher(db, user_id=user_id, run_id=run_id, result=result)
+    except Exception:  # noqa: BLE001 - a missed notice must not fail a saved search
+        await db.rollback()
+        logger.warning("founder alert not written for run %s", run_id, exc_info=True)
     await write_ahead.queue(run_id, user_id)
+
+
+async def _tell_watcher(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, result: FounderResultBody
+) -> None:
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    if run is None or run.kind != KIND or not run.subject:
+        return
+    if not await search_alerts.is_watching(db, user_id=user_id, product_id=UUID(run.subject)):
+        return
+    finished = await finished_searches(db, user_id=user_id, run=run)
+    earlier = [s for s in finished if s.run_id != run_id]
+    await search_alerts.record(db, user_id=user_id, run=run, result=result, earlier=earlier)
 
 
 async def _refresh_contacts(

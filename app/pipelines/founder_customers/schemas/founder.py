@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.pipelines.founder_customers.schemas.fit import CheckResult, Fit
 from app.schemas.pipeline import PipelineRunStatus
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -231,6 +232,9 @@ class Customer(BaseModel):
     # finished. Filled when a run is read.
     found_in: list[UUID] = Field(default_factory=list)
     found_at: datetime | None = None
+    # Worked out when a run is read (services/fit.py), never stored by a search.
+    fit: Fit | None = None
+    checks: list[CheckResult] = Field(default_factory=list)
 
 
 class Removed(BaseModel):

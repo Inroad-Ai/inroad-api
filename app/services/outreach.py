@@ -38,6 +38,7 @@ from app.outreach_evidence.schemas import EvidencePack, EvidenceStatus
 from app.outreach_learning import service as learning
 from app.outreach_writer.compose import compose_message
 from app.outreach_writer.purpose import GENERIC, Purpose
+from app.pipelines.founder_customers.services import writing_style
 from app.schemas.career_arc import CareerArcDocument
 from app.schemas.dossier import CompanyProfile
 from app.schemas.outreach import (
@@ -565,7 +566,7 @@ async def draft_outreach(
     )
     facts = writing.founder
     if facts is not None:
-        rules = await writing_rules.load(db, user_id=user_id)
+        rules = await writing_style.load(db, user_id=user_id, goal_id=goal_id)
         ready = (
             await outreach_founder_ready.take_or_wait(user_id, facts.product_id, facts, rules)
             if sequence_index == 0 and not angle and facts.product_id is not None

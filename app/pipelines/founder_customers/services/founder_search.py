@@ -75,14 +75,18 @@ async def wait_for_search(
     search: SourcingCustomerSearch,
     on_progress: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
     on_customers: Callable[[list[Customer]], Awaitable[None]] | None = None,
+    on_read: Callable[[], Awaitable[None]] | None = None,
 ) -> SourcingCustomerSearch:
     """While the search runs, sourcing's `customers` are the ones found so far,
-    and `on_customers` gets them on each read; the final list comes back."""
+    and `on_customers` gets them on each read; the final list comes back.
+    `on_read` runs before anything else on each read and may raise to give up."""
 
     shown = False
 
     async def relay(read: SourcingCustomerSearch) -> None:
         nonlocal shown
+        if on_read is not None:
+            await on_read()
         if on_progress is not None and read.progress:
             await on_progress(read.progress)
         if on_customers is None or read.is_terminal:

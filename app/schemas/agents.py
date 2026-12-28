@@ -176,6 +176,9 @@ class ResultItem(BaseModel):
     # A saved person of the goal, to open or write to.
     person_id: UUID | None = None
     has_email: bool = False
+    # Founder customers only: where their email and deal stand, and the draft's subject.
+    email_status: str | None = None
+    email_subject: str | None = None
 
 
 class GoalResults(BaseModel):

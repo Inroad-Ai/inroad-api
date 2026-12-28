@@ -13,6 +13,7 @@ from app.pipelines.founder_customers.services import (
     founder_progress,
     founder_search,
     live_customers,
+    search_stop,
 )
 from app.pipelines.step_logging import logged_step
 
@@ -35,8 +36,11 @@ async def wait_for_search(state: FounderCustomersState) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - a view only; the saved result follows
             logger.warning("founder live customers not saved", exc_info=True)
 
+    async def check() -> None:
+        await search_stop.ensure_not_stopped(state.db, state.pipeline_run_id)
+
     search = await founder_search.wait_for_search(
-        state.sourcing, state.search, on_progress=keep, on_customers=show
+        state.sourcing, state.search, on_progress=keep, on_customers=show, on_read=check
     )
     result = founder_search.to_result(search)
     # Finding people and emails comes next; the founder sees the list meanwhile.

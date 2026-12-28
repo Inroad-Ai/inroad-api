@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_core import PydanticCustomError
 
+from app.pipelines.meet_people.schemas.meet import CheckResult
 from app.schemas.settings import WritingTone, clean_rules
 
 
@@ -121,6 +122,15 @@ class ChoosingIn(ChoosingPreviewIn):
     people_to_meet: int | None = Field(default=None, ge=1, le=50)
 
 
+class PreviewSignal(BaseModel):
+    """What was found about someone on one question, and what a new weight for it does."""
+
+    key: Literal["role", "field", "place", "subject", "open_to_talk", "can_help"]
+    result: CheckResult
+    # How far the score moved, out of 100, because this weight changed. 0 when it did not.
+    effect: float = 0.0
+
+
 class PreviewPerson(BaseModel):
     person_id: UUID
     name: str
@@ -128,6 +138,12 @@ class PreviewPerson(BaseModel):
     before: int
     after: int
     rank: int | None = None
+    # The score with the saved choices.
+    rank_before: int | None = None
+    # The saved choices leave them out and the sent ones do not.
+    new_here: bool = False
+    # Empty for someone who was never checked.
+    signals: list[PreviewSignal] = Field(default_factory=list)
 
 
 class PreviewLeftOut(BaseModel):

@@ -70,9 +70,19 @@ async def _timed_step(db: AsyncSession, run_id: UUID, name: str, work, budget: f
         )
         return []
     await pipeline_step_db.finish_step(
-        db, step_id=step.id, status="succeeded", output={"rows": len(rows)}
+        db,
+        step_id=step.id,
+        status="succeeded",
+        output={"rows": len(rows), "keys": [row.key for row in rows]},
     )
     return rows
+
+
+async def _save_so_far(db: AsyncSession, *, user_id: UUID, rows: list[FoundRow]) -> None:
+    """Step 1 polls the draft, so each source's facts show as soon as it finishes."""
+    await drafts_db.set_found(
+        db, user_id=user_id, found=rows_as_json(normalise(rows)), status="pending"
+    )
 
 
 async def run_lookup(
@@ -95,6 +105,7 @@ async def run_lookup(
             lambda: domain_site.read(client, domain),
             settings.onboarding_lookup_timeout_seconds,
         )
+        await _save_so_far(db, user_id=user_id, rows=rows)
 
     if settings.onboarding_person_lookup_enabled:
         http = build_http()
@@ -106,6 +117,7 @@ async def run_lookup(
                 lambda source=source: source(http, user.email),
                 settings.onboarding_lookup_timeout_seconds,
             )
+            await _save_so_far(db, user_id=user_id, rows=rows)
 
         site = next((row.value for row in rows if row.key == "website"), None)
         if site and site.startswith(("http://", "https://")):
@@ -117,6 +129,7 @@ async def run_lookup(
                 settings.onboarding_lookup_timeout_seconds,
             )
             rows += page
+            await _save_so_far(db, user_id=user_id, rows=rows)
 
     found = normalise(rows)
     await drafts_db.set_found(

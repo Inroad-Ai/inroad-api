@@ -39,6 +39,13 @@ MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 # Reading a picture or a scan is a model call.
 ASK_FILE_PER_USER = RateLimit("ask-file:user", limit=30, window_seconds=_HOUR)
+# Files read, counted only when one is read; the hourly limit above covers the rest.
+ASK_FILE_READ_PER_USER = RateLimit(
+    "ask-file-read:user",
+    limit=10,
+    window_seconds=6 * _HOUR,
+    reason="You can attach 10 files every 6 hours.",
+)
 # The Explore question box: a word match now, one model call later (LLD step 10).
 EXPLORE_ASK_PER_USER = RateLimit("explore-ask:user", limit=30, window_seconds=_HOUR)
 # Asking for an industry. The web asks again every 4 seconds while one builds

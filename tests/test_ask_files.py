@@ -339,3 +339,19 @@ async def test_a_rejected_key_of_their_own_is_named_as_the_reason(as_user, monke
     response = await _upload(client, "sign.png", _image())
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "llm_user_key_rejected"
+
+
+async def test_a_person_gets_ten_files_every_six_hours(as_user):
+    client, _, calls, _, me = as_user
+    assert (await _upload(client, "old.doc", b"x")).status_code == 415  # not counted
+    for n in range(10):
+        assert (await _upload(client, f"{n}.txt", b"notes")).status_code == 201
+
+    refused = await _upload(client, "a.png", _image(size=(20, 20)))
+    assert refused.status_code == 429 and calls == []  # refused before the model is paid for
+    assert refused.json()["error"]["message"] == (
+        "You can attach 10 files every 6 hours. Try again in 6 hours."
+    )
+
+    me["id"] = uuid.uuid4()
+    assert (await _upload(client, "a.txt", b"notes")).status_code == 201

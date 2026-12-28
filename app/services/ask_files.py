@@ -10,6 +10,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.errors import AppError
+from app.core.rate_limit import enforce, refuse_if_spent
+from app.core.rate_limit_policies import ASK_FILE_READ_PER_USER
 from app.schemas.agents import AskFile, AskFileOut, AskSheet
 from app.services import agent_capability, agents_client
 from app.utils import images, sheets
@@ -110,6 +112,7 @@ async def read(redis: Any, *, user_id: UUID, data: bytes, filename: str | None) 
             "CSV, Excel (.xlsx), PNG or JPG file.",
             status_code=415,
         )
+    await refuse_if_spent(ASK_FILE_READ_PER_USER, str(user_id))
     file = AskFile(id=uuid4(), name=name, kind="document")
     if kind == _IMAGE:
         file.kind = "image"
@@ -119,6 +122,7 @@ async def read(redis: Any, *, user_id: UUID, data: bytes, filename: str | None) 
         await _in_thread(_fill_sheets, file, kind, data)
     else:
         await _fill_document(file, user_id, kind, data)
+    await enforce(ASK_FILE_READ_PER_USER, str(user_id))
     await redis.set(_key(user_id, file.id), file.model_dump_json(), ex=_KEEP_SECONDS)
     return AskFileOut(id=file.id, name=file.name, kind=file.kind, note=file.note)
 

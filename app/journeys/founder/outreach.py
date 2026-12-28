@@ -21,6 +21,11 @@ _LIST_CHANGED = AppError(
     "The list changed while the search ran. Open the company again and write from there.",
     status_code=409,
 )
+_STILL_CHECKING = AppError(
+    "founder_customer_checking",
+    "We are still checking this company. You can write to them in a moment.",
+    status_code=409,
+)
 
 
 def _moving(run: FounderRun) -> bool:
@@ -103,6 +108,8 @@ async def start_contact(
         name=(name or "").strip() or None,
         company_key=(company_key or "").strip() or None,
     )
+    if customer.checking:
+        raise _STILL_CHECKING
     contact = await contacts.save_customer(
         db,
         user_id=user_id,

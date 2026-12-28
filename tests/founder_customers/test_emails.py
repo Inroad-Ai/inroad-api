@@ -1,258 +1,153 @@
-"""Step 8: emails through the founder's own accounts. The shared Hunter and
-Apollo connectors run for real against a fake network."""
+# ruff: noqa: F811 - pytest fixtures are imported by name, then taken as arguments
+"""The founder's emails: an answer right away, a summary each morning and the
+report on Fridays, each only once and only while the founder wants it."""
 
 from __future__ import annotations
 
-import json
-import logging
+from datetime import UTC, datetime, timedelta
 
-import httpx
 import pytest
+from sqlalchemy import update
 
-from app.core.errors import AppError
-from app.pipelines.founder_customers.graph import find_emails as node
-from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.schemas.founder import FounderProfile
-from app.pipelines.founder_customers.services import email_finder, emails
-from app.pipelines.founder_customers.services.emails import EmailPolicy, add_emails
-from app.services.connectors import enrichment_budget
-from tests.founder_customers.test_buyers import customer, result
-from tests.founder_customers.test_runs import PROFILE
+from app.core.settings import settings
+from app.journeys.founder import emails, reminders
+from app.models.user import User
+from app.pipelines.founder_customers.schemas.reminders import (
+    FounderNotice,
+    FounderNoticeSettingsIn,
+    FounderReminderIn,
+)
+from app.services import email as email_service
+from tests.founder_customers.test_runs import _goal, queue  # noqa: F401
 from tests.helpers import make_user
 
-BOTH = {"apollo": "apollo-token", "hunter": "hunter-key"}
-PERSON = {
-    "name": "Ana Ruiz",
-    "title": "CTO",
-    "source_url": "https://acme.example",
-    "own_site": True,
-}
-FORM = {"route": "contact_form", "link": "https://acme.example/contact", "person": PERSON}
-INBOX = {"value": "info@acme.example", "status": "not_checked", "shared_inbox": True}
-
-
-def named(name: str = "Acme", **contact):
-    return customer(name, contact={**FORM, **contact})
-
-
-def hunter_says(email=None, status="valid"):
-    return httpx.Response(200, json={"data": {"email": email, "verification": {"status": status}}})
-
-
-def apollo_says(email=None, status="verified", **person):
-    return httpx.Response(200, json={"person": {"email": email, "email_status": status, **person}})
-
-
-class Network:
-    def __init__(self, apollo=None, hunter=None):
-        self.answers = {"api.apollo.io": apollo, "api.hunter.io": hunter}
-        self.asked: list[str] = []
-        self.lookups = 0
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        provider = "hunter" if "hunter" in request.url.host else "apollo"
-        self.asked.append(provider)
-        answer = self.answers[request.url.host]
-        if isinstance(answer, Exception):
-            raise answer
-        return answer if answer is not None else httpx.Response(200, json={})
-
-    async def count(self) -> None:
-        self.lookups += 1
-
-
-@pytest.fixture(autouse=True)
-def forget_misses():
-    email_finder._misses.clear()
-    yield
-    email_finder._misses.clear()
+# 4 January 2027 is a Monday, 8 January a Friday, 9 January a Saturday.
+MONDAY = datetime(2027, 1, 4, 8, 15, tzinfo=UTC)
+FRIDAY = datetime(2027, 1, 8, 8, 15, tzinfo=UTC)
+SATURDAY = datetime(2027, 1, 9, 8, 15, tzinfo=UTC)
 
 
 @pytest.fixture
-def online(monkeypatch):
-    def connect(**answers) -> Network:
-        network = Network(**answers)
-        client = httpx.AsyncClient(transport=httpx.MockTransport(network))
-        monkeypatch.setattr(email_finder, "get_client", lambda: client)
-        return network
+def outbox(monkeypatch) -> list[dict]:
+    sent: list[dict] = []
 
-    return connect
+    async def send(*, to: str, subject: str, body: str) -> None:
+        sent.append({"to": to, "subject": subject, "body": body})
+
+    monkeypatch.setattr(settings, "founder_email_enabled", True)
+    monkeypatch.setattr(email_service, "is_configured", lambda: True)
+    monkeypatch.setattr(email_service, "send_email", send)
+    return sent
 
 
-async def look_up(network: Network, *customers, credentials=BOTH, **policy):
-    return await add_emails(
-        result(*customers),
-        credentials=credentials,
-        before_lookup=network.count,
-        policy=EmailPolicy(**policy),
+async def _founder(db_session, email: str, *, verified: bool = True):
+    user_id = await make_user(db_session, email)
+    await db_session.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(email_verified_at=MONDAY if verified else None)
+    )
+    await db_session.commit()
+    goal = await _goal(db_session, user_id)
+    return user_id, goal
+
+
+async def _remind(db_session, user_id, goal, note: str, due_at: datetime) -> None:
+    await reminders.add_reminder(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        body=FounderReminderIn(note=note, due_at=due_at),
     )
 
 
-async def test_a_verified_address_ends_the_search(online):
-    network = online(apollo=apollo_says("ana@acme.example"))
-    found = await look_up(network, named())
-    contact = found.customers[0].contact
-    assert (contact.route, contact.email.value) == ("email", "ana@acme.example")
-    assert (contact.email.status, contact.email.found_by) == ("verified", "apollo")
-    assert contact.link == FORM["link"]
-    assert network.asked == ["apollo"] and network.lookups == 1
-
-
-@pytest.mark.parametrize(
-    "apollo",
-    [
-        apollo_says(None, linkedin_url="https://linkedin.com/in/ana"),
-        apollo_says("ana@acme.example", status="guessed"),
-        apollo_says("email_not_unlocked@acme.example"),
-        apollo_says("ana@gmail.com"),
-        httpx.Response(500),
-        httpx.ConnectError("down"),
-    ],
-)
-async def test_hunter_is_asked_when_apollo_has_nothing_certain(online, apollo):
-    network = online(apollo=apollo, hunter=hunter_says("ana.ruiz@acme.example"))
-    found = await look_up(network, named())
-    email = found.customers[0].contact.email
-    assert (email.value, email.status, email.found_by) == (
-        "ana.ruiz@acme.example",
-        "verified",
-        "hunter",
+async def _choose(db_session, user_id, goal, **choice):
+    return await reminders.change_settings(
+        db_session, user_id=user_id, goal_id=goal.id, body=FounderNoticeSettingsIn(**choice)
     )
-    assert network.asked == ["apollo", "hunter"]
-    assert found.notes == []
 
 
-async def test_an_address_that_may_bounce_is_called_risky(online):
-    network = online(hunter=hunter_says("ana@acme.example", status="accept_all"))
-    found = await look_up(network, named())
-    assert found.customers[0].contact.email.status == "risky"
+async def test_the_morning_summary_goes_once_with_what_waits(db_session, queue, outbox):
+    user_id, goal = await _founder(db_session, "morning@example.com")
+    await _remind(db_session, user_id, goal, "Call\nBcc: x@evil.test", MONDAY - timedelta(hours=1))
+
+    assert await emails.send_morning(db_session, now=MONDAY) == 1
+    assert await emails.send_morning(db_session, now=MONDAY + timedelta(hours=1)) == 0
+
+    [mail] = outbox
+    assert mail["to"] == "morning@example.com"
+    assert mail["subject"] == "1 thing for you today"
+    assert "- Reminder: Call Bcc: x@evil.test" in mail["body"]
+    assert "/notifications" in mail["body"]
 
 
-async def test_an_address_at_another_company_is_never_verified(online):
-    network = online(hunter=hunter_says("ana@oldjob.example"))
-    found = await look_up(network, named(), credentials={"hunter": "k"})
-    assert found.customers[0].contact.email.status == "risky"
-
-
-async def test_the_published_inbox_beats_a_risky_address_but_not_a_verified_one(online):
-    with_inbox = named(route="email", email=INBOX)
-    risky = online(hunter=hunter_says("ana@acme.example", status="unknown"))
-    found = await look_up(risky, with_inbox)
-    assert found.customers[0].contact.email.value == "info@acme.example"
-    good = online(hunter=hunter_says("ana@acme.example"))
-    found = await look_up(good, with_inbox)
-    assert found.customers[0].contact.email.value == "ana@acme.example"
-    assert found.customers[0].contact.email.shared_inbox is False
-
-
-async def test_nobody_knowing_keeps_the_route_and_is_remembered(online):
-    network = online()
-    found = await look_up(network, named())
-    contact = found.customers[0].contact
-    assert (contact.route, contact.email.status, contact.email.value) == (
-        "contact_form",
-        "not_found",
-        None,
-    )
-    again = await look_up(network, named())
-    assert again.customers[0].contact.email.status == "not_found"
-    assert network.lookups == 2
-
-
-async def test_people_without_a_site_or_with_their_own_address_are_not_looked_up(online):
-    network = online()
-    own = named(route="email", email={"value": "ana@acme.example", "status": "not_checked"})
-    nobody = customer("Beta", contact={"route": "contact_form", "link": "https://beta.example/c"})
-    no_site = customer("Gamma", url=None, contact={**FORM})
-    found = await look_up(network, own, nobody, no_site)
-    assert network.asked == [] and found.notes == []
-    assert [c.contact for c in found.customers] == [c.contact for c in (own, nobody, no_site)]
-
-
-async def test_without_an_account_nobody_is_asked_and_a_note_says_so(online):
-    network = online()
-    found = await look_up(network, named(), credentials={"prospeo": "k"})
-    assert network.asked == [] and found.notes == [emails.NOT_CONNECTED_NOTE]
-    assert found.customers[0].contact.email is None
-
-
-@pytest.mark.parametrize("code", [401, 403, 429])
-async def test_an_account_that_refuses_is_asked_once(online, code):
-    network = online(hunter=httpx.Response(code, json={"errors": []}))
-    found = await look_up(network, named("Acme"), named("Beta"), credentials={"hunter": "k"})
-    assert network.asked == ["hunter"]
-    assert len(found.notes) == 1 and found.notes[0].startswith("Hunter refused")
-    assert all(c.contact.email is None for c in found.customers)
-
-
-async def test_a_bad_name_is_a_miss_not_a_broken_account(online):
-    network = online(hunter=httpx.Response(400, json={"errors": [{"code": "invalid_full_name"}]}))
-    found = await look_up(network, named("Acme"), named("Beta"), credentials={"hunter": "k"})
-    assert network.asked == ["hunter", "hunter"] and found.notes == []
-
-
-async def test_a_person_who_opted_out_is_not_named(online):
-    network = online(hunter=httpx.Response(451, json={"errors": [{"code": "claimed_email"}]}))
-    profile = named("Beta", route="profile", link="https://linkedin.com/in/ana")
-    found = await look_up(network, named("Acme"), profile)
-    form, other = (c.contact for c in found.customers)
-    assert (form.person, form.route, form.link) == (None, "contact_form", FORM["link"])
-    assert (other.person, other.route, other.link) == (None, "none", None)
-
-
-async def test_the_monthly_cap_stops_the_step_and_keeps_what_was_found(online):
-    network = online(hunter=hunter_says("ana@acme.example"))
-
-    async def one_only() -> None:
-        if network.asked:
-            raise AppError("enrichment_cap_reached", "used up", status_code=429)
-
-    found = await add_emails(
-        result(named("Acme"), named("Beta")),
-        credentials={"hunter": "k"},
-        before_lookup=one_only,
-    )
-    assert found.customers[0].contact.email.status == "verified"
-    assert found.customers[1].contact.email is None
-    assert found.notes == [emails.CAP_NOTE]
-
-
-async def test_out_of_time_keeps_the_customers_and_says_so(online):
-    network = online()
-    found = await look_up(network, named(), total_seconds=0)
-    assert network.asked == [] and found.notes == [emails.SOME_MISSED_NOTE]
-
-
-async def test_keys_and_names_never_reach_the_log(online, caplog):
-    network = online(apollo=httpx.Response(500), hunter=httpx.Response(401))
-    with caplog.at_level(logging.WARNING, logger="app.pipelines"):
-        await look_up(network, named())
-    assert "401" in caplog.text
-    for secret in ("hunter-key", "apollo-token", "Ana", "acme"):
-        assert secret not in caplog.text
-
-
-async def test_the_node_uses_the_founders_accounts_and_counts_lookups(
-    db_session, online, monkeypatch
+async def test_nothing_goes_without_news_a_confirmed_address_or_the_switch(
+    db_session, queue, outbox, monkeypatch
 ):
-    network = online(hunter=hunter_says("ana@acme.example"))
-    user = await make_user(db_session, "emails@example.com")
-    spent = []
+    await _founder(db_session, "quiet@example.com")
+    unsure_id, unsure = await _founder(db_session, "unsure@example.com", verified=False)
+    await _remind(db_session, unsure_id, unsure, "Call", MONDAY - timedelta(hours=1))
+    muted_id, muted = await _founder(db_session, "muted@example.com")
+    await _remind(db_session, muted_id, muted, "Call", MONDAY - timedelta(hours=1))
+    await _choose(db_session, muted_id, muted, muted=["everything"])
 
-    async def credentials(_db, *, user_id):
-        assert user_id == user
-        return {"hunter": "k"}
+    await emails.send_morning(db_session, now=MONDAY)
+    assert outbox == []
+    await _choose(db_session, muted_id, muted, muted=[])
+    assert await emails.send_morning(db_session, now=MONDAY + timedelta(hours=4)) == 0
+    monkeypatch.setattr(settings, "founder_email_enabled", False)
+    assert await emails.send_morning(db_session, now=MONDAY) == 0
+    assert outbox == []
 
-    async def spend(_db, *, user_id):
-        spent.append(user_id)
 
-    monkeypatch.setattr(node.enrichment, "resolve_credentials", credentials)
-    monkeypatch.setattr(enrichment_budget, "spend_lookup", spend)
-    state = FounderCustomersState.model_construct(
-        db=db_session, user_id=user, profile=FounderProfile.model_validate(PROFILE),
-        result=result(named()),
-    )  # fmt: skip
-    out = await node.find_emails.__wrapped__(state)
-    assert out["result"].customers[0].contact.email.value == "ana@acme.example"
-    assert spent == [user] and network.asked == ["hunter"]
-    json.dumps(out["result"].model_dump(mode="json"))
+async def test_weekends_wait_until_monday_unless_asked_for(db_session, queue, outbox):
+    user_id, goal = await _founder(db_session, "weekend@example.com")
+    await _remind(db_session, user_id, goal, "Call", MONDAY - timedelta(days=3))
+
+    assert await emails.send_morning(db_session, now=SATURDAY) == 0
+    view = await _choose(db_session, user_id, goal, weekends=True)
+    assert view.weekends is True and view.muted == []
+    assert await emails.send_morning(db_session, now=SATURDAY) == 1
+
+
+async def test_the_report_goes_on_friday_only_when_asked_for(db_session, queue, outbox):
+    user_id, goal = await _founder(db_session, "friday@example.com")
+
+    assert await emails.send_morning(db_session, now=FRIDAY) == 0
+    view = await _choose(db_session, user_id, goal, weekly_report=True)
+    assert view.weekly_report is True and view.email_available is True
+    assert await emails.send_morning(db_session, now=MONDAY) == 0
+    assert await emails.send_morning(db_session, now=FRIDAY) == 1
+    assert await emails.send_morning(db_session, now=FRIDAY + timedelta(hours=1)) == 0
+
+    [mail] = outbox
+    assert mail["subject"] == "Your week on Inroad"
+    assert "Companies found: 0" in mail["body"]
+
+
+async def test_each_answer_is_emailed_once(db_session, queue, outbox, monkeypatch):
+    user_id, goal = await _founder(db_session, "answer@example.com")
+    answer = FounderNotice(
+        key="reply-1",
+        kind="reply",
+        at=MONDAY,
+        title="Priya Raman answered",
+        detail="Larkspur Hotels",
+        href="/messages/1/reply",
+    )
+
+    async def notices(db, *, user_id, goal_id, now):
+        return [answer], []
+
+    monkeypatch.setattr(reminders, "_all_notices", notices)
+    since = MONDAY - timedelta(minutes=5)
+
+    assert await emails.send_answers(db_session, user_id=user_id, since=since, now=MONDAY) == 1
+    assert await emails.send_answers(db_session, user_id=user_id, since=since, now=MONDAY) == 0
+    # Already told: the morning summary does not repeat it.
+    assert await emails.send_morning(db_session, now=MONDAY) == 0
+
+    [mail] = outbox
+    assert mail["subject"] == "Priya Raman answered"
+    assert "Priya Raman answered (Larkspur Hotels)." in mail["body"]
+    assert "/messages/1/reply" in mail["body"]

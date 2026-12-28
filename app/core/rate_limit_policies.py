@@ -29,6 +29,8 @@ WRITE_PER_USER = RateLimit("write:user", limit=3600, window_seconds=_HOUR)
 CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_seconds=15 * _MINUTE)
 # Checks a password, so it is limited like changing one.
 DELETE_ACCOUNT_PER_USER = RateLimit("delete-account:user", limit=5, window_seconds=15 * _MINUTE)
+# Reads everything someone has, so it is not something to repeat quickly.
+DATA_EXPORT_PER_USER = RateLimit("data-export:user", limit=5, window_seconds=_HOUR)
 
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
@@ -67,6 +69,12 @@ CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_
 # Each research run spends model calls and paid web searches.
 GOAL_RESEARCH_PER_USER = RateLimit("goal-research:user", limit=10, window_seconds=_HOUR)
 FOUNDER_RUN_PER_USER = RateLimit("founder-run:user", limit=30, window_seconds=_HOUR)
+# A reply to a customer: one or two model calls.
+FOUNDER_WRITE_PER_USER = RateLimit("founder-write:user", limit=40, window_seconds=_HOUR)
+# A check fetches up to ten pages of the founder's own site.
+FOUNDER_SITE_CHECK_PER_USER = RateLimit("founder-site-check:user", limit=30, window_seconds=_HOUR)
+# Reminders and notification switches: database writes only.
+FOUNDER_REMINDER_PER_USER = RateLimit("founder-reminder:user", limit=200, window_seconds=_HOUR)
 # Each meet people search spends up to about 200 Olostep credits.
 MEET_PEOPLE_RUN_PER_USER = RateLimit(
     "meet-people-run:user", limit=settings.meet_people_runs_per_day, window_seconds=24 * _HOUR

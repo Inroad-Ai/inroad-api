@@ -178,9 +178,9 @@ async def delete_product(
 
 
 async def start_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, limit: int | None = None
 ) -> PipelineRun:
-    """Searches for this product as it is saved now."""
+    """Searches for this product as it is saved now, keeping at most `limit` companies."""
     product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     intent = FounderIntent.model_validate(product.intent)
     missing = intent.missing()
@@ -192,6 +192,7 @@ async def start_run(
         goal_id=goal_id,
         product_id=product.id,
         profile=intent.to_profile(),
+        limit=limit,
     )
 
 

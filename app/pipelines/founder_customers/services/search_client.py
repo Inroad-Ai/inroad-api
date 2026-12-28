@@ -53,6 +53,14 @@ class CustomerSearchClient(SourcingClient):
             raise SourcingProtocolError("response names a different search")
         return search
 
+    async def cancel_customer_search(self, search_id: UUID) -> None:
+        await self._send(
+            "POST",
+            f"/v1/customer-searches/{search_id}/cancel",
+            scope=SCOPE_RESEARCH_COLLECT,
+            expected=(200, 202),
+        )
+
     async def wait_for_customer_search(
         self,
         search_id: UUID,

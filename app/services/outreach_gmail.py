@@ -5,6 +5,7 @@ drafts with an LLM - this one only moves an existing draft somewhere else.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -229,6 +230,39 @@ async def send_outreach_email(
             )
         await db.commit()
         raise
+
+
+async def send_guarded_reply(
+    db: AsyncSession,
+    *,
+    access_token: str,
+    user_id: UUID,
+    goal_id: UUID,
+    to: str,
+    email_status: str | None,
+    subject: str,
+    body: str,
+    thread_id: str | None,
+    allow_risky: bool,
+    before_send: Callable[[], Awaitable[None]],
+) -> GmailSend:
+    """A founder's answer in an existing thread, behind the same guard as
+    `send_outreach_email`. `before_send` writes the caller's record of the send
+    before Gmail is called, for the same lost-response reason as there. The
+    caller commits or rolls back."""
+    await send_guard.check_and_record(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        email=to,
+        email_status=email_status,
+        body=body,
+        allow_risky=allow_risky,
+    )
+    await before_send()
+    return await gmail_api.send_message(
+        access_token, to=to, subject=subject, body=body, thread_id=thread_id
+    )
 
 
 async def check_sendable(

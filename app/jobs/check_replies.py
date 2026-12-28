@@ -5,6 +5,7 @@ many short jobs that run in parallel and retry alone, not one long loop."""
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.db.session import async_session_factory
+from app.journeys.founder import emails as founder_emails
 from app.services import reply_tracking
 
 logger = logging.getLogger(__name__)
@@ -35,12 +37,20 @@ async def check_replies(ctx: dict[str, Any]) -> int:
 
 async def check_user_replies_job(ctx: dict[str, Any], user_id: str) -> int:
     async with async_session_factory() as db:
+        since = datetime.now(UTC)
         try:
-            return await reply_tracking.check_replies(db, user_id=UUID(user_id))
+            marked = await reply_tracking.check_replies(db, user_id=UUID(user_id))
         except Exception:  # noqa: BLE001 - one mailbox failing must not hide the rest
             logger.warning("reply check failed for a user", exc_info=True)
             await db.rollback()
             return 0
+        if marked:
+            try:
+                await founder_emails.send_answers(db, user_id=UUID(user_id), since=since)
+            except Exception:  # noqa: BLE001 - the answers are recorded either way
+                logger.warning("founder answer email failed", exc_info=True)
+                await db.rollback()
+        return marked
 
 
 def cron_job() -> Any:

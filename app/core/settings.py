@@ -163,6 +163,11 @@ class Settings(BaseSettings):
     match_ready_email_enabled: bool = Field(
         default=True, validation_alias="INROAD_MATCH_READY_EMAIL_ENABLED"
     )
+    # The founder's emails: a new answer, a morning summary and the Friday
+    # report (app/journeys/founder/emails.py). Off until the operator turns it on.
+    founder_email_enabled: bool = Field(
+        default=False, validation_alias="INROAD_FOUNDER_EMAIL_ENABLED"
+    )
     match_research_concurrency: int = Field(
         default=2, ge=1, le=5, validation_alias="INROAD_MATCH_RESEARCH_CONCURRENCY"
     )

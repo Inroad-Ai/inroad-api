@@ -185,8 +185,15 @@ def create_app() -> FastAPI:
     ) -> JSONResponse:
         # "input" is dropped: it echoes back what was submitted, which can be a
         # pasted API key or a password.
+        # "ctx" can hold the ValueError a custom validator raised, which is not
+        # JSON: it is turned into text so the answer stays a 422, not a 500.
         errors = [
-            {key: value for key, value in error.items() if key != "input"} for error in exc.errors()
+            {
+                key: {k: str(v) for k, v in value.items()} if key == "ctx" else value
+                for key, value in error.items()
+                if key != "input"
+            }
+            for error in exc.errors()
         ]
         return JSONResponse(
             status_code=422,

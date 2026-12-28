@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.services import emails
+from app.pipelines.founder_customers.services import emails, search_stop
 from app.pipelines.step_logging import logged_step
 from app.services.connectors import enrichment, enrichment_budget
 
@@ -14,6 +14,7 @@ from app.services.connectors import enrichment, enrichment_budget
 @logged_step("find_emails")
 async def find_emails(state: FounderCustomersState) -> dict[str, Any]:
     assert state.result is not None
+    await search_stop.ensure_not_stopped(state.db, state.pipeline_run_id)
 
     async def count_lookup() -> None:
         await enrichment_budget.spend_lookup(state.db, user_id=state.user_id)

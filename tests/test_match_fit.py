@@ -579,3 +579,43 @@ def test_roles_outside_software_match_on_their_own_words(target, title, ok):
 )
 def test_fields_are_kept_apart(target, title, ok):
     assert role_fit(ProfileSnapshot(target_roles=[target]), _posting(title)).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("home", "locations", "workplace", "ok"),
+    [
+        ("22 Deansgate, Manchester, United Kingdom", ["London, United Kingdom"], "onsite", False),
+        ("Manchester, United Kingdom", ["London Office, United Kingdom"], "hybrid", False),
+        ("Manchester, United Kingdom", ["Manchester, M13 9NL, United Kingdom"], "onsite", True),
+        # Several offices, one of them theirs.
+        ("Manchester, United Kingdom", ["London", "Manchester"], "onsite", True),
+        # A town we cannot place may be next door.
+        ("Manchester, United Kingdom", ["Salford, United Kingdom"], "onsite", True),
+        ("Stockport, United Kingdom", ["Manchester, United Kingdom"], "onsite", True),
+        ("Manchester, United Kingdom", ["United Kingdom"], "onsite", True),
+        ("Islamabad, Pakistan", ["Rawalpindi, Pakistan"], "onsite", True),
+        ("Lahore, Pakistan", ["Karachi, Pakistan"], "hybrid", False),
+        ("New York, NY, United States", ["NYC"], "onsite", True),
+    ],
+)
+def test_an_in_person_job_in_another_big_city_does_not_fit(home, locations, workplace, ok):
+    nurse = ProfileSnapshot(
+        target_roles=["Nurse"], work_preference=["onsite", "hybrid"], location=home
+    )
+    country = {"Kingdom": "GB", "Pakistan": "PK", "States": "US"}[home.split()[-1]]
+    posting = _posting("Nurse", locations, country=country, workplace_type=workplace)
+    assert location_fit(nurse, posting).ok is ok
+    if not ok:
+        assert location_fit(nurse, posting).reason == "in another city"
+        moving = nurse.model_copy(update={"work_preference": ["onsite", "relocation"]})
+        assert location_fit(moving, posting.model_copy(update={"workplace_type": "onsite"})).ok
+
+
+def test_a_job_elsewhere_that_can_be_done_remotely_still_fits():
+    person = ProfileSnapshot(
+        target_roles=["Backend Engineer"],
+        work_preference=["remote", "hybrid"],
+        location="Manchester, United Kingdom",
+    )
+    posting = _posting("Backend Engineer", ["London, United Kingdom", "Remote - UK"], country="GB")
+    assert location_fit(person, posting).ok

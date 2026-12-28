@@ -40,7 +40,7 @@ from app.schemas.match_rating import (
     RatingVerdict,
 )
 from app.services import companies as companies_service
-from app.services import preference_fit, role_fit
+from app.services import match_rescore, preference_fit, role_fit
 from app.services.intelligence_client import IntelligenceClient, IntelligenceRejected
 from app.services.preference_fit import Learned, Taught
 from app.utils.countries import country_name
@@ -109,6 +109,7 @@ async def rate(
     )
     await db.commit()
     await request_sync(user_id)
+    await match_rescore.request(user_id, goal_id)
     return RatingOut.model_validate(row)
 
 
@@ -120,6 +121,7 @@ async def withdraw(
     )
     await db.commit()
     await request_sync(user_id)
+    await match_rescore.request(user_id, goal_id)
 
 
 async def reset(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> LearningOut:
@@ -130,6 +132,7 @@ async def reset(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> LearningOu
         await ratings_db.save_sync(db, user_id=user_id, ratings_hash="", preferences={})
     await db.commit()
     await request_sync(user_id)
+    await match_rescore.request(user_id, goal_id)
     return LearningOut()
 
 

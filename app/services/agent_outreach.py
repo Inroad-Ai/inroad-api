@@ -135,7 +135,7 @@ async def submit(
                 fact_id=body.fact_id, noticed="", ask="", subject=body.subject, message=body.message
             )
         )
-        reason = checker.check(answer, writing.pack, known=writing.sender_context)
+        reason = checker.check(answer, writing.pack, known=writing.sender_context, job=writing.job)
         # The angle comes from the writer, not the person's profile: what only it
         # supports is never sent without them looking.
         if (

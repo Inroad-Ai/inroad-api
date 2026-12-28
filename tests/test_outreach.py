@@ -208,6 +208,54 @@ async def test_prompt_carries_company_person_and_sender_context(db_session):
     assert "pgqueue" in prompt
 
 
+async def _draft_for_job(db_session, email: str, answers: list[str], **kwargs):
+    user_id, person = await _setup(
+        db_session,
+        email=email,
+        matched_role_title="Staff Data Engineer (Remote)",
+        matched_role_url="https://jobs.example.test/acme/1",
+    )
+    provider = FakeProvider(DRAFTED)
+    scripted = [ANSWER.model_copy(update={"message": text}) for text in answers]
+
+    async def answer(prompt, schema, *, instructions=None):
+        provider.prompts.append(prompt)
+        return scripted.pop(0)
+
+    provider.generate_structured = answer
+    drafts = await outreach_service.draft_outreach(
+        db_session,
+        user_id=user_id,
+        person_id=person.id,
+        provider=provider,
+        goal_id=await goal_id_for(db_session, user_id),
+        **kwargs,
+    )
+    return provider, next(d for d in drafts if d.channel == OutreachChannel.email.value)
+
+
+NAMES_THE_JOB = ANSWER.message.replace("platform engineers", "a staff data engineer")
+
+
+async def test_a_note_that_leaves_the_job_out_is_written_again(db_session):
+    provider, email = await _draft_for_job(
+        db_session, "job@outreach.test", [ANSWER.message, NAMES_THE_JOB]
+    )
+
+    assert "Staff Data Engineer (Remote)" in provider.prompts[0]
+    assert "https://jobs.example.test/acme/1" in provider.prompts[0]
+    assert "does not say which job" in provider.prompts[1]
+    assert "staff data engineer" in email.body
+
+
+async def test_a_note_about_what_the_sender_asked_for_may_leave_the_job_out(db_session):
+    provider, _ = await _draft_for_job(
+        db_session, "angle@outreach.test", [ANSWER.message], angle="their launch cadence"
+    )
+
+    assert len(provider.prompts) == 1
+
+
 async def test_redrafting_replaces_the_existing_drafts(db_session):
     user_id, person = await _setup(db_session, email="redraft@outreach.test")
 

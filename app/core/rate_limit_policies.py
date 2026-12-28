@@ -67,6 +67,8 @@ MEET_PEOPLE_RUN_PER_USER = RateLimit(
 # A preparation, summary, reply or introduction: one model call each.
 MEET_PEOPLE_WRITE_PER_USER = RateLimit("meet-people-write:user", limit=40, window_seconds=_HOUR)
 CONTACT_SEARCH_PER_USER = RateLimit("contact-search:user", limit=30, window_seconds=_HOUR)
+# Reads the company's pages and the public web: about 60 page credits a search.
+JOB_PEOPLE_PER_USER = RateLimit("job-people:user", limit=10, window_seconds=_HOUR)
 ENRICH_PERSON_PER_USER = RateLimit("enrich-person:user", limit=60, window_seconds=_HOUR)
 # Free (no provider call) but a write: only stops scripted use.
 PERSON_OUTCOME_PER_USER = RateLimit("person-outcome:user", limit=120, window_seconds=_HOUR)

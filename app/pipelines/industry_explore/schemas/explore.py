@@ -85,7 +85,7 @@ class CountPoint(BaseModel):
     started_recent: int
 
 
-class ChangesOut(BaseModel):
+class IndustryChangesOut(BaseModel):
     industry_slug: str
     name: str
     current: CountPoint

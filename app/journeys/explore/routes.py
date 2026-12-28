@@ -20,13 +20,13 @@ from app.core.rate_limit_policies import (
 )
 from app.db.session import get_db
 from app.pipelines.industry_explore.schemas.explore import (
-    ChangesOut,
     ExploreAskIn,
     ExploreAskOut,
     ExploreSearchList,
     FeedOut,
     IndustryAskIn,
     IndustryAskOut,
+    IndustryChangesOut,
     IndustryList,
     IndustryOut,
     MovingOut,
@@ -185,12 +185,12 @@ async def get_moving(
     )
 
 
-@router.get("/{industry}/changes", response_model=ChangesOut)
+@router.get("/{industry}/changes", response_model=IndustryChangesOut)
 async def get_changes(
     industry: str = Path(..., pattern=SLUG),
     _: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
-) -> ChangesOut:
+) -> IndustryChangesOut:
     """How this industry's headline counts moved across the versions we hold."""
     return await explore.get_changes(db, industry)
 

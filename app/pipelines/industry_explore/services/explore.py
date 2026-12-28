@@ -16,10 +16,10 @@ from app.pipelines.industry_explore.models.industry import (
 )
 from app.pipelines.industry_explore.schemas.explore import (
     ApproachOut,
-    ChangesOut,
     CompanyCard,
     CountPoint,
     IndustryCard,
+    IndustryChangesOut,
     IndustryList,
     IndustryOut,
     MoveOut,
@@ -209,7 +209,7 @@ def _point(s: IndustryCountSnapshot) -> CountPoint:
     )
 
 
-async def get_changes(db: AsyncSession, slug: str) -> ChangesOut:
+async def get_changes(db: AsyncSession, slug: str) -> IndustryChangesOut:
     row = await _industry(db, slug)
     points = [_point(s) for s in await industries_db.count_history(db, slug)]
     if not points:
@@ -228,7 +228,7 @@ async def get_changes(db: AsyncSession, slug: str) -> ChangesOut:
                 started_recent=counts.started_recent,
             )
         ]
-    return ChangesOut(
+    return IndustryChangesOut(
         industry_slug=slug,
         name=row.name,
         current=points[0],

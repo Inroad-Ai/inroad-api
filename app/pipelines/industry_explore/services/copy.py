@@ -27,6 +27,19 @@ def _reason(exc: Exception) -> str:
     return type(exc).__name__ if isinstance(exc, SQLAlchemyError) else str(exc)
 
 
+async def copy_one(db: AsyncSession, client: IndustryClient, slug: str) -> bool:
+    """Copies one published industry now, in its own commit, for a person
+    waiting on it. False when ours is already the same or newer."""
+    detail = await client.get_industry(slug)
+    try:
+        written = await industries_db.replace(db, detail)
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        raise
+    return written
+
+
 async def copy_new_versions(sessions: Sessions, client: IndustryClient) -> dict[str, Any]:
     published = await client.list_versions()
     async with sessions() as db:

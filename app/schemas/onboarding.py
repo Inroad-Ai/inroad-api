@@ -252,6 +252,27 @@ class LinkReadIn(BaseModel):
     url: str = Field(min_length=3, max_length=300)
 
 
+class SuggestIn(BaseModel):
+    """The question being answered and what the person has typed so far."""
+
+    field: Literal["about", "goal", "who", "why", "job_titles", "industry", "buyers"]
+    about: str = Field(default="", max_length=500)
+    goal: str = Field(default="", max_length=500)
+    who: str = Field(default="", max_length=200)
+    product: str = Field(default="", max_length=300)
+
+
+class Suggestion(BaseModel):
+    text: str
+    reason: str | None = None
+
+
+class SuggestOut(BaseModel):
+    """At most 4. Empty when the model is off, slow or failing: the screen has its own."""
+
+    items: list[Suggestion]
+
+
 class LinkReadOut(BaseModel):
     """What a pasted link said, to merge into rows the person has not filled."""
 

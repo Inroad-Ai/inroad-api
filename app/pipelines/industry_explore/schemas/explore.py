@@ -14,6 +14,7 @@ from app.pipelines.industry_explore.schemas.sourcing import (
     IndustryProgress,
     PublishedCommunity,
     PublishedCourse,
+    PublishedLatestFunding,
     PublishedPerson,
     PublishedPrimerSection,
     PublishedPrimerSource,
@@ -57,6 +58,12 @@ class CompanyCard(BaseModel):
     software_roles_90d: int
     funding_rounds_12m: int
     hiring_posts_90d: int
+    founded_year: int | None = None
+    team_size: int | None = None
+    country: str | None = None
+    charge: str | None = None
+    charge_url: str | None = None
+    latest_funding: PublishedLatestFunding | None = None
 
 
 class ProblemCard(BaseModel):

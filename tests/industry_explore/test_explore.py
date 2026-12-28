@@ -18,6 +18,7 @@ from app.pipelines.industry_explore.schemas.sourcing import (
     IndustryDetail,
     IndustryVersion,
     IndustryVersionList,
+    PublishedLatestFunding,
 )
 from app.pipelines.industry_explore.services import ask, copy, explore
 from app.schemas.saved import SaveIn
@@ -181,6 +182,41 @@ async def test_a_copy_writes_every_table_and_never_steps_back(db_session):
     assert [p.slug for p in page.problems] == ["grid-storage"]
     assert page.problems[0].company_count == 2
     assert page.primer_ready and page.version == 1
+
+
+async def test_company_card_facts_and_counts_survive_the_copy(db_session):
+    detail = _detail(1)
+    alpha = detail.package.companies[0]
+    alpha.founded_year = 2025
+    alpha.team_size = 22
+    alpha.country = "Pakistan"
+    alpha.charge = "charges clinics per patient"
+    alpha.charge_url = "https://alpha.com/pricing"
+    alpha.latest_funding = PublishedLatestFunding(
+        amount_usd=2_000_000, announced_on=date(2026, 7, 1), stage="seed", is_first=True
+    )
+    detail.package.counts.known_year = 3
+    detail.package.counts.started_recent = 1
+    detail.package.counts.by_sub_industry[0].known_year = 3
+    detail.package.counts.by_sub_industry[0].started_recent = 1
+
+    await industries_db.replace(db_session, detail)
+    page = await explore.get_industry(db_session, "climate-tech")
+
+    card = {c.domain: c for c in page.companies}["alpha.com"]
+    assert card.founded_year == 2025
+    assert card.team_size == 22
+    assert card.country == "Pakistan"
+    assert card.charge == "charges clinics per patient"
+    assert card.charge_url == "https://alpha.com/pricing"
+    assert card.latest_funding is not None
+    assert card.latest_funding.amount_usd == 2_000_000 and card.latest_funding.is_first
+    # A company that carried no facts keeps them null, never a guessed zero.
+    gamma = {c.domain: c for c in page.companies}["gamma.com"]
+    assert gamma.founded_year is None and gamma.latest_funding is None
+    # The per-part counts the map sizes by ride along in the counts JSONB.
+    assert page.sub_industries[0].known_year == 3
+    assert page.sub_industries[0].started_recent == 1
 
 
 async def test_a_newer_version_keeps_old_events_and_gone_problems(db_session):

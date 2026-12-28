@@ -28,6 +28,7 @@ from app.pipelines.industry_explore.schemas.sourcing import (
     PublishedCommunity,
     PublishedCounts,
     PublishedCourse,
+    PublishedLatestFunding,
     PublishedPerson,
     PublishedPrimerSection,
     PublishedPrimerSource,
@@ -67,6 +68,14 @@ def _card(c: IndustryCompany) -> CompanyCard:
         software_roles_90d=c.software_roles_90d,
         funding_rounds_12m=c.funding_rounds_12m,
         hiring_posts_90d=c.hiring_posts_90d,
+        founded_year=c.founded_year,
+        team_size=c.team_size,
+        country=c.country,
+        charge=c.charge,
+        charge_url=c.charge_url,
+        latest_funding=(
+            PublishedLatestFunding.model_validate(c.latest_funding) if c.latest_funding else None
+        ),
     )
 
 

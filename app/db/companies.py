@@ -3,17 +3,19 @@ explicitly. That filter is the authorization boundary, not a convenience."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
 from app.models.research_run import ResearchRun
 from app.schemas.company import CompanySort
+
+_ISO_DATE = r"^\d{4}-\d{2}-\d{2}"
 
 _SORT_TO_COLUMN = {
     CompanySort.updated_desc: Company.updated_at.desc(),
@@ -22,6 +24,13 @@ _SORT_TO_COLUMN = {
     CompanySort.created_asc: Company.created_at.asc(),
     CompanySort.domain_asc: Company.domain.asc(),
     CompanySort.domain_desc: Company.domain.desc(),
+    CompanySort.fit_desc: Company.fit_score.desc().nulls_last(),
+    # Older rows hold the post's own words instead of a date: after every dated one.
+    CompanySort.posted_desc: case(
+        (Company.matched_posted_text.op("~")(_ISO_DATE), Company.matched_posted_text), else_=None
+    )
+    .desc()
+    .nulls_last(),
 }
 
 # Backslash-escape LIKE's own wildcards so a domain containing "_" matches
@@ -89,6 +98,8 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    workplace: str | None = None,
+    posted_since: date | None = None,
 ) -> tuple[list[Company], int]:
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id, Company.goal_id == goal_id]
@@ -98,8 +109,17 @@ async def list_companies(
             or_(
                 Company.domain.ilike(like, escape=_LIKE_ESCAPE),
                 Company.homepage_title.ilike(like, escape=_LIKE_ESCAPE),
+                Company.matched_role_title.ilike(like, escape=_LIKE_ESCAPE),
+                Company.match_facts["place"].astext.ilike(like, escape=_LIKE_ESCAPE),
             )
         )
+    if workplace:
+        filters.append(Company.match_facts["workplace"].astext == workplace)
+    if posted_since:
+        filters += [
+            Company.matched_posted_text.op("~")(_ISO_DATE),
+            Company.matched_posted_text >= posted_since.isoformat(),
+        ]
     if stage:
         filters.append(Company.stage == stage)
 
@@ -108,11 +128,43 @@ async def list_companies(
     result = await db.execute(
         select(Company)
         .where(*filters)
-        .order_by(_SORT_TO_COLUMN[sort])
+        .order_by(_SORT_TO_COLUMN[sort], Company.domain)
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
     return list(result.scalars().all()), total or 0
+
+
+async def list_matched(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[Company]:
+    """Companies saved for a job the search found."""
+    result = await db.execute(
+        select(Company).where(
+            Company.user_id == user_id,
+            Company.goal_id == goal_id,
+            Company.matched_role_title.is_not(None),
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def goals_with_matches(db: AsyncSession, *, user_id: UUID) -> list[UUID]:
+    result = await db.execute(
+        select(Company.goal_id)
+        .where(Company.user_id == user_id, Company.matched_role_title.is_not(None))
+        .distinct()
+    )
+    return list(result.scalars().all())
+
+
+async def set_match(
+    db: AsyncSession, *, user_id: UUID, company_id: UUID, values: dict[str, Any]
+) -> None:
+    """Does not commit, and keeps updated_at: the company itself did not change."""
+    await db.execute(
+        update(Company)
+        .where(Company.id == company_id, Company.user_id == user_id)
+        .values(**values, updated_at=Company.updated_at)
+    )
 
 
 async def get_company(

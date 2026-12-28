@@ -83,6 +83,8 @@ class FounderReport(BaseModel):
     reply_rate: float | None
     weeks: list[WeekNumbers]
     by_kind: list[KindAnswers]
+    # The same, by why the company was chosen. Empty until a reason is known.
+    by_reason: list[KindAnswers] = Field(default_factory=list)
     answer_times: list[AnswerTime]
     left_out: list[LeftOutCount]
     # Companies with a written email that has not gone yet.

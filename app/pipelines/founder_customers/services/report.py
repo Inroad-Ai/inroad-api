@@ -49,6 +49,19 @@ def _waiting(contact: ContactRow) -> bool:
     )
 
 
+def _answers(rows: Sequence[tuple[str, bool]]) -> list[KindAnswers]:
+    """Written to and answered per label, the best share of answers first."""
+    written = Counter(label for label, _ in rows)
+    answered = Counter(label for label, replied in rows if replied)
+    return sorted(
+        (
+            KindAnswers(label=label, written=total, answered=answered[label])
+            for label, total in written.items()
+        ),
+        key=lambda k: (-k.answered / k.written, -k.answered, k.label),
+    )[:MAX_KINDS]
+
+
 def build(
     *,
     contacts: Sequence[ContactRow],
@@ -74,8 +87,8 @@ def build(
     for moment in found_at:
         count("found", moment)
 
-    written_by_kind: Counter[str] = Counter()
-    answered_by_kind: Counter[str] = Counter()
+    kind_rows: list[tuple[str, bool]] = []
+    reason_rows: list[tuple[str, bool]] = []
     times: list[tuple[datetime, AnswerTime]] = []
     for contact in contacts:
         written = _written_at(contact)
@@ -83,10 +96,11 @@ def build(
             count("sent", moment)
         if written:
             count("written", written)
-            written_by_kind[contact.kind] += 1
+            kind_rows.append((contact.kind, bool(contact.replied_at)))
+            if contact.reason:
+                reason_rows.append((contact.reason, bool(contact.replied_at)))
         if contact.replied_at:
             count("answered", contact.replied_at)
-            answered_by_kind[contact.kind] += 1
             if written and written < contact.replied_at:
                 days = (contact.replied_at.date() - written.date()).days
                 times.append((contact.replied_at, AnswerTime(name=contact.company, days=days)))
@@ -95,13 +109,7 @@ def build(
         if contact.deal and contact.deal.result == "won":
             count("won", contact.deal.decided_at)
 
-    kinds = sorted(
-        (
-            KindAnswers(label=kind, written=total, answered=answered_by_kind[kind])
-            for kind, total in written_by_kind.items()
-        ),
-        key=lambda k: (-k.answered / k.written, -k.answered, k.label),
-    )[:MAX_KINDS]
+    kinds = _answers(kind_rows)
     rank = {k.label: i for i, k in enumerate(kinds) if k.answered}
     waiting = sorted(
         (c for c in contacts if _waiting(c)),
@@ -112,6 +120,7 @@ def build(
         reply_rate=totals.answered / totals.written if totals.written else None,
         weeks=list(weeks.values()),
         by_kind=kinds,
+        by_reason=_answers(reason_rows),
         answer_times=[
             t for _, t in sorted(times, key=lambda item: item[0], reverse=True)[:MAX_ANSWER_TIMES]
         ],

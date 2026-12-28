@@ -44,6 +44,10 @@ class SearchSettingsIn(BaseModel):
         default=None, min_length=1, max_length=7
     )
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    # The most companies a day the repeat searches may add. Sent as null: no limit.
+    daily_limit: int | None = Field(default=None, ge=1, le=100)
+    pause_when_idle: bool | None = None
+    monday_twice: bool | None = None
 
 
 class SearchSettingsOut(BaseModel):
@@ -53,6 +57,11 @@ class SearchSettingsOut(BaseModel):
     hour: int | None = None
     days: list[int] = []
     timezone: str | None = None
+    daily_limit: int | None = None
+    # Pause after a week without signing in; when off, after two.
+    pause_when_idle: bool = True
+    # A second look on Mondays, for a daily search.
+    monday_twice: bool = False
 
 
 class FounderAlertOut(BaseModel):

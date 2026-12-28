@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.db import users as users_db
-from app.journeys.founder import search_controls
+from app.journeys.founder import search_controls, service
 from app.main import app
 from app.pipelines.founder_customers.db import founder_results as founder_results_db
 from app.pipelines.founder_customers.jobs import find_customers as job_module
@@ -26,6 +26,7 @@ from app.pipelines.founder_customers.schemas.search_controls import (
 from app.pipelines.founder_customers.services import founder_runs, live_customers, search_stop
 from tests.career_arc_builders import FakeRedis
 from tests.founder_customers.test_runs import (
+    FOUND,
     SEARCH_ID,
     _first_product,
     _goal,
@@ -286,3 +287,113 @@ async def test_a_stopped_running_search_is_cancelled_in_sourcing(
     assert calls[-1] == ("POST", f"/v1/customer-searches/{SEARCH_ID}/cancel")
     stored = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
     assert (stored.status, stored.error_code) == ("completed", "stopped")
+
+
+async def test_the_limit_the_idle_pause_and_monday_twice_are_kept(db_session, queue):
+    user_id = await make_user(db_session, "limits@example.com")
+    goal, run = await _start(db_session, user_id)
+    kwargs = ids(user_id, goal, run)
+
+    async def save(**changes):
+        return await search_controls.save_settings(
+            db_session, body=SearchSettingsIn(**changes), now=NOW, **kwargs
+        )
+
+    before = await search_controls.get_settings(db_session, **kwargs)
+    assert (before.daily_limit, before.pause_when_idle, before.monday_twice) == (None, True, False)
+    await save(frequency="daily", daily_limit=10, pause_when_idle=False)
+    # NOW is a Monday at 08:00, so the second look is the same day.
+    twice = await save(monday_twice=True)
+    assert (twice.hour, twice.next_run_at) == (8, NOW + timedelta(hours=6))
+    kept = await search_controls.get_settings(db_session, **kwargs)
+    assert (kept.daily_limit, kept.pause_when_idle, kept.monday_twice) == (10, False, True)
+    assert (await save(daily_limit=None)).daily_limit is None
+    with pytest.raises(ValueError):
+        SearchSettingsIn(daily_limit=0)
+
+
+@pytest.mark.parametrize(("pause", "started"), [(True, 0), (False, 1)])
+async def test_a_week_away_pauses_unless_turned_off(db_session, queue, monkeypatch, pause, started):
+    user_id = await make_user(db_session, f"week-{pause}@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run)
+    await search_controls.save_settings(
+        db_session,
+        body=SearchSettingsIn(frequency="daily", pause_when_idle=pause),
+        now=NOW,
+        **ids(user_id, goal, run),
+    )
+    later = NOW + timedelta(days=2)
+
+    async def ten_days_ago(db, *, since):
+        return {user_id} if since <= later - timedelta(days=10) else set()
+
+    monkeypatch.setattr(users_db, "users_signed_in_since", ten_days_ago)
+
+    assert await search_controls.run_due(db_session, now=later) == started
+
+
+@pytest.mark.parametrize(("limit", "started", "room"), [(3, 1, 1), (2, 0, None), (None, 1, None)])
+async def test_a_repeat_search_keeps_only_what_the_day_has_room_for(
+    db_session, queue, monkeypatch, limit, started, room
+):
+    user_id = await make_user(db_session, f"room-{limit}@example.com")
+    goal, first = await _start(db_session, user_id)
+    await _finish(db_session, user_id, first, "Larkspur", "Harbor Health")
+    kwargs = ids(user_id, goal, first)
+    finished = (
+        await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=first.id)
+    ).finished_at
+    # Two companies were already found on the day the search is due.
+    due = finished.replace(hour=23, minute=59, second=59)
+    await search_controls.save_settings(
+        db_session,
+        body=SearchSettingsIn(frequency="daily", daily_limit=limit),
+        now=due - timedelta(days=1),
+        **kwargs,
+    )
+
+    async def signed_in(db, *, since):
+        return {user_id}
+
+    monkeypatch.setattr(users_db, "users_signed_in_since", signed_in)
+
+    assert await search_controls.run_due(db_session, now=due) == started
+    run = await pipeline_run_db.find_active_run(
+        db_session,
+        user_id=user_id,
+        goal_id=goal.id,
+        kind=founder_runs.KIND,
+        subject=first.subject,
+    )
+    assert (run is not None) == bool(started)
+    if run is not None:
+        assert run.params.get("limit") == room
+
+
+async def test_a_limited_search_saves_only_the_best(db_session, queue, monkeypatch):
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, "best@example.com")
+    goal = await _goal(db_session, user_id)
+    product = await _first_product(db_session, user_id, goal)
+    run = await service.start_run(
+        db_session, user_id=user_id, goal_id=goal.id, product_id=product.id, limit=1
+    )
+    one = FOUND["customers"][0]
+    found = [
+        {**one, "name": "Second", "url": "https://second.example.com", "rank": 2},
+        {**one, "name": "First", "url": "https://first.example.com", "rank": 1},
+    ]
+    done = _search_body(str(run.id), customers=found)
+
+    async def sourcing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=done)
+
+    _use_sourcing(monkeypatch, sourcing)
+
+    await job_module.find_customers_job({}, str(run.id), str(user_id), str(goal.id))
+
+    stored = await founder_results_db.get_founder_result(
+        db_session, user_id=user_id, pipeline_run_id=run.id
+    )
+    assert [c["name"] for c in stored["customers"]] == ["First"]

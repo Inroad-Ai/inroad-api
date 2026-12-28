@@ -45,6 +45,10 @@ class FounderSearchSetting(Base):
     run_hour: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     run_days: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger), nullable=True)
     run_zone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The most companies a day the repeat searches may add; null is no limit.
+    daily_limit: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    pause_when_idle: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    monday_twice: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

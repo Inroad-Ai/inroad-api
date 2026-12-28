@@ -14,6 +14,9 @@ from app.pipelines.founder_customers.schemas.fit import CheckResult, Fit, Founde
 from app.pipelines.founder_customers.schemas.founder import Customer, CustomerType
 
 RECENT_DAYS = 180
+# How a passed check's reason starts when it says why this company, best first:
+# a buying signal, the founder's own words, a tool they work with.
+SHOWS, SAYS, NAMES = "Shows: ", "Says ", "Names "
 STRONG = 70
 GOOD = 45
 # A failed check this important or more drops the rating one step.
@@ -119,7 +122,7 @@ def evaluate(
     if check.kind == "signals":
         signal = _signal_shown(customer, types)
         if signal:
-            return answer("pass", f"Shows: {signal}")
+            return answer("pass", f"{SHOWS}{signal}")
         return answer("unknown", "Your signals are not in the words we read")
     if check.kind == "recent":
         recent = _is_recent(customer, today)
@@ -132,7 +135,7 @@ def evaluate(
             return answer("unknown", "You have not said which tools you work with")
         match = _first_match(customer, works_with)
         if match:
-            return answer("pass", f"Names {match[0]}: {_clip(match[1])}")
+            return answer("pass", f"{NAMES}{match[0]}: {_clip(match[1])}")
         return answer("unknown", "No tool of yours is named in the words we read")
     if check.kind == "person":
         person = customer.contact.person
@@ -154,7 +157,20 @@ def evaluate(
     if match is None:
         return answer("unknown", "Not in the words we read")
     result = "pass" if check.kind == "mentions" else "fail"
-    return answer(result, f"Says {match[0]}: {_clip(match[1])}")
+    return answer(result, f"{SAYS}{match[0]}: {_clip(match[1])}")
+
+
+def main_reason(checks: Sequence[CheckResult]) -> str | None:
+    """Why this company, in the founder's words: the buying signal it shows,
+    else the label of their own check it passed, else the tool check's."""
+    for start in (SHOWS, SAYS, NAMES):
+        for check in checks:
+            # A person's name is a reason too, and could start with any of these.
+            if check.id == "person" or check.result != "pass":
+                continue
+            if check.reason.startswith(start):
+                return check.reason.removeprefix(SHOWS) if start == SHOWS else check.label
+    return None
 
 
 def rate(

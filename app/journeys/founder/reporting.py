@@ -6,8 +6,10 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import enforce
@@ -20,6 +22,7 @@ from app.pipelines.founder_customers.db import founder_contacts as contacts_db
 from app.pipelines.founder_customers.db import founder_deals as deals_db
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.db import founder_results as results_db
+from app.pipelines.founder_customers.schemas.fit import CheckResult
 from app.pipelines.founder_customers.schemas.founder import FounderResultBody
 from app.pipelines.founder_customers.schemas.reports import (
     FounderHistory,
@@ -27,6 +30,7 @@ from app.pipelines.founder_customers.schemas.reports import (
     SiteCheck,
 )
 from app.pipelines.founder_customers.services import (
+    fit,
     founder_runs,
     history,
     report,
@@ -34,6 +38,7 @@ from app.pipelines.founder_customers.services import (
     site_check,
 )
 
+_CHECKS = TypeAdapter(list[CheckResult])
 _RUN_LIMIT = 200
 _CACHE_SECONDS = 3600
 _CACHE_SIZE = 500
@@ -52,6 +57,13 @@ class _Goal:
     def product_name(self, subject: str) -> str:
         intent = self.intents.get(subject)
         return intent.product.name if intent and intent.product else "a removed product"
+
+
+def _reason(customer: dict[str, Any]) -> str | None:
+    try:
+        return fit.main_reason(_CHECKS.validate_python(customer.get("checks") or []))
+    except ValidationError:  # saved before checks had this shape
+        return None
 
 
 async def _contacts(
@@ -106,6 +118,7 @@ async def _contacts(
                 )
                 if deal
                 else None,
+                reason=_reason(contact.customer),
             )
         )
     return found

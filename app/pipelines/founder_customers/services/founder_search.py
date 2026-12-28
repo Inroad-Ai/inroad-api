@@ -152,6 +152,13 @@ def customers_of(search: SourcingCustomerSearch) -> list[Customer]:
     return [_customer(found) for found in search.customers]
 
 
+def best(customers: list[Customer], limit: int | None) -> list[Customer]:
+    """The `limit` highest ranked, or all of them."""
+    if limit is None or len(customers) <= limit:
+        return customers
+    return sorted(customers, key=lambda customer: customer.rank)[:limit]
+
+
 def _seconds(started: datetime | None, finished: datetime | None) -> int | None:
     if started is None or finished is None:
         return None

@@ -71,6 +71,8 @@ class ContactRow:
     drafts: Sequence[DraftRow] = field(default_factory=tuple)
     call: CallRow | None = None
     deal: DealRow | None = None
+    # Why this company, from the checks it passed; None when none of them says.
+    reason: str | None = None
 
     @property
     def label(self) -> str:

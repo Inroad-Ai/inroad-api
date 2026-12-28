@@ -37,3 +37,23 @@ def test_a_weekly_search_skips_about_a_week():
 def test_an_unknown_zone_falls_back_to_utc():
     at = next_run("daily", hour=8, days=[5], zone="Not/AZone", now=NOW)
     assert at == datetime(2026, 12, 26, 8, 0, tzinfo=UTC)
+
+
+def test_monday_twice_adds_a_look_six_hours_later():
+    def after(now: datetime, **changes) -> datetime:
+        chosen = {"hour": 8, "days": [0, 1], "zone": "UTC", "monday_twice": True} | changes
+        return next_run("daily", now=now, **chosen)
+
+    monday = datetime(2026, 12, 28, 8, 0, tzinfo=UTC)
+    second = datetime(2026, 12, 28, 14, 0, tzinfo=UTC)
+    tuesday = datetime(2026, 12, 29, 8, 0, tzinfo=UTC)
+    assert [after(NOW), after(monday), after(second)] == [monday, second, tuesday]
+    assert after(monday, days=[1]) == tuesday
+    # 20:00 and six hours is already Tuesday: one look only.
+    assert after(datetime(2026, 12, 28, 20, 0, tzinfo=UTC), hour=20) == tuesday.replace(hour=20)
+
+
+def test_a_weekly_search_never_runs_twice_on_monday():
+    at = next_run("weekly", hour=8, days=[0], zone="UTC", now=NOW, monday_twice=True)
+    again = next_run("weekly", hour=8, days=[0], zone="UTC", now=at, monday_twice=True)
+    assert again == at + timedelta(days=7)

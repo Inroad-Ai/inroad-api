@@ -5,6 +5,7 @@ to be told about new companies."""
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -42,6 +43,10 @@ DEFAULT_HOUR = 8
 WEEKDAYS = [0, 1, 2, 3, 4]
 # Nobody who stopped using Inroad keeps having searches paid for.
 ACTIVE_WITHIN = timedelta(days=14)
+IDLE_WEEK = timedelta(days=7)
+MONDAY = 0
+# How long after the first look the second one on a Monday starts: 08:00 and 14:00.
+MONDAY_GAP_HOURS = 6
 MAX_ALERTS = 50
 # Sourcing reads no more of a customer type's description than this.
 _MAX_DESCRIPTION = 4000
@@ -107,9 +112,12 @@ def next_run(
     days: list[int] | None,
     zone: str | None,
     now: datetime,
+    monday_twice: bool = False,
 ) -> datetime:
     """A day or a week from now, unless a time was picked: then the next picked
-    day at that hour in the founder's own time, and for weekly about a week on."""
+    day at that hour in the founder's own time, and for weekly about a week on.
+    `monday_twice` adds a later look on Mondays to a daily search, unless that
+    would fall on the next day."""
     if hour is None:
         return now + INTERVALS[frequency]
     here = local(now, zone or "UTC")
@@ -117,9 +125,15 @@ def next_run(
     allowed = days or WEEKDAYS
     for offset in range(8):
         day = earliest.date() + timedelta(days=offset)
-        at = datetime(day.year, day.month, day.day, hour, tzinfo=here.tzinfo)
-        if at > earliest and day.weekday() in allowed:
-            return at.astimezone(UTC)
+        if day.weekday() not in allowed:
+            continue
+        hours = [hour]
+        if monday_twice and frequency == "daily" and day.weekday() == MONDAY:
+            hours += [h for h in [hour + MONDAY_GAP_HOURS] if h < 24]
+        for each in hours:
+            at = datetime(day.year, day.month, day.day, each, tzinfo=here.tzinfo)
+            if at > earliest:
+                return at.astimezone(UTC)
     return now + INTERVALS[frequency]
 
 
@@ -137,6 +151,9 @@ async def get_settings(
         hour=setting.run_hour,
         days=setting.run_days or [],
         timezone=setting.run_zone,
+        daily_limit=setting.daily_limit,
+        pause_when_idle=setting.pause_when_idle,
+        monday_twice=setting.monday_twice,
     )
 
 
@@ -159,16 +176,31 @@ async def save_settings(
     hour = current.hour if body.hour is None else body.hour
     days = sorted(set(body.days)) if body.days else current.days
     zone = body.timezone or current.timezone
-    if body.days and hour is None:
+    # Null is an answer here (no limit), so only a field left out keeps the old one.
+    sent_limit = "daily_limit" in body.model_fields_set
+    daily_limit = body.daily_limit if sent_limit else current.daily_limit
+    idle = current.pause_when_idle if body.pause_when_idle is None else body.pause_when_idle
+    twice = current.monday_twice if body.monday_twice is None else body.monday_twice
+    if (body.days or body.monday_twice) and hour is None:
         hour = DEFAULT_HOUR
     if hour is not None and not days:
         days = WEEKDAYS
-    moved = (hour, days, zone) != (current.hour, current.days, current.timezone)
+    moved = (hour, days, zone, twice) != (
+        current.hour,
+        current.days,
+        current.timezone,
+        current.monday_twice,
+    )
     if frequency == "off":
         next_run_at = None
     elif frequency != current.frequency or current.next_run_at is None or moved:
         next_run_at = next_run(
-            frequency, hour=hour, days=days, zone=zone, now=now or datetime.now(UTC)
+            frequency,
+            hour=hour,
+            days=days,
+            zone=zone,
+            now=now or datetime.now(UTC),
+            monday_twice=twice,
         )
     else:
         next_run_at = current.next_run_at
@@ -184,6 +216,9 @@ async def save_settings(
             "run_hour": hour,
             "run_days": days or None,
             "run_zone": zone,
+            "daily_limit": daily_limit,
+            "pause_when_idle": idle,
+            "monday_twice": twice,
         },
     )
     return SearchSettingsOut(
@@ -193,6 +228,9 @@ async def save_settings(
         hour=hour,
         days=days,
         timezone=zone,
+        daily_limit=daily_limit,
+        pause_when_idle=idle,
+        monday_twice=twice,
     )
 
 
@@ -217,37 +255,70 @@ async def list_alerts(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Foun
     )
 
 
+@dataclass(frozen=True)
+class _Due:
+    """A due setting's values, read before the first commit expires the row."""
+
+    user_id: UUID
+    goal_id: UUID
+    product_id: UUID
+    following: datetime
+    zone: str | None
+    daily_limit: int | None
+    pause_when_idle: bool
+
+
+async def _left_today(db: AsyncSession, due: _Due, *, now: datetime) -> int | None:
+    """How many more companies the founder's own day has room for. None: no limit."""
+    if due.daily_limit is None:
+        return None
+    midnight = local(now, due.zone or "UTC").replace(hour=0, minute=0, second=0, microsecond=0)
+    found = await founder_runs.found_between(
+        db, user_id=due.user_id, product_id=due.product_id, since=midnight, until=now
+    )
+    return max(0, due.daily_limit - found)
+
+
 async def run_due(db: AsyncSession, *, now: datetime | None = None) -> int:
     """Starts the searches whose time has come. Returns how many started. The
     same hourly limit and one-search-per-product rule as the button apply."""
     now = now or datetime.now(UTC)
     due = [
-        (
-            s.user_id,
-            s.goal_id,
-            s.product_id,
-            next_run(s.frequency, hour=s.run_hour, days=s.run_days, zone=s.run_zone, now=now),
+        _Due(
+            user_id=s.user_id,
+            goal_id=s.goal_id,
+            product_id=s.product_id,
+            following=next_run(
+                s.frequency,
+                hour=s.run_hour,
+                days=s.run_days,
+                zone=s.run_zone,
+                now=now,
+                monday_twice=s.monday_twice,
+            ),
+            zone=s.run_zone,
+            daily_limit=s.daily_limit,
+            pause_when_idle=s.pause_when_idle,
         )
         for s in await settings_db.list_due(db, now=now)
     ]
     if not due:
         return 0
     active = await users_db.users_signed_in_since(db, since=now - ACTIVE_WITHIN)
+    this_week = await users_db.users_signed_in_since(db, since=now - IDLE_WEEK)
     started = 0
-    for user_id, goal_id, product_id, following in due:
+    for item in due:
+        ids = {"user_id": item.user_id, "goal_id": item.goal_id, "product_id": item.product_id}
         # Moved on first: a crash halfway must not run the same search again and again.
-        await settings_db.save_setting(
-            db,
-            user_id=user_id,
-            goal_id=goal_id,
-            product_id=product_id,
-            values={"next_run_at": following},
-        )
-        if user_id not in active:
+        await settings_db.save_setting(db, **ids, values={"next_run_at": item.following})
+        if item.user_id not in (this_week if item.pause_when_idle else active):
             continue
         try:
-            await enforce(FOUNDER_RUN_PER_USER, str(user_id))
-            await service.start_run(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+            room = await _left_today(db, item, now=now)
+            if room == 0:
+                continue
+            await enforce(FOUNDER_RUN_PER_USER, str(item.user_id))
+            await service.start_run(db, **ids, limit=room)
         except AppError as exc:  # paused goal, unfinished product, hourly limit
             logger.info("scheduled founder search not started: %s", exc.code)
             continue

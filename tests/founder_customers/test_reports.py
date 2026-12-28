@@ -12,7 +12,8 @@ import pytest
 from app.journeys.founder import reporting
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
-from app.pipelines.founder_customers.services import history, report, site_check
+from app.pipelines.founder_customers.schemas.fit import CheckResult
+from app.pipelines.founder_customers.services import fit, history, report, site_check
 from tests.founder_customers.test_meetings import _setup
 from tests.founder_customers.test_replies import api  # noqa: F401 - fixture
 from tests.helpers import make_user
@@ -85,6 +86,41 @@ def test_the_report_counts_saved_rows_by_week():
     assert [(t.name, t.days) for t in made.answer_times] == [("Ana Ltd", 4)]
     assert [(left.reason, left.count) for left in made.left_out] == [("too_big", 2), ("chain", 1)]
     assert (made.drafts_waiting, made.next_to_send) == (1, "Cal Ltd")
+
+
+def test_the_report_counts_answers_by_reason():
+    sent = [_draft(NOW - timedelta(days=7))]
+    made = report.build(
+        contacts=[
+            _contact("Ana", drafts=sent, reason="Hiring for support"),
+            _contact("Ben", drafts=sent, reason="New AI agent", replied_at=NOW),
+            _contact("Cal", drafts=sent),
+            _contact("Dee", reason="Never written to"),
+        ],
+        found_at=[],
+        left_out=[],
+        now=NOW,
+    )
+    assert [(r.label, r.answered, r.written) for r in made.by_reason] == [
+        ("New AI agent", 1, 1),
+        ("Hiring for support", 0, 1),
+    ]
+
+
+def test_the_main_reason_is_the_signal_then_the_founders_own_check():
+    def check(id: str, result: str, reason: str) -> CheckResult:
+        return CheckResult(id=id, label=f"The {id} check", result=result, reason=reason)
+
+    own = check("own", "pass", "Says refund: A refund took weeks")
+    tool = check("tools", "pass", "Names Zendesk: We use Zendesk")
+    signal = check("signals", "pass", "Shows: Hiring for support")
+    assert fit.main_reason([tool, own, signal]) == "Hiring for support"
+    assert fit.main_reason([tool, own]) == "The own check"
+    assert fit.main_reason([tool]) == "The tools check"
+    # A word that rules a company out, and a buyer called Names, are not reasons.
+    failed = check("avoid", "fail", "Says agency: We are an agency")
+    assert fit.main_reason([failed, check("person", "pass", "Names Okoro")]) is None
+    assert reporting._reason({"checks": [{"old": "shape"}]}) is None
 
 
 def test_an_empty_report_has_no_reply_rate():

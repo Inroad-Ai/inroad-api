@@ -13,8 +13,10 @@ from app.utils.domain import normalize_domain
 
 _FOLDER = re.compile(r"^/([a-z]{2})/", re.I)
 # "/de/" is as often German as Germany: a folder that also names a language says nothing.
-_LANGUAGE_CODES = "ar be bg bn ca da de es et fi fr hr hu id is it lt lv ms mt nl no pl pt ro ru sk sl sr sv "
-    "th tr"
+_LANGUAGE_CODES = (
+    "ar be bg bn ca da de es et fi fr hr hu id is it lt lv ms mt nl no pl pt ro ru "
+    "sk sl sr sv th tr"
+)
 _LANGUAGES = frozenset(_LANGUAGE_CODES.split())
 _ALIASES = {"uk": "GB"}
 # They answer for every office, whichever one's page lists them.

@@ -56,6 +56,16 @@ _OUTCOME = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE = re.compile(r"(?<=[.?])\s+")
+# An opening that quotes the page the fact came from reads as if the sender is
+# summarising what they just read. Keep the facts to later sentences.
+_POINTS_AT_PAGE = re.compile(
+    r"\b(?:your|their)\s+(?:github|repository|repo|profile|page|bio|readme|linkedin|website)\b"
+    r"|\b(?:looking at|i saw on|based on|reading|i read)\s+your\b",
+    re.IGNORECASE,
+)
+# A sender introduces themself with a first-person pronoun. A message with none
+# of these in its opening is all about the recipient and never says who writes.
+_SENDER_PRESENT = re.compile(r"\b(?:I|I'm|I've|I am|I have|my|me|we|our|us)\b", re.IGNORECASE)
 
 
 def tidy(answer: WriterAnswer) -> WriterAnswer:
@@ -87,7 +97,14 @@ def _copies(message: str, sources: list[str]) -> bool:
     return False
 
 
-def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str | None:
+def check(
+    answer: WriterAnswer,
+    pack: EvidencePack,
+    *,
+    known: str = "",
+    person_name: str = "",
+    org: str = "",
+) -> str | None:
     """The first rule the answer breaks, worded so the model can fix it, or
     None. `known` is everything else the message may rely on (the sender's own
     details and wishes): a number is allowed only if it appears there or in
@@ -104,6 +121,12 @@ def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str |
         return "the message is too long for a LinkedIn note"
     if not answer.subject or len(answer.subject) > SUBJECT_MAX_CHARS:
         return f"the subject must be there and under {SUBJECT_MAX_CHARS} characters"
+    subject_words = set(_words(answer.subject))
+    name_words = {w for w in _words(person_name) if len(w) >= _MIN_SHARED_WORD_CHARS}
+    if person_name and subject_words and subject_words.issubset(name_words):
+        return "the subject must name the topic you share, not the recipient's name alone"
+    if org and subject_words and subject_words == {w for w in _words(org)}:
+        return "the subject must name the topic you share, not the recipient's company alone"
     for text in (message, answer.subject):
         if "!" in text:
             return "no exclamation points"
@@ -128,7 +151,13 @@ def check(answer: WriterAnswer, pack: EvidencePack, *, known: str = "") -> str |
     if invented:
         return f"it states {sorted(invented)[0]}, which is not in the facts"
     sender_words = {w for w in _words(known) if len(w) >= _MIN_SHARED_WORD_CHARS}
-    for sentence in _SENTENCE.split(message):
+    sentences = _SENTENCE.split(message)
+    first_sentence = sentences[0] if sentences else ""
+    if _POINTS_AT_PAGE.search(first_sentence):
+        return "do not open with the page the fact came from; say the fact in your own words"
+    if sentences and not _SENDER_PRESENT.search(" ".join(sentences[:2])):
+        return "the opening must say who the sender is, with I, I'm, I've, my or we"
+    for sentence in sentences:
         if not _SELF_CLAIM.search(sentence):
             continue
         if not sender_words & set(_words(sentence)):

@@ -40,6 +40,9 @@ class JourneySpec:
     # "module:name" of async (db, *, user_id, goal_id, limit) returning the person ids the
     # daily drafting may write to. Empty: the contacts chosen for the goal's companies.
     draft_candidates: str = ""
+    # Every message waits for the person, even when they chose automatic sending: who to
+    # write to was decided by a model for this one goal, not by a tested journey.
+    always_ask: bool = False
 
     def job_names(self) -> frozenset[str]:
         return frozenset(path.partition(":")[2] for path in self.jobs)

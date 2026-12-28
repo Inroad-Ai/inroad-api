@@ -40,13 +40,13 @@ def _no_email_text(person: Person, providers: list[str]) -> str:
 
 
 async def ensure_email(db: AsyncSession, *, user_id: UUID, goal_id: UUID, person: Person) -> None:
-    """Meet people only: no usable email, no message. Other journeys are not
-    checked here. Raised before any model call."""
+    """People found by a people search (meet people and general goals): no usable
+    email, no message. Other journeys are not checked here. Raised before any model call."""
     bounced = "bounced" in (person.email_status, person.outcome)
     if person.email and not bounced:
         return
     goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
-    if goal is None or goal.journey != "meet_people":
+    if goal is None or goal.journey not in ("meet_people", "general"):
         return
     credentials = await enrichment.resolve_credentials(db, user_id=user_id)
     raise AppError(
@@ -80,8 +80,11 @@ def sender_sections(profile: Profile, intent: dict[str, Any] | None) -> str:
         + _line("Summary", resume.summary)
         + _line("Skills", ", ".join(resume.skills[:_MAX_SKILLS]))
     )
-    meeting = _line("Who they want to meet", wants.get("who")) + _line(
-        "Why they want to meet them", wants.get("why")
+    meeting = (
+        # A general goal says only what the person wants.
+        _line("What they want", wants.get("what"))
+        + _line("Who they want to meet", wants.get("who"))
+        + _line("Why they want to meet them", wants.get("why"))
     )
     return _section("Sender", body.strip()) + _section(
         "What the sender wants from the meeting", meeting.strip()

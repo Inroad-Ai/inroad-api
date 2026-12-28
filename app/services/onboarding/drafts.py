@@ -18,6 +18,7 @@ from app.models.pipeline_run import PipelineRun
 from app.schemas.onboarding import (
     ROW_KEYS,
     ConfirmedAnswers,
+    DraftResume,
     DraftRow,
     FoundRow,
     OnboardingDraftIn,
@@ -177,8 +178,20 @@ def _present(draft: OnboardingDraft, *, lookup_failed: bool) -> OnboardingDraftO
         confirmed=ConfirmedAnswers.model_validate(edits["confirmed"])
         if edits.get("confirmed")
         else None,
+        resume=DraftResume.model_validate(edits["resume"]) if edits.get("resume") else None,
         **intake_state.resume_fields(draft.intake),
     )
+
+
+def _resume_to_keep(
+    stored: dict[str, Any] | None, sent: DraftResume | None
+) -> dict[str, Any] | None:
+    """The whole draft column is replaced on save, so an omitted resume must be carried over."""
+    if sent is None:
+        return stored
+    if sent.is_empty():
+        return None
+    return sent.model_dump(mode="json")
 
 
 async def save_draft(
@@ -189,6 +202,7 @@ async def save_draft(
         # A person who skipped the lookup still gets a draft to resume.
         draft = await drafts_db.start_draft(db, user_id=user_id, found=[], ttl=_ttl())
         await drafts_db.set_status(db, user_id=user_id, status="nothing")
+    resume = _resume_to_keep((draft.draft or {}).get("resume"), body.resume)
     await drafts_db.save_edits(
         db,
         user_id=user_id,
@@ -197,6 +211,7 @@ async def save_draft(
                 "name": (body.name or "").strip() or None,
                 "rows": {row.key: row.value for row in body.rows},
                 "confirmed": body.confirmed.model_dump(mode="json") if body.confirmed else None,
+                "resume": resume,
             },
             "step": body.step,
             "about": body.about,

@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import EXPLORE_ASK_PER_USER, EXPLORE_INDUSTRY_ASK_PER_USER
+from app.core.rate_limit_policies import (
+    EXPLORE_ASK_PER_USER,
+    EXPLORE_INDUSTRY_ASK_PER_USER,
+    EXPLORE_SENTENCE_PER_USER,
+)
 from app.db.session import get_db
 from app.pipelines.industry_explore.schemas.explore import (
     ChangesOut,
@@ -29,12 +33,15 @@ from app.pipelines.industry_explore.schemas.explore import (
     PeopleOut,
     PrimerOut,
     ProblemOut,
+    ReadSentenceIn,
+    ReadSentenceOut,
     RelatedList,
 )
 from app.pipelines.industry_explore.services import ask as ask_service
 from app.pipelines.industry_explore.services import explore, industry_requests
 from app.pipelines.industry_explore.services import feed as feed_service
 from app.pipelines.industry_explore.services import related as related_service
+from app.pipelines.industry_explore.services import sentence as sentence_service
 
 router = APIRouter(prefix="/api/explore", tags=["explore"])
 
@@ -77,6 +84,20 @@ async def ask_for_industry(
     return await industry_requests.ask_sourcing(
         db, user_id=user_id, words=body.words, location=body.location
     )
+
+
+@router.post(
+    "/read-sentence",
+    response_model=ReadSentenceOut,
+    dependencies=[Depends(limit_by_user(EXPLORE_SENTENCE_PER_USER))],
+)
+async def read_sentence(
+    body: ReadSentenceIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ReadSentenceOut:
+    """Read the opening sentence into editable parts, each our guess."""
+    return await sentence_service.read(db, user_id=user_id, sentence=body.sentence)
 
 
 @router.get("/searches", response_model=ExploreSearchList)

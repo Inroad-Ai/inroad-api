@@ -8,7 +8,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipelines.industry_explore.schemas.sourcing import (
     IndustryProgress,
@@ -230,6 +230,34 @@ class IndustryAskIn(BaseModel):
     words: str = Field(min_length=1, max_length=200)
     # A country or region to look in; empty or "Anywhere" means anywhere.
     location: str | None = Field(default=None, max_length=60)
+
+
+class ReadSentenceIn(BaseModel):
+    sentence: str = Field(min_length=1, max_length=400)
+
+
+class SentenceParts(BaseModel):
+    """What the model returns for one opening sentence; null where the sentence
+    does not say. Model output is untrusted: extra keys are ignored, and every
+    field is cleaned and capped in the service before it is returned."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    industry: str | None = None
+    question: str | None = None
+    you_are: str | None = None
+    where: str | None = None
+    growing: str | None = None
+
+
+class ReadSentenceOut(BaseModel):
+    """The opening sentence read into editable parts, each our guess."""
+
+    industry: str | None
+    question: str | None
+    you_are: str | None
+    where: str | None
+    growing: str | None
 
 
 class ExploreSearch(BaseModel):

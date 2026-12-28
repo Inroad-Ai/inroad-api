@@ -15,7 +15,9 @@ from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import get_db
 from app.main import app
-from app.services import agent_capability
+from app.schemas.profile import ProfileUpsert
+from app.services import agent_capability, pipeline_runs
+from app.services import profile as profile_service
 from tests.agents_tokens import AGENTS, Issuer, bearer, trusted
 from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
@@ -450,6 +452,36 @@ async def test_context_carries_years_of_experience_for_the_seniority_rule(db_ses
     context = await agent_tools.context(db_session, user_id=user)
 
     assert context.profile is not None and context.profile.experience_years == 8.0
+
+
+async def test_profile_found_is_read_for_the_user_the_capability_names(
+    client, db_session, monkeypatch
+):
+    pool = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args):
+            pool.append(args)
+
+    monkeypatch.setattr(pipeline_runs, "get_arq_pool", lambda: _Pool())
+    user = await make_user(db_session, "found-own@example.com")
+    other = await make_user(db_session, "found-other@example.com")
+    for owner, email in ((user, "found-own@example.com"), (other, "found-other@example.com")):
+        await profile_service.save_profile(
+            db_session,
+            user_id=owner,
+            data=ProfileUpsert(first_name="Ada", last_name="L", email=email),
+        )
+
+    refused = await client.post(
+        f"/internal/v1/users/{other}/profile-found", json={}, headers=await cap_for(user)
+    )
+    looked = await client.post(
+        f"/internal/v1/users/{user}/profile-found", json={}, headers=await cap_for(user)
+    )
+
+    assert refused.status_code in (401, 403) and looked.json()["status"] == "pending"
+    assert len(pool) == 1
 
 
 async def test_research_and_people_routes_are_the_users_own(client, db_session, monkeypatch):

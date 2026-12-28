@@ -6,13 +6,22 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.core.settings import settings
 from app.schemas.onboarding import FoundRow
+from app.schemas.resume import ProjectEntry
 
 logger = logging.getLogger(__name__)
 
 SOURCE_NAME = "Your GitHub profile"
 _API = "https://api.github.com"
 _HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+_MAX_PROJECTS = 6
+
+
+def _headers() -> dict[str, str]:
+    if not settings.github_token:
+        return _HEADERS
+    return {**_HEADERS, "Authorization": f"Bearer {settings.github_token}"}
 
 
 def _row(key: str, value: str | None, url: str, now: datetime) -> FoundRow | None:
@@ -39,7 +48,7 @@ async def _login_by_public_email(http: httpx.AsyncClient, email: str) -> str | N
     found = await http.get(
         f"{_API}/search/users",
         params={"q": f"{email} in:email", "per_page": 2},
-        headers=_HEADERS,
+        headers=_headers(),
     )
     if found.status_code != 200:
         return None
@@ -56,7 +65,7 @@ async def _login_by_commits(http: httpx.AsyncClient, email: str) -> str | None:
     found = await http.get(
         f"{_API}/search/commits",
         params={"q": f"author-email:{email}", "per_page": 10},
-        headers=_HEADERS,
+        headers=_headers(),
     )
     if found.status_code != 200:
         return None
@@ -73,14 +82,15 @@ async def read(http: httpx.AsyncClient, email: str) -> list[FoundRow]:
         login = await _login_by_public_email(http, email) or await _login_by_commits(http, email)
         if not login:
             return []
-        detail = await http.get(f"{_API}/users/{login}", headers=_HEADERS)
+        detail = await http.get(f"{_API}/users/{login}", headers=_headers())
         if detail.status_code != 200:
             return []
         user = detail.json()
     except (httpx.HTTPError, ValueError) as exc:
         logger.info("onboarding lookup: github gave nothing (%s)", type(exc).__name__)
         return []
-    return profile_rows(user, email)
+    rows = profile_rows(user, email)
+    return rows + await _linkedin_rows(http, login, rows)
 
 
 def profile_rows(user: dict, email: str | None = None) -> list[FoundRow]:
@@ -108,10 +118,79 @@ def profile_rows(user: dict, email: str | None = None) -> list[FoundRow]:
 async def read_login(http: httpx.AsyncClient, login: str) -> list[FoundRow]:
     """The profile a person pointed us at themselves."""
     try:
-        detail = await http.get(f"{_API}/users/{login}", headers=_HEADERS)
+        detail = await http.get(f"{_API}/users/{login}", headers=_headers())
         if detail.status_code != 200:
             return []
-        return profile_rows(detail.json())
+        rows = profile_rows(detail.json())
     except (httpx.HTTPError, ValueError) as exc:
         logger.info("onboarding lookup: github profile gave nothing (%s)", type(exc).__name__)
         return []
+    return rows + await _linkedin_rows(http, login, rows)
+
+
+def _linkedin_url(value: object) -> str | None:
+    parts = urlsplit(str(value or ""))
+    host = (parts.hostname or "").lower()
+    if host != "linkedin.com" and not host.endswith(".linkedin.com"):
+        return None
+    segments = [s for s in parts.path.split("/") if s]
+    if len(segments) < 2 or segments[0].lower() != "in":
+        return None
+    return f"https://www.linkedin.com/in/{segments[1]}"
+
+
+async def _get_list(http: httpx.AsyncClient, url: str, **params: object) -> list[dict]:
+    """A list endpoint's items, or nothing: these are extras that must not lose the profile."""
+    try:
+        response = await http.get(url, params=params or None, headers=_headers())
+        body = response.json() if response.status_code == 200 else []
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.info("onboarding lookup: github list gave nothing (%s)", type(exc).__name__)
+        return []
+    return [item for item in body if isinstance(item, dict)] if isinstance(body, list) else []
+
+
+async def _linkedin_rows(
+    http: httpx.AsyncClient, login: str, rows: list[FoundRow]
+) -> list[FoundRow]:
+    """The LinkedIn link the person added to their own GitHub profile."""
+    source = next((row.source_url for row in rows if row.key == "github"), None)
+    if source is None:
+        return []
+    for account in await _get_list(http, f"{_API}/users/{login}/social_accounts"):
+        url = _linkedin_url(account.get("url"))
+        row = _row("linkedin", url, source, datetime.now(UTC))
+        if row is not None:
+            return [row]
+    return []
+
+
+async def read_extras(http: httpx.AsyncClient, login: str) -> tuple[list[ProjectEntry], str | None]:
+    """The person's own public repositories, best first, and their picture. Only for a
+    profile already known to be theirs."""
+    repos = await _get_list(
+        http, f"{_API}/users/{login}/repos", type="owner", sort="pushed", per_page=100
+    )
+    own = [
+        repo
+        for repo in repos
+        if not (repo.get("fork") or repo.get("archived") or repo.get("private"))
+        and repo.get("description")
+        and str(repo.get("name", "")).lower() != login.lower()
+    ]
+    own.sort(key=lambda repo: repo.get("stargazers_count") or 0, reverse=True)
+    projects = [
+        ProjectEntry(
+            name=str(repo.get("name"))[:200],
+            description=str(repo.get("description"))[:500],
+            url=repo.get("html_url"),
+            live_url=_website(repo.get("homepage")),
+        )
+        for repo in own[:_MAX_PROJECTS]
+    ]
+    try:
+        detail = await http.get(f"{_API}/users/{login}", headers=_headers())
+        avatar = detail.json().get("avatar_url") if detail.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        avatar = None
+    return projects, avatar

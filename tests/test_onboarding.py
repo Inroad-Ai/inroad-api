@@ -1097,6 +1097,8 @@ async def test_a_site_without_html_or_a_description_gives_nothing():
 
 async def test_pasted_github_link_fills_rows_and_about_from_the_profile():
     def handler(request):
+        if request.url.path == "/users/ada/social_accounts":
+            return httpx.Response(200, json=[])
         assert request.url.path == "/users/ada"
         return httpx.Response(
             200,

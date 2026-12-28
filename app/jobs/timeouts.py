@@ -32,6 +32,9 @@ CAREER_ARC_PARSE_TIMEOUT_SECONDS = 3600
 # The lookup's own source budget plus the reads and writes around it.
 ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS = int(settings.onboarding_lookup_timeout_seconds + 60)
 
+# The profile page runs the same chain plus the person's GitHub projects.
+PROFILE_LOOKUP_JOB_TIMEOUT_SECONDS = int(settings.onboarding_lookup_timeout_seconds * 6 + 60)
+
 # How long a run may stay pending or running before the sweep fails it: its
 # job's own limit plus room for a queue backlog.
 STALE_RUN_AFTER = {
@@ -43,6 +46,7 @@ STALE_RUN_AFTER = {
     "job_people_find": timedelta(seconds=JOB_TIMEOUT_SECONDS + 600),
     "outreach_draft": timedelta(seconds=OUTREACH_DRAFT_TIMEOUT_SECONDS + 300),
     "onboarding_lookup": timedelta(seconds=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS + 300),
+    "profile_lookup": timedelta(seconds=PROFILE_LOOKUP_JOB_TIMEOUT_SECONDS + 300),
     "career_arc_parse": timedelta(seconds=CAREER_ARC_PARSE_TIMEOUT_SECONDS + 300),
 }
 

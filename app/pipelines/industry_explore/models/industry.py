@@ -74,11 +74,37 @@ class IndustryCompany(Base):
     software_roles_90d: Mapped[int] = mapped_column(Integer, nullable=False)
     funding_rounds_12m: Mapped[int] = mapped_column(Integer, nullable=False)
     hiring_posts_90d: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Card facts from sourcing; each null when no source carried it.
+    founded_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    team_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    country: Mapped[str | None] = mapped_column(Text, nullable=True)
+    charge: Mapped[str | None] = mapped_column(Text, nullable=True)
+    charge_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # {amount_usd, announced_on, stage, is_first} or null.
+    latest_funding: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index("industry_companies_problem_idx", "industry_slug", "problem_slug"),
         Index("industry_companies_domain_idx", "domain"),
     )
+
+
+class IndustryCountSnapshot(Base):
+    """One row per published version: the headline counts as of that copy, so
+    Explore can show how an industry's numbers moved over time. Append only,
+    like the feed; a re-copy of the same version adds nothing."""
+
+    __tablename__ = "industry_count_history"
+
+    industry_slug: Mapped[str] = mapped_column(Text, _industry(), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    read_on: Mapped[date] = mapped_column(Date, nullable=False)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    companies: Mapped[int] = mapped_column(Integer, nullable=False)
+    funding_rounds_12m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hiring_posts_90d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    known_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    started_recent: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class IndustryProblem(Base):

@@ -8,12 +8,13 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipelines.industry_explore.schemas.sourcing import (
     IndustryProgress,
     PublishedCommunity,
     PublishedCourse,
+    PublishedLatestFunding,
     PublishedPerson,
     PublishedPrimerSection,
     PublishedPrimerSource,
@@ -57,6 +58,12 @@ class CompanyCard(BaseModel):
     software_roles_90d: int
     funding_rounds_12m: int
     hiring_posts_90d: int
+    founded_year: int | None = None
+    team_size: int | None = None
+    country: str | None = None
+    charge: str | None = None
+    charge_url: str | None = None
+    latest_funding: PublishedLatestFunding | None = None
 
 
 class ProblemCard(BaseModel):
@@ -65,6 +72,27 @@ class ProblemCard(BaseModel):
     summary: str
     kind: Literal["shared", "other", "unknown"]
     company_count: int
+
+
+class CountPoint(BaseModel):
+    version: int
+    read_on: date
+    published_at: datetime
+    companies: int
+    funding_rounds_12m: int | None
+    hiring_posts_90d: int | None
+    known_year: int
+    started_recent: int
+
+
+class IndustryChangesOut(BaseModel):
+    industry_slug: str
+    name: str
+    current: CountPoint
+    # The version before `current`; null the first time we hold an industry.
+    previous: CountPoint | None
+    # Newest version first, up to the last two years of refreshes.
+    history: list[CountPoint]
 
 
 class IndustryOut(BaseModel):
@@ -202,6 +230,34 @@ class IndustryAskIn(BaseModel):
     words: str = Field(min_length=1, max_length=200)
     # A country or region to look in; empty or "Anywhere" means anywhere.
     location: str | None = Field(default=None, max_length=60)
+
+
+class ReadSentenceIn(BaseModel):
+    sentence: str = Field(min_length=1, max_length=400)
+
+
+class SentenceParts(BaseModel):
+    """What the model returns for one opening sentence; null where the sentence
+    does not say. Model output is untrusted: extra keys are ignored, and every
+    field is cleaned and capped in the service before it is returned."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    industry: str | None = None
+    question: str | None = None
+    you_are: str | None = None
+    where: str | None = None
+    growing: str | None = None
+
+
+class ReadSentenceOut(BaseModel):
+    """The opening sentence read into editable parts, each our guess."""
+
+    industry: str | None
+    question: str | None
+    you_are: str | None
+    where: str | None
+    growing: str | None
 
 
 class ExploreSearch(BaseModel):

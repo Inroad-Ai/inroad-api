@@ -63,6 +63,8 @@ EXPLORE_INDUSTRY_ASK_PER_USER = RateLimit(
 EXPLORE_INDUSTRY_REQUEST_PER_USER = RateLimit(
     "explore-industry-request:user", limit=20, window_seconds=_HOUR
 )
+# Reading the opening sentence costs one model call, so it is capped per user.
+EXPLORE_SENTENCE_PER_USER = RateLimit("explore-sentence:user", limit=30, window_seconds=_HOUR)
 OUTREACH_DRAFT_PER_USER = RateLimit("outreach-draft:user", limit=40, window_seconds=_HOUR)
 RESUME_PARSE_PER_USER = RateLimit("resume-parse:user", limit=10, window_seconds=_HOUR)
 CAREER_ARC_PARSE_PER_USER = RateLimit("career-arc-parse:user", limit=10, window_seconds=_HOUR)

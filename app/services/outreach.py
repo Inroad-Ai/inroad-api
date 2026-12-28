@@ -60,6 +60,7 @@ from app.services import (
 from app.services import profile as profile_service
 from app.services import settings as settings_service
 from app.services.career_arc_relevance import choose_stories, strengths_proved_by
+from app.utils.places import city_and_country
 
 _DRAFT_KIND = "outreach_draft"
 DRAFT_STEP_NAME = "draft_outreach"
@@ -219,7 +220,7 @@ def _career_stories(profile: Profile, company: Company) -> str:
 def _sender_section(profile: Profile, company: Company) -> str:
     resume = ResumeParseResult.model_validate(profile.resume_parsed_json or {})
     body = (
-        _line("Location", profile.location)
+        _line("Location", city_and_country(profile.location) or profile.location)
         + _line("Looking for", ", ".join(profile.target_roles))
         + _line("Work preference", ", ".join(profile.work_preference))
         + _line("Summary", resume.summary)

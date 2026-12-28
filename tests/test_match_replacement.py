@@ -27,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 
 
 def _candidate(domain: str) -> MatchCandidate:
-    return MatchCandidate(domain=domain, matched_role_title="Backend Engineer")
+    return MatchCandidate(domain=domain, matched_role_title="Backend Engineer", fit_score=71)
 
 
 @pytest.fixture
@@ -99,6 +99,11 @@ async def test_a_failed_company_is_replaced_by_the_next_spare(db_session, resear
         db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
     )
     assert domains == {"b.com", "c.com"}  # a.com failed and was removed
+    rows = await companies_db.list_matched(
+        db_session, user_id=user_id, goal_id=await goal_id_for(db_session, user_id)
+    )
+    # The spare that stepped in keeps what was worked out about it.
+    assert 71 in {row.fit_score for row in rows}
     researched = [i for result in results for i in result["researched_company_ids"]]
     assert len(researched) == 2
 

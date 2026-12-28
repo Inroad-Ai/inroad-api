@@ -19,6 +19,7 @@ from app.jobs.draft_outreach import draft_outreach_job
 from app.jobs.expire_stale_runs import cron_job as expire_stale_runs_cron
 from app.jobs.onboarding_lookup import onboarding_lookup_job
 from app.jobs.parse_career_arc import parse_career_arc_job
+from app.jobs.rescore_matches import rescore_matches
 from app.jobs.research_agent_matches import (
     TIMEOUT_SECONDS as RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS,
 )
@@ -58,6 +59,8 @@ class WorkerSettings:
         sync_opportunities,
         # No kept result: the same job id must be free for the next rating.
         func(sync_ratings, keep_result=0),
+        # No kept result: the same job id must be free for the next profile edit.
+        func(rescore_matches, keep_result=0),
         func(draft_outreach_job, timeout=OUTREACH_DRAFT_TIMEOUT_SECONDS),
         func(onboarding_lookup_job, timeout=ONBOARDING_LOOKUP_JOB_TIMEOUT_SECONDS),
         func(parse_career_arc_job, timeout=CAREER_ARC_PARSE_TIMEOUT_SECONDS),

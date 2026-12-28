@@ -103,6 +103,29 @@ _BY_NAME = (
 _SPLIT = re.compile(r"[,/|()\-–&;]")
 
 
+def is_hub_city(name: str) -> bool:
+    return name.strip().lower() in _CITIES
+
+
+# Cities people travel between for work, and two names of one city.
+_ONE_COMMUTE = (
+    frozenset({"islamabad", "rawalpindi"}),
+    frozenset({"delhi", "new delhi", "gurgaon", "gurugram", "noida"}),
+    frozenset({"bangalore", "bengaluru"}),
+    frozenset({"new york", "new york city", "nyc"}),
+    frozenset({"amsterdam", "utrecht", "rotterdam"}),
+    frozenset({"edinburgh", "glasgow"}),
+    frozenset({"dubai", "abu dhabi"}),
+    frozenset({"sao paulo", "são paulo"}),
+    frozenset({"bogota", "bogotá"}),
+)
+
+
+def one_commute(one: str, other: str) -> bool:
+    pair = {one.strip().lower(), other.strip().lower()}
+    return len(pair) == 1 or any(pair <= near for near in _ONE_COMMUTE)
+
+
 def country_name(code: str) -> str | None:
     return _NAMES.get(code.upper())
 

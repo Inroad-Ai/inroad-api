@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.llm.base import BaseLLMProvider
+from app.schemas.job_match import JobFacts, Widen
 
 
 class ProfileSnapshot(BaseModel):
@@ -51,6 +52,7 @@ class MatchCandidate(BaseModel):
     fit_reasons: list[str] = Field(default_factory=list)
     verified_via: str | None = None
     match_source: str | None = None
+    facts: JobFacts = Field(default_factory=JobFacts)
 
 
 class CompanyMatchState(BaseModel):
@@ -64,6 +66,8 @@ class CompanyMatchState(BaseModel):
     user_id: UUID
     goal_id: UUID
     profile: ProfileSnapshot
+    # Loosened for this run only, because the person pressed it on the page.
+    widen: list[Widen] = Field(default_factory=list)
 
     search_queries: list[str] = Field(default_factory=list)
     candidates: list[MatchCandidate] = Field(default_factory=list)
@@ -86,6 +90,8 @@ class CompanyMatchState(BaseModel):
     suggestions: list[str] = Field(default_factory=list)
     # The same, each with the profile action that does it. Kept in the discover step's output.
     nudges: list[dict[str, str]] = Field(default_factory=list)
+    # Wider searches the page can offer next. Kept in the discover step's output.
+    widen_options: list[dict[str, Any]] = Field(default_factory=list)
     # What sourcing said went wrong with the search ("2 of 4 searches failed").
     # Kept in the discover step's output.
     search_warnings: list[str] = Field(default_factory=list)

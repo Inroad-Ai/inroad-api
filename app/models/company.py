@@ -73,6 +73,8 @@ class Company(Base):
     fit_reasons: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     verified_via: Mapped[str | None] = mapped_column(String(40), nullable=True)
     match_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # schemas.job_match.JobFacts: place, workplace, salary and the one gap.
+    match_facts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     # Who the user has picked as the outreach target for this company. A
     # person's own stage tracks that individual's outreach progress; this is
     # a separate, explicit "this is the one" pointer, not inferred from it.

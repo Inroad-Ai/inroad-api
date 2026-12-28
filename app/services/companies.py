@@ -16,6 +16,7 @@ from app.db import people as people_db
 from app.db import research_run as research_run_db
 from app.db import today_item_states as today_item_states_db
 from app.models.company import Company
+from app.pipelines.state import MatchCandidate
 from app.schemas.company import (
     CompanyDetail,
     CompanyListResponse,
@@ -33,12 +34,13 @@ from app.schemas.company import (
     WeeklyCompanyCount,
 )
 from app.schemas.dossier import CompanyDossier
+from app.schemas.job_match import Workplace
 from app.schemas.people import PersonOut
-from app.services import company_backers, company_funding, company_insights
+from app.services import company_backers, company_funding, company_insights, match_rescore
 from app.services import contacts as contacts_service
 from app.services import match_ratings as match_ratings_service
 from app.services import people_status as people_status_service
-from app.services.match_score import CompanyScore, MatchScore
+from app.services.match_score import CompanyScore, MatchScore, band
 from app.services.profile import find_snapshot
 
 # Display caps for the profile history list and the Overview trend chart.
@@ -64,6 +66,8 @@ async def list_companies(
     sort: CompanySort,
     page: int,
     page_size: int,
+    workplace: Workplace | None = None,
+    posted_within_days: int | None = None,
 ) -> CompanyListResponse:
     rows, total = await companies_db.list_companies(
         db,
@@ -74,6 +78,12 @@ async def list_companies(
         page=page,
         page_size=page_size,
         goal_id=goal_id,
+        workplace=workplace,
+        posted_since=(
+            datetime.now(UTC).date() - timedelta(days=posted_within_days)
+            if posted_within_days
+            else None
+        ),
     )
     items = [CompanyOut.model_validate(row) for row in rows]
     return CompanyListResponse(
@@ -123,6 +133,8 @@ async def get_company_detail(
         company, latest, await find_snapshot(db, user_id=user_id), taught.at(company.id)
     )
 
+    saved_role = match_rescore.matched_role(company, found.fitting)
+
     # Validated straight from the ORM row, not from CompanyOut(...).model_dump():
     # model_dump() keys by field name ("profile"), but that field reads via
     # validation_alias="profile_json", so re-validating that dict through
@@ -144,7 +156,7 @@ async def get_company_detail(
                     url=f.url,
                     reason=f.reason,
                     key=f.key,
-                    match=role_match(f.match),
+                    match=role_match(f.match, saved=company.fit_score if f is saved_role else None),
                     posted_at=f.posted_at,
                 )
                 for f in found.fitting
@@ -164,10 +176,13 @@ async def get_company_detail(
     )
 
 
-def role_match(found: MatchScore) -> RoleMatchOut:
+def role_match(found: MatchScore, *, saved: int | None = None) -> RoleMatchOut:
+    """`saved` is the score the list shows for this very job. The same job read on a
+    later day scores a little less for its age, and two numbers for it read as doubt."""
+    score = found.score if saved is None else saved
     return RoleMatchOut(
-        score=found.score,
-        band=found.band,
+        score=score,
+        band=band(score),
         parts=[MatchPartOut(**asdict(part)) for part in found.parts],
         matched_skills=list(found.matched),
         missing_skills=list(found.missing),
@@ -229,6 +244,9 @@ async def save_research_result(
         )
     await contacts_service.choose_contacts(
         db, user_id=user_id, company=company, dossier=dossier, goal_id=goal_id
+    )
+    await match_rescore.rescore_one(
+        db, user_id=user_id, goal_id=goal_id, company=company, dossier=dossier
     )
     await research_run_db.insert_research_run(
         db,
@@ -301,6 +319,7 @@ async def save_matched_company(
     fit_reasons: list[str] | None = None,
     verified_via: str | None = None,
     match_source: str | None = None,
+    match_facts: dict[str, Any] | None = None,
 ) -> Company:
     """A company the match pipeline found, saved before its research so the
     person sees it at once: no research run yet, which the company page
@@ -317,11 +336,33 @@ async def save_matched_company(
             "fit_reasons": fit_reasons,
             "verified_via": verified_via,
             "match_source": match_source,
+            "match_facts": match_facts,
         },
         goal_id=goal_id,
     )
     await db.commit()
     return company
+
+
+async def save_candidate(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, candidate: MatchCandidate
+) -> Company:
+    """A match and all that was worked out about it. The first picks and the spares
+    that replace them both come through here, so none is saved without its score."""
+    return await save_matched_company(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        domain=candidate.domain,
+        matched_role_title=candidate.matched_role_title,
+        matched_role_url=candidate.matched_role_url,
+        matched_posted_text=candidate.matched_posted_text,
+        fit_score=candidate.fit_score,
+        fit_reasons=candidate.fit_reasons or None,
+        verified_via=candidate.verified_via,
+        match_source=candidate.match_source,
+        match_facts=candidate.facts.model_dump(mode="json"),
+    )
 
 
 async def discard_unresearched_match(

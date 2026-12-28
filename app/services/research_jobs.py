@@ -12,6 +12,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -30,6 +31,8 @@ TERMINAL = frozenset({"complete", "error"})
 # A stream with no job behind it and no events (the job's result already
 # expired, say) gives up after this instead of waiting forever.
 _ORPHAN_SECONDS = 30.0
+# Companies remembered per goal, for the page that lists running work.
+_RECENT = 20
 _FAILED = {"type": "error", "message": "Research could not complete."}
 
 
@@ -52,6 +55,10 @@ def events_key(user_id: UUID, goal_id: UUID, domain: str, request_id: str) -> st
 
 def state_key(user_id: UUID, goal_id: UUID, domain: str) -> str:
     return f"inroad:research:state:{user_id}:{goal_id}:{domain}"
+
+
+def recent_key(user_id: UUID, goal_id: UUID) -> str:
+    return f"inroad:research:recent:{user_id}:{goal_id}"
 
 
 def job_id(user_id: UUID, goal_id: UUID, domain: str, request_id: str) -> str:
@@ -88,7 +95,16 @@ async def start(
         # A fresh hash: the previous run's company_id and sourcing_run_id are not this one's.
         with contextlib.suppress(Exception):
             await redis.delete(state_key(user_id, goal_id, domain))
-        await _set_state(redis, user_id, goal_id, domain, request_id=request_id, status="queued")
+        await _set_state(
+            redis,
+            user_id,
+            goal_id,
+            domain,
+            request_id=request_id,
+            status="queued",
+            started_at=_now(),
+        )
+        await _remember(redis, user_id, goal_id, domain)
     return ResearchTicket(
         user_id=user_id,
         goal_id=goal_id,
@@ -140,6 +156,18 @@ async def status(redis: Any, *, user_id: UUID, goal_id: UUID, domain: str) -> di
     if not raw:
         return None
     return {_text(k): _text(v) for k, v in raw.items()}
+
+
+async def recent(redis: Any, *, user_id: UUID, goal_id: UUID) -> list[tuple[str, dict[str, str]]]:
+    """The companies this goal had read in the last two hours, newest first, each
+    with its state."""
+    domains = await redis.zrevrange(recent_key(user_id, goal_id), 0, _RECENT - 1)
+    found = []
+    for domain in map(_text, domains):
+        state = await status(redis, user_id=user_id, goal_id=goal_id, domain=domain)
+        if state:
+            found.append((domain, state))
+    return found
 
 
 class _EventLog:
@@ -217,8 +245,22 @@ async def complete_company_research(
         await log.close()
 
 
+async def _remember(redis: Any, user_id: UUID, goal_id: UUID, domain: str) -> None:
+    key = recent_key(user_id, goal_id)
+    with contextlib.suppress(Exception):  # a list for the page: never stops the research
+        await redis.zadd(key, {domain: time.time()})
+        await redis.zremrangebyrank(key, 0, -_RECENT - 1)
+        await redis.expire(key, EVENTS_TTL_SECONDS)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 async def _set_state(redis: Any, user_id: UUID, goal_id: UUID, domain: str, **fields: str) -> None:
     key = state_key(user_id, goal_id, domain)
+    if fields.get("status") in ("complete", "failed"):
+        fields["finished_at"] = _now()
     with contextlib.suppress(Exception):
         await redis.hset(key, mapping=fields)
         await redis.expire(key, EVENTS_TTL_SECONDS)

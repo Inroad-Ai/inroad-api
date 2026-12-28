@@ -21,7 +21,8 @@ from app.goals.schemas import (
 from app.schemas.agents import ResearchOut, ResearchStart
 from app.schemas.meet_report import MeetReport
 from app.schemas.pipeline import PipelineRunOut
-from app.services import goal_research, meet_report
+from app.schemas.work import WorkOut
+from app.services import goal_research, goal_work, meet_report
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -113,6 +114,14 @@ async def start_run(
 ) -> PipelineRunOut:
     run = await runs.start_requested_run(db, user_id=user_id, goal_id=goal_id, kind=body.kind)
     return PipelineRunOut.model_validate(run)
+
+
+@router.get("/{goal_id}/work", response_model=WorkOut)
+async def goal_work_overview(
+    goal_id: UUID, user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> WorkOut:
+    """Everything this goal has running, and the last five things it finished."""
+    return await goal_work.read(db, user_id=user_id, goal_id=goal_id)
 
 
 @router.get("/{goal_id}/runs/latest", response_model=PipelineRunOut)

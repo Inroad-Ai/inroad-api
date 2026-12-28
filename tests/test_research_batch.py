@@ -39,6 +39,16 @@ class FakeRedis:
     async def delete(self, key):
         self.hashes.pop(key, None)
 
+    async def zadd(self, key, mapping):
+        self.recent = {**getattr(self, "recent", {}), **mapping}
+
+    async def zremrangebyrank(self, key, start, end):
+        return 0
+
+    async def zrevrange(self, key, start, end):
+        recent = getattr(self, "recent", {})
+        return sorted(recent, key=recent.get, reverse=True)[start : end + 1]
+
 
 @pytest.fixture
 def redis(monkeypatch):

@@ -66,6 +66,9 @@ class MemoryCounterStore:
         self.ttl.setdefault(key, window_seconds)
         return self.counts[key], self.ttl[key]
 
+    async def peek(self, keys: list[str]) -> list[tuple[int, int]]:
+        return [(self.counts.get(key, 0), self.ttl.get(key, 0)) for key in keys]
+
 
 @pytest.fixture(autouse=True)
 def rate_limit_store(monkeypatch) -> MemoryCounterStore:

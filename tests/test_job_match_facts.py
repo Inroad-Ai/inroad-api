@@ -12,7 +12,7 @@ from app.schemas.job_match import Widen
 from app.schemas.sourcing import SourcingDiscoveredPosting
 from app.services import match_facts, match_fit, match_widen
 from app.services.match_score import MatchScore
-from app.utils.places import city_and_country, city_of
+from app.utils.places import city_and_country, city_of, home_place
 
 
 def _posting(**values) -> SourcingDiscoveredPosting:
@@ -32,6 +32,29 @@ def _posting(**values) -> SourcingDiscoveredPosting:
 def test_a_place_is_cut_to_city_and_country(typed, shown, city):
     assert city_and_country(typed) == shown
     assert city_of(typed) == city
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("House 12, Street 4, DHA, Lahore, Punjab, Pakistan", "Lahore, Punjab, Pakistan"),
+        ("House 12, DHA Phase 5, Lahore, Punjab 54000, Pakistan", "Lahore, Punjab, Pakistan"),
+        ("221B Baker Street, London NW1 6XE, United Kingdom", "London, United Kingdom"),
+        ("742 Evergreen Terrace, Springfield, Illinois, United States",
+         "Springfield, Illinois, United States"),
+        ("Lahore, Punjab, Pakistan", "Lahore, Punjab, Pakistan"),
+        ("St Albans, United Kingdom", "St Albans, United Kingdom"),
+        ("Springfield, Illinois, United States", "Springfield, Illinois, United States"),
+        ("Berlin", "Berlin"),
+        ("Remote", "Remote"),
+        ("Pakistan", "Pakistan"),
+        ("  ", None),
+        (None, None),
+    ],
+)  # fmt: skip
+def test_a_home_address_keeps_no_street(typed, kept):
+    assert home_place(typed) == kept
+    assert home_place(kept) == kept
 
 
 def test_a_gap_left_by_the_board_is_not_shown():

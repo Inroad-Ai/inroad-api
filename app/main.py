@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.inbound_auth.service_auth import install_service_auth
@@ -101,6 +102,8 @@ def create_app() -> FastAPI:
     )
 
     # For the separately-hosted frontend; the bundled UI is same-origin.
+    # Added first, so it sits inside CORS and the request log.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
@@ -156,6 +159,15 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        # Code and path only: a message or a body can hold what the person sent.
+        fields = {"code": exc.code, "status_code": exc.status_code, "path": request.url.path}
+        if user_id := getattr(request.state, "user_id", None):
+            fields["user_id"] = user_id
+        logger.log(
+            logging.WARNING if exc.status_code >= 500 else logging.INFO,
+            "request refused",
+            extra={"extra_fields": fields},
+        )
         return JSONResponse(
             status_code=exc.status_code,
             content=error_body(exc.code, exc.message, exc.details),

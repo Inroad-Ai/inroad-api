@@ -21,6 +21,10 @@ LOGIN_PER_EMAIL = RateLimit("login:email", limit=10, window_seconds=15 * _MINUTE
 # Each request sends a real email: low, so nobody can flood an inbox.
 AUTH_EMAIL_PER_EMAIL = RateLimit("auth-email:email", limit=3, window_seconds=_HOUR)
 
+# Every signed-in request that changes something (core/auth.py). One a second,
+# so only a script reaches it; routes that cost money have lower limits below.
+WRITE_PER_USER = RateLimit("write:user", limit=3600, window_seconds=_HOUR)
+
 # Signed-in, keyed by user.
 CHANGE_PASSWORD_PER_USER = RateLimit("change-password:user", limit=5, window_seconds=15 * _MINUTE)
 # Checks a password, so it is limited like changing one.
@@ -37,6 +41,15 @@ RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
 # Ask Inroad turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
+# Reading a picture or a scan is a model call.
+ASK_FILE_PER_USER = RateLimit("ask-file:user", limit=30, window_seconds=_HOUR)
+# Files read, counted only when one is read; the hourly limit above covers the rest.
+ASK_FILE_READ_PER_USER = RateLimit(
+    "ask-file-read:user",
+    limit=10,
+    window_seconds=6 * _HOUR,
+    reason="You can attach 10 files every 6 hours.",
+)
 # The Explore question box: a word match now, one model call later (LLD step 10).
 EXPLORE_ASK_PER_USER = RateLimit("explore-ask:user", limit=30, window_seconds=_HOUR)
 # Asking for an industry. The web asks again every 4 seconds while one builds

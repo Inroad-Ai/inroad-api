@@ -13,6 +13,7 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import RESUME_PARSE_PER_USER
 from app.schemas.resume import ResumeParseResult
 from app.services import resume_parse as resume_parse_service
+from app.utils.resume_text import MAX_RESUME_BYTES
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
 
@@ -28,7 +29,7 @@ async def parse_resume(
     provider: BaseLLMProvider = Depends(get_resume_parse_llm_provider),
 ) -> ResumeParseResult:
     return await resume_parse_service.parse_resume(
-        data=await file.read(),
+        data=await file.read(MAX_RESUME_BYTES + 1),
         content_type=file.content_type or "",
         provider=provider,
     )

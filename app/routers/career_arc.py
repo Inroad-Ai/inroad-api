@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
+from app.core.career_arc_limits import MAX_DOCUMENT_BYTES
 from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import CAREER_ARC_PARSE_PER_USER
 from app.db.session import get_db
@@ -38,7 +39,7 @@ async def start_parse(
         db,
         redis,
         user_id=user_id,
-        data=await file.read(),
+        data=await file.read(MAX_DOCUMENT_BYTES + 1),
         content_type=file.content_type or "",
         filename=file.filename,
     )

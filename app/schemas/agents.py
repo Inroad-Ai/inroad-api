@@ -443,6 +443,32 @@ class AskMessageIn(BaseModel):
     goal_id: UUID | None = None
     # The company or person whose page is open, so "move this" means it.
     viewing_id: UUID | None = None
+    # Files attached with POST /api/ask/files.
+    file_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+
+AskFileKind = Literal["document", "sheet", "image"]
+
+
+class AskFileOut(BaseModel):
+    id: UUID
+    name: str
+    kind: AskFileKind
+    # What was left out of a long or unusual file, for the person.
+    note: str = ""
+
+
+class AskSheet(BaseModel):
+    name: str
+    columns: list[str]
+    rows: list[list[str | int | float | None]]
+
+
+class AskFile(AskFileOut):
+    """What was read from an attached file, as agents gets it."""
+
+    text: str = ""
+    sheets: list[AskSheet] = Field(default_factory=list)
 
 
 class AskResumeIn(BaseModel):

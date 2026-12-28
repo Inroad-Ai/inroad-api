@@ -13,6 +13,7 @@ from lxml.etree import XMLSyntaxError
 from pdfplumber.utils.exceptions import PdfminerException
 
 from app.core.errors import AppError
+from app.utils.sheets import UnreadableSheet, check_unpacked
 
 PDF_CONTENT_TYPE = "application/pdf"
 DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -77,14 +78,14 @@ class UnreadableResume(AppError):
 
 
 class ResumeTooLarge(AppError):
-    def __init__(self, size: int, limit: int = MAX_RESUME_BYTES) -> None:
+    def __init__(self, limit: int = MAX_RESUME_BYTES) -> None:
         super().__init__(
             "resume_too_large",
-            f"That file is {size // (1024 * 1024)}MB. The limit is "
-            f"{limit // (1024 * 1024)}MB. Export it again without "
-            "images, or save it as a text file.",
+            # Not the file's size: routes read only just past the limit.
+            f"That file is over the {limit // (1024 * 1024)}MB limit. Export it again "
+            "without images, or save it as a text file.",
             status_code=413,
-            details={"size": size, "limit": limit},
+            details={"limit": limit},
         )
 
 
@@ -109,7 +110,7 @@ def extract_text(
     Never returns an empty string: the caller can't tell that apart from a
     resume that legitimately said nothing."""
     if len(data) > max_bytes:
-        raise ResumeTooLarge(len(data), max_bytes)
+        raise ResumeTooLarge(max_bytes)
 
     formats = formats if formats is not None else RESUME_FORMATS
     media_type = resolve_media_type(content_type, filename)
@@ -135,6 +136,10 @@ def _pdf_text(data: bytes) -> str:
 
 
 def _docx_text(data: bytes) -> str:
+    try:
+        check_unpacked(data)
+    except UnreadableSheet as exc:
+        raise UnreadableResume() from (exc.__cause__ or exc)
     try:
         document = Document(io.BytesIO(data))
     # BadZipFile: not a zip at all (empty, garbage, or password-protected).

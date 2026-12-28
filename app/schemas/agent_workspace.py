@@ -78,6 +78,9 @@ class WorkspaceBlocked(BaseModel):
 class WorkspaceOut(BaseModel):
     companies: list[WorkspaceCompany] = Field(default_factory=list)
     companies_total: int = 0
+    # The whole goal, whatever was searched for: the lists stop at a limit.
+    companies_by_stage: dict[str, int] = Field(default_factory=dict)
+    people_by_stage: dict[str, int] = Field(default_factory=dict)
     people: list[WorkspacePerson] = Field(default_factory=list)
     people_total: int = 0
     customers: list[WorkspaceCustomer] = Field(default_factory=list)

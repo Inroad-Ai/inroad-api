@@ -200,6 +200,15 @@ async def search_people(
     return [(person, domain) for person, domain, _ in rows], rows[0][2] if rows else 0
 
 
+async def count_by_stage(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict[str, int]:
+    rows = await db.execute(
+        select(PersonModel.stage, func.count())
+        .where(PersonModel.user_id == user_id, PersonModel.goal_id == goal_id)
+        .group_by(PersonModel.stage)
+    )
+    return {str(stage): count for stage, count in rows}
+
+
 async def get_person(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, for_update: bool = False
 ) -> PersonModel | None:

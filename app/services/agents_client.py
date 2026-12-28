@@ -57,8 +57,9 @@ async def call(
     json: Any = None,
     params: dict[str, Any] | None = None,
     intake: bool = False,
+    timeout: float | None = None,
 ) -> httpx.Response:
-    async with _client(intake=intake) as client:
+    async with _client(timeout, intake=intake) as client:
         try:
             return await client.request(
                 method, path, json=json, params=params, headers=await _headers(scope)

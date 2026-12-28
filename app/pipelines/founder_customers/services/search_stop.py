@@ -1,6 +1,6 @@
-"""Stopping a search the founder no longer wants. Sourcing has no cancel call,
-so its search runs to its end there; this service ends the run, keeps what was
-found so far, and reads nothing more."""
+"""Stopping a search the founder no longer wants. This ends the run, keeps what
+was found so far and reads nothing more; the run's job, on its next read, tells
+sourcing to stop searching (graph/wait_for_search.py)."""
 
 from __future__ import annotations
 

@@ -39,9 +39,13 @@ async def wait_for_search(state: FounderCustomersState) -> dict[str, Any]:
     async def check() -> None:
         await search_stop.ensure_not_stopped(state.db, state.pipeline_run_id)
 
-    search = await founder_search.wait_for_search(
-        state.sourcing, state.search, on_progress=keep, on_customers=show, on_read=check
-    )
+    try:
+        search = await founder_search.wait_for_search(
+            state.sourcing, state.search, on_progress=keep, on_customers=show, on_read=check
+        )
+    except search_stop.SearchStopped:
+        await founder_search.cancel(state.sourcing, state.search.id)
+        raise
     result = founder_search.to_result(search)
     # Finding people and emails comes next; the founder sees the list meanwhile.
     if result.customers:

@@ -4,6 +4,7 @@ this service stores and returns."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
@@ -30,7 +31,9 @@ from app.pipelines.founder_customers.schemas.sourcing import (
     SourcingFoundCustomer,
 )
 from app.pipelines.founder_customers.services.search_client import CustomerSearchClient
-from app.services.sourcing_client import SourcingNotConfigured
+from app.services.sourcing_client import SourcingError, SourcingNotConfigured
+
+logger = logging.getLogger(__name__)
 
 
 def open_client() -> CustomerSearchClient:
@@ -68,6 +71,17 @@ async def start_search(
     return await client.submit_customer_search(
         search_request(profile, run_id=run_id, already_found=already_found)
     )
+
+
+async def cancel(client: CustomerSearchClient, search_id: UUID) -> bool:
+    """False when sourcing could not be told, such as an older version of it;
+    its search then runs to its end and nothing reads it."""
+    try:
+        await client.cancel_customer_search(search_id)
+    except SourcingError as exc:
+        logger.warning("customer search not cancelled: %s", type(exc).__name__)
+        return False
+    return True
 
 
 async def wait_for_search(

@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,6 +17,7 @@ from app.db import users as users_db
 from app.journeys.founder import search_controls
 from app.main import app
 from app.pipelines.founder_customers.db import founder_results as founder_results_db
+from app.pipelines.founder_customers.jobs import find_customers as job_module
 from app.pipelines.founder_customers.schemas.founder import Customer, FounderResultBody
 from app.pipelines.founder_customers.schemas.search_controls import (
     LikeCompanyIn,
@@ -24,9 +26,13 @@ from app.pipelines.founder_customers.schemas.search_controls import (
 from app.pipelines.founder_customers.services import founder_runs, live_customers, search_stop
 from tests.career_arc_builders import FakeRedis
 from tests.founder_customers.test_runs import (
+    SEARCH_ID,
     _first_product,
     _goal,
+    _patch_session_factory,
+    _search_body,
     _start,
+    _use_sourcing,
     queue,  # noqa: F401
 )
 from tests.helpers import make_user
@@ -248,3 +254,35 @@ def test_the_routes_need_a_sign_in():
         assert client.post(f"{product}/customers/{uuid4()}/stop").status_code == 401
         liked = client.post(f"{product}/customers/like", json={"company": "Larkspur"})
         assert liked.status_code == 401
+
+
+@pytest.mark.parametrize("answer", [202, 404])
+async def test_a_stopped_running_search_is_cancelled_in_sourcing(
+    db_session, queue, monkeypatch, answer
+):
+    """A sourcing too old to have the cancel call answers 404; the run still ends as stopped."""
+    _patch_session_factory(monkeypatch, db_session)
+    user_id = await make_user(db_session, f"stop-job-{answer}@example.com")
+    goal, run = await _start(db_session, user_id)
+    calls: list[tuple[str, str]] = []
+    running = _search_body(str(run.id), "running")
+
+    async def stop_on_second_read() -> None:
+        await search_controls.stop_search(db_session, run_id=run.id, **ids(user_id, goal, run))
+
+    async def sourcing(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith("/cancel"):
+            body = running if answer == 202 else {"error": {"code": "not_found"}}
+            return httpx.Response(answer, json=body)
+        if [method for method, _ in calls].count("GET") == 2:
+            await stop_on_second_read()
+        return httpx.Response(202 if request.method == "POST" else 200, json=running)
+
+    _use_sourcing(monkeypatch, sourcing)
+
+    await job_module.find_customers_job({}, str(run.id), str(user_id), str(goal.id))
+
+    assert calls[-1] == ("POST", f"/v1/customer-searches/{SEARCH_ID}/cancel")
+    stored = await pipeline_run_db.get_pipeline_run(db_session, user_id=user_id, run_id=run.id)
+    assert (stored.status, stored.error_code) == ("completed", "stopped")

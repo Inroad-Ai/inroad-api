@@ -9,10 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.pipelines.industry_explore.db import industries as industries_db
-from app.pipelines.industry_explore.models.industry import Industry, IndustryCompany
+from app.pipelines.industry_explore.models.industry import (
+    Industry,
+    IndustryCompany,
+    IndustryCountSnapshot,
+)
 from app.pipelines.industry_explore.schemas.explore import (
     ApproachOut,
+    ChangesOut,
     CompanyCard,
+    CountPoint,
     IndustryCard,
     IndustryList,
     IndustryOut,
@@ -187,6 +193,47 @@ async def get_problem(db: AsyncSession, slug: str, problem_slug: str) -> Problem
         software_roles=[SoftwareRoleOut.model_validate(r) for r in problem.software_roles or []],
         approaches=approaches,
         other_companies=[c for d, c in sorted(cards.items()) if d not in placed],
+    )
+
+
+def _point(s: IndustryCountSnapshot) -> CountPoint:
+    return CountPoint(
+        version=s.version,
+        read_on=s.read_on,
+        published_at=s.published_at,
+        companies=s.companies,
+        funding_rounds_12m=s.funding_rounds_12m,
+        hiring_posts_90d=s.hiring_posts_90d,
+        known_year=s.known_year,
+        started_recent=s.started_recent,
+    )
+
+
+async def get_changes(db: AsyncSession, slug: str) -> ChangesOut:
+    row = await _industry(db, slug)
+    points = [_point(s) for s in await industries_db.count_history(db, slug)]
+    if not points:
+        # An industry copied before this feature shipped has no snapshot yet;
+        # fall back to its live counts so the page still opens.
+        counts = PublishedCounts.model_validate(row.counts)
+        points = [
+            CountPoint(
+                version=row.version,
+                read_on=counts.read_on,
+                published_at=row.published_at,
+                companies=counts.companies,
+                funding_rounds_12m=counts.funding_rounds_12m,
+                hiring_posts_90d=counts.hiring_posts_90d,
+                known_year=counts.known_year,
+                started_recent=counts.started_recent,
+            )
+        ]
+    return ChangesOut(
+        industry_slug=slug,
+        name=row.name,
+        current=points[0],
+        previous=points[1] if len(points) > 1 else None,
+        history=points,
     )
 
 

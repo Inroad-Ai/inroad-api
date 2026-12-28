@@ -16,6 +16,7 @@ from app.core.rate_limit import limit_by_user
 from app.core.rate_limit_policies import EXPLORE_ASK_PER_USER, EXPLORE_INDUSTRY_ASK_PER_USER
 from app.db.session import get_db
 from app.pipelines.industry_explore.schemas.explore import (
+    ChangesOut,
     ExploreAskIn,
     ExploreAskOut,
     ExploreSearchList,
@@ -161,6 +162,16 @@ async def get_moving(
     return await explore.get_moving(
         db, industry, kind=_KIND_PARAM[kind] if kind else None, before=before
     )
+
+
+@router.get("/{industry}/changes", response_model=ChangesOut)
+async def get_changes(
+    industry: str = Path(..., pattern=SLUG),
+    _: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ChangesOut:
+    """How this industry's headline counts moved across the versions we hold."""
+    return await explore.get_changes(db, industry)
 
 
 @router.get("/{industry}/primer", response_model=PrimerOut)

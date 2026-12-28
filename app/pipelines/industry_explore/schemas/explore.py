@@ -74,6 +74,27 @@ class ProblemCard(BaseModel):
     company_count: int
 
 
+class CountPoint(BaseModel):
+    version: int
+    read_on: date
+    published_at: datetime
+    companies: int
+    funding_rounds_12m: int | None
+    hiring_posts_90d: int | None
+    known_year: int
+    started_recent: int
+
+
+class ChangesOut(BaseModel):
+    industry_slug: str
+    name: str
+    current: CountPoint
+    # The version before `current`; null the first time we hold an industry.
+    previous: CountPoint | None
+    # Newest version first, up to the last two years of refreshes.
+    history: list[CountPoint]
+
+
 class IndustryOut(BaseModel):
     slug: str
     name: str

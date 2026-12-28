@@ -16,6 +16,7 @@ from app.pipelines.industry_explore.models.industry import (
     ExplorePrimer,
     Industry,
     IndustryCompany,
+    IndustryCountSnapshot,
     IndustryEvent,
     IndustryProblem,
 )
@@ -133,6 +134,26 @@ async def replace(db: AsyncSession, detail: IndustryDetail) -> bool:
             set_={k: statement.excluded[k] for k in primer_row if k != "industry_slug"},
         )
     )
+
+    # The count history only grows: one row per published version, so the
+    # page can show how the numbers moved. A re-copy of the same version adds
+    # nothing (the early return above already guards a copy that is not newer).
+    counts = package.counts
+    await db.execute(
+        insert(IndustryCountSnapshot)
+        .values(
+            industry_slug=detail.slug,
+            version=detail.version,
+            read_on=counts.read_on,
+            published_at=detail.published_at,
+            companies=counts.companies,
+            funding_rounds_12m=counts.funding_rounds_12m,
+            hiring_posts_90d=counts.hiring_posts_90d,
+            known_year=counts.known_year,
+            started_recent=counts.started_recent,
+        )
+        .on_conflict_do_nothing(index_elements=["industry_slug", "version"])
+    )
     return True
 
 
@@ -215,6 +236,20 @@ async def newest_before(
 
 async def primer(db: AsyncSession, slug: str) -> ExplorePrimer | None:
     return await db.get(ExplorePrimer, slug)
+
+
+async def count_history(
+    db: AsyncSession, slug: str, *, limit: int = 24
+) -> list[IndustryCountSnapshot]:
+    """The last `limit` published versions' counts, newest version first."""
+    return list(
+        await db.scalars(
+            select(IndustryCountSnapshot)
+            .where(IndustryCountSnapshot.industry_slug == slug)
+            .order_by(IndustryCountSnapshot.version.desc())
+            .limit(limit)
+        )
+    )
 
 
 async def shared_companies(db: AsyncSession, slug: str) -> dict[str, int]:

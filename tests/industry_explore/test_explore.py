@@ -219,6 +219,36 @@ async def test_company_card_facts_and_counts_survive_the_copy(db_session):
     assert page.sub_industries[0].started_recent == 1
 
 
+async def test_count_history_tracks_each_version(db_session):
+    v1 = _detail(1)
+    v1.package.counts.companies = 3
+    v1.package.counts.known_year = 2
+    await industries_db.replace(db_session, v1)
+    v2 = _detail(2)
+    v2.package.counts.companies = 5
+    v2.package.counts.known_year = 4
+    v2.package.counts.started_recent = 2
+    await industries_db.replace(db_session, v2)
+    # Re-copying the same version adds no second snapshot.
+    assert not await industries_db.replace(db_session, _detail(2))
+
+    changes = await explore.get_changes(db_session, "climate-tech")
+    assert [p.version for p in changes.history] == [2, 1]
+    assert changes.current.companies == 5 and changes.current.started_recent == 2
+    assert changes.previous is not None and changes.previous.companies == 3
+
+
+async def test_changes_fall_back_to_live_counts_without_a_snapshot(db_session):
+    from sqlalchemy import text
+
+    await industries_db.replace(db_session, _detail(1))
+    # Older copies may predate the history table; the page still opens.
+    await db_session.execute(text("DELETE FROM industry_count_history"))
+    changes = await explore.get_changes(db_session, "climate-tech")
+    assert changes.previous is None
+    assert changes.current.version == 1 and changes.current.companies == 3
+
+
 async def test_a_newer_version_keeps_old_events_and_gone_problems(db_session):
     old_day = TODAY - timedelta(days=3)
     await industries_db.replace(db_session, _detail(1, events=[_event("old", "funding", old_day)]))

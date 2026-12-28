@@ -3,6 +3,7 @@ reset, Google sign-in, and session refresh."""
 
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from app.core.rate_limit_policies import (
     AUTH_EMAIL_PER_IP,
     AUTH_TOKEN_PER_IP,
     CHANGE_PASSWORD_PER_USER,
+    DATA_EXPORT_PER_USER,
     DELETE_ACCOUNT_PER_USER,
     LOGIN_PER_EMAIL,
     LOGIN_PER_IP,
@@ -41,7 +43,7 @@ from app.schemas.auth import (
     TokenPair,
     VerifyEmailRequest,
 )
-from app.services import account_deletion, google_oauth
+from app.services import account_deletion, data_export, google_oauth
 from app.services import auth as auth_service
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -166,6 +168,15 @@ async def me(
 ) -> CurrentUser:
     user = await auth_service.get_user(db, user_id=user_id)
     return CurrentUser.model_validate(user)
+
+
+@router.get("/export", dependencies=[Depends(limit_by_user(DATA_EXPORT_PER_USER))])
+async def export_data(
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Everything the account holds, for the person to keep a copy of."""
+    return await data_export.export_for(db, user_id=user_id)
 
 
 @router.post(

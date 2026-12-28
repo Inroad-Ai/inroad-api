@@ -23,5 +23,9 @@ SPEC = JourneySpec(
     ),
     router="app.journeys.founder.routes:router",
     outreach=PURPOSE,
-    extra_routers=("app.journeys.founder.outreach_routes:router",),
+    extra_routers=(
+        "app.journeys.founder.outreach_routes:router",
+        "app.journeys.founder.routes_search:router",
+        "app.journeys.founder.routes_files:router",
+    ),
 )

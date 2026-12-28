@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.models.outreach_draft import OutreachDraft
 from app.outreach_auto import queue as auto_queue
+from app.pipelines.founder_customers.services import writing_style
 from app.schemas.outreach import OutreachChannel
 from app.schemas.people import PersonStage
 from app.services import outreach_gmail, people_records
@@ -81,6 +82,8 @@ async def schedule(
         sequence_index=sequence_index,
     ):
         raise _ALREADY_REPLIED
+    if await writing_style.is_quiet_day(db, user_id=user_id, goal_id=goal_id, at=send_at):
+        raise writing_style.QUIET_DAY
     # Every reason a send would be refused that is already known is given now,
     # not discovered at send time.
     await outreach_gmail.check_sendable(
@@ -171,6 +174,9 @@ async def send_due(db: AsyncSession, *, user_id: UUID, now: datetime | None = No
         sequence_index=sequence_index,
     ):
         await finish(error=REPLIED)
+        return False
+    if await writing_style.is_quiet_day(db, user_id=user_id, goal_id=goal_id, at=now):
+        await finish(send_at=now + timedelta(days=1))
         return False
     try:
         await outreach_gmail.send_outreach_email(

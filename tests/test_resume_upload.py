@@ -96,10 +96,13 @@ def test_unsupported_type_is_a_415_not_a_500(client):
 
 
 def test_an_oversized_file_is_a_413(client):
-    response = upload(client, b"x" * (MAX_RESUME_BYTES + 1), PDF_CONTENT_TYPE)
+    # Well over, so a message built from the bytes read would show the wrong size.
+    response = upload(client, b"x" * (MAX_RESUME_BYTES + 5 * 1024 * 1024), PDF_CONTENT_TYPE)
 
     assert response.status_code == 413
-    assert response.json()["error"]["code"] == "resume_too_large"
+    error = response.json()["error"]
+    assert error["code"] == "resume_too_large"
+    assert error["message"].startswith("That file is over the 10MB limit.")
 
 
 def test_unreadable_content_is_a_422(client):

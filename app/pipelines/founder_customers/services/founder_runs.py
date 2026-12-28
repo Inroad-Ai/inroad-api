@@ -20,11 +20,14 @@ from app.pipelines.founder_customers.schemas.founder import (
 )
 from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
 from app.pipelines.founder_customers.services import (
+    founder_checks,
     founder_progress,
     left_out,
     live_customers,
     outreach_contacts,
+    search_alerts,
     search_history,
+    search_stop,
     write_ahead,
 )
 from app.pipelines.founder_customers.services.search_history import FinishedSearch
@@ -37,11 +40,18 @@ MAX_SEARCHES = 50
 
 
 async def start_run(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, profile: FounderProfile
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    product_id: UUID,
+    profile: FounderProfile,
+    limit: int | None = None,
 ) -> PipelineRun:
     """One search per product at a time: a second start returns the run in
     flight, even if the product was edited since. The run keeps its own copy of
-    the product, so a later edit never changes what a search was for."""
+    the product, so a later edit never changes what a search was for. With a
+    `limit` the run keeps only that many of the best companies."""
     subject = str(product_id)
     active = await pipeline_run_db.find_active_run(
         db, user_id=user_id, goal_id=goal_id, kind=KIND, subject=subject
@@ -53,7 +63,8 @@ async def start_run(
         user_id=user_id,
         goal_id=goal_id,
         kind=KIND,
-        params={"profile": profile.model_dump(mode="json")},
+        params={"profile": profile.model_dump(mode="json")}
+        | ({} if limit is None else {"limit": limit}),
         subject=subject,
     )
 
@@ -67,6 +78,33 @@ async def load_profile(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Foun
     if run is None or run.kind != KIND:
         raise FounderRunNotFound()
     return _profile_of(run)
+
+
+async def load_limit(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> int | None:
+    """The most companies this run may keep. None: no limit."""
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    limit = (run.params or {}).get("limit") if run is not None else None
+    return limit if isinstance(limit, int) else None
+
+
+async def found_between(
+    db: AsyncSession, *, user_id: UUID, product_id: UUID, since: datetime, until: datetime
+) -> int:
+    """How many companies the product's searches that finished in this time found."""
+    runs = await pipeline_run_db.list_finished_runs(
+        db,
+        user_id=user_id,
+        kind=KIND,
+        subject=str(product_id),
+        until=until,
+        limit=MAX_SEARCHES,
+    )
+    stored = await founder_results_db.get_founder_results(
+        db,
+        user_id=user_id,
+        pipeline_run_ids=[r.id for r in runs if r.finished_at and r.finished_at >= since],
+    )
+    return sum(len(FounderResultBody.model_validate(body).customers) for body in stored.values())
 
 
 async def finished_searches(
@@ -136,11 +174,14 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
     live = await _live_search(run, finished)
     combined = search_history.combine(finished if live is None else [live, *finished])
     not_a_fit = await left_out.of_run(db, user_id=user_id, run=run)
+    rated = await founder_checks.rate_run(
+        db, user_id=user_id, run=run, customers=combined.customers
+    )
     gone = {left.name.casefold() for left in not_a_fit}
     result = result.model_copy(
         update={
             # Filtered after numbering, so the other companies keep their numbers.
-            "customers": [c for c in combined.customers if c.name.casefold() not in gone],
+            "customers": [c for c in rated if c.name.casefold() not in gone],
             "competitors": combined.competitors,
             "investors": combined.investors,
         }
@@ -169,6 +210,9 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
 async def save_result(
     db: AsyncSession, *, user_id: UUID, run_id: UUID, result: FounderResultBody
 ) -> None:
+    if await search_stop.is_stopped(db, run_id):
+        # What was found when the founder stopped is already saved.
+        return
     await founder_results_db.save_founder_result(
         db, user_id=user_id, pipeline_run_id=run_id, result=result.model_dump(mode="json")
     )
@@ -177,7 +221,25 @@ async def save_result(
     except Exception:  # noqa: BLE001 - the result is saved; the next Write click refreshes too
         await db.rollback()
         logger.warning("founder contacts not refreshed for run %s", run_id, exc_info=True)
+    try:
+        await _tell_watcher(db, user_id=user_id, run_id=run_id, result=result)
+    except Exception:  # noqa: BLE001 - a missed notice must not fail a saved search
+        await db.rollback()
+        logger.warning("founder alert not written for run %s", run_id, exc_info=True)
     await write_ahead.queue(run_id, user_id)
+
+
+async def _tell_watcher(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, result: FounderResultBody
+) -> None:
+    run = await pipeline_run_db.get_pipeline_run(db, user_id=user_id, run_id=run_id)
+    if run is None or run.kind != KIND or not run.subject:
+        return
+    if not await search_alerts.is_watching(db, user_id=user_id, product_id=UUID(run.subject)):
+        return
+    finished = await finished_searches(db, user_id=user_id, run=run)
+    earlier = [s for s in finished if s.run_id != run_id]
+    await search_alerts.record(db, user_id=user_id, run=run, result=result, earlier=earlier)
 
 
 async def _refresh_contacts(

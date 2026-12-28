@@ -83,6 +83,14 @@ class SourcingProductRead(BaseModel):
         return self.status in TERMINAL_STATUSES
 
 
+class ProductFileRead(BaseModel):
+    """What a file about the product says. Nothing of the file is kept."""
+
+    product: ProductSuggestion
+    # True when the file was longer than what is read.
+    cut: bool = False
+
+
 class ProductReadStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

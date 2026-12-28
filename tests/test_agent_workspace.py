@@ -343,3 +343,28 @@ async def test_ask_is_told_whose_page_is_open_and_never_someone_elses(db_session
         None,
         None,
     ]
+
+
+async def test_the_workspace_counts_every_stage_past_the_rows_it_lists(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr("app.services.agent_workspace._LIMIT", 1)
+    user = await _owner(db_session, "counts@workspace.test")
+    other = await _owner(db_session, "counts-other@workspace.test")
+    goal = await goal_id_for(db_session, user)
+    for domain, stage in (
+        ("a.com", CompanyStage.researched),
+        ("b.com", CompanyStage.researched),
+        ("c.com", CompanyStage.contacted),
+    ):
+        await _company(db_session, user, domain, stage)
+    await _company(db_session, other, "theirs.com", CompanyStage.closed)
+    await _person(db_session, user, goal, "Ada", stage="contacted")
+    await _person(db_session, user, goal, "Bo")
+
+    seen = await _read(client, user, goal, search="a.com")
+
+    assert len(seen["companies"]) == 1
+    assert seen["companies_by_stage"] == {"researched": 2, "contacted": 1}
+    # Each company came with its founder.
+    assert seen["people_by_stage"] == {"found": 4, "contacted": 1}

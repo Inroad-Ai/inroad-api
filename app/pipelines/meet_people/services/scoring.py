@@ -458,7 +458,9 @@ async def score(
         if (person.fit < MIN_FIT or wrong_role) and not keep_all:
             logger.info(
                 "meet people low fit",
-                extra={"fit": person.fit, **{c: checks[c].result for c in CRITERIA}},
+                extra={
+                    "extra_fields": {"fit": person.fit, **{c: checks[c].result for c in CRITERIA}}
+                },
             )
             if checks["role"].result in ("match", "partial") and person.fit >= CLOSEST_MIN_FIT:
                 closest.append(person)

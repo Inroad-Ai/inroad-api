@@ -81,7 +81,7 @@ async def pause(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> A
     return await _relay("POST", f"/v1/projects/{project_id}/pause", json={"user_id": str(user_id)})
 
 
-@router.post("/{project_id}/resume")
+@router.post("/{project_id}/resume", dependencies=[Depends(limit_by_user(MATCH_PER_USER))])
 async def resume(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     payload = await _with_capability(user_id, {})
     return await _relay("POST", f"/v1/projects/{project_id}/resume", json=payload)

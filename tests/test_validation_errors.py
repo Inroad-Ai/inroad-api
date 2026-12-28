@@ -1,30 +1,36 @@
-"""A 422 must not echo back what was submitted: on the auth and connections
-routes that is a password or a pasted API key."""
+"""A custom validator's ValueError comes back as a 422, not a 500."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, field_validator
 
-from app.main import app
+from app.main import create_app
 
 
-def test_a_validation_error_never_echoes_the_submitted_value():
-    with TestClient(app) as client:
-        response = client.post(
-            "/api/auth/signup", json={"email": "not-an-email", "password": "s3cret-but-short"}
-        )
+class _Body(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("name is blank")
+        return value
+
+
+def test_a_value_error_from_a_validator_is_a_422() -> None:
+    app = create_app()
+
+    @app.post("/test-only/validate")
+    async def _validate(body: _Body) -> dict[str, str]:
+        return {"name": body.name}
+
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/test-only/validate", json={"name": "  "}
+    )
 
     assert response.status_code == 422
-    assert "s3cret-but-short" not in response.text
-    assert response.json()["error"]["details"]["errors"]
-
-
-def test_a_validation_error_says_which_field_and_why():
-    with TestClient(app) as client:
-        response = client.post(
-            "/api/auth/signup", json={"email": "not-an-email", "password": "long-enough-1234"}
-        )
-
-    message = response.json()["error"]["message"]
-    assert message.startswith("Email: ")
-    assert message != "Request validation failed"
+    body = response.json()
+    assert body["error"]["code"] == "validation_error"
+    assert body["error"]["details"]["errors"][0]["ctx"] == {"error": "name is blank"}

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.settings import settings
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.schemas.sourcing import (
     SourcingIndustryRequest,
@@ -44,6 +45,8 @@ def copies(monkeypatch):
         queued.append("copy")
 
     monkeypatch.setattr(service, "_copy_soon", soon)
+    # Copying one industry on the spot is tried only where a test turns it on.
+    monkeypatch.setattr(settings, "explore_copy_enabled", False)
     return queued
 
 
@@ -289,3 +292,49 @@ async def test_news_progress_from_sourcing_reaches_the_page(db_session, copies):
     assert out.progress == IndustryProgress(step="search", news_done=2, news_total=5, news_found=9)
     shown = out.model_dump(mode="json")["progress"]
     assert (shown["news_done"], shown["news_total"], shown["news_found"]) == (2, 5, 9)
+
+
+class Published(Sourcing):
+    """Sourcing with a published package to hand out, or none (down)."""
+
+    def __init__(self, *args, down: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.down, self.read = down, []
+
+    async def get_industry(self, slug):
+        self.read.append(slug)
+        if self.down:
+            raise SourcingUnavailable("down")
+        return _detail(1, slug=slug, name="Climate tech")
+
+
+async def test_a_retried_build_opens_on_the_next_ask_once_sourcing_publishes_it(
+    db_session, copies, monkeypatch
+):
+    monkeypatch.setattr(settings, "explore_copy_enabled", True)
+    me = await make_user(db_session, "industry-retry-published@example.com")
+    sourcing = Published(status="existing", state="failed")
+    retried = await service.ask(db_session, user_id=me, words="climate tech", client=sourcing)
+    assert retried.state == "building" and sourcing.read == []
+
+    sourcing.state = "published"
+    out = await service.ask(db_session, user_id=me, words="climate tech", client=sourcing)
+    assert (out.state, out.slug, out.name) == ("ready", "climate-tech", "Climate tech")
+    assert sourcing.read == ["climate-tech"] and copies == []
+
+    again = await service.ask(db_session, user_id=me, words="climate tech", client=sourcing)
+    assert again.state == "ready" and sourcing.read == ["climate-tech"]
+
+
+async def test_a_published_industry_that_cannot_be_read_now_is_left_to_the_copy_job(
+    db_session, copies, monkeypatch
+):
+    monkeypatch.setattr(settings, "explore_copy_enabled", True)
+    sourcing = Published(state="published", down=True)
+    out = await service.state(db_session, "climate-tech", sourcing)
+    assert out.state == "building" and out.progress.step == "copy"
+    assert sourcing.read == ["climate-tech"] and copies == ["copy"]
+
+    monkeypatch.setattr(settings, "explore_copy_enabled", False)
+    off = await service.state(db_session, "climate-tech", Published(state="published"))
+    assert off.state == "building" and copies == ["copy", "copy"]

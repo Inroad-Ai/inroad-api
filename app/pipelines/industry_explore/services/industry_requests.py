@@ -8,14 +8,17 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import EXPLORE_INDUSTRY_REQUEST_PER_USER
+from app.core.settings import settings
 from app.pipelines.industry_explore.db import industries as industries_db
 from app.pipelines.industry_explore.db import requests as requests_db
 from app.pipelines.industry_explore.jobs.copy_industries import JOB_ID as COPY_JOB_ID
+from app.pipelines.industry_explore.models.industry import Industry
 from app.pipelines.industry_explore.models.industry_request import IndustryRequest
 from app.pipelines.industry_explore.schemas.explore import (
     ExploreSearch,
@@ -23,6 +26,7 @@ from app.pipelines.industry_explore.schemas.explore import (
     IndustryAskOut,
 )
 from app.pipelines.industry_explore.schemas.sourcing import IndustryProgress
+from app.pipelines.industry_explore.services import copy
 from app.pipelines.industry_explore.services.industry_client import IndustryClient
 from app.services.sourcing_client import SourcingError, SourcingNotConfigured
 
@@ -68,14 +72,37 @@ async def _copy_soon() -> None:
         logger.warning("explore copy could not be queued")
 
 
+async def _copy_now(db: AsyncSession, slug: str, client: IndustryClient) -> Industry | None:
+    """Copies the one industry this person waits for, so it opens on this ask
+    instead of after a copy of every industry. None leaves it to the queue."""
+    if not settings.explore_copy_enabled:
+        return None
+    try:
+        await copy.copy_one(db, client, slug)
+    except (SourcingError, SQLAlchemyError) as exc:
+        logger.warning(
+            "explore copy of one industry failed",
+            extra={"extra_fields": {"industry": slug, "reason": type(exc).__name__}},
+        )
+        return None
+    return await industries_db.industry(db, slug)
+
+
+def _ready(slug: str, here: Industry) -> IndustryAskOut:
+    return IndustryAskOut(
+        state="ready", slug=slug, name=here.name, companies=here.counts.get("companies")
+    )
+
+
 async def state(db: AsyncSession, slug: str, client: IndustryClient) -> IndustryAskOut:
     here = await industries_db.industry(db, slug)
     if here is not None:
-        return IndustryAskOut(
-            state="ready", slug=slug, name=here.name, companies=here.counts.get("companies")
-        )
+        return _ready(slug, here)
     status = await client.industry_status(slug)
     if status.state == "published":
+        here = await _copy_now(db, slug, client)
+        if here is not None:
+            return _ready(slug, here)
         await _copy_soon()
         return IndustryAskOut(
             state="building",

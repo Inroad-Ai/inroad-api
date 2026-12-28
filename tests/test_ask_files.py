@@ -20,6 +20,7 @@ from app.core.auth import require_user_id
 from app.main import app
 from app.routers import ask
 from app.services import ask_files
+from app.utils import sheets
 from app.utils.resume_text import DOCX_CONTENT_TYPE, PDF_CONTENT_TYPE
 from tests.test_resume_parse import build_docx, build_pdf
 
@@ -215,7 +216,7 @@ async def test_a_model_that_cannot_see_images_says_so(as_user, monkeypatch):
 def _bomb() -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("xl/worksheets/sheet1.xml", b"0" * (ask_files.MAX_UNPACKED_BYTES + 1))
+        z.writestr("xl/worksheets/sheet1.xml", b"0" * (sheets.MAX_UNPACKED_BYTES + 1))
     return out.getvalue()
 
 

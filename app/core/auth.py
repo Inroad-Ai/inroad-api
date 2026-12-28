@@ -11,6 +11,7 @@ from fastapi import Header, Request
 from app.core.errors import AppError
 from app.core.security import decode_access_token
 
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
 _INVALID_TOKEN = AppError("invalid_token", "Access token is invalid or expired", status_code=401)
 
 
@@ -39,4 +40,11 @@ async def require_user_id(
         raise _INVALID_TOKEN from exc
 
     request.state.user_id = str(user_id)
+    # Here, so a new route is covered without having to remember a limit.
+    if request.method not in _READS:
+        # Imported here: rate_limit imports this module for limit_by_user.
+        from app.core.rate_limit import enforce
+        from app.core.rate_limit_policies import WRITE_PER_USER
+
+        await enforce(WRITE_PER_USER, str(user_id))
     return user_id

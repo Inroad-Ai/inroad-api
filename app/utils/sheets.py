@@ -19,6 +19,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 Cell = str | int | float | None
 
+# Far more than any honest Word or Excel file unpacks to.
+MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_COLUMNS = 50
 MAX_SHEETS = 20
 MAX_CELL_CHARS = 500
@@ -120,7 +122,7 @@ def read_csv(data: bytes, max_rows: int) -> Sheets:
     return out
 
 
-def check_unpacked(data: bytes, max_bytes: int) -> None:
+def check_unpacked(data: bytes, max_bytes: int = MAX_UNPACKED_BYTES) -> None:
     """Office files are zips: refuses one that unpacks to far more than it weighs."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as packed:

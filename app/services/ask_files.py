@@ -27,7 +27,6 @@ from app.utils.resume_text import (
 )
 
 MAX_BYTES = 10 * 1024 * 1024
-MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_CHARS = 200_000
 MAX_ROWS = 5000
 MAX_PDF_PAGES = 100
@@ -137,8 +136,6 @@ async def _in_thread(work: Any, *args: Any) -> Any:
 
 async def _fill_document(file: AskFile, user_id: UUID, kind: str, data: bytes) -> None:
     notes = []
-    if kind == DOCX_CONTENT_TYPE:
-        await _in_thread(sheets.check_unpacked, data, MAX_UNPACKED_BYTES)
     if kind == PDF_CONTENT_TYPE and await _in_thread(images.pdf_page_count, data) > MAX_PDF_PAGES:
         raise AppError(
             "ask_file_too_large",
@@ -164,7 +161,7 @@ async def _fill_document(file: AskFile, user_id: UUID, kind: str, data: bytes) -
 
 def _fill_sheets(file: AskFile, kind: str, data: bytes) -> None:
     if kind == _XLSX:
-        sheets.check_unpacked(data, MAX_UNPACKED_BYTES)
+        sheets.check_unpacked(data)
         found = sheets.read_xlsx(data, MAX_ROWS)
     else:
         found = sheets.read_csv(data, MAX_ROWS)

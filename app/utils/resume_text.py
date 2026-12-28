@@ -13,6 +13,7 @@ from lxml.etree import XMLSyntaxError
 from pdfplumber.utils.exceptions import PdfminerException
 
 from app.core.errors import AppError
+from app.utils.sheets import UnreadableSheet, check_unpacked
 
 PDF_CONTENT_TYPE = "application/pdf"
 DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -135,6 +136,10 @@ def _pdf_text(data: bytes) -> str:
 
 
 def _docx_text(data: bytes) -> str:
+    try:
+        check_unpacked(data)
+    except UnreadableSheet as exc:
+        raise UnreadableResume() from (exc.__cause__ or exc)
     try:
         document = Document(io.BytesIO(data))
     # BadZipFile: not a zip at all (empty, garbage, or password-protected).

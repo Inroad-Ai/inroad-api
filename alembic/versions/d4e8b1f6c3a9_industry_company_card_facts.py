@@ -1,7 +1,7 @@
 """company card facts copied from sourcing
 
 Revision ID: d4e8b1f6c3a9
-Revises: c5a9e2f41b88
+Revises: d8b3f61c4a27
 Create Date: 2026-12-28
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "d4e8b1f6c3a9"
-down_revision: str | Sequence[str] | None = "c5a9e2f41b88"
+down_revision: str | Sequence[str] | None = "d8b3f61c4a27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

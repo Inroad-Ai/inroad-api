@@ -82,10 +82,16 @@ def search_body(request_id: str, *, people=(), status="completed", **extra) -> d
 
 
 def listing(domain: str, people=()) -> dict:
+    # Read just now: a listing older than 14 days is read again.
+    read_at = datetime.now(UTC).isoformat()
     return {
         "domain": domain,
         "coverage": [
-            {"provider": "first_party", "last_attempt_at": NOW, "last_attempt_outcome": "succeeded"}
+            {
+                "provider": "first_party",
+                "last_attempt_at": read_at,
+                "last_attempt_outcome": "succeeded",
+            }
         ],
         "people": list(people),
         "company_channels": [],

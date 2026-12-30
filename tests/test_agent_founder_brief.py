@@ -36,6 +36,40 @@ async def test_the_input_is_the_product_the_types_and_the_latest_customers(db_se
     assert found["customers"][0]["buyer"] == {"name": "Ana", "title": None}
 
 
+async def test_each_tool_the_site_names_comes_with_the_page_that_says_it(db_session, monkeypatch):
+    from app.goals import dispatch
+    from app.journeys.founder import service as founder_service
+    from tests.career_arc_builders import FakeRedis
+    from tests.founder_customers.test_runs import _goal
+
+    monkeypatch.setattr(dispatch, "get_arq_pool", lambda: FakeRedis())
+    owner = await make_user(db_session, "brief-tools@founder.test")
+    goal = await _goal(db_session, owner)
+    product = await founder_service.brief_product(db_session, user_id=owner, goal_id=goal.id)
+    before = await agent_founder_brief.brief_input(db_session, user_id=owner, goal_id=goal.id)
+    run = await founder_service.start_product_read(
+        db_session,
+        user_id=owner,
+        goal_id=goal.id,
+        product_id=product.id,
+        website="https://labsprint.test",
+    )
+    said = {"value": "Slack", "quote": "Works with Slack", "url": "https://labsprint.test/apps"}
+    await founder_results_db.save_founder_result(
+        db_session,
+        user_id=owner,
+        pipeline_run_id=run.id,
+        result={"product": {"works_with": [said, {"value": "Guessed"}]}},
+    )
+
+    found = await agent_founder_brief.brief_input(db_session, user_id=owner, goal_id=goal.id)
+
+    assert before["product"]["works_with_pages"] == []
+    assert found["product"]["works_with_pages"] == [
+        {"name": "Slack", "quote": "Works with Slack", "url": "https://labsprint.test/apps"}
+    ]
+
+
 async def test_the_brief_follows_the_product_it_was_last_asked_for(db_session):
     from app.journeys.founder import service as founder_service
     from app.journeys.founder.schemas import FounderProductIn

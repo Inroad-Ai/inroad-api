@@ -28,6 +28,21 @@ async def choose_product(
     )
 
 
+async def _works_with_pages(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID
+) -> list[dict[str, str]]:
+    """The page on the founder's own site that names each tool the product
+    works with. Tools typed in by hand have none."""
+    try:
+        read = await founder_service.get_latest_product_read(
+            db, user_id=user_id, goal_id=goal_id, product_id=product_id
+        )
+    except AppError:  # their site was never read
+        return []
+    found = read.product.works_with if read.product else []
+    return [{"name": w.value, "quote": w.quote, "url": w.url} for w in found if w.quote and w.url]
+
+
 async def brief_input(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict[str, Any]:
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.journey != "founder":
@@ -35,8 +50,11 @@ async def brief_input(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict
     chosen = await founder_service.brief_product(db, user_id=user_id, goal_id=goal_id)
     intent = FounderIntent.model_validate(chosen.intent if chosen else {})
     product = intent.product
-    customers, competitors = [], []
+    customers, competitors, works_with_pages = [], [], []
     if chosen is not None:
+        works_with_pages = await _works_with_pages(
+            db, user_id=user_id, goal_id=goal_id, product_id=chosen.id
+        )
         try:
             run = await founder_service.get_latest_run(
                 db, user_id=user_id, goal_id=goal_id, product_id=chosen.id
@@ -50,6 +68,7 @@ async def brief_input(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict
             "one_liner": product.one_liner if product else None,
             "category": product.category if product else None,
             "works_with": list(product.works_with) if product else [],
+            "works_with_pages": works_with_pages,
             "features": list(product.features)[:10] if product else [],
         },
         "customer_types": [

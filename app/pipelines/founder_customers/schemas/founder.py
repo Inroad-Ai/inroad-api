@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.pipelines.founder_customers.schemas.facts import CompanyFacts, Funding, SocialLink
 from app.pipelines.founder_customers.schemas.fit import CheckResult, Fit
 from app.schemas.pipeline import PipelineRunStatus
 
@@ -145,6 +146,7 @@ class Competitor(BaseModel):
     name: str
     website: str
     about: str
+    facts: CompanyFacts | None = None
     # The searches that found it, newest first. Filled when a run is read.
     found_in: list[UUID] = Field(default_factory=list)
 
@@ -176,6 +178,19 @@ class ContactPerson(BaseModel):
     title: str | None = None
     source_url: str
     own_site: bool
+    links: list[SocialLink] = Field(default_factory=list)
+    # From the founder's own Apollo account, or the public picture of the
+    # GitHub page their company links to.
+    headline: str | None = None
+    place: str | None = None
+    photo_url: str | None = None
+
+
+class CompanyPerson(ContactPerson):
+    """Someone at the company worth writing to, best first. `email` is only an
+    address the company publishes itself."""
+
+    email: str | None = None
 
 
 class ContactEmail(BaseModel):
@@ -229,7 +244,14 @@ class Customer(BaseModel):
     phone: str | None = None
     # An estimate of how many people work there, 0 when unknown.
     staff: int = 0
+    funding: Funding | None = None
+    # What a startup directory files it under.
+    tags: list[str] = Field(default_factory=list)
     contact: Contact
+    # Everyone on its own site who could decide, the contact's person first.
+    people: list[CompanyPerson] = Field(default_factory=list)
+    # Read from its home page; None when nobody could read it.
+    facts: CompanyFacts | None = None
     # The searches that found it, newest first, and when the first of them
     # finished. Filled when a run is read.
     found_in: list[UUID] = Field(default_factory=list)

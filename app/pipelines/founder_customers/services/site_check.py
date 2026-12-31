@@ -1,12 +1,11 @@
-"""Three checks of the founder's own website: how fast the home page arrives,
-six safety checks, and which pages an AI assistant can read. Every result is
+"""Checks of the founder's own website: how fast the home page arrives, six
+safety checks, which pages an AI assistant can read, and what a buyer and a
+search engine find on it (services/site_findings.py). Every result is
 measured on the request; nothing is guessed or written by a model."""
 
 from __future__ import annotations
 
 import asyncio
-import time
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urldefrag, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
@@ -15,50 +14,29 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.pipelines.founder_customers.schemas.reports import CheckedPage, SafetyCheck, SiteCheck
+from app.pipelines.founder_customers.services.page_facts import read_facts
+from app.pipelines.founder_customers.services.page_fetch import FETCH_ERRORS, Fetched, fetch
+from app.pipelines.founder_customers.services.site_findings import (
+    Extras,
+    HomePage,
+    findings,
+    lookup,
+)
 from app.utils.http_client import get_public_web_client
 
 MAX_PAGES = 8
-MAX_BYTES = 2_000_000
 # A page with fewer words in its HTML shows its text only after scripts run.
 MIN_WORDS = 50
 AI_AGENTS = ("GPTBot", "ClaudeBot", "PerplexityBot")
-TIMEOUT_SECONDS = 8.0
 TOTAL_SECONDS = 25.0
 _SKIPPED = (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".zip", ".mp4", ".xml", ".json")
-_ERRORS = (httpx.HTTPError, httpx.InvalidURL, TimeoutError, UnicodeError)
-
-
-@dataclass(frozen=True)
-class _Fetched:
-    url: str
-    status: int
-    headers: httpx.Headers
-    text: str
-    seconds: float
-
-
-async def _fetch(client: httpx.AsyncClient, url: str) -> _Fetched:
-    started = time.perf_counter()
-    async with client.stream("GET", url, timeout=TIMEOUT_SECONDS) as response:
-        body = bytearray()
-        async for chunk in response.aiter_bytes():
-            body += chunk
-            if len(body) >= MAX_BYTES:
-                break
-        return _Fetched(
-            url=str(response.url),
-            status=response.status_code,
-            headers=response.headers,
-            text=bytes(body[:MAX_BYTES]).decode(response.charset_encoding or "utf-8", "replace"),
-            seconds=time.perf_counter() - started,
-        )
 
 
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def _links(page: _Fetched) -> list[str]:
+def _links(page: Fetched) -> list[str]:
     """Other pages of the same site that the home page links to."""
     soup = BeautifulSoup(page.text, "html.parser")
     home = urldefrag(page.url)[0].rstrip("/")
@@ -79,7 +57,7 @@ def _links(page: _Fetched) -> list[str]:
     return list(links)
 
 
-def _problem(page: _Fetched, robots: RobotFileParser) -> str | None:
+def _problem(page: Fetched, robots: RobotFileParser) -> str | None:
     if page.status != 200:
         return "The page does not open"
     if not all(robots.can_fetch(agent, page.url) for agent in AI_AGENTS):
@@ -96,7 +74,7 @@ def _problem(page: _Fetched, robots: RobotFileParser) -> str | None:
     return None
 
 
-def _safety(home: _Fetched, plain: _Fetched | None) -> list[SafetyCheck]:
+def _safety(home: Fetched, plain: Fetched | None) -> list[SafetyCheck]:
     secure = home.url.startswith("https://")
     headers = home.headers
     framing = "x-frame-options" in headers or "frame-ancestors" in headers.get(
@@ -125,47 +103,87 @@ async def _robots(client: httpx.AsyncClient, home_url: str) -> RobotFileParser:
     """A site with no readable robots.txt blocks nobody."""
     robots = RobotFileParser()
     try:
-        found = await _fetch(client, urljoin(home_url, "/robots.txt"))
-    except _ERRORS:
+        found = await fetch(client, urljoin(home_url, "/robots.txt"))
+    except FETCH_ERRORS:
         found = None
     robots.parse(found.text.splitlines() if found and found.status == 200 else [])
     return robots
 
 
+def _checked(url: str, page: Fetched, robots: RobotFileParser) -> CheckedPage:
+    problem = _problem(page, robots)
+    soup = BeautifulSoup(page.text, "html.parser")
+    title = " ".join(soup.title.get_text(" ").split())[:300] if soup.title else None
+    for hidden in soup(["script", "style", "noscript", "template"]):
+        hidden.decompose()
+    return CheckedPage(
+        url=url,
+        readable=problem is None,
+        problem=problem,
+        title=title or None,
+        words=len(soup.get_text(" ", strip=True).split()),
+        seconds=round(page.seconds, 1),
+    )
+
+
+async def _opens(client: httpx.AsyncClient, url: str, starts: str | None = None) -> bool:
+    """A site that answers every address with its home page has no such file."""
+    try:
+        page = await fetch(client, url)
+    except FETCH_ERRORS:
+        return False
+    if page.status != 200 or "html" in page.headers.get("content-type", ""):
+        return False
+    return starts is None or starts in page.text[:2000]
+
+
+def _home(page: Fetched) -> HomePage:
+    return HomePage(page, BeautifulSoup(page.text, "html.parser"), read_facts(page.text, page.url))
+
+
 async def _page(client: httpx.AsyncClient, url: str, robots: RobotFileParser) -> CheckedPage:
     try:
-        fetched = await _fetch(client, url)
-    except _ERRORS:
+        fetched = await fetch(client, url)
+    except FETCH_ERRORS:
         return CheckedPage(url=url, readable=False, problem="The page does not open")
     if "html" not in fetched.headers.get("content-type", "html"):
         return CheckedPage(url=url, readable=False, problem="The page is not a web page")
-    problem = await asyncio.to_thread(_problem, fetched, robots)
-    return CheckedPage(url=url, readable=problem is None, problem=problem)
+    return await asyncio.to_thread(_checked, url, fetched, robots)
 
 
-async def _plain(client: httpx.AsyncClient, home_url: str) -> _Fetched | None:
+async def _plain(client: httpx.AsyncClient, home_url: str) -> Fetched | None:
     parts = urlsplit(home_url)
     try:
-        return await _fetch(client, f"http://{parts.netloc}/")
-    except _ERRORS:
+        return await fetch(client, f"http://{parts.netloc}/")
+    except FETCH_ERRORS:
         return None
 
 
 async def _run(client: httpx.AsyncClient, website: str) -> SiteCheck:
-    home = await _fetch(client, website)
+    home = await fetch(client, website)
     if home.status >= 400:
         return SiteCheck(status="unreachable", website=website, checked_at=datetime.now(UTC))
-    robots, plain = await asyncio.gather(_robots(client, home.url), _plain(client, home.url))
+    robots, plain, sitemap, llms = await asyncio.gather(
+        _robots(client, home.url),
+        _plain(client, home.url),
+        _opens(client, urljoin(home.url, "/sitemap.xml"), "<"),
+        _opens(client, urljoin(home.url, "/llms.txt")),
+    )
     links = await asyncio.to_thread(_links, home)
-    first = await asyncio.to_thread(_problem, home, robots)
+    first = await asyncio.to_thread(_checked, home.url, home, robots)
     others = await asyncio.gather(*(_page(client, url, robots) for url in links))
+    pages = [first, *others]
+    safety = _safety(home, plain)
+    read = await asyncio.to_thread(_home, home)
     return SiteCheck(
         status="done",
         website=website,
         checked_at=datetime.now(UTC),
         seconds=round(home.seconds, 1),
-        safety=_safety(home, plain),
-        pages=[CheckedPage(url=home.url, readable=first is None, problem=first), *others],
+        safety=safety,
+        pages=pages,
+        findings=findings(read, pages, safety, Extras(sitemap=sitemap, llms=llms)),
+        lookup=lookup(read),
     )
 
 
@@ -174,5 +192,5 @@ async def check(website: str, client: httpx.AsyncClient | None = None) -> SiteCh
     try:
         async with asyncio.timeout(TOTAL_SECONDS):
             return await _run(client or get_public_web_client(), website)
-    except _ERRORS:
+    except FETCH_ERRORS:
         return SiteCheck(status="unreachable", website=website, checked_at=datetime.now(UTC))

@@ -8,7 +8,11 @@ import logging
 from typing import Any
 
 from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.schemas.founder import Customer
+from app.pipelines.founder_customers.schemas.founder import (
+    Competitor,
+    Customer,
+    Investor,
+)
 from app.pipelines.founder_customers.services import (
     founder_progress,
     founder_runs,
@@ -40,12 +44,23 @@ async def wait_for_search(state: FounderCustomersState) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - a view only; the saved result follows
             logger.warning("founder live customers not saved", exc_info=True)
 
+    async def show_market(competitors: list[Competitor], investors: list[Investor]) -> None:
+        try:
+            await live_customers.save_market(state.pipeline_run_id, competitors, investors)
+        except Exception:  # noqa: BLE001 - a view only; the saved result follows
+            logger.warning("founder live market not saved", exc_info=True)
+
     async def check() -> None:
         await search_stop.ensure_not_stopped(state.db, state.pipeline_run_id)
 
     try:
         search = await founder_search.wait_for_search(
-            state.sourcing, state.search, on_progress=keep, on_customers=show, on_read=check
+            state.sourcing,
+            state.search,
+            on_progress=keep,
+            on_customers=show,
+            on_read=check,
+            on_market=show_market,
         )
     except search_stop.SearchStopped:
         await founder_search.cancel(state.sourcing, state.search.id)
@@ -54,6 +69,5 @@ async def wait_for_search(state: FounderCustomersState) -> dict[str, Any]:
     # Cut before anybody is looked up, so nothing is spent on companies left behind.
     result = result.model_copy(update={"customers": founder_search.best(result.customers, limit)})
     # Finding people and emails comes next; the founder sees the list meanwhile.
-    if result.customers:
-        await show(result.customers)
+    await live_customers.show(state.pipeline_run_id, result)
     return {"search": search, "result": result}

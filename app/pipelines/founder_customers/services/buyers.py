@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from app.pipelines.founder_customers.schemas.founder import (
+    CompanyPerson,
     Contact,
     ContactEmail,
     ContactPerson,
@@ -19,7 +20,12 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderProfile,
     FounderResultBody,
 )
-from app.pipelines.founder_customers.services.buyer_match import Buyer, best_buyer, buyer_by_id
+from app.pipelines.founder_customers.services.buyer_match import (
+    Buyer,
+    buyer_by_id,
+    ranked_buyers,
+)
+from app.pipelines.founder_customers.services.page_facts import links_from
 from app.schemas.sourcing import SourcingPeopleList
 from app.services.sourcing_client import (
     SourcingClient,
@@ -55,6 +61,8 @@ _SHARED_HOSTS = frozenset(
         "twitter.com", "youtube.com", "google.com", "wikipedia.org", "linktr.ee", "medium.com",
     }
 )  # fmt: skip
+# People shown for one company; the first is the one to write to.
+MAX_PEOPLE = 5
 # A general inbox the company reads, unlike careers@ or press@.
 _OPEN_INBOXES = ("sales", "partnerships", "hello", "info", "contact", "office", "enquiries")
 
@@ -79,14 +87,27 @@ def _shared_inbox(listing: SourcingPeopleList) -> str | None:
     return next((by_name[name] for name in _OPEN_INBOXES if name in by_name), None)
 
 
+def to_person(buyer: Buyer) -> CompanyPerson:
+    links = links_from(list(buyer.pages))
+    github = next((link.url for link in links if link.kind == "github"), None)
+    return CompanyPerson(
+        name=buyer.name,
+        title=buyer.title,
+        source_url=buyer.source_url,
+        own_site=True,
+        links=links,
+        # GitHub serves every account's public picture at this address.
+        photo_url=f"{github}.png" if github else None,
+        email=buyer.email,
+    )
+
+
 def with_buyer(contact: Contact, buyer: Buyer | None, inbox: str | None) -> Contact:
     """The best route there is: the person's own address, their profile, then
     the company's inbox, then what the search already found."""
     changes: dict[str, object] = {}
     if buyer is not None:
-        changes["person"] = ContactPerson(
-            name=buyer.name, title=buyer.title, source_url=buyer.source_url, own_site=True
-        )
+        changes["person"] = ContactPerson(**to_person(buyer).model_dump(exclude={"email"}))
     if buyer is not None and buyer.email:
         changes["route"] = "email"
         changes["email"] = ContactEmail(value=buyer.email, status="not_checked", found_by="website")
@@ -154,11 +175,14 @@ async def add_buyers(
     customers = list(result.customers)
     for position, listing in found.items():
         customer = customers[position]
-        buyer = _chosen(customer, listing) or best_buyer(
-            listing.people, titles.get(customer.customer_type, [])
-        )
+        ranked = ranked_buyers(listing.people, titles.get(customer.customer_type, []))
+        buyer = _chosen(customer, listing) or next(iter(ranked), None)
         contact = with_buyer(customer.contact, buyer, _shared_inbox(listing))
-        customers[position] = customer.model_copy(update={"contact": contact})
+        others = [each for each in ranked if buyer is None or each.name != buyer.name]
+        people = [to_person(each) for each in ([buyer] if buyer else []) + others]
+        customers[position] = customer.model_copy(
+            update={"contact": contact, "people": people[:MAX_PEOPLE]}
+        )
     notes = list(result.notes)
     if turned_off.is_set():
         notes.append(TURNED_OFF_NOTE)

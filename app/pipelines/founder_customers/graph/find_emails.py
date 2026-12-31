@@ -6,7 +6,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.pipelines.founder_customers.graph.state import FounderCustomersState
-from app.pipelines.founder_customers.services import emails, search_stop
+from app.pipelines.founder_customers.schemas.founder import FounderResultBody
+from app.pipelines.founder_customers.services import emails, live_customers, search_stop
 from app.pipelines.step_logging import logged_step
 from app.services.connectors import enrichment, enrichment_budget
 
@@ -19,9 +20,13 @@ async def find_emails(state: FounderCustomersState) -> dict[str, Any]:
     async def count_lookup() -> None:
         await enrichment_budget.spend_lookup(state.db, user_id=state.user_id)
 
+    async def show(found: FounderResultBody) -> None:
+        await live_customers.show(state.pipeline_run_id, found)
+
     result = await emails.add_emails(
         state.result,
         credentials=await enrichment.resolve_credentials(state.db, user_id=state.user_id),
         before_lookup=count_lookup,
+        on_found=show,
     )
     return {"result": result}

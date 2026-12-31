@@ -12,11 +12,17 @@ from app.core.errors import AppError
 from app.pipelines.founder_customers.schemas.founder import (
     Contact,
     ContactEmail,
+    ContactPerson,
     Customer,
     FounderResultBody,
 )
 from app.pipelines.founder_customers.services.buyers import own_domain
-from app.pipelines.founder_customers.services.email_finder import PROVIDERS, Answer, EmailFinder
+from app.pipelines.founder_customers.services.email_finder import (
+    PROVIDERS,
+    Answer,
+    EmailFinder,
+    PersonFacts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,15 +84,48 @@ def _without_person(customer: Customer) -> Contact:
     return contact.model_copy(update=changes)
 
 
+def _filled(person: ContactPerson, facts: PersonFacts) -> dict[str, object]:
+    """What the page did not say. A link the company published stays."""
+    known = {link.kind for link in person.links}
+    return {
+        "headline": person.headline or facts.headline,
+        "place": person.place or facts.place,
+        "photo_url": facts.photo_url or person.photo_url,
+        "links": [*person.links, *(link for link in facts.links if link.kind not in known)],
+    }
+
+
+def after_answer(customer: Customer, answer: Answer) -> Customer:
+    asked = customer.contact.person
+    contact, people = with_answer(customer, answer), customer.people
+    if asked is None:
+        return customer
+    if answer.opted_out:
+        people = [each for each in people if each.name != asked.name]
+    elif answer.person is not None and contact.person is not None:
+        contact = contact.model_copy(
+            update={"person": contact.person.model_copy(update=_filled(asked, answer.person))}
+        )
+        people = [
+            each
+            if each.name != asked.name
+            else each.model_copy(update=_filled(each, answer.person))
+            for each in people
+        ]
+    return customer.model_copy(update={"contact": contact, "people": people})
+
+
 async def add_emails(
     result: FounderResultBody,
     *,
     credentials: dict[str, str],
     before_lookup: Callable[[], Awaitable[None]],
+    on_found: Callable[[FounderResultBody], Awaitable[None]] | None = None,
     policy: EmailPolicy = DEFAULT_EMAIL_POLICY,
 ) -> FounderResultBody:
     """An email is a bonus: whatever fails here, the customers stay. One person
-    at a time, because counting a lookup uses the run's one database session."""
+    at a time, because counting a lookup uses the run's one database session.
+    `on_found` gets the list each time an address is found."""
     wanted = [i for i, customer in enumerate(result.customers) if needs_email(customer)]
     if not wanted:
         return result
@@ -113,7 +152,9 @@ async def add_emails(
             notes.append(CAP_NOTE)
             break
         missed = missed or not (answer.complete or answer.email)
-        customers[position] = customer.model_copy(update={"contact": with_answer(customer, answer)})
+        customers[position] = after_answer(customer, answer)
+        if on_found is not None and answer.email is not None:
+            await on_found(result.model_copy(update={"customers": list(customers)}))
     notes += [
         REFUSED_NOTE.format(provider=p.capitalize()) for p in PROVIDERS if p in finder.refused
     ]

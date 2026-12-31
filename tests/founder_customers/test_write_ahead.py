@@ -103,8 +103,12 @@ async def test_opening_the_writer_uses_the_message_written_ahead(
 ):
     site["page"] = GOVSTAR_PAGE
     user_id, goal, product = await _founder(db_session, email="ahead-open@founder.test")
-    run = await _finished_run(db_session, user_id, goal, product.id, [GOVSTAR])
+    reachable = {**GOVSTAR, "contact": CUSTOMER["contact"]}
+    run = await _finished_run(db_session, user_id, goal, product.id, [reachable])
     good = _govstar_draft("I saw that you build digital services for government.")
+    good = good.model_copy(
+        update={"email_body": good.email_body.replace("Hi GovStar team", "Hi Maya")}
+    )
     await _ahead(db_session, user_id, goal, product.id, run, FakeProvider(good))
     out = await _contact(db_session, user_id, goal, product.id, run)
 
@@ -118,6 +122,19 @@ async def test_opening_the_writer_uses_the_message_written_ahead(
     # Used once: asking again writes a new one.
     again, _ = await _written(db_session, user_id, goal, out.person_id, FakeProvider(good))
     assert len(again.prompts) == 1
+
+
+async def test_nothing_is_written_for_someone_without_an_email(
+    db_session,
+    queue,  # noqa: F811
+    ready,
+):
+    user_id, goal, product = await _founder(db_session, email="ahead-none@founder.test")
+    run = await _finished_run(db_session, user_id, goal, product.id, [GOVSTAR])
+    provider = FakeProvider(GOOD)
+
+    assert await _ahead(db_session, user_id, goal, product.id, run, provider) == 0
+    assert provider.prompts == []
 
 
 async def test_a_message_written_for_other_facts_is_not_used(

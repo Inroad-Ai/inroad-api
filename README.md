@@ -82,7 +82,7 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 - **Outreach**: LLM drafts run as worker jobs, can be edited, saved as a Gmail
   draft, or sent from the user's own Gmail (`/api/people/{person_id}/outreach`).
 - **Connections**: Apollo and Gmail over OAuth, and the user's own API keys
-  for Hunter, OpenAI, Groq, ModelScope and Gemini, encrypted at rest with
+  for Hunter, OpenAI, Groq, ModelScope, Gemini, Grok (xAI) and Claude, encrypted at rest with
   Fernet (`/api/connections`). A user key can be assigned per purpose in
   `/api/settings/llm`; the model is picked from `/api/settings/llm/models`,
   which lists only models InRoad runs (for OpenAI, `gpt-6-luna`).
@@ -103,7 +103,7 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 - httpx for outbound calls; PyJWT and bcrypt for auth; cryptography (Fernet)
   for stored keys
 - LLM clients behind one `BaseLLMProvider` interface: OpenAI, Groq, Gemini
-  (google-genai), Anthropic, and ModelScope (OpenAI-compatible)
+  (google-genai), Anthropic, ModelScope and xAI (both OpenAI-compatible)
 - pdfplumber and python-docx for resume text
 - pytest, pytest-asyncio and Ruff for development
 

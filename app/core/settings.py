@@ -92,6 +92,17 @@ class Settings(BaseSettings):
     # providers' limits from dozens to thousands of requests an hour.
     github_token: str = Field(default="", validation_alias="INROAD_GITHUB_TOKEN")
     gravatar_api_key: str = Field(default="", validation_alias="INROAD_GRAVATAR_API_KEY")
+    # Search by name on the profile page. It sends the person's name and their company or
+    # city to Tavily, only when they ask, and needs the key as well as the switch.
+    profile_name_search_enabled: bool = Field(
+        default=False, validation_alias="INROAD_PROFILE_NAME_SEARCH_ENABLED"
+    )
+    tavily_api_key: str = Field(default="", validation_alias="INROAD_TAVILY_API_KEY")
+    # Searches a day for all users together. Each one spends 2 Tavily credits, so 15 a
+    # day stays inside the free 1,000 a month.
+    profile_name_search_daily_cap: int = Field(
+        default=15, ge=0, validation_alias="INROAD_PROFILE_NAME_SEARCH_DAILY_CAP"
+    )
     onboarding_lookup_timeout_seconds: float = Field(
         default=15.0, gt=0, le=120, validation_alias="INROAD_ONBOARDING_LOOKUP_TIMEOUT_SECONDS"
     )

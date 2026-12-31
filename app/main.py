@@ -49,6 +49,7 @@ from app.routers import (
     people,
     profile,
     profile_found,
+    profile_name_search,
     projects,
     research,
     resume,
@@ -133,6 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(onboarding.router)
     app.include_router(profile.router)
     app.include_router(profile_found.router)
+    app.include_router(profile_name_search.router)
     app.include_router(resume.router)
     app.include_router(career_arc.router)
     app.include_router(connections.router)

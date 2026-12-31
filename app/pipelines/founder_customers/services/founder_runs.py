@@ -145,18 +145,16 @@ async def already_found(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> Sou
 
 
 async def _live_search(run: PipelineRun, finished: list[FinishedSearch]) -> FinishedSearch | None:
-    """The customers a running search has found so far, as the newest search.
+    """What a running search has found so far, as the newest search.
     None once its result is saved, and for a run that ended without one."""
     if run.status not in ("pending", "running") or run.id in {s.run_id for s in finished}:
         return None
     try:
-        customers = await live_customers.load(run.id)
+        found = await live_customers.load_all(run.id)
     except Exception:  # noqa: BLE001 - a view only; the run reads without it
         logger.warning("founder live customers not readable", exc_info=True)
         return None
-    if not customers:
-        return None
-    return FinishedSearch(run.id, None, FounderResultBody(customers=customers))
+    return FinishedSearch(run.id, None, found) if found is not None else None
 
 
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> FounderRun:

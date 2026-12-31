@@ -13,6 +13,7 @@ from arq import cron
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import async_session_factory
 from app.jobs.timeouts import AGENTS_PICKUP_LIMIT, AGENTS_SEARCH_KINDS, STALE_RUN_AFTER
+from app.services import profile_name_search
 from app.services.agent_runs import AGENTS, SEEN
 from app.services.onboarding import drafts as onboarding_drafts
 
@@ -43,6 +44,7 @@ async def expire_stale_runs(ctx: dict[str, Any]) -> dict[str, int]:
         )
     async with async_session_factory() as db:
         expired["onboarding_drafts"] = await onboarding_drafts.purge_expired(db)
+        expired["name_matches"] = await profile_name_search.purge_unanswered(db)
     return expired
 
 

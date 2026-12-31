@@ -177,6 +177,7 @@ does not)
 | Verification and reset email | `GMAIL_SENDER_EMAIL`, `GMAIL_REFRESH_TOKEN`. Leave the token empty locally and the link is logged instead. |
 | Apollo enrichment | `APOLLO_CLIENT_ID`, `APOLLO_CLIENT_SECRET`, `APOLLO_REDIRECT_URI` |
 | Signup lookup and "Found for you" on the profile | Works without keys. `INROAD_GITHUB_TOKEN` (no scopes) and `INROAD_GRAVATAR_API_KEY` raise the providers' hourly limits, about 60 GitHub and 100 Gravatar requests without them. |
+| Search by name on the profile | Off by default. Set `INROAD_PROFILE_NAME_SEARCH_ENABLED=true` and `INROAD_TAVILY_API_KEY`. `INROAD_PROFILE_NAME_SEARCH_DAILY_CAP` limits searches a day for all users (2 Tavily credits each). |
 
 All of these are paid or account-bound providers. Other useful settings:
 `APP_URL` (frontend, default `http://localhost:3000`), `ALLOWED_ORIGIN` (CORS, one

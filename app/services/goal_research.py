@@ -18,6 +18,8 @@ from app.db import pipeline_run as pipeline_run_db
 from app.goals import service as goals_service
 from app.goals.schemas import GoalOut
 from app.models.goal import Goal
+from app.pipelines.meet_people.db import meet_people as meet_db
+from app.pipelines.meet_people.services import gates
 from app.pipelines.meet_people.services import runs as meet_runs
 from app.schemas.agents import (
     FindingOut,
@@ -97,11 +99,13 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
         return ResearchOut(
             plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
         )
+    findings = _findings(read.get("findings") or [], results)
+    await _name_people(db, user_id=user_id, goal_id=goal_id, findings=findings)
     return ResearchOut(
         plan=plan,
         suggestions=[SuggestionOut(label=s["label"], reason=s["reason"]) for s in found],
         results=results,
-        findings=_findings(read.get("findings") or [], results),
+        findings=findings,
     )
 
 
@@ -119,6 +123,28 @@ def _findings(found: list[dict[str, Any]], results: GoalResults) -> list[Finding
         if finding.name.lower() not in listed:
             shown.append(finding)
     return shown
+
+
+async def _name_people(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, findings: list[FindingOut]
+) -> None:
+    """Says which people found are already in the goal, so they can be written to. Someone
+    of that name at another organization is not them, and a name two of the goal's people
+    share could be either one, so it names nobody."""
+    found = [f for f in findings if f.kind == "person"]
+    if not found:
+        return
+    held = await meet_db.people_by_name(
+        db, user_id=user_id, goal_id=goal_id, names={gates.norm_name(f.name) for f in found}
+    )
+    for finding in found:
+        same = [
+            (person_id, has_email)
+            for person_id, has_email, org in held.get(gates.norm_name(finding.name), [])
+            if not gates.other_org(finding.org, org)
+        ]
+        if len(same) == 1:
+            finding.person_id, finding.has_email = same[0]
 
 
 async def run(

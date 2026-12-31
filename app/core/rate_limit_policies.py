@@ -97,6 +97,13 @@ KEY_SAVE_PER_USER = RateLimit("key-save:user", limit=10, window_seconds=_HOUR)
 # "Found for you" on the profile page: a lookup, or one pasted page and maybe its resume.
 PROFILE_LOOKUP_PER_USER = RateLimit("profile-lookup:user", limit=5, window_seconds=_HOUR)
 PROFILE_LINK_PER_USER = RateLimit("profile-link:user", limit=20, window_seconds=_HOUR)
+# Each search spends paid credits; profile_name_search_daily_cap limits everyone together.
+PROFILE_NAME_SEARCH_PER_USER = RateLimit(
+    "profile-name-search:user",
+    limit=3,
+    window_seconds=24 * _HOUR,
+    reason="You have searched three times today.",
+)
 # The signup lookup rerun and the free-text read each cost a fetch or a model call.
 ONBOARDING_LOOKUP_RETRY_PER_USER = RateLimit(
     "onboarding-lookup-retry:user", limit=5, window_seconds=_HOUR

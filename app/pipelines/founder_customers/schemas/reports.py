@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.pipelines.founder_customers.schemas.facts import CompanyFacts
+
 EventKind = Literal[
     "search",
     "search_failed",
@@ -103,6 +105,38 @@ class CheckedPage(BaseModel):
     readable: bool
     # Why an AI assistant cannot read it; null when it can.
     problem: str | None = None
+    title: str | None = None
+    # Words in the page as it arrives, before any script runs.
+    words: int | None = None
+    seconds: float | None = None
+
+
+class SiteFinding(BaseModel):
+    """One thing checked, in the founder's words."""
+
+    id: str
+    # buy: can a buyer act on it; found: Google and AI assistants; speed; safe.
+    area: Literal["buy", "found", "speed", "safe"]
+    impact: Literal["high", "medium", "low"]
+    label: str
+    passed: bool
+    seen: str
+    fix: str
+    # The pages it is about, when it is not the home page.
+    pages: list[str] = Field(default_factory=list)
+
+
+class SiteLookup(BaseModel):
+    """How the home page looks to a search engine and when it is shared."""
+
+    title: str | None = None
+    description: str | None = None
+    share_image: str | None = None
+    built_with: str | None = None
+    language: str | None = None
+    words: int = 0
+    weight_kb: int = 0
+    facts: CompanyFacts | None = None
 
 
 class SiteCheck(BaseModel):
@@ -113,3 +147,5 @@ class SiteCheck(BaseModel):
     seconds: float | None = None
     safety: list[SafetyCheck] = Field(default_factory=list)
     pages: list[CheckedPage] = Field(default_factory=list)
+    findings: list[SiteFinding] = Field(default_factory=list)
+    lookup: SiteLookup | None = None

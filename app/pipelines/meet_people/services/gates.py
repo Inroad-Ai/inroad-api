@@ -57,6 +57,12 @@ def differs(known: Known, person: Candidate) -> bool:
     return bool(compared) and all(a != b for a, b in compared)
 
 
+def other_org(a: str | None, b: str | None) -> bool:
+    """Both organizations are known and they are not the same one."""
+    one, two = _org_words(a), _org_words(b)
+    return bool(one and two) and one != two
+
+
 def status_of(known: list[Known], person: Candidate) -> str | None:
     """The strictest thing already known about this person, or None."""
     name = norm_name(person.name)

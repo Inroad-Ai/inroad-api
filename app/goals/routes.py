@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
@@ -21,8 +23,8 @@ from app.goals.schemas import (
 from app.schemas.agents import ResearchOut, ResearchStart
 from app.schemas.meet_report import MeetReport
 from app.schemas.pipeline import PipelineRunOut
-from app.schemas.work import WorkOut
-from app.services import goal_research, goal_work, meet_report
+from app.schemas.work import WorkHistoryOut, WorkKind, WorkOut
+from app.services import goal_research, goal_work, meet_report, work_history
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -122,6 +124,40 @@ async def goal_work_overview(
 ) -> WorkOut:
     """Everything this goal has running, and the last five things it finished."""
     return await goal_work.read(db, user_id=user_id, goal_id=goal_id)
+
+
+@router.get("/{goal_id}/work/history", response_model=WorkHistoryOut)
+async def goal_work_history(
+    goal_id: UUID,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+    # Minutes ahead of UTC, so a day is the caller's own.
+    utc_offset: Annotated[int, Query(ge=-840, le=840)] = 0,
+    q: Annotated[str, Query(max_length=100)] = "",
+    kind: WorkKind | None = None,
+    # Only what ended on these days, both included, in the caller's own time.
+    from_day: date | None = None,
+    to_day: date | None = None,
+    outcome: Literal["completed", "failed"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> WorkHistoryOut:
+    """What this goal's searches did over a period: each run that ended, and the totals."""
+    return await work_history.read(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        days=days,
+        utc_offset=utc_offset,
+        q=q,
+        kind=kind,
+        status=outcome,
+        from_day=from_day,
+        to_day=to_day,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{goal_id}/runs/latest", response_model=PipelineRunOut)

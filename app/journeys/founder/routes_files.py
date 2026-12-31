@@ -1,5 +1,5 @@
-"""A file about the product. No goal in the path: setup reads it before the
-founder has one, and nothing is saved."""
+"""A file about the product, and the first look at its website. No goal in the
+path: setup reads them before the founder has one, and nothing is saved."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_user_id
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import FOUNDER_WRITE_PER_USER
+from app.core.rate_limit_policies import FOUNDER_SITE_CHECK_PER_USER, FOUNDER_WRITE_PER_USER
 from app.db.session import get_db
-from app.pipelines.founder_customers.schemas.product_read import ProductFileRead
-from app.pipelines.founder_customers.services import product_files
+from app.pipelines.founder_customers.schemas.facts import SiteLook
+from app.pipelines.founder_customers.schemas.product_read import ProductFileRead, ProductReadStart
+from app.pipelines.founder_customers.services import company_pages, product_files
 
 router = APIRouter(prefix="/api/founder", tags=["founder"])
 
@@ -37,3 +38,16 @@ async def read_product_file(
         content_type=file.content_type or "",
         filename=file.filename,
     )
+
+
+@router.post(
+    "/site-look",
+    response_model=SiteLook,
+    dependencies=[Depends(limit_by_user(FOUNDER_SITE_CHECK_PER_USER))],
+)
+async def look_at_site(
+    body: ProductReadStart, user_id: UUID = Depends(require_user_id)
+) -> SiteLook:
+    """The name, line and logo on the home page, in one plain request, so the
+    founder sees their product while the full read runs."""
+    return await company_pages.look(str(body.website))

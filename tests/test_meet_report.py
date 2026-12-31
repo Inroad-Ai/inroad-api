@@ -5,12 +5,14 @@ Person rows directly so the test stays inside the service it exercises."""
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
+from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.person_outcome import PersonOutcome
+from app.models.user_settings import UserSettings
 from app.services import meet_report
 from tests.helpers import make_user
 from tests.meet_people.fakes import meet_goal
@@ -27,6 +29,7 @@ def _person(
     replied_at: datetime | None = None,
     common_ground: list[dict] | None = None,
     stage: str = "found",
+    outcome: str | None = None,
     created_at: datetime | None = None,
 ) -> Person:
     return Person(
@@ -39,6 +42,7 @@ def _person(
         contacted_at=contacted_at,
         replied_at=replied_at,
         common_ground=common_ground,
+        outcome=outcome,
         created_at=created_at or datetime.now(UTC),
     )
 
@@ -127,18 +131,18 @@ async def test_left_out_counts_dismissed_people_and_each_outcome(db_session):
     user_id = await make_user(db_session, "report-left@example.com")
     goal = await meet_goal(db_session, user_id)
     goal_id = goal.id
-    now = datetime.now(UTC)
-    d1 = _person(user_id, goal_id, name="D1", stage="closed")
-    d2 = _person(user_id, goal_id, name="D2", stage="closed")
-    live = _person(user_id, goal_id, name="Live", contacted_at=now - timedelta(days=3))
-    db_session.add_all([d1, d2, live])
-    await db_session.flush()
+    quiet = _person(user_id, goal_id, name="Quiet", outcome="no_reply")
     db_session.add_all([
-        PersonOutcome(person_id=live.id, user_id=user_id, goal_id=goal_id,
-                      outcome="bounced", created_at=now - timedelta(days=2)),
-        PersonOutcome(person_id=live.id, user_id=user_id, goal_id=goal_id,
-                      outcome="no_reply", created_at=now - timedelta(days=1)),
+        _person(user_id, goal_id, name="D1", stage="closed"),
+        _person(user_id, goal_id, name="D2", outcome="wrong_person"),
+        _person(user_id, goal_id, name="Gone", outcome="bounced"),
+        quiet,
     ])  # fmt: skip
+    await db_session.flush()
+    # Marked as something else before: the log keeps it, the person counts once.
+    db_session.add(
+        PersonOutcome(person_id=quiet.id, user_id=user_id, goal_id=goal_id, outcome="bounced")
+    )
     await db_session.flush()
 
     result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
@@ -150,30 +154,161 @@ async def test_left_out_counts_dismissed_people_and_each_outcome(db_session):
     assert result.left_out[0].reason == "dismissed"
 
 
-async def test_actions_appear_only_when_data_supports_them(db_session):
-    user_id = await make_user(db_session, "report-actions@example.com")
-    goal = await meet_goal(db_session, user_id)
-    goal_id = goal.id
-    now = datetime.now(UTC)
-    help_ground = [{"kind": "you_can_help", "yours": "x", "theirs": "y", "text": "t"}]
-    for i in range(3):
-        db_session.add(
-            _person(
-                user_id,
-                goal_id,
-                name=f"Help {i}",
-                contacted_at=now - timedelta(days=10 + i),
-                replied_at=now - timedelta(days=9 + i),
-                common_ground=help_ground,
-            )
-        )
+HELP = [{"kind": "you_can_help", "yours": "x", "theirs": "y", "text": "t"}]
+PLACE = [{"kind": "same_place", "yours": "Berlin", "theirs": "Berlin", "text": "t"}]
+
+
+def _last(weekday: int, *, hour: int = 12) -> datetime:
+    """That weekday at least a week ago, in UTC."""
+    day = datetime.now(UTC).replace(hour=hour, minute=30, second=0, microsecond=0)
+    return day - timedelta(days=(day.weekday() - weekday) % 7 + 7)
+
+
+def _wrote(user_id, goal_id, when: datetime, *, sent: int, answered: int, ground=None):
+    return [
+        _person(user_id, goal_id, name=f"P{i}", contacted_at=when, common_ground=ground,
+                replied_at=when + timedelta(days=1) if i < answered else None)
+        for i in range(sent)
+    ]  # fmt: skip
+
+
+async def _actions(db_session, user_id, goal_id) -> dict:
     await db_session.flush()
-
     result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    return {a.kind: a for a in result.actions}
 
-    kinds = {a.kind for a in result.actions}
-    assert "offer_help" in kinds and "send_tuesdays" in kinds
-    assert "review_dismissed" not in kinds
+
+async def test_a_day_that_gets_more_answers_is_named_with_its_counts(db_session):
+    user_id = await make_user(db_session, "report-day@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    db_session.add_all(_wrote(user_id, goal_id, _last(3), sent=4, answered=3))
+    db_session.add_all(_wrote(user_id, goal_id, _last(0), sent=5, answered=1))
+
+    action = (await _actions(db_session, user_id, goal_id))["send_day"]
+
+    assert action.day == "thursday" and action.button_text == "Send on Thursdays"
+    assert action.detail == (
+        "3 of 4 people you wrote to on a Thursday answered. On other days it was 1 of 5."
+    )
+
+
+@pytest.mark.parametrize(
+    ("tuesday", "monday"),
+    [
+        ((3, 3), (0, 0)),  # every message went out on one day, so nothing to compare
+        ((3, 3), (2, 0)),  # too few on other days
+        ((2, 2), (5, 0)),  # too few on the day
+        ((4, 1), (4, 0)),  # one answer is not a pattern
+        ((4, 2), (4, 2)),  # no day does better
+    ],
+)
+async def test_no_day_is_named_when_the_answers_do_not_show_one(db_session, tuesday, monday):
+    user_id = await make_user(db_session, "report-no-day@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    for weekday, (sent, answered) in ((1, tuesday), (0, monday)):
+        db_session.add_all(_wrote(user_id, goal_id, _last(weekday), sent=sent, answered=answered))
+
+    assert "send_day" not in await _actions(db_session, user_id, goal_id)
+
+
+async def test_the_day_is_the_one_it_was_for_the_user(db_session, monkeypatch):
+    # Not every machine has a time zone list, so the test brings its own.
+    zones = {"Asia/Tokyo": timezone(timedelta(hours=9))}
+    monkeypatch.setattr(meet_report, "ZoneInfo", zones.__getitem__)
+    user_id = await make_user(db_session, "report-zone@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    db_session.add(UserSettings(user_id=user_id, timezone="Asia/Tokyo"))
+    # Monday 20:30 in UTC is already Tuesday in Tokyo.
+    db_session.add_all(_wrote(user_id, goal_id, _last(0, hour=20), sent=3, answered=3))
+    db_session.add_all(_wrote(user_id, goal_id, _last(3), sent=3, answered=0))
+
+    assert (await _actions(db_session, user_id, goal_id))["send_day"].day == "tuesday"
+
+
+async def test_offer_help_shows_only_when_help_gets_the_most_answers(db_session):
+    user_id = await make_user(db_session, "report-help@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    when = _last(2)
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=4, answered=3, ground=HELP))
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=5, answered=1, ground=PLACE))
+    # Two out of two is too few to call it the best reason.
+    school = [{"kind": "same_school", "yours": "x", "theirs": "x", "text": "t"}]
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=2, answered=2, ground=school))
+
+    action = (await _actions(db_session, user_id, goal_id))["offer_help"]
+    assert action.detail == "3 of 4 people you can help answered."
+
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=20, answered=20, ground=PLACE))
+    assert "offer_help" not in await _actions(db_session, user_id, goal_id)
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert result.totals.sub == "People answer most when you live in the same city."
+
+
+@pytest.mark.parametrize("place", [None, (4, 2), (4, 3)])
+async def test_help_is_not_called_best_without_a_worse_reason(db_session, place):
+    user_id = await make_user(db_session, "report-tie@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    when = _last(2)
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=8, answered=4, ground=HELP))
+    if place:
+        sent, answered = place
+        db_session.add_all(
+            _wrote(user_id, goal_id, when, sent=sent, answered=answered, ground=PLACE)
+        )
+
+    assert "offer_help" not in await _actions(db_session, user_id, goal_id)
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert "you can help them" not in result.totals.sub
+
+
+async def test_emails_sent_from_here_count_on_the_day_they_went_out(db_session):
+    user_id = await make_user(db_session, "report-sent@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    thursday, monday = _last(3), _last(0)
+    # Four were never marked by hand. One was, days after the email went out.
+    people = [_person(user_id, goal_id, name=f"T{i}") for i in range(4)]
+    people[0].contacted_at = thursday + timedelta(days=4)
+    for person in people[:3]:
+        person.replied_at = thursday + timedelta(days=5)
+    db_session.add_all(people)
+    db_session.add_all(_wrote(user_id, goal_id, monday, sent=4, answered=1))
+    await db_session.flush()
+    db_session.add_all([
+        OutreachDraft(user_id=user_id, goal_id=goal_id, person_id=p.id, channel="email",
+                      subject="Hi", body="Hello", sent_at=thursday)
+        for p in people
+    ])  # fmt: skip
+
+    action = (await _actions(db_session, user_id, goal_id))["send_day"]
+
+    assert action.day == "thursday"
+    assert action.detail.startswith("3 of 4 people you wrote to on a Thursday")
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert (result.totals.sent, result.totals.answered) == (8, 4)
+    assert [r.days for r in result.response_times[1:]] == [5, 5, 5]
+
+
+async def test_people_brought_back_are_no_longer_counted_as_left_out(db_session):
+    user_id = await make_user(db_session, "report-back@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    people = [_person(user_id, goal_id, name=f"Out {i}", outcome="wrong_person") for i in range(5)]
+    db_session.add_all(people)
+    await db_session.flush()
+    # Leaving someone out also writes to the log, which must not count them twice.
+    db_session.add_all([
+        PersonOutcome(person_id=p.id, user_id=user_id, goal_id=goal_id, outcome="wrong_person")
+        for p in people
+    ])  # fmt: skip
+
+    action = (await _actions(db_session, user_id, goal_id))["review_dismissed"]
+    assert action.detail.startswith("You left out 5 people")
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert [(r.reason, r.count) for r in result.left_out] == [("dismissed", 5)]
+
+    people[0].outcome = None
+    assert "review_dismissed" not in await _actions(db_session, user_id, goal_id)
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert [(r.reason, r.count) for r in result.left_out] == [("dismissed", 4)]
 
 
 async def test_the_report_leaves_out_people_that_belong_to_another_user(db_session):

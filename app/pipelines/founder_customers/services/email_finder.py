@@ -13,11 +13,14 @@ from typing import Literal
 
 import httpx
 
+from app.pipelines.founder_customers.schemas.facts import SocialLink
+from app.pipelines.founder_customers.services.page_facts import links_from
 from app.schemas.dossier import EmailStatus
 from app.services.connectors import apollo_enrichment, hunter
 from app.services.connectors.contact_match import ContactMatch
 from app.services.connectors.miss_cache import MissCache
 from app.services.email_trust import trust_rank
+from app.utils.domain import normalize_domain
 from app.utils.http_client import get_client
 
 logger = logging.getLogger(__name__)
@@ -78,6 +81,14 @@ class FoundEmail:
 
 
 @dataclass(frozen=True)
+class PersonFacts:
+    headline: str | None = None
+    place: str | None = None
+    photo_url: str | None = None
+    links: tuple[SocialLink, ...] = ()
+
+
+@dataclass(frozen=True)
 class Answer:
     """No email and not opted out: nobody knew the address. `complete` is
     False when a provider could not be asked, so "not found" is not certain."""
@@ -85,6 +96,8 @@ class Answer:
     email: FoundEmail | None = None
     opted_out: bool = False
     complete: bool = True
+    # Only from a match at the company asked about, never a namesake's.
+    person: PersonFacts | None = None
 
 
 @dataclass
@@ -99,6 +112,7 @@ class EmailFinder:
 
     async def find(self, *, name: str, company: str, domain: str) -> Answer:
         best: tuple[int, FoundEmail] | None = None
+        person: PersonFacts | None = None
         complete = True
         for provider, ask in PROVIDERS.items():
             credential = self.credentials.get(provider)
@@ -130,16 +144,17 @@ class EmailFinder:
                 logger.warning("founder emails: %s failed: %s", provider, type(exc).__name__)
                 complete = False
                 continue
+            person = person or _person_facts(match, domain)
             found = _usable(match, domain, provider)
             if found is None:
                 await _misses.add(miss)
                 continue
             if found.verified:
-                return Answer(email=found)
+                return Answer(email=found, person=person)
             rank = trust_rank(match.email_status if match else None)
             if best is None or rank > best[0]:
                 best = (rank, found)
-        return Answer(email=best[1] if best else None, complete=complete)
+        return Answer(email=best[1] if best else None, complete=complete, person=person)
 
 
 _misses = MissCache()
@@ -148,6 +163,22 @@ _misses = MissCache()
 def _miss_key(provider: Provider, credential: str, name: str, domain: str) -> str:
     account = hashlib.sha256(credential.encode()).hexdigest()[:16]
     return f"founder:{provider}:{account}:{domain}:{name.strip().casefold()}"
+
+
+def _same_company(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain) or domain.endswith("." + host)
+
+
+def _person_facts(match: ContactMatch | None, domain: str) -> PersonFacts | None:
+    if match is None:
+        return None
+    mailbox = (match.email or "").rpartition("@")[2].casefold()
+    employer = normalize_domain(match.employer_domain or "")
+    if not any(host and _same_company(host, domain) for host in (employer, mailbox)):
+        return None
+    urls = match.profile_urls or ([match.linkedin_url] if match.linkedin_url else [])
+    facts = PersonFacts(match.headline, match.place, match.photo_url, tuple(links_from(urls)))
+    return facts if facts != PersonFacts() else None
 
 
 def _usable(match: ContactMatch | None, domain: str, provider: Provider) -> FoundEmail | None:
@@ -160,9 +191,8 @@ def _usable(match: ContactMatch | None, domain: str, provider: Provider) -> Foun
         return None
     if local.casefold().startswith(_LOCKED_PREFIX) or host in _PRIVATE_MAILBOXES:
         return None
-    same_company = host == domain or host.endswith("." + domain) or domain.endswith("." + host)
     return FoundEmail(
         value=value,
-        verified=same_company and match.email_status == EmailStatus.verified,
+        verified=_same_company(host, domain) and match.email_status == EmailStatus.verified,
         provider=provider,
     )

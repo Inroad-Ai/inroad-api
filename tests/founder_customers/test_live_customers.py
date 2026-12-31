@@ -417,3 +417,21 @@ async def test_a_company_still_being_checked_is_never_saved(
     result = await _read(db_session, user_id, goal, run)
 
     assert [c.name for c in result.customers] == ["Docker Lahore"]
+
+
+def test_the_funding_and_tags_sourcing_read_reach_the_founder():
+    funding = {
+        "stage": "Series A",
+        "amount_usd": 12_000_000,
+        "reported_on": "2026-09-14",
+        "url": "https://news.example/acme",
+    }
+    body = _search_body(
+        "r1", "completed", customers=[{**FIRST, "funding": funding, "tags": ["SaaS"]}, SECOND]
+    )
+
+    first, second = founder_search.customers_of(SourcingCustomerSearch.model_validate(body))
+
+    assert first.model_dump(mode="json")["funding"] == funding
+    assert first.tags == ["SaaS"]
+    assert second.funding is None and second.tags == []

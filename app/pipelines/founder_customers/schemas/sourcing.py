@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.pipelines.founder_customers.schemas.facts import Funding
 from app.pipelines.founder_customers.schemas.founder import (
     Competitor,
     ContactPerson,
@@ -82,6 +83,8 @@ class SourcingFoundCustomer(BaseModel):
     phone: str | None = None
     contact: SourcingContactRoute = Field(default_factory=SourcingContactRoute)
     staff: int = 0
+    funding: Funding | None = None
+    tags: list[str] = Field(default_factory=list)
 
 
 class SourcingCustomerSearch(BaseModel):

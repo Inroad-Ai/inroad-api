@@ -205,7 +205,17 @@ async def test_a_person_research_found_can_be_written_to_once_the_goal_holds_the
         update(Person).where(Person.name == "Ana  Climate").values(email="ana@volt.example")
     )
     await db_session.commit()
+    db_session.add(_person(user, goal["id"], "Lost Mail", org="Volt Grid"))
+    await db_session.flush()
+    await db_session.execute(
+        update(Person)
+        .where(Person.name == "Lost Mail")
+        .values(email="lost@volt.example", email_status="bounced")
+    )
+    await db_session.commit()
     names = ["ana climate", "Two Same", "Turned Down", "Other Goal", "Not Held"]
+    # Two people share a name, and the organization says which one was found.
+    placed = [("Two Same", "Elsewhere"), ("Lost Mail", "Volt Grid"), ("Lost Mail", "Acme")]
 
     async def plan(*, user_id, goal_id) -> dict[str, Any]:
         found = {"quote": "Runs the grid team", "url": "https://volt.example/team"}
@@ -214,6 +224,7 @@ async def test_a_person_research_found_can_be_written_to_once_the_goal_holds_the
             "steps": [],
             "summary": "",
             "findings": [{**found, "kind": "person", "name": name} for name in names]
+            + [{**found, "kind": "person", "name": n, "org": org} for n, org in placed]
             + [{**found, "kind": "fact", "name": "Ana Climate wins a prize"}],
         }
 
@@ -226,9 +237,14 @@ async def test_a_person_research_found_can_be_written_to_once_the_goal_holds_the
     body = (await client.get(f"/api/goals/{goal['id']}/research", headers=_auth(user))).json()
 
     ana = await db_session.scalar(select(Person.id).where(Person.name == "Ana  Climate"))
+    elsewhere = await db_session.scalar(select(Person.id).where(Person.org_name == "Elsewhere"))
+    lost = await db_session.scalar(select(Person.id).where(Person.name == "Lost Mail"))
     assert [(f["person_id"], f["has_email"]) for f in body["findings"]] == [
         (str(ana), True),
-        *[(None, False)] * 5,
+        *[(None, False)] * 4,
+        (str(elsewhere), False),
+        (str(lost), False),
+        *[(None, False)] * 2,
     ]
 
 

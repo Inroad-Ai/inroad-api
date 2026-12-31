@@ -128,8 +128,9 @@ def _findings(found: list[dict[str, Any]], results: GoalResults) -> list[Finding
 async def _name_people(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, findings: list[FindingOut]
 ) -> None:
-    """Says which people found are already in the goal, so they can be written to. A name two
-    of the goal's people share could be either one, so it names nobody."""
+    """Says which people found are already in the goal, so they can be written to. Someone
+    of that name at another organization is not them, and a name two of the goal's people
+    share could be either one, so it names nobody."""
     found = [f for f in findings if f.kind == "person"]
     if not found:
         return
@@ -137,7 +138,11 @@ async def _name_people(
         db, user_id=user_id, goal_id=goal_id, names={gates.norm_name(f.name) for f in found}
     )
     for finding in found:
-        same = held.get(gates.norm_name(finding.name), [])
+        same = [
+            (person_id, has_email)
+            for person_id, has_email, org in held.get(gates.norm_name(finding.name), [])
+            if not gates.other_org(finding.org, org)
+        ]
         if len(same) == 1:
             finding.person_id, finding.has_email = same[0]
 

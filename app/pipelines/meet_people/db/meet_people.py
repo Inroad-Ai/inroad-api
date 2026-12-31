@@ -399,11 +399,16 @@ async def goal_people(
 
 async def people_by_name(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, names: set[str]
-) -> dict[str, list[tuple[UUID, bool]]]:
-    """(id, has an email) of the goal's people with these names, by name in small letters.
-    Anyone the user turned down is left out."""
+) -> dict[str, list[tuple[UUID, bool, str | None]]]:
+    """(id, has an email that works, organization) of the goal's people with these names, by
+    name in small letters. Anyone the user turned down is left out."""
+    can_write = and_(
+        Person.email.is_not(None),
+        Person.email_status.is_distinct_from("bounced"),
+        Person.outcome.is_distinct_from("bounced"),
+    )
     rows = await db.execute(
-        select(Person.name, Person.id, Person.email.is_not(None)).where(
+        select(Person.name, Person.id, can_write, Person.org_name).where(
             Person.user_id == user_id,
             Person.goal_id == goal_id,
             func.lower(func.regexp_replace(func.btrim(Person.name), r"\s+", " ", "g")).in_(names),
@@ -411,9 +416,9 @@ async def people_by_name(
             Person.stage != "closed",
         )
     )
-    held: dict[str, list[tuple[UUID, bool]]] = {}
-    for name, person_id, has_email in rows.all():
-        held.setdefault(" ".join(name.lower().split()), []).append((person_id, has_email))
+    held: dict[str, list[tuple[UUID, bool, str | None]]] = {}
+    for name, person_id, has_email, org in rows.all():
+        held.setdefault(" ".join(name.lower().split()), []).append((person_id, has_email, org))
     return held
 
 

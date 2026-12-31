@@ -150,7 +150,7 @@ async def test_the_models_list_offers_only_working_models(monkeypatch):
         "default": "gpt-6-luna",
     }
     assert providers["groq"]["models"] == ["platform-groq-model"]
-    assert set(providers) == {"openai", "groq", "modelscope", "gemini"}
+    assert set(providers) == {"openai", "groq", "modelscope", "gemini", "xai", "claude"}
 
 
 async def test_the_migration_moves_saved_openai_choices_to_luna(test_database_url):

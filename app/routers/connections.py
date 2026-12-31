@@ -114,7 +114,7 @@ async def oauth_callback(
 ) -> RedirectResponse:
     """No Authorization header on this request - it's the provider
     redirecting the user's browser, not a fetch - so state is what says
-    which Inroad user this is for (see services/connectors/oauth.py)."""
+    which IntroLee user this is for (see services/connectors/oauth.py)."""
     return_to = connections_service.oauth_return_to(state, provider=provider)
     return_page = _RETURN_PAGES.get(return_to or "", _RETURN_PAGES["integrations"])
     # Back to the site the person connected from: sign-ins are per site.

@@ -1,3 +1,3 @@
-"""Inroad API."""
+"""IntroLee API."""
 
 __version__ = "1.0.0"

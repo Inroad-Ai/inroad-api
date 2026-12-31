@@ -1,4 +1,5 @@
-"""AI 3: one model call checks each person against what the user asked for:
+"""AI 3: the model checks each person against what the user asked for, in up to
+three calls side by side, so the first scores do not wait for the last. It checks
 their role, their field, their place and whether their own words relate to why
 the user wants to meet (subject). Each check is match, partial,
 unknown or no, with the person's own words that show it. Code turns the
@@ -8,9 +9,12 @@ words, with the same points and the same cutoff."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +29,8 @@ from app.pipelines.meet_people.services.team_pages import title_fits
 logger = logging.getLogger(__name__)
 
 MAX_SCORED = 25
+# People in one model call: 25 people take three calls, up to nine take one.
+GROUP_SIZE = 9
 MIN_FIT = 60
 # When nobody reaches MIN_FIT, people whose role fits still show, at their real score.
 CLOSEST_MIN_FIT = 40
@@ -41,6 +47,9 @@ MAX_EVIDENCE = 120
 MAX_CONTEXT = 400
 NOT_STATED = "not stated"
 FALLBACK_NOTE = "People were ranked by their titles, because the scoring model was unavailable."
+PARTLY_FALLBACK_NOTE = (
+    "Some people were ranked by their titles, because the scoring model did not answer for them."
+)
 CRITERIA = ("role", "field", "place", "subject")
 # Points per check. A check the user gave nothing for (no place, no topics)
 # is skipped and its points are shared across the others in proportion. A page
@@ -381,14 +390,15 @@ def _is_filler(theirs: str) -> bool:
     return len(words) <= 1 and words[0].lower() in _FILLER_TOPICS if words else True
 
 
-def _drop_repeated_reasons(batch: list[Candidate]) -> None:
+def _count_reasons(people: list[Candidate], counts: Counter[str]) -> None:
+    counts.update(_norm_theirs(g.theirs) for person in people for g in person.common_ground)
+
+
+def _drop_repeated_reasons(people: list[Candidate], counts: Counter[str]) -> None:
     """Remove reasons the model handed out to too many people in one run, and
-    one-word filler topics. A repeated reason is a template, not a shared fact."""
-    counts: Counter[str] = Counter()
-    for person in batch:
-        for ground in person.common_ground:
-            counts[_norm_theirs(ground.theirs)] += 1
-    for person in batch:
+    one-word filler topics. A repeated reason is a template, not a shared fact.
+    `counts` holds what every call so far gave, before anything was removed."""
+    for person in people:
         person.common_ground = [
             g
             for g in person.common_ground
@@ -398,6 +408,85 @@ def _drop_repeated_reasons(batch: list[Candidate]) -> None:
 
 def _norm_theirs(theirs: str) -> str:
     return " ".join(theirs.casefold().split())
+
+
+def _groups(batch: list[Candidate]) -> list[list[Candidate]]:
+    """The people in even groups of at most GROUP_SIZE, in the same order."""
+    calls = -(-len(batch) // GROUP_SIZE)
+    if calls <= 1:
+        return [batch] if batch else []
+    size, extra = divmod(len(batch), calls)
+    groups, start = [], 0
+    for i in range(calls):
+        end = start + size + (1 if i < extra else 0)
+        groups.append(batch[start:end])
+        start = end
+    return groups
+
+
+def _apply(
+    group: list[Candidate],
+    answer: Scores | None,
+    intent: MeetPeopleIntent,
+    plan: SourcingPlan | None,
+    me: ProfileFacts,
+    active: list[str],
+) -> None:
+    """Puts one call's answer on its people. Whom it left out gets code's checks."""
+    by_number = {s.n: s for s in answer.people} if answer else {}
+    for n, person in enumerate(group, start=1):
+        given = by_number.get(n)
+        # Always run the code-built reasons so place, school and skill matches
+        # show up even when the model missed them. The model's pairs come first;
+        # a code pair is added only when its `theirs` is new.
+        from_model = (
+            common_ground.checked(given.common_ground, person, me) if given is not None else []
+        )
+        from_code = common_ground.from_code(person, me, plan)
+        seen = {_norm_theirs(g.theirs) for g in from_model}
+        extra = [g for g in from_code if _norm_theirs(g.theirs) not in seen]
+        person.common_ground = (from_model + extra)[: common_ground.MAX_COMMON]
+        if given is None:
+            checks = code_checks(person, intent, plan)
+            person.why = _quote(person)[:MAX_WHY]
+        else:
+            checks = {c: checked(getattr(given, c), person) for c in CRITERIA}
+            person.why = checked_why(given.why, person)
+        person.fit, person.fit_breakdown = fit_from(checks, active)
+
+
+def _cap_without_reason(people: list[Candidate], me: ProfileFacts) -> None:
+    """A person with no real reason to meet never tops the list on role + field
+    alone. When `me` is empty, common ground cannot be found for anybody, so
+    the cap would punish every person, and we skip it."""
+    for person in people:
+        if me and not person.common_ground and (person.fit or 0) > FIT_WITHOUT_REASON_CAP:
+            person.fit = FIT_WITHOUT_REASON_CAP
+
+
+class _Sorted(NamedTuple):
+    kept: list[Candidate]
+    closest: list[Candidate]
+    dropped: list[Candidate]
+
+
+def _sort_out(people: list[Candidate], keep_all: bool) -> _Sorted:
+    result = _Sorted([], [], [])
+    for person in people:
+        role = next(c.result for c in person.fit_breakdown if c.criterion == "role")
+        fit = person.fit or 0
+        # The reason to meet never makes up for the wrong role.
+        if keep_all or (fit >= MIN_FIT and role != "no"):
+            result.kept.append(person)
+        elif role in ("match", "partial") and fit >= CLOSEST_MIN_FIT:
+            result.closest.append(person)
+        else:
+            result.dropped.append(person)
+    return result
+
+
+# Told after each call but the last: whom the finished calls kept, and who still waits.
+OnChecked = Callable[[list[Candidate], list[Candidate]], Awaitable[None]]
 
 
 async def score(
@@ -410,6 +499,7 @@ async def score(
     keep_all: bool = False,
     me: ProfileFacts | None = None,
     near: list[Candidate] | None = None,
+    on_checked: OnChecked | None = None,
 ) -> list[Candidate]:
     """The best 25 by code's checks are scored; best first, only fits of 60 or more.
     When nobody reaches 60, up to 5 people whose role fits and whose fit is 40 or
@@ -420,54 +510,50 @@ async def score(
     if len(people) > MAX_SCORED:
         removed["over_limit"] += len(people) - MAX_SCORED
     me = me or ProfileFacts()
-    answer = await _ask(llm, intent, batch, plan, me) if llm is not None and batch else None
-    if answer is None and batch:
-        notes.append(FALLBACK_NOTE)
-    by_number = {s.n: s for s in answer.people} if answer else {}
-    for n, person in enumerate(batch, start=1):
-        given = by_number.get(n)
-        # Always run the code-built reasons so place, school and skill matches
-        # show up even when the model missed them. The model's pairs come first;
-        # a code pair is added only when its `theirs` is new.
-        from_model = (
-            common_ground.checked(given.common_ground, person, me) if given is not None else []
+    groups = _groups(batch) if llm is not None else ([batch] if batch else [])
+
+    async def ask(group: list[Candidate]) -> tuple[list[Candidate], Scores | None]:
+        return group, await _ask(llm, intent, group, plan, me) if llm is not None else None
+
+    scored: list[Candidate] = []
+    reasons: Counter[str] = Counter()
+    unanswered = 0
+    calls = [asyncio.create_task(ask(group)) for group in groups]
+    try:
+        for done, call in enumerate(asyncio.as_completed(calls), start=1):
+            group, answer = await call
+            unanswered += answer is None
+            _apply(group, answer, intent, plan, me, active)
+            _count_reasons(group, reasons)
+            scored += group
+            _drop_repeated_reasons(scored, reasons)
+            _cap_without_reason(scored, me)
+            if on_checked is not None and done < len(calls):
+                so_far = _sort_out(scored, keep_all)
+                finished = {id(p) for p in scored}
+                # Whether the closest people stay is only known at the end.
+                waiting = so_far.closest + [p for p in batch if id(p) not in finished]
+                await on_checked(so_far.kept, waiting)
+    finally:
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
+    if unanswered:
+        notes.append(FALLBACK_NOTE if unanswered == len(calls) else PARTLY_FALLBACK_NOTE)
+
+    # In the order of `batch`, so the result never depends on which call ended first.
+    kept, closest, dropped = _sort_out(batch, keep_all)
+    for person in closest + dropped:
+        logger.info(
+            "meet people low fit",
+            extra={
+                "extra_fields": {
+                    "fit": person.fit,
+                    **{c.criterion: c.result for c in person.fit_breakdown},
+                }
+            },
         )
-        from_code = common_ground.from_code(person, me, plan)
-        seen = {_norm_theirs(g.theirs) for g in from_model}
-        extra = [g for g in from_code if _norm_theirs(g.theirs) not in seen]
-        person.common_ground = (from_model + extra)[: common_ground.MAX_COMMON]
-    _drop_repeated_reasons(batch)
-    kept: list[Candidate] = []
-    closest: list[Candidate] = []
-    for n, person in enumerate(batch, start=1):
-        given = by_number.get(n)
-        if given is None:
-            checks = code_checks(person, intent, plan)
-            person.why = _quote(person)[:MAX_WHY]
-        else:
-            checks = {c: checked(getattr(given, c), person) for c in CRITERIA}
-            person.why = checked_why(given.why, person)
-        person.fit, person.fit_breakdown = fit_from(checks, active)
-        # A person with no real reason to meet never tops the list on role + field
-        # alone. When `me` is empty, common ground cannot be found for anybody, so
-        # the cap would punish every person, and we skip it.
-        if me and not person.common_ground and person.fit > FIT_WITHOUT_REASON_CAP:
-            person.fit = FIT_WITHOUT_REASON_CAP
-        # The reason to meet never makes up for the wrong role.
-        wrong_role = checks["role"].result == "no"
-        if (person.fit < MIN_FIT or wrong_role) and not keep_all:
-            logger.info(
-                "meet people low fit",
-                extra={
-                    "extra_fields": {"fit": person.fit, **{c: checks[c].result for c in CRITERIA}}
-                },
-            )
-            if checks["role"].result in ("match", "partial") and person.fit >= CLOSEST_MIN_FIT:
-                closest.append(person)
-            else:
-                removed["low_fit"] += 1
-            continue
-        kept.append(person)
+    removed["low_fit"] += len(dropped)
     if not kept and closest:
         closest.sort(key=lambda p: -(p.fit or 0))
         removed["low_fit"] += max(0, len(closest) - MAX_CLOSEST)

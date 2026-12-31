@@ -177,7 +177,8 @@ class MeetPreviewPerson(BaseModel):
     shared: str | None = None
     # False means not known, never "no".
     open_to_talk: bool = False
-    # The full check is done: `fit` is the final score and they stay.
+    # The full check is done and they stay. While others are still checked, `fit` can
+    # only drop to 79, when their one reason turns out to be given to everybody.
     checked: bool = False
 
 

@@ -44,12 +44,26 @@ def build(
     """People kept in earlier rounds and this round's, each name once. With an
     `intent` each gets a first score from code, no model call, best first."""
     seen: set[str] = set()
-    shown: list[MeetPreviewPerson] = []
+    named: list[Candidate] = []
     for person in [*kept, *people_search.as_candidates(found)]:
         key = person.name.casefold()
         if key in seen or _hidden(person, known or [], leave_out_titles or []):
             continue
         seen.add(key)
+        named.append(person)
+    return first_scores(named, intent=intent, plan=plan, me=me)
+
+
+def first_scores(
+    people: list[Candidate],
+    *,
+    intent: MeetPeopleIntent | None = None,
+    plan: SourcingPlan | None = None,
+    me: ProfileFacts | None = None,
+) -> list[MeetPreviewPerson]:
+    """People the model has not checked yet, with a score from code alone."""
+    shown: list[MeetPreviewPerson] = []
+    for person in people:
         shared = common_ground.from_code(person, me, plan) if me else []
         shown.append(
             MeetPreviewPerson(
@@ -67,7 +81,8 @@ def build(
 
 
 def checked(people: list[Candidate]) -> list[MeetPreviewPerson]:
-    """Whom the full check kept, in the order given, while emails are looked up."""
+    """Whom the full check kept, in the order given, while the others are checked and
+    emails are looked up."""
     return [
         MeetPreviewPerson(
             name=person.name,

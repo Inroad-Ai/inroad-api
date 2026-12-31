@@ -8,6 +8,7 @@ from app.core.llm.gemini_provider import GeminiProvider
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
 from app.core.llm.openai_provider import OpenAIProvider
+from app.core.llm.xai_provider import XaiProvider
 from app.core.settings import OPENAI_MODELS, settings
 
 _PROVIDERS = {
@@ -16,6 +17,7 @@ _PROVIDERS = {
     "openai": OpenAIProvider,
     "gemini": GeminiProvider,
     "claude": ClaudeProvider,
+    "xai": XaiProvider,
 }
 
 
@@ -38,13 +40,14 @@ def get_resume_parse_llm_provider() -> BaseLLMProvider:
     return _platform_provider(settings.resume_parse_llm_provider, "RESUME_PARSE_LLM_PROVIDER")
 
 
-# Providers a user may bring their own key for. A subset of _PROVIDERS:
-# claude has no per-user path yet, so it isn't offered for assignment.
+# Providers a user may bring their own key for, in the order they are listed.
 _USER_KEY_PROVIDERS = {
     "openai": OpenAIProvider,
     "groq": GroqProvider,
     "modelscope": ModelScopeProvider,
     "gemini": GeminiProvider,
+    "xai": XaiProvider,
+    "claude": ClaudeProvider,
 }
 
 
@@ -56,6 +59,8 @@ def default_model_for(provider: str) -> str:
         "groq": settings.groq_model,
         "modelscope": settings.modelscope_model,
         "gemini": settings.gemini_model,
+        "xai": settings.xai_model,
+        "claude": settings.claude_model,
     }[provider]
 
 

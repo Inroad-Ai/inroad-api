@@ -19,6 +19,7 @@ from app.core.llm.base import (
     LLMUserKeyRejectedError,
     LLMUserRequestRejectedError,
 )
+from app.core.llm.claude_provider import ClaudeProvider
 from app.core.llm.gemini_provider import GeminiProvider
 from app.core.llm.groq_provider import GroqProvider
 from app.core.llm.modelscope_provider import ModelScopeProvider
@@ -28,6 +29,7 @@ from app.core.llm.provider import (
     build_llm_provider,
     get_resume_parse_llm_provider,
 )
+from app.core.llm.xai_provider import XaiProvider
 from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
 from app.services import llm_resolver
@@ -89,6 +91,11 @@ async def test_build_llm_provider_dispatches_on_name():
     assert isinstance(
         build_llm_provider(provider="modelscope", api_key="k", model="m"), ModelScopeProvider
     )
+    assert isinstance(build_llm_provider(provider="xai", api_key="k", model="m"), XaiProvider)
+    # conftest blanks the platform key: this one was built with the user's.
+    claude = build_llm_provider(provider="claude", api_key="sk-user", model="m")
+    assert isinstance(claude, ClaudeProvider)
+    assert claude._client.api_key == "sk-user"
 
 
 async def test_build_llm_provider_rejects_an_unknown_name():

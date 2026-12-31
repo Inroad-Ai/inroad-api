@@ -113,6 +113,7 @@ def no_paid_providers(monkeypatch):
         "claude_api_key",
         "modelscope_api_key",
         "groq_api_key",
+        "xai_api_key",
         "apollo_client_secret",
         "google_client_secret",
         "gmail_refresh_token",

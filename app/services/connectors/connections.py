@@ -40,6 +40,8 @@ _VALIDATORS = {
     "groq": llm_keys.validate_groq,
     "modelscope": llm_keys.validate_modelscope,
     "gemini": llm_keys.validate_gemini,
+    "xai": llm_keys.validate_xai,
+    "claude": llm_keys.validate_claude,
 }
 
 # Every module here exposes the same four functions the flow needs, so the

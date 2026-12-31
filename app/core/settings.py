@@ -323,7 +323,7 @@ class Settings(BaseSettings):
     apollo_client_secret: str = ""
     apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"
 
-    # openai | modelscope | groq | gemini | claude
+    # openai | modelscope | groq | gemini | claude | xai
     llm_provider: str = "modelscope"
     # Resume parsing always runs on the platform key, never a user's own, on
     # this provider (it gave the best parses). Needs that provider's key set.
@@ -366,6 +366,10 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    # Grok, made by xAI. Not Groq above, which is another company.
+    xai_api_key: str = ""
+    xai_model: str = "grok-4.20-non-reasoning"
 
     @model_validator(mode="after")
     def _openai_model_is_supported(self) -> Settings:

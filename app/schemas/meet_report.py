@@ -5,8 +5,11 @@ tile with no data falls back to an empty list the frontend reads quietly."""
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+Weekday = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
 class ReportTotals(BaseModel):
@@ -55,7 +58,7 @@ class ReportLeftOut(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    reason: str  # wrong_person, bounced, no_reply, dismissed
+    reason: str  # dismissed, bounced, no_reply
     label: str  # Product-voice words.
     count: int = Field(ge=0)
 
@@ -65,10 +68,11 @@ class ReportAction(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: str  # offer_help, ask_intro, send_tuesdays, review_dismissed
+    kind: Literal["offer_help", "send_day", "review_dismissed"]
     title: str
     detail: str
     button_text: str
+    day: Weekday | None = Field(default=None, description="Set for send_day: the day to send on.")
 
 
 class MeetReport(BaseModel):

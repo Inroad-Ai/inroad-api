@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
+from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
 from app.models.person_outcome import PersonOutcome
 from app.models.user_settings import UserSettings
@@ -130,18 +131,18 @@ async def test_left_out_counts_dismissed_people_and_each_outcome(db_session):
     user_id = await make_user(db_session, "report-left@example.com")
     goal = await meet_goal(db_session, user_id)
     goal_id = goal.id
-    now = datetime.now(UTC)
-    d1 = _person(user_id, goal_id, name="D1", stage="closed")
-    d2 = _person(user_id, goal_id, name="D2", stage="closed")
-    live = _person(user_id, goal_id, name="Live", contacted_at=now - timedelta(days=3))
-    db_session.add_all([d1, d2, live])
-    await db_session.flush()
+    quiet = _person(user_id, goal_id, name="Quiet", outcome="no_reply")
     db_session.add_all([
-        PersonOutcome(person_id=live.id, user_id=user_id, goal_id=goal_id,
-                      outcome="bounced", created_at=now - timedelta(days=2)),
-        PersonOutcome(person_id=live.id, user_id=user_id, goal_id=goal_id,
-                      outcome="no_reply", created_at=now - timedelta(days=1)),
+        _person(user_id, goal_id, name="D1", stage="closed"),
+        _person(user_id, goal_id, name="D2", outcome="wrong_person"),
+        _person(user_id, goal_id, name="Gone", outcome="bounced"),
+        quiet,
     ])  # fmt: skip
+    await db_session.flush()
+    # Marked as something else before: the log keeps it, the person counts once.
+    db_session.add(
+        PersonOutcome(person_id=quiet.id, user_id=user_id, goal_id=goal_id, outcome="bounced")
+    )
     await db_session.flush()
 
     result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
@@ -241,6 +242,50 @@ async def test_offer_help_shows_only_when_help_gets_the_most_answers(db_session)
     assert "offer_help" not in await _actions(db_session, user_id, goal_id)
     result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
     assert result.totals.sub == "People answer most when you live in the same city."
+
+
+@pytest.mark.parametrize("place", [None, (4, 2), (4, 3)])
+async def test_help_is_not_called_best_without_a_worse_reason(db_session, place):
+    user_id = await make_user(db_session, "report-tie@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    when = _last(2)
+    db_session.add_all(_wrote(user_id, goal_id, when, sent=8, answered=4, ground=HELP))
+    if place:
+        sent, answered = place
+        db_session.add_all(
+            _wrote(user_id, goal_id, when, sent=sent, answered=answered, ground=PLACE)
+        )
+
+    assert "offer_help" not in await _actions(db_session, user_id, goal_id)
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert "you can help them" not in result.totals.sub
+
+
+async def test_emails_sent_from_here_count_on_the_day_they_went_out(db_session):
+    user_id = await make_user(db_session, "report-sent@example.com")
+    goal_id = (await meet_goal(db_session, user_id)).id
+    thursday, monday = _last(3), _last(0)
+    # Four were never marked by hand. One was, days after the email went out.
+    people = [_person(user_id, goal_id, name=f"T{i}") for i in range(4)]
+    people[0].contacted_at = thursday + timedelta(days=4)
+    for person in people[:3]:
+        person.replied_at = thursday + timedelta(days=5)
+    db_session.add_all(people)
+    db_session.add_all(_wrote(user_id, goal_id, monday, sent=4, answered=1))
+    await db_session.flush()
+    db_session.add_all([
+        OutreachDraft(user_id=user_id, goal_id=goal_id, person_id=p.id, channel="email",
+                      subject="Hi", body="Hello", sent_at=thursday)
+        for p in people
+    ])  # fmt: skip
+
+    action = (await _actions(db_session, user_id, goal_id))["send_day"]
+
+    assert action.day == "thursday"
+    assert action.detail.startswith("3 of 4 people you wrote to on a Thursday")
+    result = await meet_report.report(db_session, user_id=user_id, goal_id=goal_id)
+    assert (result.totals.sent, result.totals.answered) == (8, 4)
+    assert [r.days for r in result.response_times[1:]] == [5, 5, 5]
 
 
 async def test_people_brought_back_are_no_longer_counted_as_left_out(db_session):

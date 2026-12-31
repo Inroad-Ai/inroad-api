@@ -1,7 +1,7 @@
 """Meet people report: counts per week, what drives answers, how long people
-take to answer, who was left out, and what to do next. Reads only from
-`people` and `person_outcomes`; keeps queries bounded by `user_id` and
-`goal_id`, and never leaves the 90-day window the dashboard shows."""
+take to answer, who was left out, and what to do next. Reads only `people`
+and when their first message went out; keeps queries bounded by `user_id`
+and `goal_id`, and never leaves the 90-day window the dashboard shows."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import settings as settings_db
 from app.models.person import Person
-from app.models.person_outcome import PersonOutcome
+from app.pipelines.meet_people.db import meetings as meetings_db
 from app.schemas.meet_report import (
     MeetReport,
     ReportAction,
@@ -52,6 +52,9 @@ HEADLINES: dict[str, str] = {
     "same_work": "you do the same work",
     "you_can_help": "you can help them",
 }
+
+# When each person was first written to. Nobody else is in it.
+Wrote = dict[UUID, datetime]
 
 LEFT_OUT_LABELS: dict[str, str] = {
     "bounced": "Email bounced",
@@ -90,12 +93,12 @@ def _kind_of(ground: Any) -> str | None:
     return None
 
 
-def _reasons_working(people: list[Person]) -> list[ReportReason]:
+def _reasons_working(people: list[Person], wrote: Wrote) -> list[ReportReason]:
     """For every common-ground kind: how often it was sent, how often that answered."""
     sent: Counter[str] = Counter()
     answered: Counter[str] = Counter()
     for person in people:
-        if person.contacted_at is None:
+        if person.id not in wrote:
             continue
         kinds = {_kind_of(g) for g in (person.common_ground or [])} - {None}
         for kind in kinds:
@@ -115,13 +118,13 @@ def _reasons_working(people: list[Person]) -> list[ReportReason]:
     ]
 
 
-def _response_times(people: list[Person]) -> list[ReportResponseTime]:
+def _response_times(people: list[Person], wrote: Wrote) -> list[ReportResponseTime]:
     """Hours or days between first contact and the reply, per answered person."""
     rows: list[ReportResponseTime] = []
     for person in people:
-        if person.contacted_at is None or person.replied_at is None:
+        if person.id not in wrote or person.replied_at is None:
             continue
-        gap = person.replied_at - person.contacted_at
+        gap = person.replied_at - wrote[person.id]
         days = max(0, gap.days)
         rows.append(ReportResponseTime(person_name=person.name, days=days))
     rows.sort(key=lambda r: r.days)
@@ -133,16 +136,15 @@ def _turned_down(person: Person) -> bool:
     return person.outcome == "wrong_person"
 
 
-def _left_out(people: list[Person], outcomes: list[PersonOutcome]) -> list[ReportLeftOut]:
-    """Why people are out of the pipeline: a per-reason count, biggest first."""
+def _left_out(people: list[Person]) -> list[ReportLeftOut]:
+    """Why people are out of the pipeline: a per-reason count, biggest first. Each
+    person counts once, as they are now, whatever they were marked as before."""
     counts: Counter[str] = Counter()
     for person in people:
         if _turned_down(person) or person.stage == "closed":
             counts["dismissed"] += 1
-    for outcome in outcomes:
-        # The log keeps a turned down person after the user brings them back.
-        if outcome.outcome != "wrong_person":
-            counts[outcome.outcome] += 1
+        elif person.outcome:
+            counts[person.outcome] += 1
     rows = sorted(counts.items(), key=lambda row: (-row[1], row[0]))
     return [
         ReportLeftOut(
@@ -156,21 +158,26 @@ def _left_out(people: list[Person], outcomes: list[PersonOutcome]) -> list[Repor
 
 
 def _best_reason(reasons: list[ReportReason]) -> ReportReason | None:
-    """The reason with the highest share of answers, among those tried often
-    enough to compare; the most used one on a tie."""
-    enough = [r for r in reasons if r.answered > 0 and r.sent >= MIN_SENT]
-    return max(enough, key=lambda r: (r.answered / r.sent, r.sent), default=None)
+    """The reason that got a higher share of answers than every other one, among
+    those tried often enough to compare. None on a tie or with nothing to compare."""
+    enough = sorted(
+        (r for r in reasons if r.sent >= MIN_SENT), key=lambda r: r.answered / r.sent, reverse=True
+    )
+    if len(enough) < 2:
+        return None
+    best, second = enough[:2]
+    return best if best.answered / best.sent > second.answered / second.sent else None
 
 
-def _best_day(people: list[Person], zone: tzinfo) -> tuple[int, str] | None:
+def _best_day(people: list[Person], wrote: Wrote, zone: tzinfo) -> tuple[int, str] | None:
     """The weekday that got a higher share of answers than the other days, and
     the counts that show it. None when there is too little to compare."""
     sent: Counter[int] = Counter()
     answered: Counter[int] = Counter()
     for person in people:
-        if person.contacted_at is None:
+        if person.id not in wrote:
             continue
-        day = person.contacted_at.astimezone(zone).weekday()
+        day = wrote[person.id].astimezone(zone).weekday()
         sent[day] += 1
         answered[day] += person.replied_at is not None
     enough = [d for d in sent if sent[d] >= MIN_SENT and answered[d] >= MIN_ANSWERED]
@@ -200,7 +207,9 @@ def _headline(sent: int, answered: int, reasons: list[ReportReason]) -> str:
     return f"People answer most when {HEADLINES[top.kind]}."
 
 
-def _actions(people: list[Person], reasons: list[ReportReason], zone: tzinfo) -> list[ReportAction]:
+def _actions(
+    people: list[Person], wrote: Wrote, reasons: list[ReportReason], zone: tzinfo
+) -> list[ReportAction]:
     """Product-voice cards under the charts. Only ones the data supports."""
     out: list[ReportAction] = []
     top = _best_reason(reasons)
@@ -213,7 +222,7 @@ def _actions(people: list[Person], reasons: list[ReportReason], zone: tzinfo) ->
                 button_text="Show who I can help",
             )
         )
-    best_day = _best_day(people, zone)
+    best_day = _best_day(people, wrote, zone)
     if best_day:
         day = WEEKDAYS[best_day[0]]
         out.append(
@@ -241,6 +250,13 @@ def _actions(people: list[Person], reasons: list[ReportReason], zone: tzinfo) ->
     return out
 
 
+async def _wrote(db: AsyncSession, *, user_id: UUID, people: list[Person]) -> Wrote:
+    """When each person was first written to: sent from here, or marked by hand."""
+    sent = await meetings_db.first_sends(db, user_id=user_id, person_ids=[p.id for p in people])
+    times = {p.id: [t for t in (sent.get(p.id), p.contacted_at) if t] for p in people}
+    return {person_id: min(known) for person_id, known in times.items() if known}
+
+
 async def _zone(db: AsyncSession, user_id: UUID) -> tzinfo:
     """The user's own time zone, so a late send counts on the day it was for them."""
     row = await settings_db.get_settings_by_user_id(db, user_id=user_id)
@@ -266,19 +282,12 @@ async def report(
         )
     )
     people = list(people_rows.scalars().all())
-    outcome_rows = await db.execute(
-        select(PersonOutcome).where(
-            PersonOutcome.user_id == user_id,
-            PersonOutcome.goal_id == goal_id,
-            PersonOutcome.created_at >= window_start,
-        )
-    )
-    outcomes = list(outcome_rows.scalars().all())
+    wrote = await _wrote(db, user_id=user_id, people=people)
 
-    sent_dates = [p.contacted_at.date() for p in people if p.contacted_at is not None]
+    sent_dates = [when.date() for when in wrote.values()]
     answered_dates = [p.replied_at.date() for p in people if p.replied_at is not None]
-    reasons = _reasons_working(people)
-    left_out = _left_out(people, outcomes)
+    reasons = _reasons_working(people, wrote)
+    left_out = _left_out(people)
 
     totals = ReportTotals(
         sent=len(sent_dates),
@@ -289,7 +298,7 @@ async def report(
         totals=totals,
         weekly=_weekly_buckets(sent_dates, answered_dates),
         reasons_working=reasons,
-        response_times=_response_times(people),
+        response_times=_response_times(people, wrote),
         left_out=left_out,
-        actions=_actions(people, reasons, await _zone(db, user_id)),
+        actions=_actions(people, wrote, reasons, await _zone(db, user_id)),
     )

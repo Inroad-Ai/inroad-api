@@ -42,6 +42,22 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
     profile = await profiles_db.get_profile_by_user_id(state.db, user_id=state.user_id)
     near: list[Candidate] = []
     me = common_ground.profile_facts(profile)
+    # The user's weights set the order, so their top people get the email lookups.
+    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
+
+    def in_order(people: list[Candidate]) -> list[Candidate]:
+        for person in people:
+            person.rank = rules.rank_checks(person)
+        return sorted(people, key=lambda p: (-(p.rank or 0), -(p.fit or 0)))
+
+    async def show(kept: list[Candidate], waiting: list[Candidate]) -> None:
+        # Nobody checked yet reads the same as before, so the page keeps its first list.
+        if kept:
+            shown = preview.checked(in_order(kept)) + preview.first_scores(
+                waiting, intent=state.intent, plan=state.plan, me=me
+            )
+            await preview.store(state.redis, state.pipeline_run_id, shown)
+
     try:
         people = await scoring.score(
             resolved.provider if resolved else None,
@@ -54,15 +70,12 @@ async def score(state: MeetPeopleState) -> dict[str, Any]:
             keep_all=state.stop == "keep",
             me=me,
             near=near,
+            on_checked=show,
         )
     finally:
         if resolved is not None:
             await resolved.aclose()
-    # The user's weights set the order, so their top people get the email lookups.
-    rules = await choosing.rules(state.db, user_id=state.user_id, goal_id=state.goal_id)
-    for person in people:
-        person.rank = rules.rank_checks(person)
-    people.sort(key=lambda p: (-(p.rank or 0), -(p.fit or 0)))
+    people = in_order(people)
     await preview.store(state.redis, state.pipeline_run_id, preview.checked(people))
     missed = just_missed.pick(
         state.missed + [NearMiss(reason=just_missed.CLOSE, person=p) for p in near],

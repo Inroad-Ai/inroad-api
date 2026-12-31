@@ -140,12 +140,14 @@ async def test_the_research_of_a_goal_is_its_plan_next_steps_and_results(
     assert stranger.status_code == 404
 
 
-async def test_what_research_found_is_shown_once_with_a_link_that_is_safe(
+async def test_what_research_found_is_shown_with_a_link_that_is_safe(
     client, db_session, agents, monkeypatch
 ):
     user = await make_user(db_session, "findings@journeys.test")
     goal = await _make_goal(client, user)
     found = {"kind": "fact", "name": "Harbour Hospital sponsors nurses", "quote": "We sponsor"}
+    # Among the results too, and still where it was while the research ran.
+    listed = {"kind": "company", "name": "Listed Ltd", "quote": "q", "url": "https://l.example/"}
 
     async def plan(*, user_id, goal_id) -> dict[str, Any]:
         return {
@@ -155,8 +157,7 @@ async def test_what_research_found_is_shown_once_with_a_link_that_is_safe(
             "findings": [
                 {**found, "url": "https://harbour.example/visas", "why": "You need a sponsor"},
                 {**found, "name": "Bad link", "url": "javascript:alert(1)"},
-                # Already listed with the results.
-                {**found, "kind": "company", "name": "Listed Ltd", "url": "https://l.example/"},
+                {**listed, "domain": "listed.example", "industry": "Healthcare"},
             ],
         }
 
@@ -177,9 +178,21 @@ async def test_what_research_found_is_shown_once_with_a_link_that_is_safe(
             "why": "You need a sponsor",
             "title": None,
             "org": None,
+            "domain": None,
+            "industry": None,
             "person_id": None,
             "has_email": False,
-        }
+        },
+        {
+            **listed,
+            "why": None,
+            "title": None,
+            "org": None,
+            "domain": "listed.example",
+            "industry": "Healthcare",
+            "person_id": None,
+            "has_email": False,
+        },
     ]
 
 

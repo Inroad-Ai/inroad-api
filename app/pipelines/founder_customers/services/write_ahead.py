@@ -1,5 +1,5 @@
-"""When a search is saved, the first message to its best few customers is
-written ahead, so the writer opens with a draft instead of a long wait.
+"""When a search is saved, the first message to its best few customers with an
+address is written ahead, so the writer opens with a draft instead of a long wait.
 Nothing is saved as a draft and nothing is sent: the text waits in
 outreach_founder_ready until the founder opens that customer."""
 
@@ -57,6 +57,12 @@ async def _started(
     return contact is not None
 
 
+def can_be_sent(customer: Customer) -> bool:
+    """A named person with an address: without one a draft has nowhere to go."""
+    email = customer.contact.email
+    return customer.contact.person is not None and bool(email and email.value)
+
+
 async def write_ahead(
     db: AsyncSession,
     *,
@@ -78,7 +84,7 @@ async def write_ahead(
     rules = await writing_style.load(db, user_id=user_id, goal_id=goal_id)
     written = 0
     own = sorted((c for c in view.customers if view.run_id in c.found_in), key=lambda c: c.rank)
-    for customer in own[:TOP]:
+    for customer in [c for c in own if can_be_sent(c)][:TOP]:
         # Checked one at a time: the founder may click Write while the first is written.
         if await _started(
             db, user_id=user_id, goal_id=goal_id, product_id=product_id, customer=customer

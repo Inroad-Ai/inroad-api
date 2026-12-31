@@ -16,11 +16,13 @@ from app.pipelines.founder_customers.core.errors import (
     FounderSearchUnavailable,
 )
 from app.pipelines.founder_customers.schemas.founder import (
+    Competitor,
     Contact,
     Customer,
     FounderProfile,
     FounderResultBody,
     FoundWith,
+    Investor,
     Removed,
     RunStats,
 )
@@ -90,9 +92,11 @@ async def wait_for_search(
     on_progress: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
     on_customers: Callable[[list[Customer]], Awaitable[None]] | None = None,
     on_read: Callable[[], Awaitable[None]] | None = None,
+    on_market: Callable[[list[Competitor], list[Investor]], Awaitable[None]] | None = None,
 ) -> SourcingCustomerSearch:
     """While the search runs, sourcing's `customers` are the ones found so far,
     and `on_customers` gets them on each read; the final list comes back.
+    `on_market` gets the competitors and investors the same way, once there are any.
     `on_read` runs before anything else on each read and may raise to give up."""
 
     shown = False
@@ -103,7 +107,11 @@ async def wait_for_search(
             await on_read()
         if on_progress is not None and read.progress:
             await on_progress(read.progress)
-        if on_customers is None or read.is_terminal:
+        if read.is_terminal:
+            return
+        if on_market is not None and (read.competitors or read.investors):
+            await on_market(read.competitors, read.investors)
+        if on_customers is None:
             return
         # An empty list after a shown one means every early row was dropped:
         # pass it on so the founder stops seeing them.
@@ -138,6 +146,8 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         address=found.address,
         phone=found.phone,
         staff=found.staff,
+        funding=found.funding,
+        tags=found.tags,
         contact=Contact(
             route=found.contact.route,
             person=found.contact.person,

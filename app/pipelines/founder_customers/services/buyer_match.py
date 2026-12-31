@@ -97,11 +97,17 @@ class Buyer:
     source_url: str
     email: str | None = None
     profile: str | None = None
+    # Every public page of theirs the company links to.
+    pages: tuple[str, ...] = ()
 
 
 def _channels(person: SourcingPerson) -> tuple[str | None, str | None]:
     channels = {channel.kind: channel.value for channel in reversed(person.channels)}
     return channels.get("email"), channels.get("profile_link")
+
+
+def _pages(person: SourcingPerson) -> tuple[str, ...]:
+    return tuple(channel.value for channel in person.channels if channel.kind == "profile_link")
 
 
 def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | None:
@@ -119,17 +125,24 @@ def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | No
                 evidence = [*role.evidence, *affiliation.evidence]
                 if evidence:
                     return Buyer(
-                        person.display_name, role.title, evidence[0].page_url, email, profile
+                        person.display_name,
+                        role.title,
+                        evidence[0].page_url,
+                        email,
+                        profile,
+                        _pages(person),
                     )
     return None
 
 
-def best_buyer(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> Buyer | None:
-    """The best fit on the staff, or None. Board members and advisors do not
-    buy. Among equals, someone with an address or profile, then page order."""
-    best: tuple[tuple[int, int, int], Buyer] | None = None
+def ranked_buyers(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> list[Buyer]:
+    """Everyone on the staff who could decide, best fit first. Board members and
+    advisors do not buy. Among equals, someone with an address or profile, then
+    page order."""
+    ranked: list[tuple[tuple[int, int, int], Buyer]] = []
     for person in people:
         email, profile = _channels(person)
+        best: tuple[tuple[int, int, int], Buyer] | None = None
         for affiliation in person.affiliations:
             if affiliation.kind != "staff":
                 continue
@@ -141,5 +154,18 @@ def best_buyer(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) ->
                 score = (fit, -position, (2 if email else 0) + (1 if profile else 0))
                 if best is None or score > best[0]:
                     page = evidence[0].page_url
-                    best = score, Buyer(person.display_name, role.title, page, email, profile)
-    return best[1] if best else None
+                    best = (
+                        score,
+                        Buyer(
+                            person.display_name, role.title, page, email, profile, _pages(person)
+                        ),
+                    )
+        if best is not None:
+            ranked.append(best)
+    ranked.sort(key=lambda each: each[0], reverse=True)
+    return [buyer for _, buyer in ranked]
+
+
+def best_buyer(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> Buyer | None:
+    """The best fit on the staff, or None."""
+    return next(iter(ranked_buyers(people, buyer_titles)), None)

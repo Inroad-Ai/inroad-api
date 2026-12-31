@@ -1,10 +1,10 @@
 # Meet people: finding people (API side)
 
 A meet people goal says who the user wants to meet, why, where, and who to
-leave out. This pipeline asks inroad-sourcing to find public people
+leave out. This pipeline asks introlee-sourcing to find public people
 (`/v1/people-searches`), reads the team pages of the companies it found,
 checks and scores the people, looks up the top ones' work emails, and saves
-them. Sourcing's half is `inroad-sourcing/app/pipelines/people_search/`.
+them. Sourcing's half is `introlee-sourcing/app/pipelines/people_search/`.
 
 ## The graph
 
@@ -100,7 +100,7 @@ is failed by the sweep, so it never blocks the goal's next search.
   schedules for the person, and waiting sends are taken back.
 - Just missed: the gates and the scoring collect who was dropped narrowly; five are stored on
   `meet_people_results.just_missed`.
-- What Inroad knows (`services/knows.py`): built from the saved profile. The profile saves no
+- What IntroLee knows (`services/knows.py`): built from the saved profile. The profile saves no
   origin for its own fields; only career stories marked `uploaded` count as read. Guesses are
   counted in `services/guesses.py` and their answers are in `user_settings.guess_answers`.
 - Proposed texts (introduction change, message change, writing preview) are never saved.

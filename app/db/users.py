@@ -118,7 +118,7 @@ async def revoke_refresh_token(db: AsyncSession, *, token_hash: str) -> None:
 
 async def users_signed_in_since(db: AsyncSession, *, since: datetime) -> set[UUID]:
     """Everyone issued a session since `since`, which a sign-in or a token
-    refresh does: for system jobs deciding who is still using Inroad."""
+    refresh does: for system jobs deciding who is still using IntroLee."""
     rows = await db.scalars(
         select(RefreshToken.user_id).where(RefreshToken.created_at >= since).distinct()
     )

@@ -96,7 +96,7 @@ def validation_message(errors: list[Any]) -> str:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="Inroad API",
+        title="IntroLee API",
         description="Concurrent, timeout-safe company research. One domain in, one dossier out.",
         version="1.0.0",
         lifespan=lifespan,

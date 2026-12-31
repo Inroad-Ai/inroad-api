@@ -1,4 +1,4 @@
-"""What Inroad knows, forgetting one part, guesses and a changed message."""
+"""What IntroLee knows, forgetting one part, guesses and a changed message."""
 
 from __future__ import annotations
 

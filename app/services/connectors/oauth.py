@@ -4,7 +4,7 @@ and back.
 
 State is a short signed JWT rather than a server-side session: it only has
 to prove this callback answers a request this backend started, and carry
-which Inroad user started it. A provider's callback is a plain browser GET
+which IntroLee user started it. A provider's callback is a plain browser GET
 with no Authorization header to read the caller from.
 """
 

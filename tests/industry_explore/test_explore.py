@@ -88,7 +88,7 @@ def _detail(
         "slug": slug,
         "name": name,
         "blurb": "Companies cutting emissions.",
-        "summary": "Written by InRoad.",
+        "summary": "Written by IntroLee.",
         "sub_industries": [{"slug": "energy-storage", "name": "Energy storage"}],
         "counts": {
             "companies": 3,

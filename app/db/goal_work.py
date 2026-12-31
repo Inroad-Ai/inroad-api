@@ -15,6 +15,7 @@ from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.pipelines.founder_customers.models.founder_result import FounderResult
+from app.pipelines.meet_people.models.meet_people import MeetPeopleResult
 
 _ACTIVE = ("pending", "running")
 
@@ -170,5 +171,16 @@ async def found_counts(
             .group_by(Person.run_id)
         )
         counts.update(dict.fromkeys(people, 0))
+        counts.update({run_id: found for run_id, found in rows.all()})
+        # A later search that finds someone again takes them over, so the number a run
+        # wrote down when it ended is the one that stays right.
+        kept = MeetPeopleResult.counts["kept"]
+        rows = await db.execute(
+            select(MeetPeopleResult.run_id, kept).where(
+                MeetPeopleResult.user_id == user_id,
+                MeetPeopleResult.run_id.in_(people),
+                func.jsonb_typeof(kept) == "number",
+            )
+        )
         counts.update({run_id: found for run_id, found in rows.all()})
     return counts

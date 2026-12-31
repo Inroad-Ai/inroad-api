@@ -17,6 +17,7 @@ from app.models.company import Company
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.models.founder_result import FounderResult
+from app.pipelines.meet_people.models.meet_people import MeetPeopleResult
 from app.services import work_history
 from tests.goal_helpers import goal_id_for
 from tests.helpers import make_user
@@ -80,6 +81,31 @@ async def test_each_run_says_what_it_looked_for_and_who_it_found(db_session):
     )
     assert [f.name for f in item.first_found] == ["Ana Ruiz", "Bo Lind"]
     assert item.first_found[0].person_id == best.id
+
+
+async def test_a_search_keeps_its_number_when_a_later_one_finds_them_again(db_session):
+    user = await make_user(db_session, "history-again@example.com")
+    goal = await goal_id_for(db_session, user, "meet_people")
+    first = await _run(db_session, user, goal, ago=timedelta(days=2))
+    second = await _run(db_session, user, goal)
+    # Ten were found first. Eight of them turned up again, so they hang on the second run.
+    for i in range(10):
+        await _person(db_session, user, goal, first if i < 2 else second, f"Person {i}", 50)
+    for run, kept in ((first, 10), (second, 8)):
+        db_session.add(
+            MeetPeopleResult(
+                user_id=user, goal_id=goal, run_id=run.id, counts={"kept": kept}, notes=[]
+            )
+        )
+    await db_session.flush()
+
+    out = await _read(db_session, user, goal)
+
+    assert [(item.id, item.found) for item in out.items] == [
+        (str(second.id), 8),
+        (str(first.id), 10),
+    ]
+    assert out.stats.kinds[0].found == 18
 
 
 async def test_customers_and_saved_companies_are_named(db_session):

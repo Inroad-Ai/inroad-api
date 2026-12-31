@@ -23,7 +23,6 @@ from app.pipelines.meet_people.services import gates
 from app.pipelines.meet_people.services import runs as meet_runs
 from app.schemas.agents import (
     FindingOut,
-    GoalResults,
     PlanStatusOut,
     ResearchOut,
     SuggestionOut,
@@ -99,7 +98,7 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
         return ResearchOut(
             plan=PlanStatusOut(status="unavailable"), suggestions=[], results=results
         )
-    findings = _findings(read.get("findings") or [], results)
+    findings = _findings(read.get("findings") or [])
     await _name_people(db, user_id=user_id, goal_id=goal_id, findings=findings)
     return ResearchOut(
         plan=plan,
@@ -109,19 +108,15 @@ async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Researc
     )
 
 
-def _findings(found: list[dict[str, Any]], results: GoalResults) -> list[FindingOut]:
-    """Those with a usable source that the results do not list already."""
-    listed = {i.name.lower() for i in results.items}
-    listed |= {i.person.lower() for i in results.items if i.person}
+def _findings(found: list[dict[str, Any]]) -> list[FindingOut]:
+    """Those with a usable source. One the results list too stays: it was on screen while the
+    research ran, and once saved it can be written to."""
     shown = []
     for raw in found:
         try:
-            finding = FindingOut.model_validate(raw)
+            shown.append(FindingOut.model_validate(raw))
         except ValidationError:
             logger.warning("a research finding was not usable, left out")
-            continue
-        if finding.name.lower() not in listed:
-            shown.append(finding)
     return shown
 
 

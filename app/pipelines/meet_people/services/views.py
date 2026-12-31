@@ -99,6 +99,8 @@ def person_view(
         org=person.org_name,
         org_domain=person.org_domain,
         place=person.location,
+        industry=person.industry,
+        described_at=person.described_at,
         links=links,
         found_by=person.found_by or [],
         fit=person.fit_score,

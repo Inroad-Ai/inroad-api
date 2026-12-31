@@ -42,7 +42,7 @@ async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> WorkOut:
     rows = await work_db.list_goal_runs(
         db, user_id=user_id, goal_id=goal_id, kinds=list(KINDS), finished=FINISHED
     )
-    items = await _run_items(db, user_id=user_id, runs=rows)
+    items = await run_items(db, user_id=user_id, runs=rows)
     items += await _research_items(user_id=user_id, goal_id=goal_id)
     running = [item for item in items if item.status == "running"]
     finished = [item for item in items if item.status != "running"]
@@ -54,7 +54,8 @@ async def read(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> WorkOut:
     )
 
 
-async def _run_items(db: AsyncSession, *, user_id: UUID, runs: list[PipelineRun]) -> list[WorkItem]:
+async def run_items(db: AsyncSession, *, user_id: UUID, runs: list[PipelineRun]) -> list[WorkItem]:
+    """The runs in the order given, each with what it is about and what it found."""
     companies = await work_db.company_domains(
         db, user_id=user_id, ids=_ids(runs, "job_people_find", "company_id")
     )

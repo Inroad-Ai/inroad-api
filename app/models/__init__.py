@@ -19,6 +19,7 @@ from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
 from app.models.profile import Profile
 from app.models.profile_lookup import ProfileLookup
+from app.models.profile_name_match import ProfileNameMatch
 from app.models.refresh_token import RefreshToken
 from app.models.research_run import ResearchRun
 from app.models.saved_item import SavedItem
@@ -97,6 +98,7 @@ __all__ = [
     "PipelineStep",
     "Profile",
     "ProfileLookup",
+    "ProfileNameMatch",
     "RatingSync",
     "RefreshToken",
     "ResearchRun",

@@ -51,6 +51,7 @@ def optional_features_off(monkeypatch):
     """A developer's .env may turn these on; tests start from the defaults."""
     monkeypatch.setattr(pg_settings, "job_seeker_readiness_enabled", False)
     monkeypatch.setattr(pg_settings, "job_seeker_evidence_enabled", False)
+    monkeypatch.setattr(pg_settings, "profile_name_search_enabled", False)
 
 
 class MemoryCounterStore:
@@ -117,6 +118,7 @@ def no_paid_providers(monkeypatch):
         "gmail_refresh_token",
         "github_token",
         "gravatar_api_key",
+        "tavily_api_key",
     ):
         monkeypatch.setattr(pg_settings, name, "")
     monkeypatch.setattr(pg_settings, "sourcing_base_url", "")

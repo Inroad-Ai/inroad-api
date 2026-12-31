@@ -113,6 +113,9 @@ class Person(Base):
     org_domain: Mapped[str | None] = mapped_column(Text, nullable=True)
     headline: Mapped[str | None] = mapped_column(Text, nullable=True)
     location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What the organization does, one of describe.INDUSTRIES, and when it was read.
+    industry: Mapped[str | None] = mapped_column(Text, nullable=True)
+    described_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     links: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     found_by: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     fit_score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)

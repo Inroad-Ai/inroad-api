@@ -35,7 +35,7 @@ from app.pipelines.meet_people.schemas.meet import (
     RefineOption,
 )
 from app.pipelines.meet_people.schemas.sourcing import SourcingPlan
-from app.pipelines.meet_people.services import people_search, preview, progress, views
+from app.pipelines.meet_people.services import describe, people_search, preview, progress, views
 
 KIND = "meet_people_find"
 # Fewer than this after the widest round: the user is asked to widen.
@@ -306,6 +306,7 @@ async def goal_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Meet
     by_run: dict[UUID | None, list[MeetPerson]] = {}
     extra = await views.beside(db, user_id=user_id, goal_id=goal_id, people=[p for p, _ in people])
     people = [(p, s) for p, s in people if not extra.hidden(p)]
+    await describe.queue(user_id=user_id, goal_id=goal_id, people=[p for p, _ in people])
     result = MeetGoalPeople(total=len(people))
     views_by_id = {
         p.id: views.person_view(p, s, extra, is_new=latest is not None and _is_new(p, latest))

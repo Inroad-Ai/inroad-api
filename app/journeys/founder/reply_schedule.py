@@ -31,6 +31,7 @@ from app.services.outreach_scheduling import (
     CAP_RETRY,
     CLAIM_GIVE_UP,
     DAILY_LIMIT,
+    NOT_ACTIVE,
     OVERDUE,
     OVERDUE_AFTER,
     UNCONFIRMED,
@@ -93,7 +94,9 @@ async def schedule(
     person_id: UUID,
     body: FounderReplyScheduleIn,
 ) -> FounderScheduledReplyOut:
-    await service._founder_goal(db, user_id=user_id, goal_id=goal_id)
+    goal = await service._founder_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal.status != "active":
+        raise NOT_ACTIVE
     now = datetime.now(UTC)
     send_at = body.send_at
     if not now + _SOONEST <= send_at <= now + _LATEST:

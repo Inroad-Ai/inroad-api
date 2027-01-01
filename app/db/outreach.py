@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.goals.db import is_active
 from app.models.company import Company
 from app.models.outreach_draft import OutreachDraft
 from app.models.person import Person
@@ -118,14 +119,18 @@ def _waiting():
 async def users_with_due_sends(
     db: AsyncSession, *, now: datetime, claimed_before: datetime
 ) -> list[UUID]:
-    """Every user with an email due to send, or a send that never finished. A
-    system-wide read for the send cron; it returns ids only."""
+    """Every user with an email due to send from an active goal, or a send that
+    never finished. A system-wide read for the send cron; it returns ids only."""
     rows = await db.scalars(
         select(OutreachDraft.user_id)
         .where(
             _waiting(),
             or_(
-                and_(OutreachDraft.send_claimed_at.is_(None), OutreachDraft.scheduled_for <= now),
+                and_(
+                    OutreachDraft.send_claimed_at.is_(None),
+                    OutreachDraft.scheduled_for <= now,
+                    is_active(OutreachDraft.goal_id),
+                ),
                 OutreachDraft.send_claimed_at < claimed_before,
             ),
         )
@@ -142,6 +147,7 @@ async def next_due_send(db: AsyncSession, *, user_id: UUID, now: datetime) -> Ou
             _waiting(),
             OutreachDraft.send_claimed_at.is_(None),
             OutreachDraft.scheduled_for <= now,
+            is_active(OutreachDraft.goal_id),
         )
         .order_by(OutreachDraft.scheduled_for, OutreachDraft.created_at)
         .limit(1)
@@ -153,7 +159,8 @@ async def claim_send(
     db: AsyncSession, *, user_id: UUID, draft_id: UUID, planned: datetime, now: datetime
 ) -> bool:
     """Takes this send for one worker, committed before anything leaves. False
-    when it was edited, rescheduled, cancelled or taken meanwhile."""
+    when it was edited, rescheduled, cancelled or taken meanwhile, or its goal
+    was paused or finished."""
     claimed = await db.scalar(
         update(OutreachDraft)
         .where(
@@ -162,6 +169,7 @@ async def claim_send(
             OutreachDraft.scheduled_for == planned,
             OutreachDraft.sent_at.is_(None),
             OutreachDraft.send_claimed_at.is_(None),
+            is_active(OutreachDraft.goal_id),
         )
         .values(send_claimed_at=now)
         .returning(OutreachDraft.id)

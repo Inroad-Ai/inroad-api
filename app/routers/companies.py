@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
@@ -86,6 +87,9 @@ async def list_companies(
     stage: CompanyStage | None = Query(default=None),
     workplace: Workplace | None = Query(default=None),
     posted_within_days: int | None = Query(default=None, ge=1, le=365),
+    saved_before: AwareDatetime | None = Query(
+        default=None, description="Only companies already saved by then, such as before a search"
+    ),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -101,6 +105,7 @@ async def list_companies(
         goal_id=goal_id,
         workplace=workplace,
         posted_within_days=posted_within_days,
+        saved_before=saved_before,
     )
 
 

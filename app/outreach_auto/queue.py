@@ -13,6 +13,7 @@ from sqlalchemy import and_, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.company import Company
+from app.models.goal import Goal
 from app.models.outreach_draft import OutreachDraft
 from app.models.outreach_send_log import OutreachSendLog
 from app.models.person import Person
@@ -41,17 +42,18 @@ def _queued(user_id: UUID) -> tuple:
 
 async def list_queued(
     db: AsyncSession, *, user_id: UUID
-) -> list[tuple[OutreachDraft, Person, Company | None, bool]]:
+) -> list[tuple[OutreachDraft, Person, Company | None, Goal, bool]]:
     """Every goal's, soonest first."""
     result = await db.execute(
-        select(OutreachDraft, Person, Company, _AUTOMATIC.label("automatic"))
+        select(OutreachDraft, Person, Company, Goal, _AUTOMATIC.label("automatic"))
         .join(Person, and_(Person.id == OutreachDraft.person_id, Person.user_id == user_id))
+        .join(Goal, and_(Goal.id == OutreachDraft.goal_id, Goal.user_id == user_id))
         .outerjoin(Company, and_(Company.id == Person.company_id, Company.user_id == user_id))
         .where(*_queued(user_id))
         .order_by(OutreachDraft.scheduled_for, OutreachDraft.created_at)
         .limit(_LIST_LIMIT)
     )
-    return [(d, p, c, automatic) for d, p, c, automatic in result.all()]
+    return [(d, p, c, g, automatic) for d, p, c, g, automatic in result.all()]
 
 
 async def cancel_one(db: AsyncSession, *, user_id: UUID, draft_id: UUID) -> bool:

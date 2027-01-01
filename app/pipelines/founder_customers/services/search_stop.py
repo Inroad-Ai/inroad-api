@@ -9,29 +9,19 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import pipeline_run as pipeline_run_db
 from app.pipelines.founder_customers.db import founder_results as founder_results_db
-from app.pipelines.founder_customers.db import founder_search_settings as settings_db
 from app.pipelines.founder_customers.services import live_customers
+from app.services.run_stop import SearchStopped, ensure_not_stopped, is_stopped
 
 logger = logging.getLogger(__name__)
 
-
-class SearchStopped(Exception):
-    """The founder stopped this run: its job ends without touching it."""
-
-
-async def is_stopped(db: AsyncSession, run_id: UUID) -> bool:
-    return await settings_db.is_stopped(db, run_id=run_id)
-
-
-async def ensure_not_stopped(db: AsyncSession, run_id: UUID) -> None:
-    if await is_stopped(db, run_id):
-        raise SearchStopped()
+__all__ = ["SearchStopped", "ensure_not_stopped", "is_stopped", "stop"]
 
 
 async def stop(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> bool:
     """False when the run had already ended, which changes nothing."""
-    if not await settings_db.mark_stopped(db, user_id=user_id, run_id=run_id):
+    if not await pipeline_run_db.mark_stopped(db, user_id=user_id, run_id=run_id):
         return False
     try:
         found = await live_customers.load_all(run_id)

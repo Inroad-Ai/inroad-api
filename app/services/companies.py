@@ -68,6 +68,7 @@ async def list_companies(
     page_size: int,
     workplace: Workplace | None = None,
     posted_within_days: int | None = None,
+    saved_before: datetime | None = None,
 ) -> CompanyListResponse:
     rows, total = await companies_db.list_companies(
         db,
@@ -84,6 +85,7 @@ async def list_companies(
             if posted_within_days
             else None
         ),
+        saved_before=saved_before,
     )
     items = [CompanyOut.model_validate(row) for row in rows]
     return CompanyListResponse(
@@ -202,12 +204,12 @@ def _company_fields_from_dossier(dossier: CompanyDossier) -> dict[str, Any]:
     pipeline state."""
     homepage = dossier.homepage
     hiring = dossier.hiring
+    # The job board's own name when the site gave no title: better than showing
+    # the bare domain. With neither, the name saved with the match stays.
+    title = (homepage.title if homepage else None) or (hiring.company_name if hiring else None)
     return {
+        **({"homepage_title": title} if title else {}),
         "homepage_url": homepage.final_url if homepage else None,
-        # The job board's own name when the site gave no title: better than
-        # showing the bare domain.
-        "homepage_title": (homepage.title if homepage else None)
-        or (hiring.company_name if hiring else None),
         "homepage_description": homepage.description if homepage else None,
         "logo_url": homepage.logo_url if homepage else None,
         "is_hiring": hiring.is_hiring if hiring else None,
@@ -320,6 +322,7 @@ async def save_matched_company(
     verified_via: str | None = None,
     match_source: str | None = None,
     match_facts: dict[str, Any] | None = None,
+    company_name: str | None = None,
 ) -> Company:
     """A company the match pipeline found, saved before its research so the
     person sees it at once: no research run yet, which the company page
@@ -340,6 +343,9 @@ async def save_matched_company(
         },
         goal_id=goal_id,
     )
+    # Until its own site is read, the name the search gave beats a bare domain.
+    if company_name and not company.homepage_title:
+        company.homepage_title = company_name
     await db.commit()
     return company
 
@@ -362,6 +368,7 @@ async def save_candidate(
         verified_via=candidate.verified_via,
         match_source=candidate.match_source,
         match_facts=candidate.facts.model_dump(mode="json"),
+        company_name=candidate.company_name,
     )
 
 

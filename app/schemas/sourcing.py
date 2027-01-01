@@ -591,6 +591,8 @@ class SourcingDiscoveryRun(BaseModel):
     started_at: datetime | None = None
     error: SourcingRunError | None = None
     candidates: list[SourcingDiscoveredCompany] = Field(default_factory=list)
+    # While the run goes: the companies proven so far. Empty once it ends.
+    partial_candidates: list[SourcingDiscoveredCompany] = Field(default_factory=list)
     rejected: dict[str, int] = Field(default_factory=dict)
     usage: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list)

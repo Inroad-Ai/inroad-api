@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
 from app.core.config import settings
 from app.core.settings import settings as api_settings
 from app.pipelines.job_seeker.services import evidence as job_seeker_evidence
+from app.pipelines.job_seeker.services.live_matches import LiveMatches
 from app.pipelines.state import CompanyMatchState, MatchCandidate
 from app.pipelines.step_logging import logged_step
 from app.schemas.match import ExtractedPosting, ExtractedPostings
@@ -30,6 +31,7 @@ from app.services import (
     match_suggestions,
     match_widen,
     role_widening,
+    run_stop,
 )
 from app.services import matching as matching_service
 from app.services.coach import registry as coach
@@ -184,12 +186,13 @@ async def _discover_with_index(
     client: SourcingClient,
     request: SourcingDiscoveryRequest,
     index: Awaitable[tuple[job_seeker_evidence.Converted, list[str]]],
+    on_read: Callable[[SourcingDiscoveryRun], Awaitable[None]],
 ) -> tuple[SourcingDiscoveryRun | None, job_seeker_evidence.Converted, list[str]]:
     """Discovery and the index side by side. When discovery fails but the
     index found companies, those are still offered (with a warning) rather
     than failing the run; with nothing from either, discovery's error stands."""
     discovered, from_index = await asyncio.gather(
-        match_discovery.discover(client, request), index, return_exceptions=True
+        match_discovery.discover(client, request, on_read), index, return_exceptions=True
     )
     if isinstance(from_index, BaseException):
         # index_candidates catches every Exception; anything left is a
@@ -197,6 +200,8 @@ async def _discover_with_index(
         raise from_index
     indexed, warnings = from_index
     if isinstance(discovered, BaseException):
+        if isinstance(discovered, run_stop.SearchStopped):
+            raise discovered
         if not isinstance(discovered, Exception) or not indexed.companies:
             raise discovered
         logger.warning("discovery failed, using the index only: %s", type(discovered).__name__)
@@ -249,6 +254,7 @@ async def _discover_pass(
     wanted: int,
     saved: set[str],
     skip: set[str],
+    live: LiveMatches,
     search_roles: list[str] | None = None,
     pass_name: str = "",
 ) -> _Pass | None:
@@ -262,6 +268,7 @@ async def _discover_pass(
     )
     if not request.roles:
         return None
+    taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
     timings = StageTimings()
     with timings.stage(f"sourcing_discovery{pass_name}"):
         # The first pass also reads the job seeker's opportunity index, at the
@@ -273,10 +280,11 @@ async def _discover_pass(
             if not pass_name
             else _no_index()
         )
-        outcome, indexed, index_warnings = await _discover_with_index(client, request, index)
+        outcome, indexed, index_warnings = await _discover_with_index(
+            client, request, index, live.reader(skip=skip, learned=taught.learned)
+        )
     found = _merge_index(outcome.candidates if outcome else [], indexed.companies)
     fresh = [c for c in found if c.domain not in skip]
-    taught = await match_ratings.taught(state.db, user_id=state.user_id, goal_id=state.goal_id)
     ranked = match_discovery.rank(
         fresh,
         state.profile,
@@ -304,8 +312,11 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
     )
     wanted = settings.match_default_company_count
     client = SourcingClient.from_settings()
+    live = LiveMatches(state, wanted=wanted)
     try:
-        first = await _discover_pass(state, client, wanted=wanted, saved=existing, skip=existing)
+        first = await _discover_pass(
+            state, client, wanted=wanted, saved=existing, skip=existing, live=live
+        )
         if first is None:
             return {"candidates": []}
         passes = [first]
@@ -318,6 +329,7 @@ async def _discover_via_sourcing(state: CompanyMatchState) -> dict[str, Any]:
                     wanted=wanted,
                     saved=existing,
                     skip=existing | first.domains,
+                    live=live,
                     search_roles=wider,
                     pass_name=".widened",
                 )

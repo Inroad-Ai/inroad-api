@@ -107,6 +107,7 @@ async def list_companies(
     page_size: int,
     workplace: str | None = None,
     posted_since: date | None = None,
+    saved_before: datetime | None = None,
 ) -> tuple[list[Company], int]:
     """Returns (rows, total_count) for one page of the caller's companies."""
     filters = [Company.user_id == user_id, Company.goal_id == goal_id]
@@ -127,6 +128,8 @@ async def list_companies(
             Company.matched_posted_text.op("~")(_ISO_DATE),
             Company.matched_posted_text >= posted_since.isoformat(),
         ]
+    if saved_before:
+        filters.append(Company.created_at < saved_before)
     if stage:
         filters.append(Company.stage == stage)
 

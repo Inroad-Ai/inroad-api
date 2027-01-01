@@ -7,17 +7,15 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.models.founder_search_setting import (
     FounderAlert,
     FounderSearchSetting,
 )
 
-STOPPED = "stopped"
 _DUE_BATCH = 100
 
 
@@ -60,28 +58,6 @@ async def list_due(db: AsyncSession, *, now: datetime) -> list[FounderSearchSett
         .execution_options(populate_existing=True)
     )
     return list(result.scalars().all())
-
-
-async def mark_stopped(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> bool:
-    """Ends a pending or running run as stopped by the founder. False when it
-    had already ended."""
-    result = await db.execute(
-        update(PipelineRun)
-        .where(
-            PipelineRun.id == run_id,
-            PipelineRun.user_id == user_id,
-            PipelineRun.status.in_(("pending", "running")),
-        )
-        .values(status="completed", error_code=STOPPED, finished_at=datetime.now(UTC))
-        .execution_options(synchronize_session=False)
-    )
-    await db.commit()
-    return bool(result.rowcount)
-
-
-async def is_stopped(db: AsyncSession, *, run_id: UUID) -> bool:
-    code = await db.scalar(select(PipelineRun.error_code).where(PipelineRun.id == run_id))
-    return code == STOPPED
 
 
 async def add_alert(

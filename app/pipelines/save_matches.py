@@ -9,10 +9,12 @@ from typing import Any
 from app.pipelines.state import CompanyMatchState
 from app.pipelines.step_logging import logged_step
 from app.services import companies as companies_service
+from app.services import run_stop
 
 
 @logged_step("save_matches")
 async def save_matches(state: CompanyMatchState) -> dict[str, Any]:
+    await run_stop.ensure_not_stopped(state.db, state.pipeline_run_id)
     company_ids = []
     for candidate in state.candidates:
         company = await companies_service.save_candidate(

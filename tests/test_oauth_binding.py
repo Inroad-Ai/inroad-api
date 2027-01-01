@@ -31,7 +31,11 @@ def configured(monkeypatch):
     monkeypatch.setattr(
         settings, "google_redirect_uri", "http://testserver/api/auth/google/callback"
     )
-    monkeypatch.setattr(settings, "jwt_secret", "test-jwt-secret-padded-to-32-bytes-min")
+    monkeypatch.setattr(
+        settings,
+        "jwt_secret",
+        "test-jwt-secret-padded-to-32-bytes-min",  # gitleaks:allow
+    )
     monkeypatch.setattr(settings, "app_url", SITE)
     monkeypatch.setattr(app_config, "allowed_origins", (SITE,))
 

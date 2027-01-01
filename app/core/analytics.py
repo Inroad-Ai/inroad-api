@@ -2,8 +2,8 @@
 
 Off unless INROAD_POSTHOG_ENABLED is true and a project key is set. Only the
 events and labels listed here can be sent, and every label has a fixed set of
-values or is a number, a flag or a short code. Names, emails, titles, message
-text and search words have no label to travel in, so they cannot leave by mistake.
+values. Names, emails, titles and message text have no label to travel in, so they
+cannot leave by mistake.
 
 Call `capture` after the change is saved. It queues the event and returns; it
 never raises, so analytics cannot break the work it describes."""
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Callable
 from contextvars import ContextVar
 from enum import StrEnum
@@ -30,11 +29,10 @@ SHUTDOWN_TIMEOUT_SECONDS = 5.0
 
 
 class Source(StrEnum):
-    """Who did it: the person, an AI agent acting for them, or a background job."""
+    """Who did it: the person, or an AI agent acting for them."""
 
     user = "user"
     agent = "agent"
-    system = "system"
 
 
 class Event(StrEnum):
@@ -48,26 +46,6 @@ class Event(StrEnum):
     resume_uploaded = "resume_uploaded"
     goal_created = "goal_created"
     goal_status_changed = "goal_status_changed"
-    search_started = "search_started"
-    search_finished = "search_finished"
-    draft_created = "draft_created"
-    message_scheduled = "message_scheduled"
-    message_sent = "message_sent"
-    reply_received = "reply_received"
-    email_bounced = "email_bounced"
-    stage_changed = "stage_changed"
-    match_rated = "match_rated"
-    item_saved = "item_saved"
-    meeting_saved = "meeting_saved"
-    resume_tailoring_started = "resume_tailoring_started"
-    product_created = "product_created"
-    deal_result_saved = "deal_result_saved"
-    introduction_written = "introduction_written"
-    industry_requested = "industry_requested"
-    assistant_message_sent = "assistant_message_sent"
-    project_created = "project_created"
-    notification_action_taken = "notification_action_taken"
-    account_connected = "account_connected"
 
 
 LabelCheck = Callable[[Any], bool]
@@ -78,36 +56,10 @@ def _one_of(*values: str) -> LabelCheck:
     return lambda value: isinstance(value, str) and value in allowed
 
 
-def _count(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
-def _flag(value: Any) -> bool:
-    return isinstance(value, bool)
-
-
-_CODE = re.compile(r"[a-z][a-z0-9_]{0,59}")
-
-
-def _code(value: Any) -> bool:
-    """An AppError code such as `queue_unavailable`, never an error message."""
-    return isinstance(value, str) and _CODE.fullmatch(value) is not None
-
-
 # core/ imports no feature code, so these repeat values defined elsewhere.
 # tests/test_analytics.py fails when the two drift apart.
 _JOURNEY = _one_of("job_seeker", "founder", "explore", "meet_people", "general")
 _METHOD = _one_of("password", "google")
-_STAGE = _one_of(
-    "researched",
-    "contacted",
-    "responded",
-    "interviewing",
-    "closed",
-    "rejected",
-    "found",
-    "replied",
-)
 
 LABELS: dict[Event, dict[str, LabelCheck]] = {
     Event.signed_up: {"method": _METHOD},
@@ -123,81 +75,15 @@ LABELS: dict[Event, dict[str, LabelCheck]] = {
         "journey": _JOURNEY,
         "status": _one_of("active", "paused", "done"),
     },
-    Event.search_started: {"journey": _JOURNEY},
-    Event.search_finished: {
-        "journey": _JOURNEY,
-        "result": _one_of("completed", "failed", "stopped"),
-        "error_code": _code,
-        "duration_seconds": _count,
-    },
-    Event.draft_created: {
-        "journey": _JOURNEY,
-        "step": _count,
-        "channel": _one_of("email", "linkedin"),
-    },
-    Event.message_scheduled: {"journey": _JOURNEY, "step": _count},
-    Event.message_sent: {
-        "journey": _JOURNEY,
-        "step": _count,
-        "type": _one_of("outreach", "reply"),
-        "delivery": _one_of("now", "scheduled"),
-    },
-    Event.reply_received: {"journey": _JOURNEY},
-    Event.email_bounced: {"journey": _JOURNEY},
-    Event.stage_changed: {
-        "type": _one_of("company", "person"),
-        "from": _STAGE,
-        "to": _STAGE,
-    },
-    Event.match_rated: {"verdict": _one_of("up", "down")},
-    Event.item_saved: {
-        "kind": _one_of(
-            "industry",
-            "problem",
-            "company",
-            "product",
-            "person",
-            "opening",
-            "primer",
-            "community",
-            "finding",
-        )
-    },
-    Event.meeting_saved: {"journey": _JOURNEY},
-    Event.resume_tailoring_started: {},
-    Event.product_created: {},
-    Event.deal_result_saved: {"result": _one_of("won", "not_yet", "no")},
-    Event.introduction_written: {},
-    Event.industry_requested: {},
-    Event.assistant_message_sent: {"has_files": _flag},
-    Event.project_created: {},
-    Event.notification_action_taken: {"action": _one_of("opened", "researched", "dismissed")},
-    Event.account_connected: {
-        "provider": _one_of(
-            "apollo",
-            "gmail",
-            "hunter",
-            "openai",
-            "groq",
-            "modelscope",
-            "gemini",
-            "xai",
-            "claude",
-            "prospeo",
-        )
-    },
 }
 
 _client: AsyncPosthog | None = None
-_process_source = Source.user
-_request_source: ContextVar[Source | None] = ContextVar("analytics_source", default=None)
+_source: ContextVar[Source] = ContextVar("analytics_source", default=Source.user)
 
 
-def startup_analytics(source: Source) -> None:
-    """`source` is who acts in this process by default: people in the API,
-    the system in the worker. Call it inside the running event loop."""
-    global _client, _process_source
-    _process_source = source
+def startup_analytics() -> None:
+    """Call it inside the running event loop."""
+    global _client
     if not settings.posthog_enabled:
         return
     if not settings.posthog_project_key.strip():
@@ -225,19 +111,18 @@ async def shutdown_analytics() -> None:
 async def mark_agent_request() -> None:
     """Route dependency for calls from inroad-agents. Async on purpose: FastAPI
     runs a sync one in a thread, where the value would be lost."""
-    _request_source.set(Source.agent)
+    _source.set(Source.agent)
 
 
 def capture(event: Event, *, user_id: UUID | None, **labels: Any) -> None:
-    """Queues one event. Labels that are None are left out.
+    """Queues one event.
 
     `user_id` is None only for `account_deleted`: naming the person there would
     start a new record for someone who asked to be forgotten."""
     client = _client
     if client is None:
         return
-    given = {name: value for name, value in labels.items() if value is not None}
-    refused = _refused(event, given)
+    refused = _refused(event, labels)
     # The label's name only: a refused value may be the private text this keeps in.
     if refused:
         logger.error("analytics event %s dropped: label %s not allowed", event, refused)
@@ -250,8 +135,8 @@ def capture(event: Event, *, user_id: UUID | None, **labels: Any) -> None:
             event.value,
             distinct_id=str(user_id or uuid4()),
             properties={
-                **given,
-                "source": (_request_source.get() or _process_source).value,
+                **labels,
+                "source": _source.get().value,
                 "environment": settings.env.lower(),
             },
             options={"process_person_profile": user_id is not None},

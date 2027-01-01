@@ -9,7 +9,6 @@ from typing import Any
 from arq import func
 from arq.connections import RedisSettings
 
-from app.core.analytics import Source, shutdown_analytics, startup_analytics
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
@@ -52,11 +51,9 @@ from app.services.research_jobs import complete_company_research
 async def _on_startup(ctx: dict[str, Any]) -> None:
     # Jobs and crons that queue work (the pending-runs dispatcher above all) use the shared pool.
     await startup_arq_pool()
-    startup_analytics(Source.system)
 
 
 async def _on_shutdown(ctx: dict[str, Any]) -> None:
-    await shutdown_analytics()
     await shutdown_arq_pool()
 
 

@@ -14,20 +14,11 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 
 from app.core import analytics
-from app.core.analytics import Event, Source
+from app.core.analytics import Event
 from app.core.settings import Settings, settings
 from app.goals.schemas import GoalStatus
-from app.jobs import worker
 from app.journeys.registry import JOURNEYS
-from app.models.company import STAGE_VALUES as COMPANY_STAGES
-from app.models.match_rating import VERDICT_VALUES
-from app.models.outreach_draft import CHANNEL_VALUES
-from app.models.person import STAGE_VALUES as PERSON_STAGES
-from app.models.saved_item import SAVED_KINDS
-from app.pipelines.founder_customers.models.founder_deal import RESULT_VALUES
 from app.routers import internal_agents, internal_workspace
-from app.schemas.connection import ConnectionProvider
-from app.schemas.notification import NotificationAction
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 
@@ -48,7 +39,6 @@ class FakeClient:
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
     monkeypatch.setattr(analytics, "_client", None)
-    monkeypatch.setattr(analytics, "_process_source", Source.user)
     monkeypatch.setattr(settings, "env", "staging")
 
 
@@ -82,7 +72,7 @@ async def test_no_client_unless_on_with_a_key(monkeypatch, enabled, key):
     monkeypatch.setattr(settings, "posthog_enabled", enabled)
     monkeypatch.setattr(settings, "posthog_project_key", key)
     monkeypatch.setattr(analytics, "AsyncPosthog", lambda *a, **k: pytest.fail("client built"))
-    analytics.startup_analytics(Source.user)
+    analytics.startup_analytics()
     analytics.capture(Event.goal_created, user_id=USER, journey="founder")
     await analytics.shutdown_analytics()
 
@@ -102,28 +92,6 @@ def test_sends_the_event_with_source_and_environment(sent):
     ]
 
 
-def test_labels_without_a_value_are_left_out(sent):
-    analytics.capture(
-        Event.search_finished,
-        user_id=USER,
-        journey="founder",
-        result="completed",
-        error_code=None,
-        duration_seconds=12,
-    )
-    assert "error_code" not in sent[0]["properties"]
-    assert sent[0]["properties"]["duration_seconds"] == 12
-
-
-def test_from_is_usable_as_a_label(sent):
-    analytics.capture(
-        Event.stage_changed,
-        user_id=USER,
-        **{"type": "person", "from": "found", "to": "contacted"},
-    )
-    assert sent[0]["properties"]["from"] == "found"
-
-
 def test_a_deleted_account_is_not_named(sent):
     analytics.capture(Event.account_deleted, user_id=None)
     analytics.capture(Event.account_deleted, user_id=None)
@@ -140,11 +108,7 @@ def test_a_deleted_account_is_not_named(sent):
     [
         (Event.goal_created, {"title": "Find a job at Acme"}),
         (Event.goal_created, {"journey": "sam@example.com"}),
-        (Event.search_finished, {"error_code": "Could not reach sam@example.com"}),
-        (Event.search_finished, {"duration_seconds": -1}),
-        (Event.search_finished, {"duration_seconds": True}),
-        (Event.assistant_message_sent, {"has_files": "secret.pdf"}),
-        (Event.account_connected, {"provider": "sam"}),
+        (Event.goal_status_changed, {"status": None}),
         # Would overwrite what the module itself sets.
         (Event.goal_created, {"source": "agent"}),
     ],
@@ -169,7 +133,6 @@ def test_wrong_use_of_user_id_is_dropped(sent, event, user_id):
 
 def test_every_event_lists_its_labels():
     assert set(analytics.LABELS) == set(Event)
-    assert len(Event) == 30
 
 
 @pytest.mark.parametrize(
@@ -177,13 +140,6 @@ def test_every_event_lists_its_labels():
     [
         (Event.goal_created, "journey", list(JOURNEYS)),
         (Event.goal_status_changed, "status", get_args(GoalStatus)),
-        (Event.stage_changed, "to", [*COMPANY_STAGES, *PERSON_STAGES]),
-        (Event.draft_created, "channel", CHANNEL_VALUES),
-        (Event.match_rated, "verdict", VERDICT_VALUES),
-        (Event.item_saved, "kind", SAVED_KINDS),
-        (Event.deal_result_saved, "result", RESULT_VALUES),
-        (Event.notification_action_taken, "action", [a.value for a in NotificationAction]),
-        (Event.account_connected, "provider", get_args(ConnectionProvider)),
     ],
 )
 def test_labels_accept_every_value_the_app_uses(event, label, values):
@@ -223,7 +179,7 @@ async def test_agent_requests_are_marked_and_do_not_mark_others(sent):
     agents = APIRouter(dependencies=[Depends(analytics.mark_agent_request)])
 
     async def act() -> None:
-        analytics.capture(Event.project_created, user_id=uuid4())
+        analytics.capture(Event.profile_updated, user_id=uuid4())
 
     agents.add_api_route("/agent", act, methods=["POST"])
     app.include_router(agents)
@@ -242,21 +198,6 @@ def test_every_internal_agent_route_is_marked(module):
     for route in module.router.routes:
         calls = [d.dependency for d in route.dependencies]
         assert analytics.mark_agent_request in calls, route.path
-
-
-async def test_worker_starts_and_stops_analytics_as_the_system(monkeypatch, turned_on):
-    async def nothing() -> None:
-        return None
-
-    monkeypatch.setattr(worker, "startup_arq_pool", nothing)
-    monkeypatch.setattr(worker, "shutdown_arq_pool", nothing)
-    monkeypatch.setattr(analytics, "AsyncPosthog", FakeClient)
-    await worker._on_startup({})
-    fake = analytics._client
-    analytics.capture(Event.reply_received, user_id=USER, journey="founder")
-    await worker._on_shutdown({})
-    assert fake.events[0]["properties"]["source"] == "system"
-    assert fake.closed
 
 
 async def test_api_starts_and_stops_analytics(monkeypatch, turned_on):
@@ -302,7 +243,7 @@ async def test_what_really_leaves_the_app(monkeypatch, turned_on):
     port = server.sockets[0].getsockname()[1]
     monkeypatch.setattr(settings, "posthog_host", f"http://127.0.0.1:{port}")
     try:
-        analytics.startup_analytics(Source.user)
+        analytics.startup_analytics()
         analytics.capture(Event.goal_created, user_id=USER, journey="founder")
         await analytics.shutdown_analytics()
     finally:

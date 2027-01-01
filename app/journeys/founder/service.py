@@ -217,12 +217,23 @@ async def get_latest_run(
 
 
 async def start_product_read(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, website: str
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    product_id: UUID,
+    website: str,
+    then_search: bool = False,
 ) -> PipelineRun:
     """Reads the founder's own website to suggest this product's rows."""
     product = await get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
     return await product_reads.start_read(
-        db, user_id=user_id, goal_id=goal_id, product_id=product.id, website=website
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product.id,
+        website=website,
+        then_search=then_search,
     )
 
 

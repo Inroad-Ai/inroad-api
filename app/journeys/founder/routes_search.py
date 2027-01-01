@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.journeys.founder import search_controls
 from app.pipelines.founder_customers.schemas.founder import FounderRun
 from app.pipelines.founder_customers.schemas.search_controls import (
+    FindMoreIn,
     FounderAlertList,
     LikeCompanyIn,
     SearchSettingsIn,
@@ -52,6 +53,27 @@ async def search_like(
     """A search for companies like the one named."""
     run = await search_controls.start_like(
         db, user_id=user_id, goal_id=goal_id, product_id=product_id, company=body.company
+    )
+    return PipelineRunOut.model_validate(run)
+
+
+@router.post(
+    "/products/{product_id}/customers/more",
+    response_model=PipelineRunOut,
+    status_code=201,
+    dependencies=[Depends(limit_by_user(FOUNDER_RUN_PER_USER))],
+)
+async def find_more(
+    goal_id: UUID,
+    product_id: UUID,
+    body: FindMoreIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> PipelineRunOut:
+    """More competitors, more investors, or a check of the companies nobody
+    checked. It reads back like any search, and joins the same lists."""
+    run = await search_controls.find_more(
+        db, user_id=user_id, goal_id=goal_id, product_id=product_id, task=body.task
     )
     return PipelineRunOut.model_validate(run)
 

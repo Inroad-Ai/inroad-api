@@ -97,6 +97,12 @@ class ProductReadStart(BaseModel):
     website: HttpUrl
 
 
+class ProductReadAsk(ProductReadStart):
+    # Fill the product from the site and start its first search when the read
+    # is done. Ignored for a product that is filled in or was searched before.
+    then_search: bool = False
+
+
 class ProductReadResult(BaseModel):
     """Stored once per run, then shown on the Your product page."""
 
@@ -109,6 +115,7 @@ class ProductReadRun(ProductReadResult):
     run_id: UUID
     status: str
     website: str
+    then_search: bool = False
     error: str | None = None
     error_code: str | None = None
     created_at: datetime

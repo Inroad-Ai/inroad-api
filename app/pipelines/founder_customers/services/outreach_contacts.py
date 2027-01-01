@@ -49,17 +49,21 @@ def host_of(url: str | None) -> str | None:
 
 
 def customer_key(customer: Customer) -> str:
+    return key_of(customer.kind, customer.name, customer.url)
+
+
+def key_of(kind: str, name: str, url: str | None) -> str:
     """The same customer in two searches gets the same key: the website's host
     and path, lower case, without "www." and the trailing slash. With no
     website: the kind and the name."""
-    host = host_of(customer.url)
-    if host and customer.url:
-        raw = customer.url.strip()
+    host = host_of(url)
+    if host and url:
+        raw = url.strip()
         if "://" not in raw:
             raw = f"https://{raw}"
         path = urlparse(raw).path.lower().rstrip("/")
         return f"{host}{path}"
-    return f"{customer.kind}:{customer.name.strip().lower()}"
+    return f"{kind}:{name.strip().lower()}"
 
 
 def listing_competitors(

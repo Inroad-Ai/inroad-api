@@ -2,7 +2,8 @@
 over what the search already returned. Pure: no database here.
 
 A check answers "unknown" when the pages we read do not say: not finding a
-word is never taken as proof that it is not true."""
+word is never taken as proof that it is not true. The search's model may have
+answered it from the same pages, and then its quote decides."""
 
 from __future__ import annotations
 
@@ -11,16 +12,20 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 
 from app.pipelines.founder_customers.schemas.fit import CheckResult, Fit, FounderCheck
-from app.pipelines.founder_customers.schemas.founder import Customer, CustomerType
+from app.pipelines.founder_customers.schemas.founder import Customer, CustomerType, RuleAnswer
+from app.pipelines.founder_customers.services.rule_asks import RECENT_DAYS, answer_to
 
-RECENT_DAYS = 180
 # How a passed check's reason starts when it says why this company, best first:
 # a buying signal, the founder's own words, a tool they work with.
 SHOWS, SAYS, NAMES = "Shows: ", "Says ", "Names "
 STRONG = 70
 GOOD = 45
-# A failed check this important or more drops the rating one step.
+# A failed check this important or more drops the rating one step. Whether we
+# can write to them says nothing about buying, so a contact check does that
+# only when the founder made it a must.
 IMPORTANT = 3
+VERY_IMPORTANT = 4
+CONTACT_KINDS = ("person", "reachable")
 
 _PAGE_ROUTES = ("contact_form", "join_link", "profile")
 _STOP_WORDS = {"and", "are", "for", "from", "has", "have", "the", "their", "they", "with", "new"}
@@ -108,7 +113,7 @@ def _route(customer: Customer) -> str | None:
     return None
 
 
-def evaluate(
+def _by_words(
     check: FounderCheck,
     customer: Customer,
     *,
@@ -160,6 +165,40 @@ def evaluate(
     return answer(result, f"{SAYS}{match[0]}: {_clip(match[1])}")
 
 
+def _by_answer(check: FounderCheck, given: RuleAnswer) -> CheckResult:
+    """The model's answer, in the words it was read from."""
+    holds = (given.answer == "yes") != (check.kind == "avoid")
+    words = _clip(given.quote)
+    if check.kind == "signals" and holds:
+        reason = f"{SHOWS}{words}"
+    elif check.kind == "recent" and given.date:
+        reason = f"{given.date}: {words}"
+    else:
+        reason = f"{SAYS}{words}"
+    return CheckResult(
+        id=check.id,
+        label=check.label,
+        result="pass" if holds else "fail",
+        reason=reason,
+        url=given.url,
+    )
+
+
+def evaluate(
+    check: FounderCheck,
+    customer: Customer,
+    *,
+    types: Sequence[CustomerType],
+    works_with: Sequence[str],
+    today: date,
+) -> CheckResult:
+    result = _by_words(check, customer, types=types, works_with=works_with, today=today)
+    if result.result != "unknown":
+        return result
+    given = answer_to(check, customer, types=types, works_with=works_with)
+    return result if given is None else _by_answer(check, given)
+
+
 def main_reason(checks: Sequence[CheckResult]) -> str | None:
     """Why this company, in the founder's words: the buying signal it shows,
     else the label of their own check it passed, else the tool check's."""
@@ -181,7 +220,8 @@ def rate(
     types: Sequence[CustomerType],
     today: date,
 ) -> Fit:
-    """Points for the evidence, then the founder's own checks on top."""
+    """Points for what they said. A contact gives none. Strong and good need a
+    sign they would buy: one of the founder's signals or own words."""
     score = 0
     reasons: list[str] = []
 
@@ -190,46 +230,47 @@ def rate(
         score += points
         reasons.append(reason)
 
+    weights = {check.id: check for check in checks}
+    passed = {weights[r.id].kind: r for r in results if r.result == "pass"}
+    signal = _signal_shown(customer, types)
+    if signal is None and "signals" in passed:
+        signal = passed["signals"].reason.removeprefix(SHOWS)
+    if signal:
+        add(30, f"Shows your signal: {signal}")
     if len(customer.proof) >= 2:
         add(30, f"{len(customer.proof)} sentences from their own pages or posts")
     elif customer.proof:
         add(20, "One sentence from their own pages or posts")
     else:
         reasons.append("No exact words were found")
-    if _is_recent(customer, today):
+    recent = _is_recent(customer, today) or "recent" in passed
+    if recent:
         add(20, "Said in the last six months")
-    signal = _signal_shown(customer, types)
-    if signal:
-        add(15, f"Shows your signal: {signal}")
-    if any(t.id == customer.customer_type for t in types):
-        add(10, "A kind of customer you chose")
-    if customer.contact.person:
-        add(15, "A named person to write to")
-    route = _route(customer)
-    if route == "verified":
-        add(15, "Their email is checked")
-    elif route in ("page", "phone"):
-        add(10, "There is a way to reach them")
-    elif route == "unchecked":
-        add(5, "Their email is not checked yet")
-    else:
-        reasons.append("No way to reach them yet")
+    if "tools" in passed:
+        add(10, "Uses a tool you work with")
     if len(set(customer.found_by)) >= 2:
         add(5, "Found in more than one place")
 
-    weights = {check.id: check for check in checks}
     missed: list[str] = []
     for result in results:
         check = weights[result.id]
         if check.kind == "mentions" and result.result == "pass":
             add(3 * check.importance, f"Passes your check: {check.label}")
-        if result.result == "fail" and check.importance >= IMPORTANT:
+        needed = VERY_IMPORTANT if check.kind in CONTACT_KINDS else IMPORTANT
+        if result.result == "fail" and check.importance >= needed:
             missed.append(check.label)
 
     score = min(score, 100)
-    rating = "strong" if score >= STRONG else "good" if score >= GOOD else "partial"
+    would_buy = signal is not None or "mentions" in passed
+    if would_buy:
+        rating = "strong" if score >= STRONG else "good" if score >= GOOD else "partial"
+    elif recent or "tools" in passed:
+        rating = "partial"
+    else:
+        rating = "unclear"
+        reasons.append("Nothing we read shows they need this")
     if missed:
-        rating = "good" if rating == "strong" else "partial"
+        rating = {"strong": "good", "good": "partial"}.get(rating, rating)
         reasons.append(f"Fails your check: {', '.join(missed)}")
     return Fit(rating=rating, score=score, reasons=reasons)
 

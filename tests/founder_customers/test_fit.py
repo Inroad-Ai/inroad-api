@@ -72,7 +72,51 @@ def test_a_well_shown_company_is_strong_and_passes_every_check():
     assert len(one.checks) == 5
 
 
-def test_what_the_pages_do_not_say_is_unknown_and_a_thin_one_is_partial():
+def test_a_contact_never_makes_a_good_match():
+    """Nothing it said shows a need, so a named person and a checked email change nothing."""
+    quiet = {
+        "why": "Makes chairs",
+        "proof": [
+            {"quote": "We make chairs", "url": "u", "date": "2026-12-01"},
+            {"quote": "Our chairs last", "url": "u"},
+        ],
+    }
+    one = rated(customer(**quiet))
+    without = rated(customer(**quiet, contact={"route": "none"}))
+    assert one.fit.rating == without.fit.rating == "partial"
+    assert one.fit.score == without.fit.score
+    assert rated(customer(contact={"route": "none"})).fit.rating == "strong"
+
+
+def test_a_tool_alone_is_no_sign_they_would_buy():
+    uses = customer(
+        why="Makes chairs",
+        proof=[
+            {"quote": "We moved to Zendesk", "url": "u", "date": "2026-12-01"},
+            {"quote": "Our chairs last", "url": "u"},
+        ],
+    )
+    assert answers(rated(uses))["tools"] == "pass"
+    assert rated(uses).fit.rating == "partial"
+
+
+def test_a_company_that_only_has_a_contact_is_unclear_not_a_possible_match():
+    one = rated(customer(why="Makes chairs", proof=[]))
+    assert answers(one)["person"] == answers(one)["reachable"] == "pass"
+    assert one.fit.rating == "unclear"
+
+
+def test_a_contact_counts_against_a_company_only_when_it_is_very_important():
+    def with_person(importance: int) -> list[FounderCheck]:
+        person = FounderCheck(id="p", label="Named", kind="person", importance=importance)
+        return [*fit.default_checks([])[:2], person]
+
+    nobody = customer(contact={"route": "none"})
+    assert rated(nobody, with_person(3)).fit.rating == "strong"
+    assert rated(nobody, with_person(4)).fit.rating == "good"
+
+
+def test_what_the_pages_do_not_say_is_unknown_and_a_thin_one_is_unclear():
     thin = customer(
         why="Makes chairs",
         customer_type="other",
@@ -80,7 +124,7 @@ def test_what_the_pages_do_not_say_is_unknown_and_a_thin_one_is_partial():
         contact={"route": "none"},
     )
     one = rated(thin)
-    assert one.fit.rating == "partial"
+    assert one.fit.rating == "unclear"
     assert answers(one) == {
         "signals": "unknown",
         "recent": "unknown",
@@ -94,7 +138,7 @@ def test_an_old_date_fails_and_an_important_failed_check_lowers_the_rating():
     old = customer(proof=[{"quote": "Hiring DevOps engineers", "url": "u", "date": "2025-01-01"}])
     one = rated(old)
     assert answers(one)["recent"] == "fail"
-    assert one.fit.rating == "good"
+    assert one.fit.rating == "partial"
 
 
 def test_the_founders_own_words_pass_or_fail():

@@ -57,18 +57,27 @@ def rescored(
     if role is None:
         return None
     posting = next(p for p in postings if role_fit.role_key(p) == role.key)
-    seen = match_facts.facts(role_fit.as_discovered(posting), role.match, profile)
     before = JobFacts.model_validate(company.match_facts or {})
+    read = role_fit.as_discovered(posting)
+    if before.workplace and match_facts.workplace_of(read) is None:
+        # Known to be remote from the first read: its city is then nowhere to move to.
+        read = read.model_copy(update={"workplace_type": before.workplace})
+    seen = match_facts.facts(read, role.match, profile)
     proof = [line for line in company.fit_reasons or [] if line.startswith(_PROOF)]
     return {
         "fit_score": role.match.score,
-        "fit_reasons": [*proof[:1], *fit_reasons(role.match, role.reason)][:_MAX_REASONS],
+        "fit_reasons": [
+            *proof[:1],
+            *fit_reasons(role.match, "" if seen.other_city else role.reason),
+        ][:_MAX_REASONS],
         # Research may say less than the first read did: what it leaves out is kept.
         "match_facts": JobFacts(
             place=seen.place or before.place,
             workplace=seen.workplace or before.workplace,
             salary=seen.salary or before.salary,
+            office_days=seen.office_days or before.office_days,
             gap=seen.gap,
+            other_city=seen.other_city,
         ).model_dump(mode="json"),
     }
 

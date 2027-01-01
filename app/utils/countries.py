@@ -118,7 +118,21 @@ _ONE_COMMUTE = (
     frozenset({"dubai", "abu dhabi"}),
     frozenset({"sao paulo", "são paulo"}),
     frozenset({"bogota", "bogotá"}),
-)
+    # The ten boroughs of Greater Manchester, and London's work centres and larger towns.
+    frozenset(
+        {
+            "manchester", "greater manchester", "salford", "stockport", "trafford", "bolton",
+            "bury", "oldham", "rochdale", "tameside", "wigan",
+        }
+    ),
+    frozenset(
+        {
+            "london", "greater london", "city of london", "westminster", "canary wharf",
+            "croydon", "wembley", "ealing", "hounslow", "harrow", "enfield", "barnet", "bromley",
+            "greenwich", "wimbledon", "uxbridge", "ilford", "romford",
+        }
+    ),
+)  # fmt: skip
 
 
 def one_commute(one: str, other: str) -> bool:

@@ -625,3 +625,21 @@ async def test_a_boardless_site_check_is_kept_and_scores_below_a_real_role():
     assert (kept.verified_via, kept.match_source) == ("domain_check", "register")
     assert kept.matched_role_title is None and kept.fit_reasons
     assert "no_posting" not in ranked.rejected
+
+
+async def test_another_city_is_listed_last_and_never_given_as_a_reason():
+    person = PROFILE.model_copy(update={"location": "Lahore, Pakistan", "work_preference": []})
+    far = _candidate("far.com", ["Backend Engineer"], locations=["Sialkot, Punjab, Pakistan"])
+    near = _candidate("near.com", ["Backend Engineer"], locations=["Lahore, Pakistan"])
+    for candidate in (far, near):
+        candidate["posting"]["workplace_type"] = None
+    far["posting"]["description"] = "We use Python, PostgreSQL and Kafka every day."
+    ranked = md.rank(
+        [SourcingDiscoveredCompany.model_validate(c) for c in (far, near)], person, wanted=5
+    )
+    assert [c.domain for c in ranked.candidates] == ["near.com", "far.com"]
+    first, last = ranked.candidates
+    assert last.fit_score > first.fit_score
+    assert last.facts.gap == "In Sialkot, not Lahore"
+    assert not any("Sialkot" in reason for reason in last.fit_reasons)
+    assert any("Lahore" in reason for reason in first.fit_reasons)

@@ -17,20 +17,27 @@ from app.schemas.company import CompanySort
 
 _ISO_DATE = r"^\d{4}-\d{2}-\d{2}"
 
-_SORT_TO_COLUMN = {
-    CompanySort.updated_desc: Company.updated_at.desc(),
-    CompanySort.updated_asc: Company.updated_at.asc(),
-    CompanySort.created_desc: Company.created_at.desc(),
-    CompanySort.created_asc: Company.created_at.asc(),
-    CompanySort.domain_asc: Company.domain.asc(),
-    CompanySort.domain_desc: Company.domain.desc(),
-    CompanySort.fit_desc: Company.fit_score.desc().nulls_last(),
+# The search's own order (match_discovery.rank), kept on the page: a job in another
+# city comes after the ones the person can reach, whatever it scores.
+_IN_OTHER_CITY = case((Company.match_facts["other_city"].astext == "true", 1), else_=0)
+
+_SORT_TO_COLUMNS = {
+    CompanySort.updated_desc: (Company.updated_at.desc(),),
+    CompanySort.updated_asc: (Company.updated_at.asc(),),
+    CompanySort.created_desc: (Company.created_at.desc(),),
+    CompanySort.created_asc: (Company.created_at.asc(),),
+    CompanySort.domain_asc: (Company.domain.asc(),),
+    CompanySort.domain_desc: (Company.domain.desc(),),
+    CompanySort.fit_desc: (_IN_OTHER_CITY, Company.fit_score.desc().nulls_last()),
     # Older rows hold the post's own words instead of a date: after every dated one.
-    CompanySort.posted_desc: case(
-        (Company.matched_posted_text.op("~")(_ISO_DATE), Company.matched_posted_text), else_=None
-    )
-    .desc()
-    .nulls_last(),
+    CompanySort.posted_desc: (
+        case(
+            (Company.matched_posted_text.op("~")(_ISO_DATE), Company.matched_posted_text),
+            else_=None,
+        )
+        .desc()
+        .nulls_last(),
+    ),
 }
 
 # Backslash-escape LIKE's own wildcards so a domain containing "_" matches
@@ -128,7 +135,7 @@ async def list_companies(
     result = await db.execute(
         select(Company)
         .where(*filters)
-        .order_by(_SORT_TO_COLUMN[sort], Company.domain)
+        .order_by(*_SORT_TO_COLUMNS[sort], Company.domain)
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
@@ -145,6 +152,20 @@ async def list_matched(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> lis
         )
     )
     return list(result.scalars().all())
+
+
+async def without_opening(db: AsyncSession, *, user_id: UUID, company_ids: list[UUID]) -> set[UUID]:
+    """Those of these companies saved with no job: a site that was checked, no more."""
+    if not company_ids:
+        return set()
+    result = await db.execute(
+        select(Company.id).where(
+            Company.user_id == user_id,
+            Company.id.in_(company_ids),
+            Company.matched_role_title.is_(None),
+        )
+    )
+    return set(result.scalars().all())
 
 
 async def goals_with_matches(db: AsyncSession, *, user_id: UUID) -> list[UUID]:

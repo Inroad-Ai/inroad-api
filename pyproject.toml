@@ -49,6 +49,8 @@ dependencies = [
     "pypdfium2>=5.13.0",
     # Required by FastAPI to accept the multipart upload the parse route takes.
     "python-multipart>=0.0.37",
+    # Product analytics events (app/core/analytics.py). Its async client uses httpx, above.
+    "posthog>=8,<9",
 ]
 
 [dependency-groups]

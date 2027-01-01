@@ -4,6 +4,7 @@ the business logic and their own step logging."""
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 from uuid import UUID
 
@@ -13,12 +14,12 @@ from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import async_session_factory
 from app.goals import service as goals_service
-from app.jobs.pipeline_job import run_pipeline_job
+from app.jobs.pipeline_job import HANDED_OFF, run_pipeline_job
 from app.journeys.job_seeker.schemas import JobSeekerIntent
 from app.pipelines.company_match_graph import build_company_match_graph, match_provider
 from app.pipelines.job_seeker.services import agent_search
 from app.pipelines.state import CompanyMatchState
-from app.services import agent_handoff, match_ready_email, match_widen
+from app.services import agent_handoff, match_ready_email, match_widen, run_stop
 from app.services import matching as matching_service
 
 
@@ -56,7 +57,11 @@ async def match_companies(ctx: dict[str, Any], run_id: str, user_id: str, goal_i
             profile=match_widen.profile_for(profile, widen),
             widen=widen,
         )
-        await build_company_match_graph().ainvoke(state)
+        with suppress(run_stop.SearchStopped):
+            await build_company_match_graph().ainvoke(state)
+        # A stopped run has already ended: HANDED_OFF leaves its row as it is.
+        if await run_stop.is_stopped(db, state.pipeline_run_id):
+            return HANDED_OFF
         result = await matching_service.get_match_run(
             db, user_id=UUID(user_id), goal_id=goal.id, run_id=UUID(run_id)
         )

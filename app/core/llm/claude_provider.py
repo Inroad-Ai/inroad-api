@@ -76,21 +76,23 @@ class ClaudeProvider(BaseLLMProvider):
         model: str | None = None,
         client: anthropic.AsyncAnthropic | None = None,
         max_output_tokens: int | None = None,
+        api_key: str | None = None,
     ) -> None:
         self._model = model or settings.claude_model
         self._max_output_tokens = max_output_tokens or settings.llm_max_output_tokens
-        self._client = client or self._build_client()
+        self._client = client or self._build_client(api_key)
 
     @staticmethod
-    def _build_client() -> anthropic.AsyncAnthropic:
-        if not settings.claude_api_key:
+    def _build_client(api_key: str | None = None) -> anthropic.AsyncAnthropic:
+        key = api_key or settings.claude_api_key
+        if not key:
             raise LLMAuthenticationError("CLAUDE_API_KEY is not set")
         # The SDK retries transient errors internally by default (max_retries
         # defaults to 2), invisibly to the tenacity retry this class already
         # wraps every call in. Same bug as OpenAI, ModelScope, and Groq had.
         # Tenacity is the one retry layer this project uses.
         return anthropic.AsyncAnthropic(
-            api_key=settings.claude_api_key,
+            api_key=key,
             timeout=settings.llm_timeout_seconds,
             max_retries=0,
         )

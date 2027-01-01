@@ -1,8 +1,8 @@
 # Founder finding customers (api side)
 
-Starts a run for one product of a founder's goal, sends the search to `inroad-sourcing`,
+Starts a run for one product of a founder's goal, sends the search to `introlee-sourcing`,
 waits for it, and saves one result with competitors and customers. All the searching happens in
-`inroad-sourcing/app/pipelines/founder_customers/`; its README lists the steps.
+`introlee-sourcing/app/pipelines/founder_customers/`; its README lists the steps.
 
 ## The path of a run
 

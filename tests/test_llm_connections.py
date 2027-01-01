@@ -39,6 +39,8 @@ def _client_returning(status: int) -> tuple[httpx.AsyncClient, list[httpx.Reques
         ("groq", "api.groq.com"),
         ("modelscope", "api-inference.modelscope.ai"),
         ("gemini", "generativelanguage.googleapis.com"),
+        ("xai", "api.x.ai"),
+        ("claude", "api.anthropic.com"),
     ],
 )
 async def test_a_valid_key_is_validated_against_a_fixed_url_and_stored_encrypted(
@@ -61,18 +63,20 @@ async def test_a_valid_key_is_validated_against_a_fixed_url_and_stored_encrypted
     assert decrypted == "sk-live-key"
 
 
-async def test_a_rejected_key_is_not_stored(db_session):
-    user_id = await make_user(db_session, "openai-user@example.com")
-    client, _ = _client_returning(401)
+# xAI answers a wrong key with 400, everyone else with 401.
+@pytest.mark.parametrize("provider, status", [("openai", 401), ("xai", 400), ("claude", 401)])
+async def test_a_rejected_key_is_not_stored(db_session, provider, status):
+    user_id = await make_user(db_session, f"{provider}-rejected@example.com")
+    client, _ = _client_returning(status)
 
     with pytest.raises(AppError) as exc_info:
         await connections_service.save_connection(
-            db_session, user_id=user_id, provider="openai", api_key="sk-bad", client=client
+            db_session, user_id=user_id, provider=provider, api_key="sk-bad", client=client
         )
 
     assert exc_info.value.code == "connection_invalid"
     assert (
-        await connections_service.get_decrypted_key(db_session, user_id=user_id, provider="openai")
+        await connections_service.get_decrypted_key(db_session, user_id=user_id, provider=provider)
         is None
     )
 
@@ -112,7 +116,7 @@ async def test_mark_connection_invalid_flips_status(db_session):
     )
 
 
-@pytest.mark.parametrize("provider", ["openai", "groq", "modelscope", "gemini"])
+@pytest.mark.parametrize("provider", ["openai", "groq", "modelscope", "gemini", "xai", "claude"])
 async def test_a_rate_limited_key_is_reported_as_rate_limited_not_rejected(db_session, provider):
     user_id = await make_user(db_session, f"{provider}-429@example.com")
     client, _ = _client_returning(429)

@@ -111,6 +111,10 @@ class MeetPerson(BaseModel):
     org: str | None = None
     org_domain: str | None = None
     place: str | None = None
+    # What the organization does. Null when their pages do not show it.
+    industry: str | None = None
+    # When the industry and a missing place were read, moments after a search. Null before.
+    described_at: datetime | None = None
     links: dict[str, str | None] = Field(default_factory=dict)
     found_by: list[str] = Field(default_factory=list)
     fit: int | None = None

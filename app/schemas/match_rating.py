@@ -56,7 +56,7 @@ class LearnedItem(BaseModel):
 
 
 class LearningOut(BaseModel):
-    """What Inroad has learned from the person's ratings, for Settings."""
+    """What IntroLee has learned from the person's ratings, for Settings."""
 
     ratings: int = 0
     rated_down: int = 0

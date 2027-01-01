@@ -8,15 +8,17 @@ from __future__ import annotations
 import httpx
 
 from app.core.errors import AppError
+from app.core.llm.xai_provider import XAI_BASE_URL
 from app.core.settings import settings
 
-# OpenAI-compatible list-models endpoints. A 200 means the key is accepted;
-# 401/403 means it isn't. GET /models is free on all three.
+# List-models endpoints, free on every provider. A 200 means the key is accepted;
+# anything else but a rate limit means it isn't (xAI answers a wrong key with 400).
 _OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
 _GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 # Gemini lists models under its own versioned path and takes the key in its
 # own header. Never the ?key= query param: URLs end up in proxy and access logs.
 _GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_CLAUDE_MODELS_URL = "https://api.anthropic.com/v1/models"
 
 
 def _accepted(response: httpx.Response, provider: str) -> bool:
@@ -53,3 +55,14 @@ async def validate_modelscope(api_key: str, client: httpx.AsyncClient) -> bool:
 async def validate_gemini(api_key: str, client: httpx.AsyncClient) -> bool:
     response = await client.get(_GEMINI_MODELS_URL, headers={"x-goog-api-key": api_key})
     return _accepted(response, "gemini")
+
+
+async def validate_xai(api_key: str, client: httpx.AsyncClient) -> bool:
+    return await _bearer_ok(f"{XAI_BASE_URL}/models", api_key, client, "xai")
+
+
+async def validate_claude(api_key: str, client: httpx.AsyncClient) -> bool:
+    response = await client.get(
+        _CLAUDE_MODELS_URL, headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    )
+    return _accepted(response, "claude")

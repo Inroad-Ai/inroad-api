@@ -1,7 +1,7 @@
 # Explore an industry (API side)
 
-inroad-sourcing builds one package per industry each day and publishes it
-(`inroad-sourcing/app/pipelines/industry_explore/`, `GET /v1/industries`).
+introlee-sourcing builds one package per industry each day and publishes it
+(`introlee-sourcing/app/pipelines/industry_explore/`, `GET /v1/industries`).
 This side copies each newer version into our own tables and serves the
 Explore pages from that copy, so a page never waits on sourcing and never
 mixes two versions. The data is public: no user id in these tables.

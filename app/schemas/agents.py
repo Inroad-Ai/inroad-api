@@ -1,5 +1,5 @@
 """Request and response shapes for /internal/v1 (inroad-agents' tools) and
-/api/ask (Ask Inroad)."""
+/api/ask (Ask IntroLee)."""
 
 from __future__ import annotations
 
@@ -646,6 +646,9 @@ class FindingOut(BaseModel):
     why: str | None = None
     title: str | None = None
     org: str | None = None
+    # A company's own website and what it does, when known.
+    domain: str | None = None
+    industry: str | None = None
     # Set when this person is already in the goal's people, to open or write to.
     person_id: UUID | None = None
     has_email: bool = False
@@ -655,7 +658,7 @@ class ResearchOut(BaseModel):
     plan: PlanStatusOut
     suggestions: list[SuggestionOut]
     results: GoalResults
-    # What the newest research found that is not already among the results.
+    # What the newest research found, some of it among the results too.
     findings: list[FindingOut] = Field(default_factory=list)
 
 

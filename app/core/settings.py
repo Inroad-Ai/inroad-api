@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# The only OpenAI models InRoad runs, on the platform key or a user's own.
+# The only OpenAI models IntroLee runs, on the platform key or a user's own.
 # gpt-4o and gpt-4.1 shut down in the API on 14 January 2027.
 OPENAI_MODELS = frozenset({"gpt-6-luna"})
 
@@ -200,8 +200,8 @@ class Settings(BaseSettings):
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
-    # inroad-agents: the super agent and Ask Inroad. Off means goal runs use the
-    # journeys' fixed pipelines and Ask Inroad answers 503.
+    # inroad-agents: the super agent and Ask IntroLee. Off means goal runs use the
+    # journeys' fixed pipelines and Ask IntroLee answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
     # Explore: copy the industries inroad-sourcing publishes
     # (app/pipelines/industry_explore/jobs/copy_industries.py). Off by default.
@@ -323,7 +323,7 @@ class Settings(BaseSettings):
     apollo_client_secret: str = ""
     apollo_redirect_uri: str = "http://127.0.0.1:8000/api/connections/apollo/oauth/callback"
 
-    # openai | modelscope | groq | gemini | claude
+    # openai | modelscope | groq | gemini | claude | xai
     llm_provider: str = "modelscope"
     # Resume parsing always runs on the platform key, never a user's own, on
     # this provider (it gave the best parses). Needs that provider's key set.
@@ -366,6 +366,10 @@ class Settings(BaseSettings):
     # Small and fast on purpose: this interface does structured extraction,
     # not open-ended reasoning.
     groq_model: str = "openai/gpt-oss-20b"
+
+    # Grok, made by xAI. Not Groq above, which is another company.
+    xai_api_key: str = ""
+    xai_model: str = "grok-4.20-non-reasoning"
 
     @model_validator(mode="after")
     def _openai_model_is_supported(self) -> Settings:

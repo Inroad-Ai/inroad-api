@@ -15,9 +15,8 @@ LLMPurpose = Literal[
     "outreach_draft", "agent_concierge", "agent_planner", "agent_writer", "agent_reader"
 ]
 
-# Providers a user may bring a key for. A subset of the platform providers:
-# claude has no per-user path yet.
-LLMAssignmentProvider = Literal["openai", "groq", "modelscope", "gemini"]
+# Providers a user may bring a key for. Matches _USER_KEY_PROVIDERS in core/llm/provider.py.
+LLMAssignmentProvider = Literal["openai", "groq", "modelscope", "gemini", "xai", "claude"]
 
 
 class LLMAssignmentUpsert(BaseModel):

@@ -1,35 +1,36 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inroad-logo-dark.png">
-    <img alt="Inroad" src=".github/assets/inroad-logo-light.png" height="56">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/introlee-logo-dark.png">
+    <img alt="IntroLee" src=".github/assets/introlee-logo-light.png" height="56">
   </picture>
 </p>
 
-<h3 align="center">inroad-api</h3>
+<h3 align="center">introlee-api</h3>
 
 <p align="center">
-  The FastAPI backend for Inroad: accounts, profiles, matching, company research and outreach.
+  The FastAPI backend for IntroLee: accounts, profiles, matching, company research and outreach.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Inroad-Ai/inroad-docs">Docs</a> ·
-  <a href="https://github.com/Inroad-Ai/inroad-api/issues">Issues</a> ·
+  <a href="https://introlee.com">introlee.com</a> ·
+  <a href="https://github.com/IntroLee-Ai/introlee-docs">Docs</a> ·
+  <a href="https://github.com/IntroLee-Ai/introlee-api/issues">Issues</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://www.devweekends.com/dwosi">DWOSI</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
-  <a href="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml"><img src="https://github.com/Inroad-Ai/inroad-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
+  <a href="https://github.com/IntroLee-Ai/introlee-api/actions/workflows/ci.yml"><img src="https://github.com/IntroLee-Ai/introlee-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
 
 
-The FastAPI backend for Inroad, plus its arq background worker. It owns users,
+The FastAPI backend for IntroLee, plus its arq background worker. It owns users,
 auth, profiles and resumes, matching and ranking, saved companies, people,
 outreach, and is the only API the web frontend calls.
 
-Inroad is for people job hunting who have decided the job board is a dead end:
+IntroLee is for people job hunting who have decided the job board is a dead end:
 build a profile once, and the platform finds companies that fit, researches
 each one properly, and drafts outreach that sounds like a real person did the
 homework.
@@ -37,19 +38,19 @@ homework.
 ## How it fits
 
 ```
-inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-sourcing (public company data)
-                                     └──> inroad-intelligence (opportunity feed) ──> inroad-sourcing
+introlee-web (Next.js) ──> introlee-api (FastAPI + arq worker) ──> introlee-sourcing (public company data)
+                                     └──> introlee-intelligence (opportunity feed) ──> introlee-sourcing
 ```
 
 - This repo holds all user data in Postgres and is the only service the web
-  ([inroad-web](https://github.com/Inroad-Ai/inroad-web)) talks to.
+  ([introlee-web](https://github.com/IntroLee-Ai/introlee-web)) talks to.
 - Company research and match discovery are delegated to
-  [inroad-sourcing](https://github.com/Inroad-Ai/inroad-sourcing). Sourcing
+  [introlee-sourcing](https://github.com/IntroLee-Ai/introlee-sourcing). Sourcing
   never receives user data: research sends a domain and a request id;
   discovery sends at most 4 target roles, 6 generic skill terms, a city and a
   remote flag. Saved companies are filtered out here, after discovery.
 - Opportunity alerts come from
-  [inroad-intelligence](https://github.com/Inroad-Ai/inroad-intelligence),
+  [introlee-intelligence](https://github.com/IntroLee-Ai/introlee-intelligence),
   only for users who opt in. The snapshot sent is roles, skills, location,
   work preference, saved company domains, years worked and excluded
   countries, never resume text, name or contact details.
@@ -58,8 +59,8 @@ inroad-web (Next.js) ──> inroad-api (FastAPI + arq worker) ──> inroad-so
   private key; the other services hold only the public key.
 
 How the services fit together is described in
-[architecture overview](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/overview.md)
-in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
+[architecture overview](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/overview.md)
+in [introlee-docs](https://github.com/IntroLee-Ai/introlee-docs).
 
 ## What it does
 
@@ -82,10 +83,10 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 - **Outreach**: LLM drafts run as worker jobs, can be edited, saved as a Gmail
   draft, or sent from the user's own Gmail (`/api/people/{person_id}/outreach`).
 - **Connections**: Apollo and Gmail over OAuth, and the user's own API keys
-  for Hunter, OpenAI, Groq, ModelScope and Gemini, encrypted at rest with
+  for Hunter, OpenAI, Groq, ModelScope, Gemini, Grok (xAI) and Claude, encrypted at rest with
   Fernet (`/api/connections`). A user key can be assigned per purpose in
   `/api/settings/llm`; the model is picked from `/api/settings/llm/models`,
-  which lists only models InRoad runs (for OpenAI, `gpt-6-luna`).
+  which lists only models IntroLee runs (for OpenAI, `gpt-6-luna`).
 - **Notifications**: the opportunity feed synced from intelligence every 10
   minutes by a worker cron job (`/api/notifications`).
 - **Health**: `GET /health`. Interactive API docs at `/docs`, schema at
@@ -103,7 +104,7 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 - httpx for outbound calls; PyJWT and bcrypt for auth; cryptography (Fernet)
   for stored keys
 - LLM clients behind one `BaseLLMProvider` interface: OpenAI, Groq, Gemini
-  (google-genai), Anthropic, and ModelScope (OpenAI-compatible)
+  (google-genai), Anthropic, ModelScope and xAI (both OpenAI-compatible)
 - pdfplumber and python-docx for resume text
 - pytest, pytest-asyncio and Ruff for development
 
@@ -118,8 +119,8 @@ in [inroad-docs](https://github.com/Inroad-Ai/inroad-docs).
 ### Setup
 
 ```bash
-git clone https://github.com/Inroad-Ai/inroad-api.git
-cd inroad-api
+git clone https://github.com/IntroLee-Ai/introlee-api.git
+cd introlee-api
 uv sync                          # creates .venv from uv.lock
 docker compose up -d             # Postgres on 5432, Redis on 6379
 cp .env.example .env             # then fill in the values below
@@ -162,7 +163,7 @@ Create the keypair with `uv run python scripts/generate_service_keypair.py`.
 It prints the private key for this repo's `.env` and the public key entry for
 `SERVICE_AUTH_TRUSTED_ISSUERS` in inroad-sourcing (and inroad-intelligence).
 
-Without inroad-sourcing running and both settings above filled in, company
+Without introlee-sourcing running and both settings above filled in, company
 research and matching are unavailable. Auth, profile, saved companies and
 people still work.
 
@@ -222,13 +223,13 @@ The suite never touches the real network. `tests/conftest.py` blanks every
 provider key and `INROAD_SOURCING_BASE_URL` and refuses any non-loopback DNS
 lookup or connection, so a missing mock fails the test. Outbound HTTP is
 tested with `httpx.MockTransport`. `tests/contract/research_dossier_v2.json`
-is the dossier contract shared with inroad-sourcing.
+is the dossier contract shared with introlee-sourcing.
 
 ### Full stack
 
-To run the API with inroad-sourcing, inroad-intelligence and inroad-web, clone
-[inroad-docs](https://github.com/Inroad-Ai/inroad-docs) and the other repos as
-siblings of this one and use `local/inroad-local.sh up` from inroad-docs. Its
+To run the API with introlee-sourcing, introlee-intelligence and introlee-web, clone
+[introlee-docs](https://github.com/IntroLee-Ai/introlee-docs) and the other repos as
+siblings of this one and use `local/introlee-local.sh up` from introlee-docs. Its
 header comment lists the profiles and options.
 
 ## Project structure
@@ -282,9 +283,9 @@ not in a public issue.
 
 ## License
 
-Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+IntroLee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for IntroLee. Two years after each release, that release becomes available under Apache-2.0.
 
-The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
+The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 
@@ -298,7 +299,7 @@ The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRA
 </p>
 
 <p align="center">
-  <strong>Inroad is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  <strong>IntroLee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
   DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
 </p>
 

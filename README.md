@@ -160,7 +160,7 @@ Generate a Fernet key with
 | `INROAD_ARQ_QUEUE_NAME` | `arq:queue` | Must differ from sourcing's queue on a shared Redis. |
 | `INROAD_POSTHOG_ENABLED` | `false` | Product analytics. Off, or on without a project key, sends nothing. |
 | `INROAD_POSTHOG_PROJECT_KEY` | empty | PostHog project key. |
-| `INROAD_POSTHOG_HOST` | `https://eu.i.posthog.com` | PostHog Cloud EU. |
+| `INROAD_POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog Cloud US. |
 
 Create the keypair with `uv run python scripts/generate_service_keypair.py`.
 It prints the private key for this repo's `.env` and the public key entry for

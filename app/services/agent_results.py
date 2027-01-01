@@ -62,7 +62,7 @@ async def _customers(
     found = await founder_runs.read_run(db, user_id=user_id, run=run)
     written = await _written(db, user_id=user_id, goal_id=goal_id, product_id=run.subject)
     items = []
-    for c in [c for c in found.customers if not c.checking][:_LIMIT]:
+    for c in [c for c in found.decided() if not c.checking][:_LIMIT]:
         person, email = c.contact.person, c.contact.email
         status, subject = written.get(outreach_contacts.customer_key(c), (None, None))
         items.append(

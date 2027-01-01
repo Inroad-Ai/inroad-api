@@ -18,6 +18,8 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderProduct,
     Investor,
     Proof,
+    RuleAnswer,
+    SearchTask,
     Where,
 )
 from app.schemas.sourcing import TERMINAL_STATUSES, SourcingRunError, SourcingRunStatus
@@ -31,7 +33,43 @@ class SourcingAlreadyFound(BaseModel):
     names: list[str] = Field(default_factory=list, max_length=500)
 
 
-class SourcingCustomerSearchRequest(BaseModel):
+class SourcingRule(BaseModel):
+    """One of the founder's checks, as a statement sourcing's model answers
+    from the customer's own pages."""
+
+    id: str
+    text: str
+    words: list[str] = Field(default_factory=list)
+    within_days: int | None = None
+
+
+class SourcingKnownCompetitor(BaseModel):
+    name: str
+    website: str
+    about: str = ""
+
+
+class SourcingCompany(BaseModel):
+    """A company an earlier search found and nobody checked."""
+
+    kind: CustomerKind
+    name: str
+    url: str | None = None
+    customer_type: str = ""
+    why: str = ""
+    proof: list[Proof] = Field(default_factory=list)
+
+
+class SourcingAsk(BaseModel):
+    """What one search is for, next to the product itself."""
+
+    task: SearchTask = "all"
+    rules: list[SourcingRule] = Field(default_factory=list)
+    known_competitors: list[SourcingKnownCompetitor] = Field(default_factory=list)
+    check: list[SourcingCompany] = Field(default_factory=list)
+
+
+class SourcingCustomerSearchRequest(SourcingAsk):
     """The founder's product brief. The profile's own fields, never the user
     id, the founder's name or contact details."""
 
@@ -41,6 +79,14 @@ class SourcingCustomerSearchRequest(BaseModel):
     where: Where
     exclude: Exclude
     already_found: SourcingAlreadyFound = Field(default_factory=lambda: SourcingAlreadyFound())
+
+    def to_wire(self) -> dict[str, Any]:
+        """A sourcing deployed before SourcingAsk refuses fields it does not
+        know, so the ones that say nothing are left out."""
+        unused = {name for name in SourcingAsk.model_fields if not getattr(self, name)}
+        if self.task == "all":
+            unused.add("task")
+        return self.model_dump(mode="json", exclude=unused)
 
 
 class SourcingContactRoute(BaseModel):
@@ -77,6 +123,8 @@ class SourcingFoundCustomer(BaseModel):
     rank: int = 0
     proof: list[Proof] = Field(default_factory=list)
     checking: bool = False
+    checked: bool = True
+    rules: list[RuleAnswer] = Field(default_factory=list)
     found_by: list[str] = Field(default_factory=list)
     found_with: list[SourcingFoundWith] = Field(default_factory=list)
     address: str | None = None

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.pipelines.founder_customers.services.employers import works_elsewhere
 from app.schemas.sourcing import SourcingPerson
 
 # How well a title fits, best first.
@@ -110,7 +111,9 @@ def _pages(person: SourcingPerson) -> tuple[str, ...]:
     return tuple(channel.value for channel in person.channels if channel.kind == "profile_link")
 
 
-def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | None:
+def buyer_by_id(
+    people: Sequence[SourcingPerson], person_id: UUID, own_names: Sequence[str]
+) -> Buyer | None:
     """The person sourcing chose, as a buyer: their first staff role that a page
     shows. None when they are gone or no page shows a role, and the rules then
     choose."""
@@ -123,7 +126,7 @@ def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | No
                 continue
             for role in affiliation.roles:
                 evidence = [*role.evidence, *affiliation.evidence]
-                if evidence:
+                if evidence and not works_elsewhere(role.title, own_names):
                     return Buyer(
                         person.display_name,
                         role.title,
@@ -135,10 +138,12 @@ def buyer_by_id(people: Sequence[SourcingPerson], person_id: UUID) -> Buyer | No
     return None
 
 
-def ranked_buyers(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> list[Buyer]:
-    """Everyone on the staff who could decide, best fit first. Board members and
-    advisors do not buy. Among equals, someone with an address or profile, then
-    page order."""
+def ranked_buyers(
+    people: Sequence[SourcingPerson], buyer_titles: Sequence[str], own_names: Sequence[str]
+) -> list[Buyer]:
+    """Everyone on the staff who could decide, best fit first. Board members,
+    advisors and people whose title names another employer do not buy. Among
+    equals, someone with an address or profile, then page order."""
     ranked: list[tuple[tuple[int, int, int], Buyer]] = []
     for person in people:
         email, profile = _channels(person)
@@ -149,7 +154,7 @@ def ranked_buyers(people: Sequence[SourcingPerson], buyer_titles: Sequence[str])
             for role in affiliation.roles:
                 fit, position = fit_of(role.title, role.seniority, buyer_titles)
                 evidence = [*role.evidence, *affiliation.evidence]
-                if not fit or not evidence:
+                if not fit or not evidence or works_elsewhere(role.title, own_names):
                     continue
                 score = (fit, -position, (2 if email else 0) + (1 if profile else 0))
                 if best is None or score > best[0]:
@@ -166,6 +171,8 @@ def ranked_buyers(people: Sequence[SourcingPerson], buyer_titles: Sequence[str])
     return [buyer for _, buyer in ranked]
 
 
-def best_buyer(people: Sequence[SourcingPerson], buyer_titles: Sequence[str]) -> Buyer | None:
+def best_buyer(
+    people: Sequence[SourcingPerson], buyer_titles: Sequence[str], own_names: Sequence[str]
+) -> Buyer | None:
     """The best fit on the staff, or None."""
-    return next(iter(ranked_buyers(people, buyer_titles)), None)
+    return next(iter(ranked_buyers(people, buyer_titles, own_names)), None)

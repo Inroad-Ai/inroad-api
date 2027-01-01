@@ -28,6 +28,7 @@ from app.pipelines.founder_customers.schemas.founder import (
 )
 from app.pipelines.founder_customers.schemas.sourcing import (
     SourcingAlreadyFound,
+    SourcingAsk,
     SourcingCustomerSearch,
     SourcingCustomerSearchRequest,
     SourcingFoundCustomer,
@@ -50,6 +51,7 @@ def search_request(
     *,
     run_id: UUID,
     already_found: SourcingAlreadyFound | None = None,
+    ask: SourcingAsk | None = None,
 ) -> SourcingCustomerSearchRequest:
     """The run id is sourcing's idempotency key, so a retried job finds the
     same search instead of starting a second one."""
@@ -60,6 +62,7 @@ def search_request(
         where=profile.where,
         exclude=profile.exclude,
         already_found=already_found or SourcingAlreadyFound(),
+        **dict(ask or SourcingAsk()),
     )
 
 
@@ -69,9 +72,10 @@ async def start_search(
     *,
     run_id: UUID,
     already_found: SourcingAlreadyFound | None = None,
+    ask: SourcingAsk | None = None,
 ) -> SourcingCustomerSearch:
     return await client.submit_customer_search(
-        search_request(profile, run_id=run_id, already_found=already_found)
+        search_request(profile, run_id=run_id, already_found=already_found, ask=ask)
     )
 
 
@@ -141,6 +145,8 @@ def _customer(found: SourcingFoundCustomer) -> Customer:
         rank=found.rank,
         proof=found.proof,
         checking=found.checking,
+        checked=found.checked,
+        rules=found.rules,
         found_by=found.found_by,
         found_with=[FoundWith(source=w.source, query=w.query) for w in found.found_with],
         address=found.address,

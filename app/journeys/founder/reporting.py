@@ -34,6 +34,7 @@ from app.pipelines.founder_customers.services import (
     founder_runs,
     history,
     report,
+    search_ask,
     search_history,
     site_check,
 )
@@ -144,15 +145,18 @@ async def _load(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> _Goal:
 
 def _search_row(goal: _Goal, run: PipelineRun) -> history.SearchRow:
     result = goal.results.get(run.id) or FounderResultBody()
+    ask = search_ask.stored(run.params)
     return history.SearchRow(
         id=str(run.id),
         product=goal.product_name(run.subject),
         status=run.status,
         started_at=run.started_at or run.created_at,
         finished_at=run.finished_at,
-        companies=len(result.customers),
+        companies=len(result.decided()),
         competitors=len(result.competitors),
         investors=len(result.investors),
+        task=ask.task,
+        asked=len(ask.check),
     )
 
 
@@ -184,7 +188,7 @@ async def read_report(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Foun
     # Newest first, as combine() expects; a company found twice counts once.
     finished = sorted(
         (
-            search_history.FinishedSearch(r.id, r.finished_at, goal.results[r.id])
+            search_history.of_run(r, goal.results[r.id])
             for r in goal.search_runs
             if r.status == "completed" and r.id in goal.results and r.subject in goal.intents
         ),
@@ -198,7 +202,7 @@ async def read_report(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> Foun
         found_at=[
             c.found_at
             for c in search_history.combine(finished).customers
-            if c.name.casefold() not in gone
+            if c.checked and c.name.casefold() not in gone
         ],
         left_out=[item.reason for item in left],
         now=datetime.now(UTC),

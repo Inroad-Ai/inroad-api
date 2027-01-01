@@ -58,9 +58,10 @@ async def _started(
 
 
 def can_be_sent(customer: Customer) -> bool:
-    """A named person with an address: without one a draft has nowhere to go."""
+    """A checked company with a named person and an address: without one a draft
+    has nowhere to go."""
     email = customer.contact.email
-    return customer.contact.person is not None and bool(email and email.value)
+    return customer.checked and customer.contact.person is not None and bool(email and email.value)
 
 
 async def write_ahead(

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import pipeline_run as pipeline_run_db
 from app.goals import runs as goal_runs
 from app.models.pipeline_run import PipelineRun
-from app.pipelines.founder_customers.core.errors import FounderRunNotFound
+from app.pipelines.founder_customers.core.errors import FounderRunNotFound, FounderSearchRunning
 from app.pipelines.founder_customers.db import founder_results as founder_results_db
 from app.pipelines.founder_customers.schemas.founder import (
     FounderProfile,
@@ -18,7 +18,7 @@ from app.pipelines.founder_customers.schemas.founder import (
     FounderRun,
     FounderRunProduct,
 )
-from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound
+from app.pipelines.founder_customers.schemas.sourcing import SourcingAlreadyFound, SourcingAsk
 from app.pipelines.founder_customers.services import (
     founder_checks,
     founder_progress,
@@ -26,6 +26,7 @@ from app.pipelines.founder_customers.services import (
     live_customers,
     outreach_contacts,
     search_alerts,
+    search_ask,
     search_history,
     search_stop,
     write_ahead,
@@ -47,9 +48,11 @@ async def start_run(
     product_id: UUID,
     profile: FounderProfile,
     limit: int | None = None,
+    ask: SourcingAsk | None = None,
 ) -> PipelineRun:
     """One search per product at a time: a second start returns the run in
-    flight, even if the product was edited since. The run keeps its own copy of
+    flight, even if the product was edited since, unless either of the two was
+    `ask`ed for one thing only: that is not the search they meant. The run keeps its own copy of
     the product, so a later edit never changes what a search was for. With a
     `limit` the run keeps only that many of the best companies."""
     subject = str(product_id)
@@ -57,6 +60,8 @@ async def start_run(
         db, user_id=user_id, goal_id=goal_id, kind=KIND, subject=subject
     )
     if active is not None:
+        if ask is not None or search_ask.stored(active.params).task != "all":
+            raise FounderSearchRunning()
         return active
     return await goal_runs.start_goal_run(
         db,
@@ -64,7 +69,8 @@ async def start_run(
         goal_id=goal_id,
         kind=KIND,
         params={"profile": profile.model_dump(mode="json")}
-        | ({} if limit is None else {"limit": limit}),
+        | ({} if limit is None else {"limit": limit})
+        | ({} if ask is None else search_ask.to_params(ask)),
         subject=subject,
     )
 
@@ -104,7 +110,7 @@ async def found_between(
         user_id=user_id,
         pipeline_run_ids=[r.id for r in runs if r.finished_at and r.finished_at >= since],
     )
-    return sum(len(FounderResultBody.model_validate(body).customers) for body in stored.values())
+    return sum(len(FounderResultBody.model_validate(body).decided()) for body in stored.values())
 
 
 async def finished_searches(
@@ -127,7 +133,7 @@ async def finished_searches(
         db, user_id=user_id, pipeline_run_ids=[r.id for r in runs]
     )
     return [
-        FinishedSearch(r.id, r.finished_at, FounderResultBody.model_validate(stored[r.id]))
+        search_history.of_run(r, FounderResultBody.model_validate(stored[r.id]))
         for r in runs
         if r.id in stored
     ]
@@ -154,7 +160,7 @@ async def _live_search(run: PipelineRun, finished: list[FinishedSearch]) -> Fini
     except Exception:  # noqa: BLE001 - a view only; the run reads without it
         logger.warning("founder live customers not readable", exc_info=True)
         return None
-    return FinishedSearch(run.id, None, found) if found is not None else None
+    return search_history.of_run(run, found) if found is not None else None
 
 
 async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> FounderRun:
@@ -175,6 +181,8 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
     rated = await founder_checks.rate_run(
         db, user_id=user_id, run=run, customers=combined.customers
     )
+    task = search_ask.stored(run.params).task
+    new_investors = sum(i.found_in == [run.id] for i in combined.investors)
     gone = {left.name.casefold() for left in not_a_fit}
     result = result.model_copy(
         update={
@@ -182,6 +190,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
             "customers": [c for c in rated if c.name.casefold() not in gone],
             "competitors": combined.competitors,
             "investors": combined.investors,
+            "notes": search_ask.notes_for(task, result, new_investors=new_investors),
         }
     )
     progress: list[dict[str, Any]] = []
@@ -199,6 +208,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Foun
         created_at=run.created_at,
         finished_at=run.finished_at,
         product=FounderRunProduct(name=_profile_of(run).product.name),
+        task=task,
         progress=progress,
         searches=[s for s in combined.searches if live is None or s.run_id != run.id],
         left_out=not_a_fit,

@@ -144,8 +144,8 @@ async def get_overview(
     response_model=CompanyOut,
     status_code=201,
     dependencies=[
-        Depends(require_research_allowed),
         Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
     ],
 )
 async def research_domain(
@@ -191,8 +191,8 @@ async def research_domain(
     "/research-batch",
     response_model=ResearchBatchOut,
     dependencies=[
-        Depends(require_research_allowed),
         Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
     ],
 )
 async def research_batch(
@@ -244,8 +244,8 @@ async def research_status(
 @router.post(
     "/research/stream",
     dependencies=[
-        Depends(require_research_allowed),
         Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
     ],
 )
 async def stream_research_domain(

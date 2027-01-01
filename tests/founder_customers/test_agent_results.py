@@ -1,4 +1,4 @@
-"""Ask Inroad reads founder customers with where their email stands, never the address."""
+"""Ask IntroLee reads founder customers with where their email stands, never the address."""
 
 from __future__ import annotations
 

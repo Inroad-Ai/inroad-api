@@ -14,7 +14,8 @@ MAX_CHECKS = 5
 # named person. reachable: a checked email, a page or a phone. mentions / avoid:
 # the founder's own words.
 CheckKind = Literal["signals", "recent", "tools", "person", "reachable", "mentions", "avoid"]
-FitRating = Literal["strong", "good", "partial"]
+# unclear: nothing they said passes a rule, so it is not called a match at all.
+FitRating = Literal["strong", "good", "partial", "unclear"]
 CheckAnswer = Literal["pass", "fail", "unknown"]
 
 Word = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60)]
@@ -43,6 +44,8 @@ class CheckResult(BaseModel):
     label: str
     result: CheckAnswer
     reason: str
+    # The page the reason was read on, when it is one page's own words.
+    url: str | None = None
 
 
 class Fit(BaseModel):
@@ -62,6 +65,34 @@ class FounderChecksIn(BaseModel):
         if len({check.id for check in self.checks}) != len(self.checks):
             raise ValueError("each check needs its own id")
         return self
+
+
+class CheckPreview(BaseModel):
+    """One company, rated by the saved checks and by the ones being tried."""
+
+    rank: int
+    name: str
+    url: str | None = None
+    before: FitRating
+    after: FitRating
+    # The labels of the tried checks it fails.
+    fails: list[str] = Field(default_factory=list)
+
+
+class CheckTally(BaseModel):
+    """How many of the companies pass one of the tried checks."""
+
+    id: str
+    passes: int = 0
+    fails: int = 0
+    unknown: int = 0
+
+
+class ChecksPreview(BaseModel):
+    """Best fit first, by the checks being tried. Nothing is saved."""
+
+    companies: list[CheckPreview]
+    checks: list[CheckTally] = Field(default_factory=list)
 
 
 class FounderChecksOut(BaseModel):

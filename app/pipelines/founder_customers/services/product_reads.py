@@ -1,6 +1,6 @@
 """Read my site: a run that asks inroad-sourcing to read the founder's own
-website and keeps the suggested product rows. The saved product does not
-change; the web fills only its empty fields from the rows and saves them."""
+website and keeps the suggested product rows. Reading never changes the saved
+product. A read asked to go on to the first search fills it in first_search."""
 
 from __future__ import annotations
 
@@ -26,7 +26,13 @@ WAIT_SECONDS = 300.0
 
 
 async def start_read(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, website: str
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    product_id: UUID,
+    website: str,
+    then_search: bool = False,
 ) -> PipelineRun:
     """One read per product and website at a time: a second start returns the
     read in flight."""
@@ -35,13 +41,18 @@ async def start_read(
         user_id=user_id,
         goal_id=goal_id,
         kind=KIND,
-        params={"website": website},
+        params={"website": website} | ({"then_search": True} if then_search else {}),
         subject=str(product_id),
     )
 
 
 def website_of(run: PipelineRun) -> str:
     return str((run.params or {}).get("website", ""))
+
+
+def wants_search(run: PipelineRun) -> bool:
+    """Whether the first search should follow this read by itself."""
+    return bool((run.params or {}).get("then_search"))
 
 
 async def read_site(
@@ -82,6 +93,7 @@ async def read_run(db: AsyncSession, *, user_id: UUID, run: PipelineRun) -> Prod
         run_id=run.id,
         status=run.status,
         website=website_of(run),
+        then_search=wants_search(run),
         error=run.error,
         error_code=run.error_code,
         created_at=run.created_at,

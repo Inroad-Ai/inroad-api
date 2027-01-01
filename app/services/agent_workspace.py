@@ -164,6 +164,6 @@ async def _customers(
     wanted = (search or "").casefold()
     return [
         WorkspaceCustomer(product_id=UUID(run.subject), name=c.name, why=c.why)
-        for c in found.customers
+        for c in found.decided()
         if wanted in c.name.casefold()
     ][:_LIMIT]

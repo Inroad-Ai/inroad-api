@@ -1,5 +1,5 @@
 """Request and response shapes for /internal/v1 (inroad-agents' tools) and
-/api/ask (Ask Inroad)."""
+/api/ask (Ask IntroLee)."""
 
 from __future__ import annotations
 

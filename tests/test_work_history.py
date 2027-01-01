@@ -139,6 +139,33 @@ async def test_customers_and_saved_companies_are_named(db_session):
     assert out.items[1].first_found[0].company_id == company.id
 
 
+async def test_a_search_for_one_thing_counts_that_and_nobody_unread(db_session):
+    user = await make_user(db_session, "one-thing@example.com")
+    goal = await goal_id_for(db_session, user)
+    result = {
+        "customers": [{"name": "Acme"}, {"name": "Globex", "checked": False}],
+        "competitors": [{"name": "Killercoda"}, {"name": "KodeKloud"}],
+        "investors": [{"name": "Northfield"}],
+    }
+    for task, hours in ((None, 1), ("check", 2), ("competitors", 3), ("investors", 4)):
+        params = {"profile": {}, **({"ask": {"task": task}} if task else {})}
+        run = await _run(
+            db_session, user, goal, "founder_customers", ago=timedelta(hours=hours), params=params
+        )
+        db_session.add(FounderResult(user_id=user, pipeline_run_id=run.id, result=result))
+    await db_session.flush()
+
+    out = await _read(db_session, user, goal)
+
+    assert [(i.task, i.found, [f.name for f in i.first_found]) for i in out.items] == [
+        (None, 1, ["Acme"]),
+        ("check", 1, ["Acme"]),
+        ("competitors", 2, ["Killercoda", "KodeKloud"]),
+        ("investors", 1, ["Northfield"]),
+    ]
+    assert out.stats.kinds[0].found == 2
+
+
 async def test_search_and_filters_narrow_the_list_and_not_the_totals(db_session):
     user = await make_user(db_session, "filters@example.com")
     goal = await goal_id_for(db_session, user, "meet_people")

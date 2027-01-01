@@ -1,4 +1,4 @@
-# Contributing to Inroad API
+# Contributing to IntroLee API
 
 Thanks for helping out. This guide explains how to get a change from your
 machine into production. It is short on purpose, so please read all of it once.
@@ -31,8 +31,8 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). The app also
 needs Postgres and Redis running. The README explains how to start them.
 
 ```bash
-git clone https://github.com/Inroad-Ai/inroad-api.git
-cd inroad-api
+git clone https://github.com/IntroLee-Ai/introlee-api.git
+cd introlee-api
 git checkout staging
 uv sync
 cp .env.example .env     # fill in DATABASE_URL, JWT_SECRET and FERNET_KEY

@@ -1,5 +1,5 @@
 """A-03 service tokens: short-lived Ed25519-signed JWTs this service presents
-to other Inroad services (inroad-sourcing first). The verifying side holds
+to other IntroLee services (inroad-sourcing first). The verifying side holds
 only the public key. Independent of user authentication: a different key,
 a different algorithm, and never JWT_SECRET."""
 

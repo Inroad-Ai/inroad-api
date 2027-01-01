@@ -23,6 +23,9 @@ class SearchRow:
     companies: int = 0
     competitors: int = 0
     investors: int = 0
+    task: str = "all"
+    # How many companies a check was asked about.
+    asked: int = 0
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,19 @@ def _took(start: datetime, end: datetime) -> str:
     return _plural(round(seconds / 60), "minute", "minutes")
 
 
+def _found_by(row: SearchRow, companies: str) -> tuple[str, str]:
+    """The event's title and what else it says, by what the search was for."""
+    competitors = _plural(row.competitors, "competitor", "competitors")
+    investors = _plural(row.investors, "investor", "investors")
+    if row.task == "competitors":
+        return f"Found {competitors}", ""
+    if row.task == "investors":
+        return f"Found {investors}", ""
+    if row.task == "check":
+        return f"Checked {_plural(row.asked, 'company', 'companies')}", f"Kept {row.companies}."
+    return f"Found {companies}", f"Also {competitors}, {investors}."
+
+
 def _search_event(row: SearchRow) -> HistoryEvent | None:
     if row.status == "failed":
         return HistoryEvent(
@@ -106,22 +122,19 @@ def _search_event(row: SearchRow) -> HistoryEvent | None:
     if row.status != "completed" or row.finished_at is None:
         return None
     found = _plural(row.companies, "company", "companies")
-    others = (
-        f"{_plural(row.competitors, 'competitor', 'competitors')}, "
-        f"{_plural(row.investors, 'investor', 'investors')}"
-    )
+    title, more = _found_by(row, found)
     return HistoryEvent(
         id=f"search:{row.id}",
         at=row.finished_at,
         kind="search",
         actor="inroad",
         by="Finder",
-        title=f"Found {found}",
-        detail=f"For {row.product}. Also {others}.",
+        title=title,
+        detail=f"For {row.product}. {more}".strip() if more else f"For {row.product}",
         steps=[
             HistoryStep(label="Searched for", detail=row.product),
             HistoryStep(label="Took", detail=_took(row.started_at, row.finished_at)),
-            HistoryStep(label="Found", detail=f"{found}, {others}"),
+            HistoryStep(label="Result", detail=f"{title}. {more}".strip()),
         ],
     )
 
@@ -205,7 +218,7 @@ def _contact_events(contact: ContactRow, now: datetime) -> list[HistoryEvent]:
                 "answered",
                 contact.replied_at,
                 "answered",
-                "InRoad",
+                "IntroLee",
                 f"{contact.person or contact.company} answered",
                 contact.company,
             )

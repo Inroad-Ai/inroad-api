@@ -33,7 +33,7 @@ class CustomerSearchClient(SourcingClient):
             "POST",
             "/v1/customer-searches",
             scope=SCOPE_RESEARCH_COLLECT,
-            json=request.model_dump(mode="json"),
+            json=request.to_wire(),
             expected=(200, 202),
         )
         search = self._parse(response, SourcingCustomerSearch, "customer search")

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import update
 
+from app.journeys.founder import reminders
 from app.journeys.founder import service as founder_service
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
@@ -131,3 +132,30 @@ async def test_a_finished_search_is_news(db_session, api):
     items = (await api.get(f"{base}/notifications")).json()["items"]
 
     assert [n["title"] for n in items] == ["Search finished: 2 companies found"]
+
+
+@pytest.mark.parametrize(
+    ("ask", "result", "title", "href"),
+    [
+        ({}, {"customers": [{}, {"checked": False}]}, "1 company found", "/companies"),
+        ({}, {"customers": [{"checked": False}]}, "no company fits yet", "/companies"),
+        ({"task": "competitors"}, {"competitors": [{}, {}]}, "2 competitors found", None),
+        ({"task": "investors"}, {}, "no new investor", None),
+    ],
+)
+def test_a_finished_search_says_what_it_was_for(ask, result, title, href):
+    run = PipelineRun(params={"ask": ask})
+
+    words, page = reminders._search_words(run, result)
+
+    assert words == f"Search finished: {title}"
+    assert page == (href or f"/companies/{ask['task']}")
+
+
+def test_a_check_says_how_many_joined():
+    asked = [{"kind": "company", "name": n, "customer_type": "t"} for n in ("Acme", "Globex")]
+    run = PipelineRun(params={"ask": {"task": "check", "check": asked}})
+
+    words, _ = reminders._search_words(run, {"customers": [{"name": "Acme"}]})
+
+    assert words == "2 checked: 1 company joined your list"

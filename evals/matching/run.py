@@ -1,7 +1,7 @@
 """Runs the matching eval against the local validation stack and scores it.
 
-    inroad-docs/local/inroad-local.sh eval run [--profiles a,b] [--timeout 600]
-    inroad-docs/local/inroad-local.sh eval report <run dir>
+    inroad-docs/local/introlee-local.sh eval run [--profiles a,b] [--timeout 600]
+    inroad-docs/local/introlee-local.sh eval report <run dir>
 
 `run` creates a fresh eval user per profile (so no earlier match's saved
 companies are excluded), saves the profile through the same service as

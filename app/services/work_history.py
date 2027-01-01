@@ -141,7 +141,9 @@ def _stats(items: list[WorkItem], *, first_day: date, days: int, ahead: timedelt
     for item in items:
         total = kinds.setdefault(item.kind, WorkKindTotal(kind=item.kind, runs=0, found=0))
         total.runs += 1
-        total.found += item.found or 0
+        # Competitors and investors are not customers, so they are not added to them.
+        counted = 0 if item.task in ("competitors", "investors") else item.found or 0
+        total.found += counted
         if item.kind in MAIN_SEARCHES and item.status == "completed" and item.finished_at:
             took.append((item.finished_at - item.started_at).total_seconds())
         day = by_day.get(_day(item, ahead))
@@ -152,7 +154,7 @@ def _stats(items: list[WorkItem], *, first_day: date, days: int, ahead: timedelt
         else:
             day.completed += 1
         if item.kind in MAIN_SEARCHES:
-            day.found += item.found or 0
+            day.found += counted
     return WorkStats(
         completed=sum(item.status == "completed" for item in items),
         failed=sum(item.status == "failed" for item in items),

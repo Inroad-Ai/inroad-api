@@ -1,13 +1,13 @@
-# inroad-api
+# introlee-api
 
-The FastAPI backend and arq worker for Inroad. It owns users, auth, profiles,
+The FastAPI backend and arq worker for IntroLee. It owns users, auth, profiles,
 resumes, matching and ranking, saved companies, outreach drafting and sending
-(Gmail), contact enrichment and notifications. It is the only API `inroad-web`
+(Gmail), contact enrichment and notifications. It is the only API `introlee-web`
 calls. It does not crawl or extract public company data (that is
-`inroad-sourcing`) and it does not score the opportunity feed (that is
-`inroad-intelligence`).
+`introlee-sourcing`) and it does not score the opportunity feed (that is
+`introlee-intelligence`).
 
-System map and rationale live in `inroad-docs`: read `docs/architecture/overview.md`
+System map and rationale live in `introlee-docs`: read `docs/architecture/overview.md`
 and `docs/architecture/services/api.md` before changing anything that crosses a
 service boundary, and `docs/engineering/code-standards.md` before writing code.
 
@@ -149,9 +149,9 @@ CI does not re-check commit messages. pre-push runs the malware scans and
 - Every request and response has a Pydantic model in `schemas/`. Declare
   `response_model` and real status codes (201 create, 204 empty, 404, 409, 422).
 - List endpoints are paginated (cursor preferred) with a hard maximum page size.
-- `/openapi.json` is the contract; `inroad-web` generates its typed client from
+- `/openapi.json` is the contract; `introlee-web` generates its typed client from
   it (ADR 0010). Keep operation ids and schemas stable; a breaking change needs a
-  coordinated `inroad-web` change. After a router or schema change, check the
+  coordinated `introlee-web` change. After a router or schema change, check the
   spec and say the web client must be regenerated.
 
 **LLM rules**
@@ -179,13 +179,13 @@ CI does not re-check commit messages. pre-push runs the malware scans and
 
 ## Architecture rules
 
-**Research and matching go through `inroad-sourcing`.** With the default
+**Research and matching go through `introlee-sourcing`.** With the default
 settings (`INROAD_RESEARCH_BACKEND=sourcing`, `INROAD_MATCH_DISCOVERY_BACKEND=sourcing`,
 `INROAD_RESEARCH_ORCHESTRATION=job`) this repo does not crawl or extract company
 data. Research is a sourcing run mapped into the company record; discovery is
 sourcing's `/v1/company-discovery`; ranking stays here (`services/match_discovery.py`).
 `legacy` selects the old in-API path and neither backend falls back to the other.
-Details: `inroad-docs` `docs/architecture/services/sourcing.md`.
+Details: `introlee-docs` `docs/architecture/services/sourcing.md`.
 
 **Service-to-service auth.** `services/sourcing_client.py`, `intelligence_client.py`
 and `agents_client.py` are the only ways to call those services. Each call carries
@@ -280,7 +280,7 @@ only while `user_settings.opportunity_alerts_enabled` is true.
   attribution locally.
 - One logical change per PR. The description says what changed and why and links
   the issue. Use the PR template. A change that also needs UI work is a separate
-  PR in `inroad-web`.
+  PR in `introlee-web`.
 - Keep a PR small enough to review in one sitting (aim for under about 400
   changed lines, excluding lockfiles and generated files). Reply to every review
   comment, push fixes as new commits, and do not force-push after review starts.
@@ -288,11 +288,11 @@ only while `user_settings.opportunity_alerts_enabled` is true.
 
 ## Documentation
 
-Docs change in the same PR as the code, or in a linked PR to `inroad-docs`.
+Docs change in the same PR as the code, or in a linked PR to `introlee-docs`.
 - New or changed table, endpoint, setting, job or service boundary: the matching
-  page in `inroad-docs` `docs/architecture/`.
+  page in `introlee-docs` `docs/architecture/`.
 - A lasting decision (new library, new service, reversed choice): an ADR in
-  `inroad-docs` `docs/decisions/`. If a plan contradicts an ADR, say so instead
+  `introlee-docs` `docs/decisions/`. If a plan contradicts an ADR, say so instead
   of building around it.
 - New or changed env var: `.env.example` and the README settings table.
 - Router or schema change: check `/openapi.json` and note the web client regeneration.

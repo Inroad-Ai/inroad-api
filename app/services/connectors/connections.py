@@ -171,7 +171,7 @@ def start_oauth(
 ) -> str:
     """The authorize URL to send the browser at, not a redirect: the caller
     is a fetch from an authenticated page, and only an already-signed-in
-    Inroad user can start a connect."""
+    IntroLee user can start a connect."""
     module = _OAUTH_MODULES[provider]
     if not module.is_configured():
         raise AppError(
@@ -193,7 +193,7 @@ def oauth_frontend(state: str | None, *, provider: str) -> str | None:
 
 
 async def complete_oauth(db: AsyncSession, *, provider: str, code: str, state: str) -> Connection:
-    """State is what says which Inroad user this is for: the callback is the
+    """State is what says which IntroLee user this is for: the callback is the
     provider redirecting a browser, with no Authorization header to read."""
     user_id = verify_connect_state(state, provider=provider)
     tokens = await _OAUTH_MODULES[provider].exchange_code(code)

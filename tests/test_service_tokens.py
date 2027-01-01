@@ -109,7 +109,7 @@ async def test_lifetimes_outside_one_to_fifteen_minutes_are_refused(lifetime):
 
 async def test_bad_names_are_refused():
     with pytest.raises(st.ServiceTokensNotConfigured):
-        st.ServiceTokenSigner(issuer="Inroad API", key_id="k1", private_key=KEY)
+        st.ServiceTokenSigner(issuer="IntroLee API", key_id="k1", private_key=KEY)
     with pytest.raises(st.ServiceTokensNotConfigured):
         signer(key_id="")
     issue = signer()

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from app.core.arq_pool import get_arq_pool
 from app.db import goal_work as work_db
 from app.goals import service as goals_service
 from app.models.pipeline_run import PipelineRun
+from app.pipelines.founder_customers.services import founder_runs, search_ask
 from app.schemas.work import WorkItem, WorkKind, WorkOut, WorkStatus
 from app.services import research_jobs
 from app.utils.domain import company_name
@@ -77,12 +78,18 @@ async def run_items(db: AsyncSession, *, user_id: UUID, runs: list[PipelineRun])
                 company_id=company_id if company_id in companies else None,
                 person_id=person_id if person_id in people else None,
                 found=found.get(run.id) if run.status == "completed" else None,
+                task=_task(run),
                 error=run.error if run.status == "failed" else None,
                 started_at=run.started_at or run.created_at,
                 finished_at=run.finished_at,
             )
         )
     return items
+
+
+def _task(run: PipelineRun) -> Literal["competitors", "investors", "check"] | None:
+    task = search_ask.stored(run.params).task if run.kind == founder_runs.KIND else "all"
+    return None if task == "all" else task
 
 
 def _about(params: dict[str, Any], domain: str | None, person: str | None) -> str | None:

@@ -255,7 +255,7 @@ class LinkReadIn(BaseModel):
 class SuggestIn(BaseModel):
     """The question being answered and what the person has typed so far."""
 
-    field: Literal["about", "goal", "who", "why", "job_titles", "industry", "buyers"]
+    field: Literal["about", "goal", "who", "why", "job_titles", "industry", "buyers", "product"]
     about: str = Field(default="", max_length=500)
     goal: str = Field(default="", max_length=500)
     who: str = Field(default="", max_length=200)

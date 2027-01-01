@@ -24,24 +24,25 @@ from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.core.errors import (
     FounderProductIncomplete,
     FounderRunNotFound,
+    FounderSearchRunning,
 )
 from app.pipelines.founder_customers.db import founder_products as products_db
 from app.pipelines.founder_customers.db import founder_search_settings as settings_db
-from app.pipelines.founder_customers.schemas.founder import FounderProfile, FounderRun
+from app.pipelines.founder_customers.schemas.founder import FounderProfile, FounderRun, SearchTask
 from app.pipelines.founder_customers.schemas.search_controls import (
     FounderAlertList,
     FounderAlertOut,
     SearchSettingsIn,
     SearchSettingsOut,
 )
-from app.pipelines.founder_customers.services import founder_runs, search_stop
+from app.pipelines.founder_customers.services import founder_runs, search_ask, search_stop
 
 logger = logging.getLogger(__name__)
 
 INTERVALS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 DEFAULT_HOUR = 8
 WEEKDAYS = [0, 1, 2, 3, 4]
-# Nobody who stopped using Inroad keeps having searches paid for.
+# Nobody who stopped using IntroLee keeps having searches paid for.
 ACTIVE_WITHIN = timedelta(days=14)
 IDLE_WEEK = timedelta(days=7)
 MONDAY = 0
@@ -50,12 +51,6 @@ MONDAY_GAP_HOURS = 6
 MAX_ALERTS = 50
 # Sourcing reads no more of a customer type's description than this.
 _MAX_DESCRIPTION = 4000
-
-SEARCH_RUNNING = AppError(
-    "search_running",
-    "A search is already running. Try again when it ends, or stop it first.",
-    status_code=409,
-)
 
 
 async def stop_search(
@@ -95,13 +90,33 @@ async def start_like(
         db, user_id=user_id, goal_id=goal_id, kind=founder_runs.KIND, subject=str(product_id)
     )
     if active is not None:
-        raise SEARCH_RUNNING
+        raise FounderSearchRunning()
     return await founder_runs.start_run(
         db,
         user_id=user_id,
         goal_id=goal_id,
         product_id=product.id,
         profile=like_company(intent.to_profile(), company),
+    )
+
+
+async def find_more(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, product_id: UUID, task: SearchTask
+) -> PipelineRun:
+    """A search for one thing, built from the product's whole list as it reads now."""
+    product = await service.get_product(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    intent = FounderIntent.model_validate(product.intent)
+    missing = intent.missing()
+    if missing:
+        raise FounderProductIncomplete(missing)
+    view = await service.get_latest_run(db, user_id=user_id, goal_id=goal_id, product_id=product_id)
+    return await founder_runs.start_run(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product.id,
+        profile=intent.to_profile(),
+        ask=search_ask.ask_for(task, view),
     )
 
 

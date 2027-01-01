@@ -154,6 +154,8 @@ class ScheduledEmail(BaseModel):
     send_at: datetime
     # True when automatic sending queued it, False when the person did.
     automatic: bool
+    # The paused or done goal that holds it back. None when it goes at send_at.
+    held_by: str | None = None
 
 
 class ScheduledEmailList(BaseModel):

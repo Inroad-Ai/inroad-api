@@ -153,6 +153,14 @@ async def test_the_list_filters_and_sorts_by_what_the_job_says(db_session, saved
     assert await _domains(db_session, saved, search="oslo") == ["c.com"]
 
 
+async def test_the_list_can_leave_out_what_a_search_just_saved(db_session, saved):
+    started = datetime.now(UTC)
+    (await saved("old.com")).created_at = started - timedelta(days=1)
+    (await saved("new.com")).created_at = started + timedelta(seconds=5)
+    await db_session.flush()
+    assert await _domains(db_session, saved, saved_before=started) == ["old.com"]
+
+
 async def test_best_match_first_keeps_another_city_after_the_jobs_in_reach(db_session, saved):
     away = JobFacts(place="Oslo", other_city=True)
     await saved("away.com", score=95, facts=away)

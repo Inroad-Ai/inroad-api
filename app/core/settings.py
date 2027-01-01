@@ -310,6 +310,13 @@ class Settings(BaseSettings):
         default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
     )
 
+    # Product analytics (core/analytics.py). Off, or on without a key, sends nothing.
+    posthog_enabled: bool = Field(default=False, validation_alias="INROAD_POSTHOG_ENABLED")
+    posthog_project_key: str = Field(default="", validation_alias="INROAD_POSTHOG_PROJECT_KEY")
+    posthog_host: str = Field(
+        default="https://us.i.posthog.com", validation_alias="INROAD_POSTHOG_HOST"
+    )
+
     # Provider lookups (Apollo, Hunter) one user may spend per calendar month
     # on their own keys; each provider call counts one. 0 blocks them all.
     enrichment_monthly_cap: int = Field(

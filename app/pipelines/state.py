@@ -43,6 +43,7 @@ class ProfileSnapshot(BaseModel):
 
 class MatchCandidate(BaseModel):
     domain: str
+    company_name: str | None = None
     matched_role_title: str | None = None
     matched_role_url: str | None = None
     matched_posted_text: str | None = None

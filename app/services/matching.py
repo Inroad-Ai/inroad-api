@@ -104,6 +104,21 @@ async def get_latest_match_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID
     return result
 
 
+async def stop_match_run(
+    db: AsyncSession, *, user_id: UUID, run_id: UUID, goal_id: UUID
+) -> MatchRunResult:
+    """Ends the search and keeps the jobs it has saved. Stopping one that
+    already ended changes nothing."""
+    run = await pipeline_run_db.get_pipeline_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
+    )
+    if run is None or run.kind != _KIND:
+        raise _RUN_NOT_FOUND
+    await pipeline_run_db.mark_stopped(db, user_id=user_id, run_id=run_id)
+    await db.refresh(run)
+    return await _result(db, run)
+
+
 async def list_match_runs(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, limit: int
 ) -> MatchRunListResponse:
@@ -113,8 +128,25 @@ async def list_match_runs(
     return MatchRunListResponse(items=[await _result(db, run) for run in runs])
 
 
+async def record_saved(db: AsyncSession, *, run_id: UUID, company_ids: list[UUID]) -> None:
+    """Adds matches to the run's save_matches step, which _result reads: for jobs
+    saved while the search runs, and for agents, which may save in several calls."""
+    step = await pipeline_step_db.get_latest_step(
+        db, pipeline_run_id=run_id, step_name="save_matches"
+    )
+    if step is None:
+        step = await pipeline_step_db.start_step(
+            db, pipeline_run_id=run_id, step_name="save_matches"
+        )
+    earlier = list((step.output or {}).get("saved_company_ids") or [])
+    merged = list(dict.fromkeys([*earlier, *(str(i) for i in company_ids)]))
+    await pipeline_step_db.finish_step(
+        db, step_id=step.id, status="succeeded", output={"saved_company_ids": merged}
+    )
+
+
 async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
-    """Matches appear once save_matches has finished, before their research;
+    """Matches appear as the search saves them, before their research;
     each research step that saved its company adds to the researched list."""
     steps = await pipeline_step_db.list_steps(db, pipeline_run_id=run.id)
     matched: list[UUID] = []
@@ -127,7 +159,10 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
     nudges: list[Nudge] = []
     widen_options: list[WidenOption] = []
     discovered = False
+    searching = False
     for step in steps:
+        if step.step_name == "discover_candidates" and step.status == "started":
+            searching = True
         if step.status != "succeeded" or not step.output:
             continue
         if step.step_name == "discover_candidates":
@@ -140,13 +175,15 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             ]
             discovered = True
         if step.step_name == "save_matches":
-            matched = [UUID(i) for i in step.output.get("saved_company_ids", [])]
+            # The final save puts its best first; those shown before it stay after them.
+            ids = [UUID(i) for i in step.output.get("saved_company_ids", [])]
+            matched = list(dict.fromkeys([*ids, *matched]))
         elif step.step_name == "research_candidate":
             researched += [UUID(i) for i in step.output.get("researched_company_ids", [])]
             if step.output.get("replaces") and step.output.get("company_id"):
                 swapped_out.add(UUID(step.output["replaces"]))
                 swapped_in.append(UUID(step.output["company_id"]))
-    saved = [i for i in [*matched, *swapped_in] if i not in swapped_out]
+    saved = [i for i in dict.fromkeys([*matched, *swapped_in]) if i not in swapped_out]
     # A site that was only checked is kept in the list, but it is not a new job.
     leads = await companies_db.without_opening(db, user_id=run.user_id, company_ids=saved)
     matched = [i for i in saved if i not in leads]
@@ -161,14 +198,18 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "nudges": nudges,
             "widen_options": widen_options,
             "widened": match_widen.asked(run.params),
-            "stage": _stage(run.status, discovered=discovered, saved=bool(saved)),
+            "stage": _stage(
+                run.status, searching=searching, discovered=discovered, saved=bool(saved)
+            ),
         }
     )
 
 
-def _stage(status: str, *, discovered: bool, saved: bool) -> str:
+def _stage(status: str, *, searching: bool, discovered: bool, saved: bool) -> str:
     if status in ("completed", "failed"):
         return "done"
+    if searching:
+        return "searching"
     if saved:
         return "researching"
     return "ranking" if discovered else "searching"

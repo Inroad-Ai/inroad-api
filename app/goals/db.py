@@ -6,10 +6,15 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, delete, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.goal import Goal
+
+
+def is_active(goal_id: Any) -> ColumnElement[bool]:
+    """For a query on rows that belong to a goal: a paused or done goal's wait."""
+    return exists().where(Goal.id == goal_id, Goal.status == "active")
 
 
 async def lock_user_goals(db: AsyncSession, *, user_id: UUID) -> None:

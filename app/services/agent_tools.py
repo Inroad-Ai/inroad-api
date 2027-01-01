@@ -12,12 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_agent_observability.identity import user_identity
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
-from app.db import pipeline_step as pipeline_step_db
 from app.db import profiles as profiles_db
 from app.goals import db as goals_db
 from app.goals import dispatch
@@ -223,6 +223,7 @@ async def update_profile_details(
         await readiness_service.save_answers(
             db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
         )
+    capture(Event.profile_updated, user_id=user_id)
     profile = await profile_service.get_profile(db, user_id=user_id)
     return _profile_brief(profile_service.snapshot(profile), profile)
 
@@ -325,6 +326,7 @@ async def _save_profile_fields(
     profile = await profiles_db.update_profile_fields(db, user_id=user_id, values=values)
     if profile is None:
         raise AppError("profile_required", "Finish your profile first.", status_code=409)
+    capture(Event.profile_updated, user_id=user_id)
     return profile
 
 
@@ -386,7 +388,7 @@ async def save_matches(
             unresearched.append((match.fit_score or 0, company.domain))
     await db.commit()
     if body.run_id is not None:
-        await _record_saved(db, run_id=body.run_id, company_ids=ids)
+        await matching_service.record_saved(db, run_id=body.run_id, company_ids=ids)
     if goal.journey == _RESEARCHED_JOURNEY:
         best_first = [domain for _, domain in sorted(unresearched, key=lambda m: -m[0])]
         await _start_research(user_id=user_id, goal_id=goal_id, domains=best_first)
@@ -402,23 +404,6 @@ async def _start_research(*, user_id: UUID, goal_id: UUID, domains: list[str]) -
         )
     except Exception:  # noqa: BLE001 - the matches are saved; research can start from their pages
         logger.warning("agent match research did not start", exc_info=True)
-
-
-async def _record_saved(db: AsyncSession, *, run_id: UUID, company_ids: list[UUID]) -> None:
-    """The run's matches are read from its save_matches step (services/matching.py),
-    as for the fixed pipeline; agents may save in several calls, so ids add up."""
-    step = await pipeline_step_db.get_latest_step(
-        db, pipeline_run_id=run_id, step_name="save_matches"
-    )
-    if step is None:
-        step = await pipeline_step_db.start_step(
-            db, pipeline_run_id=run_id, step_name="save_matches"
-        )
-    earlier = list((step.output or {}).get("saved_company_ids") or [])
-    merged = list(dict.fromkeys([*earlier, *(str(i) for i in company_ids)]))
-    await pipeline_step_db.finish_step(
-        db, step_id=step.id, status="succeeded", output={"saved_company_ids": merged}
-    )
 
 
 async def handed_off_run(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> PipelineRun:

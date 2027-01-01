@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.goals import db as goals_db
 from app.goals import service as goals_service
@@ -44,10 +45,12 @@ def _title(template: str, intent: dict[str, Any]) -> str:
         return ""
 
 
-async def _create_goal(db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn) -> Goal:
+async def _create_goal(
+    db: AsyncSession, *, user_id: UUID, body: OnboardingCompleteIn, finishes_setup: bool
+) -> Goal:
     spec = get_journey(body.journey)
     try:
-        return await goals_service.create_goal(
+        goal = await goals_service.create_goal(
             db,
             user_id=user_id,
             body=GoalCreate(
@@ -65,6 +68,10 @@ async def _create_goal(db: AsyncSession, *, user_id: UUID, body: OnboardingCompl
         if exc.code != "goal_duplicate" or goal is None:
             raise
         return goal
+    # Here, so of two submits at once only the one that made the goal is counted.
+    if finishes_setup:
+        capture(Event.onboarding_completed, user_id=user_id, journey=body.journey)
+    return goal
 
 
 async def _start_first_search(
@@ -109,8 +116,10 @@ async def complete(
     goals_service.validate_intent(body.journey, body.intent)
 
     goal = await _existing_goal(db, user_id=user_id, journey=body.journey)
-    onboarded = bool(await goals_db.list_goals(db, user_id=user_id))
-    if onboarded and await profile_service.has_profile(db, user_id=user_id):
+    onboarded = bool(
+        await goals_db.list_goals(db, user_id=user_id)
+    ) and await profile_service.has_profile(db, user_id=user_id)
+    if onboarded:
         # Already onboarded, on any journey: keep the stored profile.
         profile = await profile_service.get_profile(db, user_id=user_id)
     else:
@@ -118,7 +127,7 @@ async def complete(
         profile = await _keep_found_work(db, user_id=user_id, profile=profile)
     is_new = goal is None
     if goal is None:
-        goal = await _create_goal(db, user_id=user_id, body=body)
+        goal = await _create_goal(db, user_id=user_id, body=body, finishes_setup=not onboarded)
     # Built before the run starts: a lost start race rolls back and expires these.
     profile_out = ProfileOut.from_profile(profile)
     goal_out = GoalOut.model_validate(goal)

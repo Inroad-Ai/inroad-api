@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.db import profiles as profiles_db
 from app.models.profile import Profile
@@ -222,4 +223,5 @@ async def forget(db: AsyncSession, *, user_id: UUID, fact_id: str) -> Knows:
     if fact is None:
         raise _CHANGED
     await profile_service.save_profile(db, user_id=user_id, data=_without(profile, fact))
+    capture(Event.profile_updated, user_id=user_id)
     return await read(db, user_id=user_id)

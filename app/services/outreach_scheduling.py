@@ -3,6 +3,7 @@ scheduled_for time is sent by a job that looks every minute
 (jobs/send_scheduled.py), so a restart or a lost Redis loses nothing. A send
 is claimed before it starts and never repeated: if it never finishes, the
 person is told to check their Sent folder, which is safer than a second copy.
+Emails of a paused or done goal wait until it is active (goals/held_sends.py).
 Whatever stops a send is written on the draft, so it can be shown."""
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin_panel import guards as admin_guards
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
+from app.goals import db as goals_db
 from app.models.outreach_draft import OutreachDraft
 from app.outreach_auto import queue as auto_queue
 from app.pipelines.founder_customers.services import writing_style
@@ -42,6 +44,11 @@ _BAD_TIME = AppError(
     "schedule_time_invalid",
     "Pick a time at least 2 minutes from now and within 30 days.",
     status_code=422,
+)
+NOT_ACTIVE = AppError(
+    "goal_not_active",
+    "This pipeline is paused or done. Reopen it before you schedule an email.",
+    status_code=409,
 )
 _NO_DRAFT = AppError(
     "outreach_draft_not_found", "Draft the outreach for this person first", status_code=409
@@ -75,6 +82,9 @@ async def schedule(
     now = datetime.now(UTC)
     if not now + _SOONEST <= send_at <= now + _LATEST:
         raise _BAD_TIME
+    goal = await goals_db.get_goal(db, user_id=user_id, goal_id=goal_id)
+    if goal is not None and goal.status != "active":
+        raise NOT_ACTIVE
     if await _replied(
         db,
         user_id=user_id,

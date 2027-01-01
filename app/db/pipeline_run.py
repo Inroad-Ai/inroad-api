@@ -25,6 +25,9 @@ class _AnyGoal:
 ANY_GOAL = _AnyGoal()
 GoalScope = UUID | None | _AnyGoal
 
+# The error_code of a run the person ended.
+STOPPED = "stopped"
+
 
 def _in_scope(statement, goal_id: GoalScope):
     """A goal id selects that goal's runs; None selects user-level runs."""
@@ -279,6 +282,29 @@ async def mark_finished(
         .values(status=status, error=error, error_code=error_code, finished_at=datetime.now(UTC))
     )
     await db.commit()
+
+
+async def mark_stopped(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> bool:
+    """Ends a pending or running run as stopped by the person. False when it
+    had already ended."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status.in_(("pending", "running")),
+        )
+        .values(status="completed", error_code=STOPPED, finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return bool(result.rowcount)
+
+
+async def is_stopped(db: AsyncSession, *, run_id: UUID) -> bool:
+    """The job's check on its own run, which it already holds."""
+    code = await db.scalar(select(PipelineRun.error_code).where(PipelineRun.id == run_id))
+    return code == STOPPED
 
 
 async def fail_stale_runs(

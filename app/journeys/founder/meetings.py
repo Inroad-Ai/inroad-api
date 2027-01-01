@@ -189,7 +189,7 @@ async def page(
 
 async def _stop_queued(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> None:
     """A customer who said yes gets no follow-up that was already waiting."""
-    for draft, person, _, _ in await queue.list_queued(db, user_id=user_id):
+    for draft, person, *_ in await queue.list_queued(db, user_id=user_id):
         if person.id == person_id:
             await queue.cancel_one(db, user_id=user_id, draft_id=draft.id)
     await db.commit()

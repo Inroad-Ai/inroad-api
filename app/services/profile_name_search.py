@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import rate_limit
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.rate_limit_policies import PROFILE_NAME_SEARCH_PER_USER
 from app.core.settings import settings
@@ -182,6 +183,7 @@ async def decide(
 
     if columns:
         profile = await profile_edits.apply(db, user_id=user_id, columns=columns)
+        capture(Event.profile_updated, user_id=user_id)
     if confirmed:
         await matches_db.confirm(db, user_id=user_id, ids=confirmed)
     if refused:

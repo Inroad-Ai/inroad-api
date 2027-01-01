@@ -303,6 +303,7 @@ class SourcingClient:
         poll_interval: float = POLL_INTERVAL_SECONDS,
         timeout: float = 180.0,
         clock: Callable[[], float] = time.monotonic,
+        on_read: Callable[[SourcingDiscoveryRun], Awaitable[None] | None] | None = None,
     ) -> SourcingDiscoveryRun:
         return await self._poll(
             lambda: self.get_discovery(run_id),
@@ -310,6 +311,7 @@ class SourcingClient:
             max_interval=poll_interval,
             timeout=timeout,
             clock=clock,
+            on_read=on_read,
         )
 
     async def retry_run(self, run_id: UUID) -> SourcingResearchRun:

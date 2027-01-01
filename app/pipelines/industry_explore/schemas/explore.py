@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipelines.industry_explore.schemas.sourcing import (
+    IndustryPreview,
     IndustryProgress,
     PublishedCommunity,
     PublishedCourse,
@@ -310,3 +311,5 @@ class IndustryAskOut(BaseModel):
     name: str | None = None
     companies: int | None = None
     progress: IndustryProgress | None = None
+    # Only while building: the first of what it has found, to show as it comes.
+    preview: IndustryPreview | None = None

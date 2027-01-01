@@ -97,7 +97,10 @@ _REGIONS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
 _REMOTE = re.compile(r"\bremote\b|home[- ]based|work from home|\bwfh\b|distributed", re.I)
 
 _JUNIOR = re.compile(r"\b(junior|jr\.?|intern|internship|graduate|entry[- ]level|trainee)\b", re.I)
-_SENIOR = re.compile(r"\b(senior|sr\.?|lead)\b", re.I)
+_SENIOR = re.compile(r"\b(senior|sr\.?|snr\.?|lead(?!\s+gen))\b", re.I)
+_TEAM_LEADER = re.compile(r"\bteam\s+(?:leader|manager)\b", re.I)
+# The ordinary grade for most people, and out of reach only for someone starting out.
+_EXPERIENCED = re.compile(r"\bexperienced\b", re.I)
 # A staff nurse or staff accountant is the ordinary qualified grade, not a
 # level above senior as in "Staff Engineer".
 _STAFF = re.compile(
@@ -185,8 +188,17 @@ _GENERIC_SOFTWARE = {"frontend", "backend", "fullstack", "data_engineering", "de
 # 2026-11-02: 26 of Supabase's 68 roles "fit" a backend profile).
 _GENERIC_TARGET_TAKES = {"frontend", "backend", "fullstack"}
 _MANAGES = re.compile(
-    r"\b(engineering|software|development|data|design|team)\s+manager\b|\bmanager,", re.I
+    r"\b(engineering|software|development|data|design|team|analytics|analysis|insights?|"
+    r"intelligence|bi|reporting)\s+manager\b|\bmanager,|"
+    r"\bmanager\s+of\s+(?:data|analytics|engineering|software|development|design|insights?)\b",
+    re.I,
 )
+# Runs the people who do the job, so it holds every word of the job's own title.
+_MANAGES_THEM = re.compile(
+    r"\b(analysts?|engineers?|developers?|designers?|scientists?)\s+manager\b", re.I
+)
+# A job of its own, not a step up: "Product Manager, Payments" is what a product manager wants.
+_MANAGER_JOBS = re.compile(r"\b(product|qa)\s+manager\b", re.I)
 _HEADS = re.compile(
     r"\b(engineer|developer|analyst|scientist|designer|manager|architect|programmer)\b", re.I
 )
@@ -355,6 +367,22 @@ def location_fit(
     return Fit(False, f"location {place} does not fit {', '.join(sorted(preferences)) or 'any'}")
 
 
+def open_worldwide(posting: SourcingDiscoveredPosting) -> bool:
+    """Said outright, by the title ("100% Remote Worldwide") or as one of its places.
+    The city a board files it under is then not where the job is."""
+    places = (_REMOTE.sub(" ", place).strip(" ()-\u2013\u2014,/") for place in posting.locations)
+    return bool(_REMOTE_EVERYWHERE.search(posting.title)) or any(
+        _EVERYWHERE.fullmatch(place) for place in places
+    )
+
+
+def names_a_region(text: str) -> bool:
+    """ "EMEA", "Worldwide" or "Home based": wider than any one city."""
+    return bool(_EVERYWHERE.search(text) or _REMOTE.search(text)) or any(
+        pattern.search(text) for pattern, _ in _REGIONS
+    )
+
+
 def in_another_city(home: str | None, locations: list[str]) -> bool:
     """Every place it names is another big city than the person's own. Both must be
     cities we know: a smaller town may be next door, and is never ruled out here."""
@@ -388,12 +416,27 @@ def seniority_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) 
         return Fit(False, "staff-level role")
     if _JUNIOR.search(title) and years is not None and years >= 3:
         return Fit(False, "junior role")
-    if _SENIOR.search(title) and years is not None and years < 3:
+    starting = _wants_junior(profile) if years is None else years < 2
+    if _SENIOR.search(title) and (starting or (years is not None and years < 3)):
+        return Fit(False, "senior role")
+    if _EXPERIENCED.search(title) and starting:
+        return Fit(False, "senior role")
+    asked = any(map(_TEAM_LEADER.search, profile.target_roles))
+    if _TEAM_LEADER.search(title) and starting and not asked:
         return Fit(False, "senior role")
     return Fit(True, "")
 
 
+def _wants_junior(profile: ProfileSnapshot) -> bool:
+    """Every role they target is a junior one: what their level is when nothing
+    on the profile dates their experience."""
+    return bool(profile.target_roles) and all(map(_JUNIOR.search, profile.target_roles))
+
+
 def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fit:
+    asked_to_manage = any(re.search(r"\bmanager\b", role, re.I) for role in profile.target_roles)
+    if _MANAGES_THEM.search(posting.title) and not asked_to_manage:
+        return Fit(False, "management role")
     # Targets outside software are matched on their words first: the
     # management and stack rules below read software titles ("Store Manager,
     # Lahore" is not a management step, nor "Go-To-Market" a Go stack).
@@ -402,8 +445,10 @@ def role_fit(profile: ProfileSnapshot, posting: SourcingDiscoveredPosting) -> Fi
         return Fit(True, "")
     # Managing people is a different job from doing the work ("Senior
     # Engineering Manager, Grafana Frontend" for a Frontend Engineer, 2026-11-14).
-    if _MANAGES.search(posting.title) and not any(
-        _MANAGES.search(role) for role in profile.target_roles
+    if (
+        _MANAGES.search(posting.title)
+        and not any(_MANAGES.search(role) for role in profile.target_roles)
+        and not _manager_jobs(posting.title) & _manager_jobs(*profile.target_roles)
     ):
         return Fit(False, "management role")
     stack = {match.lower() for match in _STACK.findall(posting.title)}
@@ -543,6 +588,10 @@ def level(title: str) -> str:
     if _JUNIOR.search(title):
         return "junior"
     return "mid"
+
+
+def _manager_jobs(*titles: str) -> set[str]:
+    return {name.lower() for title in titles for name in _MANAGER_JOBS.findall(title)}
 
 
 def _families(text: str) -> set[str]:

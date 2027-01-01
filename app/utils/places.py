@@ -14,7 +14,13 @@ _REGIONS = frozenset(
     punjab|sindh|khyber pakhtunkhwa|kpk|balochistan|gilgit-baltistan|azad kashmir|
     islamabad capital territory|maharashtra|karnataka|tamil nadu|telangana|kerala|gujarat|
     uttar pradesh|west bengal|haryana|rajasthan|england|scotland|wales|northern ireland|
-    greater london|ontario|quebec|british columbia|alberta|manitoba|nova scotia|
+    greater london|greater manchester|cheshire|lancashire|merseyside|west midlands|
+    west yorkshire|south yorkshire|north yorkshire|tyne and wear|cumbria|derbyshire|
+    nottinghamshire|leicestershire|staffordshire|warwickshire|worcestershire|shropshire|
+    gloucestershire|oxfordshire|buckinghamshire|berkshire|hertfordshire|bedfordshire|
+    cambridgeshire|northamptonshire|lincolnshire|essex|kent|surrey|east sussex|west sussex|
+    hampshire|wiltshire|dorset|somerset|devon|cornwall|
+    ontario|quebec|british columbia|alberta|manitoba|nova scotia|
     saskatchewan|new south wales|victoria|queensland|western australia|south australia|
     tasmania|bavaria|hesse|north rhine-westphalia|baden-württemberg|catalonia|
     île-de-france|lombardy|north holland|south holland|leinster|munster|alabama|alaska|

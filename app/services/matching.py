@@ -146,7 +146,10 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             if step.output.get("replaces") and step.output.get("company_id"):
                 swapped_out.add(UUID(step.output["replaces"]))
                 swapped_in.append(UUID(step.output["company_id"]))
-    matched = [i for i in [*matched, *swapped_in] if i not in swapped_out]
+    saved = [i for i in [*matched, *swapped_in] if i not in swapped_out]
+    # A site that was only checked is kept in the list, but it is not a new job.
+    leads = await companies_db.without_opening(db, user_id=run.user_id, company_ids=saved)
+    matched = [i for i in saved if i not in leads]
     return MatchRunResult.model_validate(run).model_copy(
         update={
             "matched_company_ids": matched,
@@ -158,7 +161,7 @@ async def _result(db: AsyncSession, run: PipelineRun) -> MatchRunResult:
             "nudges": nudges,
             "widen_options": widen_options,
             "widened": match_widen.asked(run.params),
-            "stage": _stage(run.status, discovered=discovered, saved=bool(matched)),
+            "stage": _stage(run.status, discovered=discovered, saved=bool(saved)),
         }
     )
 

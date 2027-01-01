@@ -297,10 +297,10 @@ def rank(
         if score < match_score.MIN_MATCH_SCORE:
             rejected["weak fit"] = rejected.get("weak fit", 0) + 1
             continue
+        seen = match_facts.facts(posting, result, profile)
         scored.append(
             (
-                match_facts.elsewhere(posting, match_facts.workplace_of(posting), profile)
-                is not None,
+                seen.other_city,
                 score,
                 MatchCandidate(
                     domain=candidate.domain,
@@ -311,14 +311,15 @@ def rank(
                     ),
                     fit_reason=verdict.reason,
                     fit_score=score,
-                    fit_reasons=fit_reasons(result, verdict.reason),
+                    # Another city is what to know about the job, not why it fits.
+                    fit_reasons=fit_reasons(result, "" if seen.other_city else verdict.reason),
                     verified_via=candidate.verified_via or "ats_proof",
                     match_source=_match_source(candidate),
-                    facts=match_facts.facts(posting, result, profile),
+                    facts=seen,
                 ),
             )
         )
-    # A job done in person somewhere else comes after every job they could take from home.
+    # A job in another city comes after every job they could take from home.
     scored.sort(key=lambda item: (item[0], -item[1], item[2].domain))
     ordered = [candidate for *_, candidate in scored]
     return Ranked(ordered[:wanted], ordered[wanted : wanted + MAX_SPARES], rejected)

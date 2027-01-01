@@ -437,6 +437,13 @@ def test_a_location_field_listing_several_places_counts_each():
         (["Frontend Engineer"], "Software Engineering Manager, Cloud Engineering", False),
         (["Engineering Manager"], "Senior Engineering Manager, Grafana Frontend", True),
         (["Frontend Engineer"], "Senior Frontend Engineer", True),
+        (["Data Analyst"], "Data Analytics and Insights Manager", False),
+        (["Data Analyst"], "Business Intelligence Manager", False),
+        (["Data Analyst"], "Data Analyst, Insights", True),
+        (["Analytics Manager"], "Data Analytics and Insights Manager", True),
+        (["Data Analyst"], "Data Analyst Manager", False),
+        (["Data Analyst"], "Manager of Data Analytics", False),
+        (["Data Analyst Manager"], "Data Analyst Manager", True),
     ],
 )
 def test_a_people_manager_role_fits_only_a_manager_target(targets, title, ok):
@@ -572,6 +579,14 @@ def test_roles_outside_software_match_on_their_own_words(target, title, ok):
         # Software rules do not trip roles outside software.
         ("Store Manager", "Store Manager, Lahore", True),
         ("Marketing Manager", "Marketing Manager, EMEA", True),
+        # Nor a product or QA manager: the job they asked for, whatever follows the comma.
+        ("Product Manager", "Product Manager, Payments", True),
+        ("Product Manager", "Group Product Manager, Finance Technology", True),
+        ("Senior Product Manager", "Product Manager, Growth", True),
+        ("QA Manager", "QA Manager, Mobile Apps", True),
+        ("Product Manager", "Engineering Manager, Product", False),
+        ("Product Manager", "QA Manager, Payments", False),
+        ("Product Designer", "Product Manager, Design", False),
         ("Accountant", "SAP Accountant", True),
         ("Site Engineer", "Senior Site Engineer", True),
         ("Frontend Engineer", "Engineering Manager, Frontend", False),
@@ -619,3 +634,25 @@ def test_a_job_elsewhere_that_can_be_done_remotely_still_fits():
     )
     posting = _posting("Backend Engineer", ["London, United Kingdom", "Remote - UK"], country="GB")
     assert location_fit(person, posting).ok
+
+
+@pytest.mark.parametrize(
+    ("targets", "years", "title", "ok"),
+    [
+        (["Junior Data Analyst"], None, "Experienced Data Analyst", False),
+        (["Junior Data Analyst"], None, "Senior Data Analyst", False),
+        (["Junior Data Analyst"], None, "Data Analyst", True),
+        (["Data Analyst"], None, "Experienced Data Analyst", True),
+        (["Data Analyst"], None, "Senior Data Analyst", True),
+        (["Data Analyst"], 1, "Experienced Data Analyst", False),
+        (["Data Analyst"], 4, "Experienced Data Analyst", True),
+        (["Data Analyst"], 1, "Snr Data Analyst", False),
+        (["Data Analyst"], 1, "Data Analyst Team Leader", False),
+        (["Data Analyst"], 4, "Data Analyst Team Leader", True),
+        (["Retail Team Leader"], 1, "Retail Team Leader", True),
+        (["Marketing Assistant"], 1, "Lead Generation Assistant", True),
+    ],
+)
+def test_someone_starting_out_is_not_offered_an_experienced_role(targets, years, title, ok):
+    person = ProfileSnapshot(target_roles=targets, stated_years=years)
+    assert seniority_fit(person, _posting(title)).ok is ok

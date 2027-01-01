@@ -158,6 +158,9 @@ Generate a Fernet key with
 | `INROAD_SERVICE_TOKEN_KEY_ID`, `INROAD_SERVICE_TOKEN_PRIVATE_KEY` | empty | Ed25519 signing key. Unset means no service calls. |
 | `INROAD_INTELLIGENCE_BASE_URL` | empty | Empty makes the opportunity sync a no-op. |
 | `INROAD_ARQ_QUEUE_NAME` | `arq:queue` | Must differ from sourcing's queue on a shared Redis. |
+| `INROAD_POSTHOG_ENABLED` | `false` | Product analytics. Off, or on without a project key, sends nothing. |
+| `INROAD_POSTHOG_PROJECT_KEY` | empty | PostHog project key. |
+| `INROAD_POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog Cloud US. |
 
 Create the keypair with `uv run python scripts/generate_service_keypair.py`.
 It prints the private key for this repo's `.env` and the public key entry for

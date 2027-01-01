@@ -52,6 +52,7 @@ def optional_features_off(monkeypatch):
     monkeypatch.setattr(pg_settings, "job_seeker_readiness_enabled", False)
     monkeypatch.setattr(pg_settings, "job_seeker_evidence_enabled", False)
     monkeypatch.setattr(pg_settings, "profile_name_search_enabled", False)
+    monkeypatch.setattr(pg_settings, "posthog_enabled", False)
 
 
 class MemoryCounterStore:

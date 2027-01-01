@@ -7,6 +7,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import onboarding_drafts as drafts_db
@@ -255,6 +256,10 @@ async def save_draft(
         # A person who skipped the lookup still gets a draft to resume.
         draft = await drafts_db.start_draft(db, user_id=user_id, found=[], ttl=_ttl())
         await drafts_db.set_status(db, user_id=user_id, status="nothing")
+    # A late save after setup finished makes a new draft, but starts nothing.
+    started = (
+        not draft.draft and await profiles_db.get_profile_by_user_id(db, user_id=user_id) is None
+    )
     resume = _resume_to_keep((draft.draft or {}).get("resume"), body.resume)
     await drafts_db.save_edits(
         db,
@@ -272,6 +277,8 @@ async def save_draft(
             "journey": body.journey,
         },
     )
+    if started:
+        capture(Event.onboarding_started, user_id=user_id)
     saved = await get_draft(db, user_id=user_id)
     assert saved is not None
     return saved

@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.goals import db as goals_db
@@ -84,9 +85,11 @@ async def create_goal(db: AsyncSession, *, user_id: UUID, body: GoalCreate) -> G
         raise _limit_reached()
     if await goals_db.find_duplicate(db, user_id=user_id, journey=body.journey, title=body.title):
         raise AppError("goal_duplicate", "You already have a goal like this.", status_code=409)
-    return await goals_db.create_goal(
+    goal = await goals_db.create_goal(
         db, user_id=user_id, journey=body.journey, title=body.title, intent=intent
     )
+    capture(Event.goal_created, user_id=user_id, journey=goal.journey)
+    return goal
 
 
 async def update_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: GoalUpdate) -> Goal:
@@ -111,6 +114,8 @@ async def update_goal(db: AsyncSession, *, user_id: UUID, goal_id: UUID, body: G
 
 async def _set_status(db: AsyncSession, *, user_id: UUID, goal_id: UUID, status: str) -> Goal:
     goal = await get_goal(db, user_id=user_id, goal_id=goal_id)
+    # Read now: the update below refreshes this same object.
+    changed = goal.status != status
     if status == "active" and goal.status != "active":
         await goals_db.lock_user_goals(db, user_id=user_id)
         if await goals_db.count_active(db, user_id=user_id) >= settings.goals_max_active:
@@ -121,6 +126,8 @@ async def _set_status(db: AsyncSession, *, user_id: UUID, goal_id: UUID, status:
     )
     if updated is None:
         raise _NOT_FOUND
+    if changed:
+        capture(Event.goal_status_changed, user_id=user_id, journey=updated.journey, status=status)
     return updated
 
 

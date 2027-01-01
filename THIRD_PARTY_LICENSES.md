@@ -60,6 +60,7 @@ This project depends on the open source packages below. Each one keeps its own l
 | pdfplumber | 0.11.10 | MIT License |
 | pillow | 13.0.0 | MIT-CMU |
 | pluggy | 1.6.0 | MIT License |
+| posthog | 8.21.1 | MIT |
 | pyasn1 | 0.6.5 | BSD-2-Clause |
 | pyasn1_modules | 0.4.2 | BSD License |
 | pycparser | 3.0 | BSD-3-Clause |

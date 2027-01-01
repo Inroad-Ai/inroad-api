@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.security import (
     EMAIL_VERIFICATION_TTL,
@@ -95,6 +96,11 @@ async def _consume_email_token(
     return row
 
 
+async def _confirm_email(db: AsyncSession, *, user_id: UUID, method: str) -> None:
+    if await users_db.mark_email_verified(db, user_id=user_id):
+        capture(Event.email_verified, user_id=user_id, method=method)
+
+
 async def signup(db: AsyncSession, *, email: str, password: str) -> None:
     """Returns nothing on purpose: an account is not usable until its email
     is confirmed, so there is no session to hand back here."""
@@ -112,6 +118,7 @@ async def signup(db: AsyncSession, *, email: str, password: str) -> None:
         # check above, not the primary path.
         await db.rollback()
         raise _EMAIL_TAKEN from exc
+    capture(Event.signed_up, user_id=user.id, method="password")
 
     token = await _issue_email_token(
         db, user_id=user.id, purpose=_EMAIL_VERIFICATION, ttl=EMAIL_VERIFICATION_TTL
@@ -147,7 +154,7 @@ async def verify_email(db: AsyncSession, *, token: str) -> TokenPair:
             status_code=400,
         ),
     )
-    await users_db.mark_email_verified(db, user_id=row.user_id)
+    await _confirm_email(db, user_id=row.user_id, method="password")
     tokens = await _issue_tokens(db, user_id=row.user_id)
     await onboarding_drafts.start_lookup(db, user_id=row.user_id)
     return tokens
@@ -164,7 +171,9 @@ async def login(db: AsyncSession, *, email: str, password: str) -> TokenPair:
     if user.email_verified_at is None:
         raise _EMAIL_NOT_VERIFIED
 
-    return await _issue_tokens(db, user_id=user.id)
+    tokens = await _issue_tokens(db, user_id=user.id)
+    capture(Event.logged_in, user_id=user.id, method="password")
+    return tokens
 
 
 async def forgot_password(db: AsyncSession, *, email: str) -> None:
@@ -198,7 +207,7 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> Toke
     # Reaching the link proves control of the inbox, which is the same thing
     # verification checks - an unverified account shouldn't stay locked out
     # after proving it twice.
-    await users_db.mark_email_verified(db, user_id=row.user_id)
+    await _confirm_email(db, user_id=row.user_id, method="password")
     # Revoked before the new pair is issued, so the session handed back here
     # isn't caught by the sweep it triggers.
     await users_db.revoke_all_refresh_tokens(db, user_id=row.user_id)
@@ -243,15 +252,18 @@ async def sign_in_with_google(
             user = await users_db.create_user(
                 db, email=normalized, google_sub=google_sub, email_verified=True
             )
+            capture(Event.signed_up, user_id=user.id, method="google")
+            capture(Event.email_verified, user_id=user.id, method="google")
 
     if user.email_verified_at is None:
         # Cleared before the address is marked confirmed: a failure in between
         # must not leave a confirmed account with the old password.
         await users_db.set_password(db, user_id=user.id, hashed_password=None)
         await users_db.revoke_all_refresh_tokens(db, user_id=user.id)
-        await users_db.mark_email_verified(db, user_id=user.id)
+        await _confirm_email(db, user_id=user.id, method="google")
 
     tokens = await _issue_tokens(db, user_id=user.id)
+    capture(Event.logged_in, user_id=user.id, method="google")
     await onboarding_drafts.start_lookup(db, user_id=user.id, google_name=name)
     return tokens
 

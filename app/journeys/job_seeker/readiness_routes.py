@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.settings import settings
@@ -57,4 +58,6 @@ async def post_answers(
 ) -> ReadinessOut:
     """Saves the answers given, partial or whole, and returns readiness again
     with the questions recomputed from the profile as it now stands."""
-    return await readiness_service.save_answers(db, user_id=user_id, answers=body)
+    readiness = await readiness_service.save_answers(db, user_id=user_id, answers=body)
+    capture(Event.profile_updated, user_id=user_id)
+    return readiness

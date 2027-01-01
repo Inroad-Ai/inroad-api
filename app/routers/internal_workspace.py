@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import mark_agent_request
 from app.db.session import get_db
 from app.routers.internal_agents import READ, WRITE
 from app.schemas.agent_workspace import ActionOut, WorkspaceAction, WorkspaceOut
@@ -18,6 +19,7 @@ router = APIRouter(
     prefix="/internal/v1/users/{user_id}/goals/{goal_id}",
     tags=["internal-agents"],
     include_in_schema=False,
+    dependencies=[Depends(mark_agent_request)],
 )
 
 

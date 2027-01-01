@@ -119,6 +119,7 @@ async def state(db: AsyncSession, slug: str, client: IndustryClient) -> Industry
         name=status.name,
         companies=status.companies,
         progress=status.progress,
+        preview=status.preview,
     )
 
 

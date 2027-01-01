@@ -9,6 +9,8 @@ browser.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -60,26 +62,45 @@ def is_configured() -> bool:
     return bool(settings.google_client_id and settings.google_client_secret)
 
 
-def create_state(return_to: str | None = None) -> str:
-    """A short signed JWT rather than a server-side session: the state only
-    has to prove this callback answers a request this backend started, and a
-    signature does that without anything to store or expire."""
+def _digest(browser_key: str) -> str:
+    return hashlib.sha256(browser_key.encode()).hexdigest()
+
+
+def create_state(return_to: str | None = None, browser_key: str | None = None) -> str:
+    """A short signed JWT. It proves this backend started the request, and
+    carries a digest of the key set as a cookie in the browser that did."""
     now = datetime.now(UTC)
     claims: dict[str, Any] = {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL}
     if return_to:
         claims["return_to"] = return_to
+    if browser_key:
+        claims["browser"] = _digest(browser_key)
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
-def verify_state(state: str) -> str | None:
-    """The frontend origin the sign-in started from, if the state carries one."""
+def _state_claims(state: str) -> dict[str, Any]:
     try:
         claims = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
         raise _INVALID_STATE from exc
     if claims.get("type") != "oauth_state":
         raise _INVALID_STATE
-    return claims.get("return_to")
+    return claims
+
+
+def verify_state(state: str) -> str | None:
+    """The frontend origin the sign-in started from, if the state carries one."""
+    return _state_claims(state).get("return_to")
+
+
+def verify_browser(state: str, browser_key: str | None) -> str:
+    """Refuses a callback in any browser but the one that started the sign-in,
+    so nobody can be signed in to someone else's account by a link. Returns the
+    digest, which names this one attempt."""
+    expected = _state_claims(state).get("browser")
+    if not expected or not browser_key or not hmac.compare_digest(expected, _digest(browser_key)):
+        raise _INVALID_STATE
+    return expected
 
 
 def frontend_for(*candidates: str | None) -> str | None:

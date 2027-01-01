@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.goals.db import is_active
 from app.pipelines.founder_customers.models.founder_scheduled_reply import FounderScheduledReply
 
 Row = FounderScheduledReply
@@ -39,13 +40,18 @@ async def remove(db: AsyncSession, *, user_id: UUID, person_id: UUID) -> bool:
 
 
 async def users_due(db: AsyncSession, *, now: datetime, claimed_before: datetime) -> list[UUID]:
-    """Across all users, ids only: who has a reply due or a send that never ended."""
+    """Across all users, ids only: who has a reply due in an active goal, or a
+    send that never ended."""
     result = await db.scalars(
         select(Row.user_id)
         .where(
             Row.scheduled_for.is_not(None),
             or_(
-                and_(Row.claimed_at.is_(None), Row.scheduled_for <= now),
+                and_(
+                    Row.claimed_at.is_(None),
+                    Row.scheduled_for <= now,
+                    is_active(Row.goal_id),
+                ),
                 Row.claimed_at < claimed_before,
             ),
         )
@@ -57,7 +63,12 @@ async def users_due(db: AsyncSession, *, now: datetime, claimed_before: datetime
 async def next_due(db: AsyncSession, *, user_id: UUID, now: datetime) -> Row | None:
     return await db.scalar(
         select(Row)
-        .where(Row.user_id == user_id, Row.scheduled_for <= now, Row.claimed_at.is_(None))
+        .where(
+            Row.user_id == user_id,
+            Row.scheduled_for <= now,
+            Row.claimed_at.is_(None),
+            is_active(Row.goal_id),
+        )
         .order_by(Row.scheduled_for)
         .limit(1)
         .execution_options(populate_existing=True)
@@ -75,6 +86,7 @@ async def claim(
             Row.user_id == user_id,
             Row.scheduled_for == planned,
             Row.claimed_at.is_(None),
+            is_active(Row.goal_id),
         )
         .values(claimed_at=now)
         .returning(Row.id)

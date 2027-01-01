@@ -31,7 +31,7 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). The app also
 needs Postgres and Redis running. The README explains how to start them.
 
 ```bash
-git clone https://github.com/IntroLee-Ai/introlee-api.git
+git clone https://github.com/Introlee/introlee-api.git
 cd introlee-api
 git checkout staging
 uv sync

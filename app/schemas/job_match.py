@@ -19,8 +19,12 @@ class JobFacts(BaseModel):
     workplace: Workplace | None = None
     # The posting's own words, such as "$120,000 - $150,000".
     salary: str | None = None
+    # Such as "3 days a week in the office".
+    office_days: str | None = None
     # The one thing most likely to count against the person.
     gap: str | None = None
+    # In another city than the person's own: listed after the jobs they can reach.
+    other_city: bool = False
 
 
 class Widen(StrEnum):

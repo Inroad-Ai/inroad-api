@@ -310,7 +310,10 @@ async def test_saved_matches_show_on_the_run(client, db_session):
     for domain in ("a-match.example", "b-match.example"):
         response = await client.post(
             f"/internal/v1/users/{user}/goals/{goal_id}/matches",
-            json={"run_id": str(run.id), "matches": [{"domain": domain}]},
+            json={
+                "run_id": str(run.id),
+                "matches": [{"domain": domain, "matched_role_title": "Backend Engineer"}],
+            },
             headers=await cap_for(user),
         )
         assert response.status_code == 200

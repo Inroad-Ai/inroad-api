@@ -11,6 +11,7 @@ from sqlalchemy import ColumnElement, case, cast, func, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import companies as companies_db
 from app.models.company import Company
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
@@ -168,12 +169,18 @@ async def found_counts(
             .where(PipelineStep.pipeline_run_id.in_(stepped), PipelineStep.status == "succeeded")
             .order_by(PipelineStep.started_at)
         )
+        kept: dict[UUID, list[str]] = {}
         for run_id, output in rows.all():
             saved = (output or {}).get("saved_company_ids")
             if saved is not None:
-                counts[run_id] = len(saved)
+                kept[run_id] = saved
             elif "ways" in (output or {}):
                 counts[run_id] = output.get("found", 0)
+        leads = await companies_db.without_opening(
+            db, user_id=user_id, company_ids=_uuids([i for ids in kept.values() for i in ids])
+        )
+        for run_id, ids in kept.items():
+            counts[run_id] = len(ids) - len(leads.intersection(_uuids(ids)))
     if customers := done.get("founder_customers"):
         rows = await db.execute(
             select(FounderResult.pipeline_run_id, func.jsonb_array_length(_listed()))

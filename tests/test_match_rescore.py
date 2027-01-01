@@ -151,3 +151,34 @@ async def test_the_list_filters_and_sorts_by_what_the_job_says(db_session, saved
     assert await _domains(db_session, saved, posted_within_days=30) == ["a.com"]
     assert await _domains(db_session, saved, search="data eng") == ["b.com"]
     assert await _domains(db_session, saved, search="oslo") == ["c.com"]
+
+
+async def test_best_match_first_keeps_another_city_after_the_jobs_in_reach(db_session, saved):
+    away = JobFacts(place="Oslo", other_city=True)
+    await saved("away.com", score=95, facts=away)
+    await saved("near.com", score=40)
+    await saved("best.com", score=80)
+    listed = await _domains(db_session, saved, sort=CompanySort.fit_desc)
+    assert listed == ["best.com", "near.com", "away.com"]
+
+
+async def test_a_checked_site_with_no_job_is_not_counted_as_one(db_session, saved):
+    job = await saved("job.com")
+    lead = await saved("lead.com", title=None)
+    ids, user = [job.id, lead.id], saved.user
+    leads = await companies_db.without_opening(db_session, user_id=user, company_ids=ids)
+    assert leads == {lead.id}
+    assert await companies_db.without_opening(db_session, user_id=user, company_ids=[]) == set()
+
+
+@pytest.mark.parametrize(("workplace", "other_city"), [("remote", False), (None, True)])
+async def test_a_job_known_to_be_remote_is_not_placed_in_another_city(saved, workplace, other_city):
+    company = await saved("acme.com", facts=JobFacts(workplace=workplace, office_days="kept"))
+    posting = RolePosting(
+        title="Backend Engineer", url="https://acme.example/1", location="Sialkot, Pakistan"
+    )
+    person = PROFILE.model_copy(update={"work_preference": []})
+    facts = match_rescore.rescored(company, [posting], person, NO_RULES)["match_facts"]
+    assert facts["other_city"] is other_city
+    assert (facts["gap"] == "In Sialkot, not Lahore") is other_city
+    assert facts["office_days"] == "kept"

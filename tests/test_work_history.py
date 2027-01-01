@@ -111,7 +111,9 @@ async def test_a_search_keeps_its_number_when_a_later_one_finds_them_again(db_se
 async def test_customers_and_saved_companies_are_named(db_session):
     user = await make_user(db_session, "names@example.com")
     goal = await goal_id_for(db_session, user)
-    company = Company(user_id=user, goal_id=goal, domain="stripe.com")
+    company = Company(
+        user_id=user, goal_id=goal, domain="stripe.com", matched_role_title="Backend Engineer"
+    )
     db_session.add(company)
     search = await _run(db_session, user, goal, "founder_customers", params={"profile": {}})
     db_session.add(

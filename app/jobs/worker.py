@@ -9,6 +9,7 @@ from typing import Any
 from arq import func
 from arq.connections import RedisSettings
 
+from app.admin_panel import job_runs as admin_job_runs
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
@@ -99,3 +100,6 @@ class WorkerSettings:
     job_timeout = JOB_TIMEOUT_SECONDS
     on_startup = _on_startup
     on_shutdown = _on_shutdown
+    # One job_runs row per job try, for the admin panel.
+    on_job_start = admin_job_runs.on_job_start
+    after_job_end = admin_job_runs.after_job_end

@@ -1,0 +1,29 @@
+"""Checks the product paths make so a staff decision takes effect: a disabled
+account starts no new run and sends nothing, and a staff pause holds sends."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin_panel import db as panel_db
+from app.core.errors import AppError
+
+SENDING_HELD = AppError(
+    "sending_on_hold",
+    "Sending from this account is on hold right now, so nothing was sent.",
+    status_code=409,
+)
+
+
+async def sending_held(db: AsyncSession, user_id: UUID) -> bool:
+    """True when this account's sends must wait. Held drafts keep their time;
+    one that waits past the overdue window is never sent late."""
+    if await panel_db.users_disabled(db, user_id):
+        return True
+    return await panel_db.active_pause(db, user_id) is not None
+
+
+async def runs_held(db: AsyncSession, user_id: UUID) -> bool:
+    return await panel_db.users_disabled(db, user_id)

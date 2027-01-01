@@ -46,6 +46,12 @@ _EMAIL_NOT_VERIFIED = AppError(
     "Confirm your email address before signing in. Check your inbox for the link.",
     status_code=403,
 )
+_ACCOUNT_DISABLED = AppError("account_disabled", "This account is disabled.", status_code=403)
+
+
+def _require_active(user: User) -> None:
+    if user.disabled_at is not None:
+        raise _ACCOUNT_DISABLED
 
 
 def _normalize_email(email: str) -> str:
@@ -124,7 +130,7 @@ async def resend_verification(db: AsyncSession, *, email: str) -> None:
     same either way, so this can't be used to test whether an account
     exists."""
     user = await users_db.get_user_by_email(db, email=_normalize_email(email))
-    if user is None or user.email_verified_at is not None:
+    if user is None or user.email_verified_at is not None or user.disabled_at is not None:
         return
 
     token = await _issue_email_token(
@@ -147,6 +153,10 @@ async def verify_email(db: AsyncSession, *, token: str) -> TokenPair:
             status_code=400,
         ),
     )
+    user = await users_db.get_user_by_id(db, user_id=row.user_id)
+    if user is None:
+        raise _INVALID_REFRESH_TOKEN
+    _require_active(user)
     await users_db.mark_email_verified(db, user_id=row.user_id)
     tokens = await _issue_tokens(db, user_id=row.user_id)
     await onboarding_drafts.start_lookup(db, user_id=row.user_id)
@@ -161,6 +171,8 @@ async def login(db: AsyncSession, *, email: str, password: str) -> TokenPair:
         raise _INVALID_CREDENTIALS
     if not verify_password(password, user.hashed_password):
         raise _INVALID_CREDENTIALS
+    # After the password: saying it sooner would confirm the address is registered.
+    _require_active(user)
     if user.email_verified_at is None:
         raise _EMAIL_NOT_VERIFIED
 
@@ -194,6 +206,10 @@ async def reset_password(db: AsyncSession, *, token: str, password: str) -> Toke
             status_code=400,
         ),
     )
+    user = await users_db.get_user_by_id(db, user_id=row.user_id)
+    if user is None:
+        raise _INVALID_REFRESH_TOKEN
+    _require_active(user)
     await users_db.set_password(db, user_id=row.user_id, hashed_password=hash_password(password))
     # Reaching the link proves control of the inbox, which is the same thing
     # verification checks - an unverified account shouldn't stay locked out
@@ -212,6 +228,7 @@ async def change_password(
     checking the current one. Every other session is signed out, as on a
     reset; the caller gets a fresh pair."""
     user = await get_user(db, user_id=user_id)
+    _require_active(user)
     if user.hashed_password is not None and not (
         current_password and verify_password(current_password, user.hashed_password)
     ):
@@ -238,12 +255,14 @@ async def sign_in_with_google(
     if user is None:
         user = await users_db.get_user_by_email(db, email=normalized)
         if user is not None:
+            _require_active(user)
             await users_db.set_google_sub(db, user_id=user.id, google_sub=google_sub)
         else:
             user = await users_db.create_user(
                 db, email=normalized, google_sub=google_sub, email_verified=True
             )
 
+    _require_active(user)
     if user.email_verified_at is None:
         # Cleared before the address is marked confirmed: a failure in between
         # must not leave a confirmed account with the old password.
@@ -269,6 +288,10 @@ async def refresh(db: AsyncSession, *, refresh_token: str) -> str:
     row = await users_db.get_refresh_token_by_hash(db, token_hash=hash_opaque_token(refresh_token))
     if row is None or row.revoked_at is not None or row.expires_at < datetime.now(UTC):
         raise _INVALID_REFRESH_TOKEN
+    user = await users_db.get_user_by_id(db, user_id=row.user_id)
+    if user is None:
+        raise _INVALID_REFRESH_TOKEN
+    _require_active(user)
 
     return create_access_token(row.user_id)
 

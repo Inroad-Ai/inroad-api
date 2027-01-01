@@ -167,6 +167,20 @@ Without introlee-sourcing running and both settings above filled in, company
 research and matching are unavailable. Auth, profile, saved companies and
 people still work.
 
+**Admin panel** (off by default; for a second, private deployment of this code)
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INROAD_ADMIN_ENABLED` | `false` | Adds the `/admin` routes. Keep it off on the public API. |
+| `INROAD_ADMIN_JWT_SECRET` | empty | Signs staff sessions. At least 32 characters, not `JWT_SECRET`. |
+| `INROAD_ADMIN_APP_URL`, `INROAD_ADMIN_GOOGLE_REDIRECT_URI` | empty | Where introlee-admin runs, and the staff sign-in callback (`/admin/auth/google/callback`). |
+| `INROAD_ADMIN_SERVICE_TOKEN_KEY_ID`, `INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY` | empty | A separate Ed25519 key for reading the other services as `inroad-admin`. |
+| `INROAD_ADMIN_DB_ROLE` | empty | Used by the migration: this database role may not change or delete audit rows. |
+
+With it on, the app refuses to start while one of the required ones (all but the last) is empty. Create the first
+owner with `uv run python -m scripts.create_admin_owner --email you@example.com --name "Your Name"`;
+owners add other staff in the panel.
+
 **Provider keys** (each feature fails without its key; the rest of the app
 does not)
 

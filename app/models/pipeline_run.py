@@ -52,6 +52,7 @@ class PipelineRun(Base):
         CheckConstraint(
             in_list("status", PIPELINE_RUN_STATUSES), name="pipeline_runs_status_check"
         ),
+        Index("ix_pipeline_runs_created_at", "created_at"),
         # The idempotency check (arq job's "is one already pending/running
         # for this user+kind") is exactly this index's shape.
         Index("pipeline_runs_user_kind_status_idx", "user_id", "kind", "status"),

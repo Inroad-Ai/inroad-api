@@ -84,14 +84,17 @@ async def test_write_needs_write_scope(client, db_session):
     assert response.json()["error"]["code"] == "insufficient_scope"
 
 
-async def test_context_has_goals_and_no_personal_details(client, db_session):
+async def test_context_has_goals_and_keeps_identity_out_of_the_profile(client, db_session):
     user = await make_user(db_session, "ctx@example.com")
     goal_id = await goal_id_for(db_session, user)
     body = (
         await client.get(f"/internal/v1/users/{user}/context", headers=await cap_for(user))
     ).json()
     assert [g["id"] for g in body["goals"]] == [str(goal_id)]
-    assert "email" not in str(body)
+    # Name and email only in the `user` block, for agents' observability records.
+    assert body["user"] == {"name": None, "email": "ctx@example.com"}
+    rest = {k: v for k, v in body.items() if k != "user"}
+    assert "ctx@example.com" not in str(rest)
 
 
 async def test_llm_choice_defaults_to_platform(client, db_session):

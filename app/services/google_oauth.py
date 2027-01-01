@@ -66,31 +66,46 @@ def _digest(browser_key: str) -> str:
     return hashlib.sha256(browser_key.encode()).hexdigest()
 
 
-def create_state(return_to: str | None = None, browser_key: str | None = None) -> str:
+def create_state(
+    return_to: str | None = None,
+    browser_key: str | None = None,
+    *,
+    state_type: str = "oauth_state",
+    secret: str | None = None,
+) -> str:
     """A short signed JWT. It proves this backend started the request, and
-    carries a digest of the key set as a cookie in the browser that did."""
+    carries a digest of the key set as a cookie in the browser that did. The
+    admin sign-in passes its own type and secret."""
     now = datetime.now(UTC)
-    claims: dict[str, Any] = {"type": "oauth_state", "iat": now, "exp": now + _STATE_TTL}
+    claims: dict[str, Any] = {"type": state_type, "iat": now, "exp": now + _STATE_TTL}
     if return_to:
         claims["return_to"] = return_to
     if browser_key:
         claims["browser"] = _digest(browser_key)
-    return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
+    return jwt.encode(
+        claims, secret if secret is not None else settings.jwt_secret, algorithm="HS256"
+    )
 
 
-def _state_claims(state: str) -> dict[str, Any]:
+def _state_claims(
+    state: str, *, state_type: str = "oauth_state", secret: str | None = None
+) -> dict[str, Any]:
     try:
-        claims = jwt.decode(state, settings.jwt_secret, algorithms=["HS256"])
+        claims = jwt.decode(
+            state, secret if secret is not None else settings.jwt_secret, algorithms=["HS256"]
+        )
     except jwt.PyJWTError as exc:
         raise _INVALID_STATE from exc
-    if claims.get("type") != "oauth_state":
+    if claims.get("type") != state_type:
         raise _INVALID_STATE
     return claims
 
 
-def verify_state(state: str) -> str | None:
+def verify_state(
+    state: str, *, state_type: str = "oauth_state", secret: str | None = None
+) -> str | None:
     """The frontend origin the sign-in started from, if the state carries one."""
-    return _state_claims(state).get("return_to")
+    return _state_claims(state, state_type=state_type, secret=secret).get("return_to")
 
 
 def verify_browser(state: str, browser_key: str | None) -> str:
@@ -126,10 +141,10 @@ def state_return_to(state: str | None) -> str | None:
         return None
 
 
-def authorize_url(state: str) -> str:
+def authorize_url(state: str, *, redirect_uri: str | None = None) -> str:
     params = {
         "client_id": settings.google_client_id,
-        "redirect_uri": settings.google_redirect_uri,
+        "redirect_uri": redirect_uri if redirect_uri is not None else settings.google_redirect_uri,
         "response_type": "code",
         "scope": "openid email profile",
         "state": state,
@@ -142,7 +157,7 @@ def authorize_url(state: str) -> str:
     return f"{_AUTHORIZE_URL}?{urlencode(params)}"
 
 
-async def exchange_code(code: str) -> GoogleIdentity:
+async def exchange_code(code: str, *, redirect_uri: str | None = None) -> GoogleIdentity:
     async with _client() as client:
         try:
             response = await client.post(
@@ -151,7 +166,9 @@ async def exchange_code(code: str) -> GoogleIdentity:
                     "code": code,
                     "client_id": settings.google_client_id,
                     "client_secret": settings.google_client_secret,
-                    "redirect_uri": settings.google_redirect_uri,
+                    "redirect_uri": (
+                        redirect_uri if redirect_uri is not None else settings.google_redirect_uri
+                    ),
                     "grant_type": "authorization_code",
                 },
             )

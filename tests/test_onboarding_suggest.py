@@ -220,11 +220,82 @@ async def test_long_repeated_and_link_carrying_output_is_dropped(db_session):
     assert all(len(i.text) <= suggest.MAX_CHARS for i in out.items)
 
 
+async def test_a_product_line_is_asked_from_what_the_person_wrote(db_session):
+    user_id = await _person(db_session)
+    provider = StubProvider([{"text": "An invoicing tool for freelancers.", "reason": None}])
+
+    out = await _ask(
+        db_session,
+        user_id,
+        provider,
+        field="product",
+        about="I am building an invoicing tool for freelancers",
+        goal="Find customers",
+    )
+
+    assert [i.text for i in out.items] == ["An invoicing tool for freelancers."]
+    prompt = provider.calls[0][0]
+    assert prompt.startswith("Suggest one plain sentence that says what their product")
+    assert "never the person" in prompt and "answer with no items" in prompt
+    assert "ABOUT THEM, IN THEIR WORDS: I am building an invoicing tool" in prompt
+
+
+async def test_a_product_line_is_one_sentence_even_when_the_model_sends_more(db_session):
+    user_id = await _person(db_session)
+    provider = StubProvider(
+        [
+            {"text": "See ledgerly.example"},
+            {"text": "An invoicing tool for freelancers."},
+            {"text": "Invoices for small agencies."},
+        ]
+    )
+
+    out = await _ask(db_session, user_id, provider, field="product", about="An invoicing tool")
+
+    assert [i.text for i in out.items] == ["An invoicing tool for freelancers."]
+
+
+async def test_a_product_line_needs_their_words_and_makes_no_call_without_them(db_session):
+    user_id = await _person(db_session)
+    provider = StubProvider([{"text": "Payment systems for shops."}])
+
+    out = await _ask(db_session, user_id, provider, field="product", about="  ", goal="")
+
+    assert out.items == [] and provider.calls == []
+
+
+async def test_text_that_describes_no_product_gives_no_product_line(db_session):
+    user_id = await _person(db_session)
+    provider = StubProvider([])
+
+    out = await _ask(db_session, user_id, provider, field="product", about="Backend engineer")
+
+    assert out.items == [] and len(provider.calls) == 1
+
+
 def test_links_and_addresses_are_told_apart_from_tech_names():
     for text in ("https://x.example", "www.acme.org", "acme.com", "jobs.ai/apply", "a@b.example"):
         assert suggest.has_link(text), text
     for text in ("Node.js Developer", "ASP.NET Developer", "e.g. fintech", "Ph.D. student"):
         assert not suggest.has_link(text), text
+    for text in ("B.Com graduate", "M.Com, 2 years", "B.Tech student", "VB.NET", "Socket.io"):
+        assert not suggest.has_link(text), text
+    assert suggest._scrub("B.Com graduate, see ab.com") == "B.Com graduate, see (link removed)"
+
+
+def test_a_reason_that_quotes_a_label_of_the_prompt_is_not_shown():
+    items = suggest.clean(
+        [
+            suggest._Item(text="Raise a seed round", reason="WHO THEY WANT TO MEET"),
+            suggest._Item(text="Learn how they hire", reason="From WHAT THEY WANT"),
+            suggest._Item(text="Compare notes on pricing", reason="From your role"),
+        ]
+    )
+    assert [(i.text, i.reason) for i in items] == [
+        ("Raise a seed round", None),
+        ("Learn how they hire", None),
+        ("Compare notes on pricing", "From your role"),
+    ]
 
 
 # --- over HTTP ---
@@ -256,9 +327,11 @@ async def test_the_route_needs_a_session_and_a_known_field(db_session):
     [anonymous] = await _post(db_session, provider, {"field": "job_titles"})
     [unknown] = await _post(db_session, provider, {"field": "salary"}, user_id)
     [ok] = await _post(db_session, provider, {"field": "job_titles", "goal": "x"}, user_id)
+    [product] = await _post(db_session, provider, {"field": "product", "about": "x"}, user_id)
 
     assert (anonymous.status_code, unknown.status_code, ok.status_code) == (401, 422, 200)
     assert ok.json() == {"items": [{"text": "Platform Engineer", "reason": "From your role"}]}
+    assert product.status_code == 200
 
 
 async def test_the_route_never_fails_on_a_model_error_or_a_missing_model(db_session):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.goals import db as goals_db
+from app.goals import held_sends
 from app.goals.schemas import GoalCreate, GoalListOut, GoalOrder, GoalOut, GoalUpdate
 from app.journeys.registry import get_journey
 from app.models.goal import Goal
@@ -113,6 +115,7 @@ async def _set_status(db: AsyncSession, *, user_id: UUID, goal_id: UUID, status:
         await goals_db.lock_user_goals(db, user_id=user_id)
         if await goals_db.count_active(db, user_id=user_id) >= settings.goals_max_active:
             raise _limit_reached()
+        await held_sends.release(db, user_id=user_id, goal_id=goal_id, now=datetime.now(UTC))
     updated = await goals_db.update_goal(
         db, user_id=user_id, goal_id=goal_id, values={"status": status}
     )

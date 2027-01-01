@@ -62,6 +62,6 @@ async def stop_queued(
     }
     if not people:
         return
-    for draft, person, _, _ in await queue.list_queued(db, user_id=user_id):
+    for draft, person, *_ in await queue.list_queued(db, user_id=user_id):
         if person.id in people:
             await queue.cancel_one(db, user_id=user_id, draft_id=draft.id)

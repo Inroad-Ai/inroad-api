@@ -4,6 +4,7 @@ shows once, the final list goes first, and nothing shown is taken back."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
@@ -13,6 +14,7 @@ from sqlalchemy import select
 from app.core import config as research_config
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
+from app.db import pipeline_step as pipeline_step_db
 from app.goals import db as goals_db
 from app.jobs import match_companies as job
 from app.jobs import pipeline_job
@@ -65,6 +67,17 @@ def own_session(monkeypatch, db_session, sourcing_backends):  # noqa: F811
 
     for module in (live_matches, pipeline_job):
         monkeypatch.setattr(module, "async_session_factory", factory)
+    # Steps are read in the order they started. The test is one transaction, where
+    # the database gives every step the same start, so each gets its real one here.
+    start_step = pipeline_step_db.start_step
+
+    async def started_now(db, **kwargs):
+        step = await start_step(db, **kwargs)
+        step.started_at = datetime.now(UTC)
+        await db.commit()
+        return step
+
+    monkeypatch.setattr(pipeline_step_db, "start_step", started_now)
     # One research at a time: the test's one session cannot serve two.
     monkeypatch.setattr(research_config.settings, "match_default_company_count", 1)
     return sourcing_backends

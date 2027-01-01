@@ -59,7 +59,7 @@ async def brief_input(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> dict
             run = await founder_service.get_latest_run(
                 db, user_id=user_id, goal_id=goal_id, product_id=chosen.id
             )
-            customers, competitors = run.customers, run.competitors
+            customers, competitors = run.decided(), run.competitors
         except AppError:  # no search yet: the brief says so rather than failing
             pass
     return {

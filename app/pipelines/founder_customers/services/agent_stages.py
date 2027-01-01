@@ -72,12 +72,11 @@ def _status_key(run_id: UUID, stage: str) -> str:
 
 
 def counts(result: FounderResultBody) -> dict[str, int]:
+    found = result.decided()
     return {
-        "customers": len(result.customers),
-        "with_person": sum(c.contact.person is not None for c in result.customers),
-        "with_email": sum(
-            bool(c.contact.email and c.contact.email.value) for c in result.customers
-        ),
+        "customers": len(found),
+        "with_person": sum(c.contact.person is not None for c in found),
+        "with_email": sum(bool(c.contact.email and c.contact.email.value) for c in found),
     }
 
 

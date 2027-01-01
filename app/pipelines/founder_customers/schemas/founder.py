@@ -140,6 +140,21 @@ class Proof(BaseModel):
     date: str | None = None
 
 
+class RuleAnswer(BaseModel):
+    """What a customer's own pages say about one of the founder's rules, in
+    the exact words that were read."""
+
+    id: str
+    answer: Literal["yes", "no"]
+    quote: str
+    url: str | None = None
+    date: str | None = None
+
+
+# all: competitors, investors and customers. The others look for one thing.
+SearchTask = Literal["all", "competitors", "investors", "check"]
+
+
 class Competitor(BaseModel):
     """Found by web search, not researched: a name, its website and one line."""
 
@@ -234,6 +249,10 @@ class Customer(BaseModel):
     # Found by a running search and not researched yet: name, website and which
     # search found it. A finished search's result never has one.
     checking: bool = False
+    # False: found, but nobody read its pages and decided. A new search with
+    # the "check" task does that.
+    checked: bool = True
+    rules: list[RuleAnswer] = Field(default_factory=list)
     # Which sources found it (job_posts, hn_posts, company_discovery,
     # web_search, competitor_customers, github, yc, betalist, overture).
     found_by: list[str] = Field(default_factory=list)
@@ -304,12 +323,17 @@ class FounderResultBody(BaseModel):
     # Why a list may be short or empty, in words for the founder.
     notes: list[str] = Field(default_factory=list)
 
+    def decided(self) -> list[Customer]:
+        """Without the ones nobody read yet: those may fit, so no count calls them found."""
+        return [c for c in self.customers if c.checked]
+
 
 class SearchSummary(BaseModel):
     """One finished search of the product, for the "which search" filter."""
 
     run_id: UUID
     finished_at: datetime | None = None
+    task: SearchTask = "all"
     customers: int
     competitors: int
     investors: int
@@ -326,6 +350,8 @@ class FounderRun(FounderResultBody):
     created_at: datetime
     finished_at: datetime | None = None
     product: FounderRunProduct
+    # What this search was asked for.
+    task: SearchTask = "all"
     # Companies the founder said are not a fit. They are left out of `customers`.
     left_out: list[NotAFit] = Field(default_factory=list)
     # While the search runs: what it is doing, stage by stage (founder_progress).

@@ -32,6 +32,8 @@ class WorkItem(BaseModel):
     person_id: UUID | None = None
     # How many jobs, people or customers it found, when it counts them.
     found: int | None = None
+    # A customer search for one thing. None: it looked for everything, or is no search.
+    task: Literal["competitors", "investors", "check"] | None = None
     error: str | None = None
     started_at: datetime
     finished_at: datetime | None = None

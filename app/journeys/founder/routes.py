@@ -17,7 +17,7 @@ from app.journeys.founder.schemas import (
     NotAFitIn,
 )
 from app.pipelines.founder_customers.schemas.founder import FounderRun
-from app.pipelines.founder_customers.schemas.product_read import ProductReadRun, ProductReadStart
+from app.pipelines.founder_customers.schemas.product_read import ProductReadAsk, ProductReadRun
 from app.schemas.pipeline import PipelineRunOut
 
 router = APIRouter(prefix="/api/goals/{goal_id}/founder/products", tags=["founder"])
@@ -156,13 +156,18 @@ async def get_search(
 async def start_product_read(
     goal_id: UUID,
     product_id: UUID,
-    body: ProductReadStart,
+    body: ProductReadAsk,
     user_id: UUID = Depends(require_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> PipelineRunOut:
     """Reads the founder's own website; the rows it suggests come back on GET /latest."""
     run = await service.start_product_read(
-        db, user_id=user_id, goal_id=goal_id, product_id=product_id, website=str(body.website)
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        product_id=product_id,
+        website=str(body.website),
+        then_search=body.then_search,
     )
     return PipelineRunOut.model_validate(run)
 

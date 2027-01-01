@@ -9,12 +9,12 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 Frequency = Literal["off", "daily", "weekly"]
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+EMAIL_IN_TEXT = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 
 def _no_email(value: str) -> str:
     # Sourcing refuses a brief with an email address in it.
-    if _EMAIL.search(value):
+    if EMAIL_IN_TEXT.search(value):
         raise ValueError("give a company name or website, not an email address")
     return value
 
@@ -29,6 +29,16 @@ class LikeCompanyIn(BaseModel):
         StringConstraints(strip_whitespace=True, min_length=2, max_length=200),
         AfterValidator(_no_email),
     ]
+
+
+class FindMoreIn(BaseModel):
+    """competitors: ones not in the list yet. investors: who else funds the
+    competitors in the list. check: read and decide about the companies an
+    earlier search found and nobody checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task: Literal["competitors", "investors", "check"]
 
 
 class SearchSettingsIn(BaseModel):

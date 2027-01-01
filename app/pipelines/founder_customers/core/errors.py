@@ -13,6 +13,22 @@ class FounderProductNotFound(AppError):
         super().__init__("founder_product_not_found", "Product not found", status_code=404)
 
 
+class FounderSearchRunning(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            "search_running",
+            "A search is already running. Try again when it ends, or stop it first.",
+            status_code=409,
+        )
+
+
+class NothingToSearch(AppError):
+    """There is nothing a search for one thing could work on."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("founder_nothing_to_search", message, status_code=409)
+
+
 class FounderProductLimit(AppError):
     def __init__(self, limit: int) -> None:
         super().__init__(

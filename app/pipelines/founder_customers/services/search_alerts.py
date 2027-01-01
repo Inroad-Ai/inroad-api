@@ -34,11 +34,11 @@ async def record(
 ) -> None:
     """`earlier` are the product's other finished searches. A company any of
     them had, or one the founder left out, is not news."""
-    known = {customer_key(c) for search in earlier for c in search.result.customers}
+    known = {customer_key(c) for search in earlier for c in search.result.decided()}
     gone = {left.name.casefold() for left in await left_out.of_run(db, user_id=user_id, run=run)}
     new = [
         c
-        for c in sorted(result.customers, key=lambda c: c.rank)
+        for c in sorted(result.decided(), key=lambda c: c.rank)
         if customer_key(c) not in known and c.name.casefold() not in gone
     ]
     if not new or run.goal_id is None or not run.subject:

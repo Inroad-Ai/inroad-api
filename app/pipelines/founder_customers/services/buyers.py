@@ -121,11 +121,17 @@ def with_buyer(contact: Contact, buyer: Buyer | None, inbox: str | None) -> Cont
     return contact.model_copy(update=changes)
 
 
+def _own_names(customer: Customer) -> list[str]:
+    return [customer.name, (own_domain(customer) or "").split(".", 1)[0]]
+
+
 def _chosen(customer: Customer, listing: SourcingPeopleList) -> Buyer | None:
     """The person sourcing chose for this customer, when they are still on the
     list; the rules choose otherwise."""
     buyer_id = customer.contact.buyer_id
-    return buyer_by_id(listing.people, buyer_id) if buyer_id is not None else None
+    if buyer_id is None:
+        return None
+    return buyer_by_id(listing.people, buyer_id, _own_names(customer))
 
 
 async def add_buyers(
@@ -175,7 +181,9 @@ async def add_buyers(
     customers = list(result.customers)
     for position, listing in found.items():
         customer = customers[position]
-        ranked = ranked_buyers(listing.people, titles.get(customer.customer_type, []))
+        ranked = ranked_buyers(
+            listing.people, titles.get(customer.customer_type, []), _own_names(customer)
+        )
         buyer = _chosen(customer, listing) or next(iter(ranked), None)
         contact = with_buyer(customer.contact, buyer, _shared_inbox(listing))
         others = [each for each in ranked if buyer is None or each.name != buyer.name]

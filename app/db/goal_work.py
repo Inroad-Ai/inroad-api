@@ -4,9 +4,10 @@ filters by user_id: that filter is the authorization boundary."""
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import cast, func, select
+from sqlalchemy import ColumnElement, case, cast, func, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,23 @@ from app.pipelines.founder_customers.models.founder_result import FounderResult
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult
 
 _ACTIVE = ("pending", "running")
+# A customer nobody read yet may still fit, so it is not found. Older rows do not say.
+_DECIDED = "$.customers[*] ? (!(@.checked == false))"
+
+
+def _listed() -> ColumnElement[Any]:
+    """What a customer search was for: its competitors, its investors, or its customers.
+    The query joins `PipelineRun`."""
+    task = PipelineRun.params["ask"]["task"].astext
+
+    def items(path: str) -> ColumnElement[Any]:
+        return func.jsonb_path_query_array(FounderResult.result, cast(path, JSONPATH))
+
+    return case(
+        (task == "competitors", items("$.competitors[*]")),
+        (task == "investors", items("$.investors[*]")),
+        else_=items(_DECIDED),
+    )
 
 
 async def list_goal_runs(
@@ -75,16 +93,16 @@ async def people_found(
 async def customers_found(
     db: AsyncSession, *, user_id: UUID, run_ids: list[UUID]
 ) -> dict[UUID, list[str]]:
-    """The names of the customers each run found, in its own order."""
+    """The names of what each customer search found, in its own order."""
     if not run_ids:
         return {}
     rows = await db.execute(
         select(
             FounderResult.pipeline_run_id,
-            func.jsonb_path_query_array(
-                FounderResult.result, cast("$.customers[*].name", JSONPATH)
-            ),
-        ).where(FounderResult.user_id == user_id, FounderResult.pipeline_run_id.in_(run_ids))
+            func.jsonb_path_query_array(_listed(), cast("$[*].name", JSONPATH)),
+        )
+        .join(PipelineRun, PipelineRun.id == FounderResult.pipeline_run_id)
+        .where(FounderResult.user_id == user_id, FounderResult.pipeline_run_id.in_(run_ids))
     )
     return {run_id: [n for n in names or [] if isinstance(n, str)] for run_id, names in rows.all()}
 
@@ -158,10 +176,9 @@ async def found_counts(
                 counts[run_id] = output.get("found", 0)
     if customers := done.get("founder_customers"):
         rows = await db.execute(
-            select(
-                FounderResult.pipeline_run_id,
-                func.jsonb_array_length(FounderResult.result["customers"]),
-            ).where(FounderResult.user_id == user_id, FounderResult.pipeline_run_id.in_(customers))
+            select(FounderResult.pipeline_run_id, func.jsonb_array_length(_listed()))
+            .join(PipelineRun, PipelineRun.id == FounderResult.pipeline_run_id)
+            .where(FounderResult.user_id == user_id, FounderResult.pipeline_run_id.in_(customers))
         )
         counts.update({run_id: found or 0 for run_id, found in rows.all()})
     if people := done.get("meet_people_find"):

@@ -4,6 +4,7 @@ answers, finished searches, booked calls and reminders that are due."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.journeys.founder import service
+from app.models.pipeline_run import PipelineRun
 from app.pipelines.founder_customers.db import founder_contacts as contacts_db
 from app.pipelines.founder_customers.db import founder_deals as deals_db
 from app.pipelines.founder_customers.db import founder_emails as emails_db
@@ -29,7 +31,7 @@ from app.pipelines.founder_customers.schemas.reminders import (
     FounderReminderOut,
     NoticeGroup,
 )
-from app.pipelines.founder_customers.services import founder_runs, outreach_contacts
+from app.pipelines.founder_customers.services import founder_runs, outreach_contacts, search_ask
 from app.services import email as email_service
 
 MAX_OPEN = 300
@@ -131,6 +133,24 @@ def _names(found: int, names: list[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
+def _search_words(run: PipelineRun, result: dict[str, Any]) -> tuple[str, str]:
+    """What a finished search found, by what it was for, and the page that lists it."""
+    ask = search_ask.stored(run.params)
+    if ask.task in ("competitors", "investors"):
+        one = ask.task.removesuffix("s")
+        count = len(result.get(ask.task) or [])
+        found = f"{count} {one if count == 1 else ask.task} found" if count else f"no new {one}"
+        return f"Search finished: {found}", f"/companies/{ask.task}"
+    # Read by hand: rows saved long ago lack fields the model asks for.
+    count = sum(c.get("checked") is not False for c in result.get("customers") or [])
+    words = "company" if count == 1 else "companies"
+    if ask.task == "check":
+        return f"{len(ask.check)} checked: {count} {words} joined your list", "/companies"
+    if not count:
+        return "Search finished: no company fits yet", "/companies"
+    return f"Search finished: {count} {words} found", "/companies"
+
+
 async def _search_notices(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, since: datetime
 ) -> list[FounderNotice]:
@@ -179,12 +199,7 @@ async def _search_notices(
     for run, name in runs:
         if run.id not in results:
             continue
-        count = len(results[run.id].get("customers") or [])
-        if count:
-            words = "company" if count == 1 else "companies"
-            title = f"Search finished: {count} {words} found"
-        else:
-            title = "Search finished: no company fits yet"
+        title, href = _search_words(run, results[run.id])
         notices.append(
             FounderNotice(
                 key=f"search-{run.id}",
@@ -192,7 +207,7 @@ async def _search_notices(
                 at=run.finished_at,
                 title=title,
                 detail=f"For {name}",
-                href="/companies",
+                href=href,
             )
         )
     return notices

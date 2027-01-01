@@ -137,10 +137,10 @@ def test_the_closest_title_wins_and_the_board_never_buys():
         person("Bo Chen", "Head of Platform", "head_or_director", kind="board"),
         person("Cy Diaz", "CTO", "c_level"),
     ]
-    found = best_buyer(people, TITLES)
+    found = best_buyer(people, TITLES, [])
     assert found is not None and (found.name, found.title) == ("Cy Diaz", "CTO")
     assert found.source_url == "https://acme.example/team"
-    assert best_buyer(people[1:2], TITLES) is None
+    assert best_buyer(people[1:2], TITLES, []) is None
 
 
 async def test_a_buyer_is_named_with_the_best_route_to_them():
@@ -189,6 +189,17 @@ async def test_the_person_the_search_chose_is_used_even_when_the_rules_prefer_an
 
     assert saved.contact.person.name == "Bo"
     assert saved.contact.buyer_id == chosen.id
+
+
+async def test_a_person_with_another_employer_in_the_title_is_never_written_to():
+    quoted, here = person("Ann", "CTO, Globex", "c_level"), person("Bo", "CTO at Acme", "c_level")
+    client = FakePeople({"acme.example": [quoted, here]})
+    contact = {"buyer_id": str(quoted.id)}
+
+    [saved] = (await run(client, result(customer("Acme", contact=contact)))).customers
+
+    assert saved.contact.person.name == "Bo"
+    assert [each.name for each in saved.people] == ["Bo"]
 
 
 async def test_when_the_chosen_person_is_gone_the_rules_choose():

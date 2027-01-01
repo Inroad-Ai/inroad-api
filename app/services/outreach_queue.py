@@ -30,8 +30,11 @@ async def list_scheduled(db: AsyncSession, *, user_id: UUID) -> ScheduledEmailLi
                 subject=draft.subject,
                 send_at=draft.scheduled_for,
                 automatic=automatic,
+                held_by=None if goal.status == "active" else goal.title,
             )
-            for draft, person, company, automatic in await queue.list_queued(db, user_id=user_id)
+            for draft, person, company, goal, automatic in await queue.list_queued(
+                db, user_id=user_id
+            )
         ]
     )
 

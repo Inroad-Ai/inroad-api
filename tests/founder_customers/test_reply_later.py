@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app.core.errors import AppError
+from app.goals import service as goals_service
 from app.journeys.founder import reply_schedule, service
 from app.models.person import Person
 from app.models.pipeline_run import PipelineRun
@@ -178,3 +179,31 @@ async def test_new_companies_are_news_once(db_session, api):
     assert news["title"] == "New companies found" and news["href"] == "/companies"
     assert news["detail"].endswith("Acme, Bolt, Core and 2 more")
     assert page["unread_count"] == 1
+
+
+async def test_it_waits_while_the_goal_is_paused_and_goes_after(db_session, api, monkeypatch):
+    user_id, person_id, url, _, gmail, _, due = await _scheduled(
+        db_session, api, monkeypatch, "later-held@founder.test"
+    )
+    goal_id = await db_session.scalar(
+        select(FounderScheduledReply.goal_id).where(FounderScheduledReply.person_id == person_id)
+    )
+    await goals_service.pause_goal(db_session, user_id=user_id, goal_id=goal_id)
+
+    late = due + timedelta(days=3)
+    assert await reply_schedule.send_due(db_session, user_id=user_id, now=late) is False
+    assert gmail.sent == [] and (await api.get(url)).json()["error"] is None
+    again = {"text": "Another", "send_at": (due + timedelta(hours=1)).isoformat()}
+    assert (await api.put(url, json=again)).status_code == 409
+
+    # It missed its time while it waited.
+    await db_session.execute(
+        update(FounderScheduledReply)
+        .where(FounderScheduledReply.person_id == person_id)
+        .values(scheduled_for=datetime.now(UTC) - timedelta(days=3))
+    )
+    await goals_service.resume_goal(db_session, user_id=user_id, goal_id=goal_id)
+    at = datetime.fromisoformat((await api.get(url)).json()["send_at"])
+    assert at > datetime.now(UTC) + timedelta(minutes=9)
+    assert await reply_schedule.send_due(db_session, user_id=user_id, now=at) is True
+    assert [m["body"] for m in gmail.sent] == ["Yes, it works."]

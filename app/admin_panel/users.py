@@ -292,6 +292,7 @@ async def diagnostics(db: AsyncSession, user_id: UUID, goal_id: UUID) -> GoalDia
     runs = await panel_db.runs_for_goal(db, user_id, goal_id)
     last_attempt = runs[0] if runs else None
     last_success = next((run for run in runs if run.status == "completed"), None)
+    counts = await panel_db.goal_table_counts(db, user_id, goal_id)
     missing: list[str] = []
     readiness_ok: bool | None = None
     readiness = "not_applicable"
@@ -303,16 +304,15 @@ async def diagnostics(db: AsyncSession, user_id: UUID, goal_id: UUID) -> GoalDia
         readiness = f"{result.level} ({result.score}/100)"
         missing = [gap.key for gap in result.gaps]
     elif goal.journey == "founder":
-        counts_ = await panel_db.goal_table_counts(db, user_id, goal_id)
-        readiness = "ready" if counts_["products"] else "missing founder brief"
-        if not counts_["products"]:
+        readiness = "ready" if counts["products"] else "missing founder brief"
+        if not counts["products"]:
             missing = ["founder_product"]
-    counts = await panel_db.goal_table_counts(db, user_id, goal_id)
     if goal.status != "active":
         missing.append(f"goal is {goal.status}")
+    company_counts = await panel_db.stage_counts(db, Company, user_id, goal_id)
     exclusions = [
         ExclusionItem(kind=stage, count=int(count))
-        for stage, count in await panel_db.stage_counts(db, Company, user_id, goal_id)
+        for stage, count in company_counts
         if stage in {"excluded", "dismissed", "not_a_fit", "skipped", "hidden"}
     ]
     trace = _trace(goal, counts, last_attempt, readiness_ok)
@@ -327,10 +327,7 @@ async def diagnostics(db: AsyncSession, user_id: UUID, goal_id: UUID) -> GoalDia
         readiness=readiness,
         last_attempt=to_item(last_attempt) if last_attempt else None,
         last_success=to_item(last_success) if last_success else None,
-        company_stages=[
-            StageCount(stage=s, count=int(c))
-            for s, c in await panel_db.stage_counts(db, Company, user_id, goal_id)
-        ],
+        company_stages=[StageCount(stage=s, count=int(c)) for s, c in company_counts],
         people_stages=[
             StageCount(stage=s, count=int(c))
             for s, c in await panel_db.stage_counts(db, Person, user_id, goal_id)

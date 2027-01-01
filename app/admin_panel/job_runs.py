@@ -84,6 +84,13 @@ def _summary(value: Any) -> dict[str, Any] | None:
 
 async def on_job_start(ctx: dict[str, Any]) -> None:
     try:
+        for marker in (
+            "scheduled_lock_skipped",
+            "scheduled_outcome",
+            "scheduled_error_code",
+            "scheduled_counts",
+        ):
+            ctx.pop(marker, None)
         _listen()
         job_id = str(ctx["job_id"])
         queue = settings.arq_queue_name
@@ -136,6 +143,18 @@ async def after_job_end(ctx: dict[str, Any]) -> None:
         else:
             values["status"] = "failed"
             values["error"] = _error(type(result.result).__name__, result.result)
+        if ctx.get("scheduled_counts"):
+            values["summary"] = _summary(ctx["scheduled_counts"])
+        if ctx.get("scheduled_outcome") in {"skipped", "interrupted"}:
+            values["summary"] = {
+                **(values.get("summary") or {}),
+                "scheduled_outcome": ctx["scheduled_outcome"],
+            }
+        if ctx.get("scheduled_outcome") in {"failed", "interrupted"}:
+            values["status"] = "failed"
+            values["error"] = ctx.get("scheduled_error_code") or "job_failed"
+        if ctx.get("scheduled_lock_skipped"):
+            values["summary"] = {"scheduled_skipped": True}
         row_id = ctx.get(_ROW)
         if row_id is None:
             return

@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.admin_audit import AdminReason
 
@@ -374,8 +374,58 @@ class RelatedRun(BaseModel):
     created_at: datetime
 
 
+class _AlwaysSent(BaseModel):
+    """A field with a default is still in every answer, so the contract says required."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+class RunFact(_AlwaysSent):
+    label: str
+    values: list[str]
+
+
+class RunResultSource(_AlwaysSent):
+    """Where one result was read, with the exact words when they were kept."""
+
+    url: str
+    quote: str | None = None
+    date: str | None = None
+
+
+class RunResultItem(_AlwaysSent):
+    title: str
+    url: str | None = None
+    summary: str | None = None
+    reason: str | None = None
+    score: int | None = None
+    facts: list[RunFact] = Field(default_factory=list)
+    found_by: list[str] = Field(default_factory=list)
+    sources: list[RunResultSource] = Field(default_factory=list)
+
+
+class RunResultGroup(_AlwaysSent):
+    key: str
+    label: str
+    # How many there are; `items` holds the first of them.
+    total: int
+    items: list[RunResultItem]
+
+
+class RunOutput(_AlwaysSent):
+    """What a run gave back. No groups: nothing was saved."""
+
+    groups: list[RunResultGroup] = Field(default_factory=list)
+    totals: list[RunFact] = Field(default_factory=list)
+    removed: list[RunFact] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
 class RunDetail(BaseModel):
     run: RunListItem
+    input: list[RunFact]
+    input_note: str | None
+    output: RunOutput
     journey: str | None
     error: str | None
     params_keys: list[str]

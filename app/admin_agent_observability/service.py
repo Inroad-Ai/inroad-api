@@ -61,6 +61,30 @@ _EVALUATION_ERRORS = {
     "evaluation_off": (409, "Evaluations cannot be run in this environment."),
     "judge_key_missing": (422, "No API key is saved for this provider. Enter one."),
     "judge_key_rejected": (422, "The provider did not accept this API key."),
+    "judge_key_leaked": (
+        422,
+        "The provider turned this API key off because it was found in public. Create a new key.",
+    ),
+    "judge_project_denied": (
+        422,
+        "The provider has blocked the project this API key belongs to. "
+        "Use a key from another project, or contact the provider.",
+    ),
+    "judge_api_disabled": (
+        422,
+        "The model API is not turned on for this key's project. "
+        "Turn it on with the provider, then try again.",
+    ),
+    "judge_key_restricted": (
+        422,
+        "This API key is restricted and may not call this model API. "
+        "Change its restrictions, or use another key.",
+    ),
+    "judge_key_not_allowed": (
+        422,
+        "The provider knows this API key but refuses to run models with it. "
+        "Use another key, or leave the box empty to use the saved one.",
+    ),
     "judge_no_credit": (422, "This API key has no credit left with its provider."),
     "judge_package_missing": (503, "This provider is not set up on the agents service."),
     "judge_models_unavailable": (502, "The provider did not give its list of models."),

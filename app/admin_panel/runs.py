@@ -12,6 +12,7 @@ from app.admin_panel import db as panel_db
 from app.admin_panel import peers
 from app.admin_panel.access import decode_cursor, encode_cursor, window
 from app.admin_panel.models import AdminOperation, JobRun
+from app.admin_panel.run_output import input_note, run_input, run_output
 from app.admin_panel.schemas import (
     EvidenceRef,
     FailureGroup,
@@ -124,10 +125,10 @@ async def page(
         before=decode_cursor(cursor),
         limit=limit,
     )
-    items = []
-    for run in rows[:limit]:
-        steps = await panel_db.steps(db, run.id) if run.status == "completed" else None
-        items.append(to_item(run, steps))
+    steps = await panel_db.steps_for_runs(
+        db, [run.id for run in rows[:limit] if run.status == "completed"]
+    )
+    items = [to_item(run, steps.get(run.id)) for run in rows[:limit]]
     next_cursor = (
         encode_cursor(rows[limit - 1].created_at, rows[limit - 1].id) if len(rows) > limit else None
     )
@@ -173,6 +174,9 @@ async def detail(db: AsyncSession, run_id: UUID) -> RunDetail:
     agent_job = (run.params or {}).get("agent_job_id") if run.handed_off_to else None
     return RunDetail(
         run=to_item(run, steps),
+        input=run_input(run, goal),
+        input_note=input_note(run, goal),
+        output=await run_output(db, run, steps),
         journey=goal.journey if goal else None,
         error=(run.error or None) and run.error[:500],
         params_keys=sorted((run.params or {}).keys()),
@@ -320,7 +324,13 @@ def job_row(job: JobRun) -> JobRunRow:
 
 
 async def jobs(
-    db: AsyncSession, *, days: int, function: str | None, status: str | None, limit: int
+    db: AsyncSession,
+    *,
+    days: int,
+    function: str | None,
+    status: str | None,
+    limit: int,
+    is_cron: bool | None = None,
 ) -> JobsResponse:
     start, end = window(days)
     summaries = [
@@ -335,19 +345,24 @@ async def jobs(
             last_success_at=row[7],
             last_error=row[8],
         )
-        for row in await panel_db.job_summaries(db, start)
+        for row in await panel_db.job_summaries(db, start, is_cron)
     ]
     recent = await panel_db.job_runs_page(
-        db, function=function, status=status, before=None, limit=limit
+        db, function=function, status=status, before=None, limit=limit, is_cron=is_cron
     )
     peer_states = []
+    params: dict[str, Any] = {"days": days}
+    if is_cron is not None:  # httpx would send None as an empty value, which is refused
+        params["is_cron"] = is_cron
     for service in ("inroad-sourcing", "inroad-intelligence"):
-        body, state = await peers.call(service, "GET", "/admin/v1/jobs", params={"days": days})
+        body, state = await peers.call(service, "GET", "/admin/v1/jobs", params=params)
         peer_states.append(state)
         for item in (body or {}).get("jobs", []):
-            summaries.append(JobSummary.model_validate(item))
+            if is_cron is None or item.get("is_cron") is is_cron:
+                summaries.append(JobSummary.model_validate(item))
         for item in (body or {}).get("recent", [])[:limit]:
-            recent.append(JobRunRow.model_validate(item))  # type: ignore[arg-type]
+            if is_cron is None or item.get("is_cron") is is_cron:
+                recent.append(JobRunRow.model_validate(item))  # type: ignore[arg-type]
     rows = [job_row(job) if isinstance(job, JobRun) else job for job in recent]
     rows.sort(key=lambda row: row.started_at, reverse=True)
     return JobsResponse(

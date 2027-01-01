@@ -36,15 +36,10 @@ from app.models.research_run import ResearchRun
 from app.models.today_item_state import TodayItemState
 from app.models.user import User
 from app.models.user_settings import UserSettings
+from app.pipelines.founder_customers.models.founder_result import FounderResult
+from app.pipelines.meet_people.models.meet_people import MeetPeopleResult
 
 # ---------- overview ----------
-
-
-async def count_users_created(db: AsyncSession, start: datetime, end: datetime) -> int:
-    return int(
-        await db.scalar(select(func.count()).where(User.created_at >= start, User.created_at < end))
-        or 0
-    )
 
 
 async def goal_counts(db: AsyncSession) -> list[Row[Any]]:
@@ -528,25 +523,6 @@ async def send_log(
     )
 
 
-async def sibling_drafts(
-    db: AsyncSession, user_id: UUID, goal_id: UUID, person_id: UUID
-) -> list[OutreachDraft]:
-    return list(
-        (
-            await db.scalars(
-                select(OutreachDraft)
-                .where(
-                    OutreachDraft.user_id == user_id,
-                    OutreachDraft.goal_id == goal_id,
-                    OutreachDraft.person_id == person_id,
-                )
-                .order_by(OutreachDraft.sequence_index)
-                .limit(20)
-            )
-        ).all()
-    )
-
-
 async def suppression(db: AsyncSession, user_id: UUID, email: str | None) -> DoNotContact | None:
     """The account-wide block list entry covering an address or its domain."""
     if not email or "@" not in email:
@@ -720,6 +696,89 @@ async def steps(db: AsyncSession, run_id: UUID) -> list[PipelineStep]:
     )
 
 
+async def steps_for_runs(db: AsyncSession, run_ids: list[UUID]) -> dict[UUID, list[PipelineStep]]:
+    """What steps() returns for each run, read in one query."""
+    if not run_ids:
+        return {}
+    ranked = (
+        select(
+            PipelineStep.id,
+            func.row_number()
+            .over(partition_by=PipelineStep.pipeline_run_id, order_by=PipelineStep.started_at)
+            .label("position"),
+        )
+        .where(PipelineStep.pipeline_run_id.in_(run_ids))
+        .subquery()
+    )
+    rows = await db.scalars(
+        select(PipelineStep)
+        .join(ranked, ranked.c.id == PipelineStep.id)
+        .where(ranked.c.position <= 200)
+        .order_by(PipelineStep.pipeline_run_id, ranked.c.position)
+    )
+    found: dict[UUID, list[PipelineStep]] = {}
+    for step in rows.all():
+        found.setdefault(step.pipeline_run_id, []).append(step)
+    return found
+
+
+async def founder_result(db: AsyncSession, run_id: UUID) -> dict[str, Any] | None:
+    return await db.scalar(
+        select(FounderResult.result).where(FounderResult.pipeline_run_id == run_id)
+    )
+
+
+async def meet_result(db: AsyncSession, run_id: UUID) -> MeetPeopleResult | None:
+    return await db.scalar(select(MeetPeopleResult).where(MeetPeopleResult.run_id == run_id))
+
+
+async def people_of_run(db: AsyncSession, user_id: UUID, run_id: UUID) -> list[Person]:
+    rows = await db.scalars(
+        select(Person)
+        .where(Person.user_id == user_id, Person.run_id == run_id)
+        .order_by(Person.rank_score.desc().nulls_last(), Person.fit_score.desc().nulls_last())
+        .limit(500)
+    )
+    return list(rows.all())
+
+
+async def people_of_company(db: AsyncSession, user_id: UUID, company_id: UUID) -> list[Person]:
+    rows = await db.scalars(
+        select(Person)
+        .where(Person.user_id == user_id, Person.company_id == company_id)
+        .order_by(Person.contact_rank.asc().nulls_last(), Person.created_at)
+        .limit(500)
+    )
+    return list(rows.all())
+
+
+async def companies_by_id(db: AsyncSession, user_id: UUID, ids: list[UUID]) -> list[Company]:
+    if not ids:
+        return []
+    rows = await db.scalars(select(Company).where(Company.user_id == user_id, Company.id.in_(ids)))
+    return list(rows.all())
+
+
+async def drafts_of_run(
+    db: AsyncSession, run: PipelineRun, person_id: UUID, sequence_index: int
+) -> list[OutreachDraft]:
+    """The drafts this run wrote: a run has no id on its drafts, so they are
+    the ones for its person and position touched since it was asked for."""
+    rows = await db.scalars(
+        select(OutreachDraft)
+        .where(
+            OutreachDraft.user_id == run.user_id,
+            OutreachDraft.goal_id == run.goal_id,
+            OutreachDraft.person_id == person_id,
+            OutreachDraft.sequence_index == sequence_index,
+            OutreachDraft.updated_at >= run.created_at,
+        )
+        .order_by(OutreachDraft.channel)
+        .limit(20)
+    )
+    return list(rows.all())
+
+
 async def neighbour_runs(db: AsyncSession, run: PipelineRun) -> list[PipelineRun]:
     if run.goal_id is None:
         return []
@@ -773,7 +832,9 @@ async def users_disabled(db: AsyncSession, user_id: UUID) -> bool:
 # ---------- job runs ----------
 
 
-async def job_summaries(db: AsyncSession, start: datetime) -> list[Row[Any]]:
+async def job_summaries(
+    db: AsyncSession, start: datetime, is_cron: bool | None = None
+) -> list[Row[Any]]:
     sql = text(
         """
         SELECT service, function, bool_or(is_cron), count(*),
@@ -783,10 +844,11 @@ async def job_summaries(db: AsyncSession, start: datetime) -> list[Row[Any]]:
           max(finished_at) FILTER (WHERE status = 'succeeded'),
           (array_agg(error ORDER BY started_at DESC) FILTER (WHERE error IS NOT NULL))[1]
         FROM job_runs WHERE started_at >= :start
+          AND (CAST(:is_cron AS boolean) IS NULL OR is_cron = :is_cron)
         GROUP BY service, function ORDER BY function LIMIT 200
         """
     )
-    return list((await db.execute(sql, {"start": start})).all())
+    return list((await db.execute(sql, {"start": start, "is_cron": is_cron})).all())
 
 
 async def last_success_ever(db: AsyncSession) -> dict[str, datetime]:
@@ -805,8 +867,11 @@ async def job_runs_page(
     status: str | None,
     before: tuple[datetime, UUID] | None,
     limit: int,
+    is_cron: bool | None = None,
 ) -> list[JobRun]:
     statement = select(JobRun)
+    if is_cron is not None:
+        statement = statement.where(JobRun.is_cron == is_cron)
     if function:
         statement = statement.where(JobRun.function == function)
     if status:
@@ -1192,3 +1257,95 @@ async def explore_requests(db: AsyncSession, *, limit: int) -> list[Row[Any]]:
             )
         ).all()
     )
+
+
+async def scheduled_job_history(
+    db: AsyncSession, timeouts: dict[str, float], now: datetime
+) -> tuple[list[Row[Any]], list[Row[Any]], list[tuple[JobRun, str]]]:
+    """Bounded cross-account worker metadata, grouped once for the whole catalog."""
+    from datetime import timedelta
+
+    from sqlalchemy import case
+    from sqlalchemy.orm import aliased
+
+    states = ("succeeded", "failed", "interrupted", "skipped", "running")
+    stale = or_(
+        *(
+            and_(
+                JobRun.function == name,
+                JobRun.started_at <= now - timedelta(seconds=timeout + 30),
+            )
+            for name, timeout in timeouts.items()
+        )
+    )
+    status = case(
+        (JobRun.summary["scheduled_outcome"].as_string() == "skipped", "skipped"),
+        (JobRun.summary["scheduled_outcome"].as_string() == "interrupted", "interrupted"),
+        (and_(JobRun.status == "running", stale), "interrupted"),
+        (JobRun.status.in_(("running", "succeeded", "failed")), JobRun.status),
+        else_="interrupted",
+    )
+    filters = (
+        JobRun.service == "inroad-api",
+        JobRun.function.in_(timeouts),
+        func.coalesce(JobRun.summary["scheduled_skipped"].as_boolean(), False).is_(False),
+        JobRun.started_at >= now - timedelta(days=90),
+        JobRun.started_at <= now,
+    )
+    totals = list(
+        (
+            await db.execute(
+                select(
+                    JobRun.function,
+                    func.min(JobRun.started_at).label("history_started_at"),
+                    func.max(JobRun.finished_at)
+                    .filter(status == "succeeded")
+                    .label("last_success_at"),
+                    *(
+                        func.count()
+                        .filter(status == state, JobRun.started_at >= now - timedelta(days=1))
+                        .label(state)
+                        for state in states
+                    ),
+                )
+                .where(*filters)
+                .group_by(JobRun.function)
+            )
+        ).all()
+    )
+    # AT TIME ZONE prevents a database session timezone from moving day boundaries.
+    day = func.date(func.timezone("UTC", JobRun.started_at))
+    daily = list(
+        (
+            await db.execute(
+                select(
+                    JobRun.function,
+                    day.label("day"),
+                    *(func.count().filter(status == state).label(state) for state in states),
+                )
+                .where(*filters, JobRun.started_at >= now - timedelta(days=30))
+                .group_by(JobRun.function, day)
+                .order_by(day)
+            )
+        ).all()
+    )
+    recent = (
+        select(
+            JobRun,
+            status.label("projected_status"),
+            func.row_number()
+            .over(
+                partition_by=JobRun.function, order_by=(JobRun.started_at.desc(), JobRun.id.desc())
+            )
+            .label("position"),
+        )
+        .where(*filters)
+        .subquery()
+    )
+    model = aliased(JobRun, recent)
+    rows = await db.execute(
+        select(model, recent.c.projected_status)
+        .where(recent.c.position <= 50)
+        .order_by(model.started_at.desc(), model.id.desc())
+    )
+    return totals, daily, [(row[0], row[1]) for row in rows]

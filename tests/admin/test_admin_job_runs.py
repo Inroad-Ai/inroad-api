@@ -29,7 +29,7 @@ def worker(db_session, monkeypatch):
     monkeypatch.setattr(job_runs, "async_session_factory", Session)
     monkeypatch.setattr(logging.getLogger("arq.worker"), "level", logging.INFO)
 
-    async def run(job_id: str, function: str, *line: object) -> JobRun:
+    async def run(job_id: str, function: str, *line: object, markers: dict | None = None) -> JobRun:
         class Job:
             def __init__(self, *args, **kwargs) -> None: ...
 
@@ -42,6 +42,7 @@ def worker(db_session, monkeypatch):
         monkeypatch.setattr(job_runs, "Job", Job)
         ctx = {"job_id": job_id, "redis": None, "job_try": 1, "enqueue_time": datetime.now(UTC)}
         await job_runs.on_job_start(ctx)
+        ctx.update(markers or {})
         if line:
             logging.getLogger("arq.worker").error(*line)
         await job_runs.after_job_end(ctx)
@@ -82,3 +83,49 @@ async def test_the_cleanup_cron_removes_rows_older_than_the_panel_shows(worker, 
     await worker("api-expire-stale-runs", "cron:expire_stale_runs")
     left = set(await db_session.scalars(select(JobRun.function)))
     assert left == {"cron:expire_stale_runs"}
+
+
+async def test_scheduled_logical_failure_is_not_recorded_as_success(worker):
+    row = await worker(
+        "logical-failure",
+        "cron:sync_opportunities",
+        markers={
+            "scheduled_outcome": "failed",
+            "scheduled_error_code": "job_reported_error",
+        },
+    )
+    assert (row.status, row.error) == ("failed", "job_reported_error")
+
+
+async def test_overlapping_tick_keeps_history_with_a_skip_marker(worker):
+    row = await worker(
+        "skipped-tick",
+        "cron:send_scheduled",
+        markers={
+            "scheduled_lock_skipped": True,
+        },
+    )
+    assert row.summary == {"scheduled_skipped": True}
+
+
+async def test_scheduled_return_counts_are_kept_without_arq_result(worker):
+    row = await worker(
+        "cron-counts",
+        "cron:expire_stale_runs",
+        markers={
+            "scheduled_counts": {"expired": 4},
+            "scheduled_outcome": "succeeded",
+        },
+    )
+    assert row.summary == {"expired": 4}
+
+
+async def test_scheduled_skips_do_not_claim_success_in_projection(worker):
+    row = await worker(
+        "cron-skipped",
+        "cron:sync_opportunities",
+        markers={
+            "scheduled_outcome": "skipped",
+        },
+    )
+    assert row.summary == {"scheduled_outcome": "skipped"}

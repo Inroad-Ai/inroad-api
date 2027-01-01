@@ -23,6 +23,7 @@ from app.admin_panel import (
     overview,
     reads,
     runs,
+    scheduled,
     users,
 )
 from app.admin_panel.access import MAX_PAGE, audit, can
@@ -496,6 +497,15 @@ async def post_redeem_export(
 # ---------- runs and jobs ----------
 
 
+@router.get("/scheduled-jobs", response_model=scheduled.ScheduledJobsResponse)
+async def scheduled_jobs(
+    request: Request, db: Db, actor: AdminActor = Depends(access.runs_read)
+) -> scheduled.ScheduledJobsResponse:
+    result = await scheduled.overview(db)
+    await _viewed(db, request, actor, AdminAuditAction.RUNS_VIEW, page="scheduled_jobs")
+    return result
+
+
 @router.get("/runs", response_model=RunsPage)
 async def list_runs(
     request: Request,
@@ -596,9 +606,12 @@ async def get_jobs(
     function: Annotated[str | None, Query(max_length=80)] = None,
     status: Literal["running", "succeeded", "failed", "unknown"] | None = None,
     limit: Limit = 50,
+    is_cron: bool | None = None,
     actor: AdminActor = Depends(access.runs_read),
 ) -> JobsResponse:
-    return await runs.jobs(db, days=days, function=function, status=status, limit=limit)
+    return await runs.jobs(
+        db, days=days, function=function, status=status, limit=limit, is_cron=is_cron
+    )
 
 
 # ---------- outreach ----------

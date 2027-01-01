@@ -13,15 +13,15 @@
 
 <p align="center">
   <a href="https://introlee.com">introlee.com</a> ·
-  <a href="https://github.com/IntroLee-Ai/introlee-docs">Docs</a> ·
-  <a href="https://github.com/IntroLee-Ai/introlee-api/issues">Issues</a> ·
+  <a href="https://github.com/Introlee/introlee-docs">Docs</a> ·
+  <a href="https://github.com/Introlee/introlee-api/issues">Issues</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://www.devweekends.com/dwosi">DWOSI</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue" alt="FSL-1.1-Apache-2.0 license"></a>
-  <a href="https://github.com/IntroLee-Ai/introlee-api/actions/workflows/ci.yml"><img src="https://github.com/IntroLee-Ai/introlee-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
+  <a href="https://github.com/Introlee/introlee-api/actions/workflows/ci.yml"><img src="https://github.com/Introlee/introlee-api/actions/workflows/ci.yml/badge.svg?branch=staging" alt="CI"></a>
   <a href="https://www.devweekends.com/dwosi"><img src="https://img.shields.io/badge/part%20of-DWOSI-f2a91c" alt="Part of DWOSI"></a>
 </p>
 
@@ -43,14 +43,14 @@ introlee-web (Next.js) ──> introlee-api (FastAPI + arq worker) ──> intro
 ```
 
 - This repo holds all user data in Postgres and is the only service the web
-  ([introlee-web](https://github.com/IntroLee-Ai/introlee-web)) talks to.
+  ([introlee-web](https://github.com/Introlee/introlee-web)) talks to.
 - Company research and match discovery are delegated to
-  [introlee-sourcing](https://github.com/IntroLee-Ai/introlee-sourcing). Sourcing
+  [introlee-sourcing](https://github.com/Introlee/introlee-sourcing). Sourcing
   never receives user data: research sends a domain and a request id;
   discovery sends at most 4 target roles, 6 generic skill terms, a city and a
   remote flag. Saved companies are filtered out here, after discovery.
 - Opportunity alerts come from
-  [introlee-intelligence](https://github.com/IntroLee-Ai/introlee-intelligence),
+  [introlee-intelligence](https://github.com/Introlee/introlee-intelligence),
   only for users who opt in. The snapshot sent is roles, skills, location,
   work preference, saved company domains, years worked and excluded
   countries, never resume text, name or contact details.
@@ -59,8 +59,8 @@ introlee-web (Next.js) ──> introlee-api (FastAPI + arq worker) ──> intro
   private key; the other services hold only the public key.
 
 How the services fit together is described in
-[architecture overview](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/overview.md)
-in [introlee-docs](https://github.com/IntroLee-Ai/introlee-docs).
+[architecture overview](https://github.com/Introlee/introlee-docs/blob/main/docs/architecture/overview.md)
+in [introlee-docs](https://github.com/Introlee/introlee-docs).
 
 ## What it does
 
@@ -119,7 +119,7 @@ in [introlee-docs](https://github.com/IntroLee-Ai/introlee-docs).
 ### Setup
 
 ```bash
-git clone https://github.com/IntroLee-Ai/introlee-api.git
+git clone https://github.com/Introlee/introlee-api.git
 cd introlee-api
 uv sync                          # creates .venv from uv.lock
 docker compose up -d             # Postgres on 5432, Redis on 6379
@@ -228,7 +228,7 @@ is the dossier contract shared with introlee-sourcing.
 ### Full stack
 
 To run the API with introlee-sourcing, introlee-intelligence and introlee-web, clone
-[introlee-docs](https://github.com/IntroLee-Ai/introlee-docs) and the other repos as
+[introlee-docs](https://github.com/Introlee/introlee-docs) and the other repos as
 siblings of this one and use `local/introlee-local.sh up` from introlee-docs. Its
 header comment lists the profiles and options.
 

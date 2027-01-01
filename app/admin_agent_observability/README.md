@@ -43,7 +43,8 @@ person's account, and searches by them.
 inroad-agents does the work (its `evals/judge`), with the scope
 `observability:evaluate`. An API key typed in the panel is passed on for that one
 request: it is not stored, logged, audited or returned here. The audit log keeps who
-started it, the providers and models, and whether a key was typed (action `evals.run`).
+started it, the providers and models, and whether a key was typed (action `evals.run`),
+including a start that failed.
 Reading the setup and the progress is not audited: a page asks every few seconds and
 neither holds anyone's data.
 

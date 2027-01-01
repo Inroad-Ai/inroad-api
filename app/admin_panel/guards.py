@@ -15,6 +15,7 @@ SENDING_HELD = AppError(
     "Sending from this account is on hold right now, so nothing was sent.",
     status_code=409,
 )
+RUNS_HELD = AppError("account_disabled", "This account is disabled.", status_code=403)
 
 
 async def sending_held(db: AsyncSession, user_id: UUID) -> bool:
@@ -27,3 +28,10 @@ async def sending_held(db: AsyncSession, user_id: UUID) -> bool:
 
 async def runs_held(db: AsyncSession, user_id: UUID) -> bool:
     return await panel_db.users_disabled(db, user_id)
+
+
+async def require_runs_allowed(db: AsyncSession, user_id: UUID) -> None:
+    """Called where a run is about to be created: an access token issued before
+    the account was disabled stays valid for a few minutes."""
+    if await runs_held(db, user_id):
+        raise RUNS_HELD

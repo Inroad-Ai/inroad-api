@@ -154,7 +154,7 @@ async def set_responder(
         db,
         request,
         actor,
-        AdminAuditAction.HEALTH_VIEW,
+        AdminAuditAction.HEALTH_RESPONDER,
         target_type="incident",
         target_id=service,
         reason=body.reason,
@@ -488,6 +488,7 @@ async def post_redeem_export(
     db: Db,
     download_token: Annotated[str, Body(embed=True, min_length=20, max_length=100)],
     actor: AdminActor = Depends(access.export_user),
+    _limit: AdminActor = Depends(require_admin_write),
 ) -> dict[str, Any]:
     return await actions.redeem_export(db, request, actor, download_token)
 

@@ -36,7 +36,7 @@ from app.admin_agent_observability.schemas import (
     AgentUsage,
     AgentUserUsage,
 )
-from app.core.admin_audit import AdminAuditAction
+from app.core.admin_audit import AdminAuditAction, AdminAuditOutcome
 from app.core.admin_auth import AdminActor
 from app.core.errors import AppError
 from app.core.settings import settings
@@ -130,11 +130,13 @@ async def _audit(
     target_id: str | None = None,
     target_user_id: UUID | None = None,
     action: AdminAuditAction = AdminAuditAction.RUNS_VIEW,
+    outcome: AdminAuditOutcome = AdminAuditOutcome.SUCCEEDED,
     details: dict[str, Any] | None = None,
 ) -> None:
     await audit_events.record(
         db,
         action=action,
+        outcome=outcome,
         admin_user_id=actor.user.id,
         target_user_id=target_user_id,
         target_type=target_type,
@@ -417,17 +419,38 @@ async def judge_models(
 async def start_judge(
     db: AsyncSession, *, actor: AdminActor, request_id: str | None, body: AgentJudgeStart
 ) -> AgentJudgeStarted:
-    started = _parse(
-        AgentJudgeStarted,
-        await _evaluate(
-            "/v1/observability/evals/judge",
-            {
-                "judges": [judge.for_agents() for judge in body.judges],
-                "limit": body.limit,
-                "days": body.days,
-            },
-        ),
-    )
+    # What was asked for, for the audit trail: whether a key was typed, never the key.
+    asked = {
+        "judges": [
+            {"provider": j.provider, "model": j.model, "typed_key": j.api_key is not None}
+            for j in body.judges
+        ],
+        "limit": body.limit,
+        "days": body.days,
+    }
+    try:
+        started = _parse(
+            AgentJudgeStarted,
+            await _evaluate(
+                "/v1/observability/evals/judge",
+                {
+                    "judges": [judge.for_agents() for judge in body.judges],
+                    "limit": body.limit,
+                    "days": body.days,
+                },
+            ),
+        )
+    except AppError as exc:
+        await _audit(
+            db,
+            actor=actor,
+            request_id=request_id,
+            operation="start_evaluation",
+            action=AdminAuditAction.EVALS_RUN,
+            outcome=AdminAuditOutcome.FAILED,
+            details={**asked, "error": exc.code},
+        )
+        raise
     await _audit(
         db,
         actor=actor,
@@ -436,13 +459,6 @@ async def start_judge(
         target_type="eval_batch",
         target_id=str(started.batch_id),
         action=AdminAuditAction.EVALS_RUN,
-        details={
-            "judges": [
-                {"provider": j.provider, "model": j.model, "typed_key": j.api_key is not None}
-                for j in body.judges
-            ],
-            "limit": body.limit,
-            "days": body.days,
-        },
+        details=asked,
     )
     return started

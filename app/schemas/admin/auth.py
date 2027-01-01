@@ -10,6 +10,8 @@ from app.core.admin_permissions import AdminPermission
 
 class ExchangeLoginCodeRequest(BaseModel):
     code: str = Field(min_length=20, max_length=256)
+    # From the admin app's sign-in cookie.
+    browser_key: str = Field(min_length=32, max_length=256)
 
 
 class ExchangeLoginCodeResponse(BaseModel):

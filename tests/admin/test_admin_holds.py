@@ -14,11 +14,12 @@ from app.core.errors import AppError
 from app.core.security import hash_password
 from app.db import pipeline_run as pipeline_run_db
 from app.db import users as users_db
+from app.goals import runs as goal_runs
 from app.journeys.founder import reply_schedule
 from app.models.admin_user import AdminUser
 from app.models.user import User
 from app.pipelines.founder_customers.db import founder_scheduled_replies as scheduled_db
-from app.services import agent_sending, auth, outreach_scheduling
+from app.services import agent_runs, agent_sending, auth, outreach_scheduling, pipeline_runs
 from tests.goal_helpers import goal_id_for
 from tests.test_contacts import _owner
 from tests.test_outreach_scheduling import _drafted, _row, _schedule, _soon
@@ -148,3 +149,23 @@ async def test_background_work_skips_a_disabled_account(db_session):
     assert (active in recent, off in recent) == (True, False)
     assert {run.user_id for run in waiting} >= {active}
     assert off not in {run.user_id for run in waiting}
+
+
+async def test_a_disabled_account_starts_no_new_run(db_session):
+    """An access token outlives the disabling by a few minutes, so every place
+    that creates a run checks."""
+    owner = await _owner(db_session, "norun@example.test")
+    goal_id = await goal_id_for(db_session, owner)
+    await _disable(db_session, owner)
+
+    for attempt in (
+        goal_runs.start_goal_run(db_session, user_id=owner, goal_id=goal_id, kind="company_match"),
+        pipeline_runs.start_run(db_session, user_id=owner, kind="any", job_name="never"),
+        agent_runs.open_handed_off(
+            db_session, user_id=owner, goal_id=goal_id, kind="company_match", quota=None
+        ),
+    ):
+        with pytest.raises(AppError) as refused:
+            await attempt
+        assert refused.value.code == "account_disabled"
+    assert await pipeline_run_db.count_in_flight(db_session, user_id=owner) == 0

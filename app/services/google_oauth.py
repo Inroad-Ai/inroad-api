@@ -72,16 +72,20 @@ def create_state(
     *,
     state_type: str = "oauth_state",
     secret: str | None = None,
+    browser_digest: str | None = None,
 ) -> str:
     """A short signed JWT. It proves this backend started the request, and
     carries a digest of the key set as a cookie in the browser that did. The
-    admin sign-in passes its own type and secret."""
+    admin sign-in passes its own type and secret, and the digest itself: the
+    admin app holds that key."""
     now = datetime.now(UTC)
     claims: dict[str, Any] = {"type": state_type, "iat": now, "exp": now + _STATE_TTL}
     if return_to:
         claims["return_to"] = return_to
     if browser_key:
         claims["browser"] = _digest(browser_key)
+    elif browser_digest:
+        claims["browser"] = browser_digest
     return jwt.encode(
         claims, secret if secret is not None else settings.jwt_secret, algorithm="HS256"
     )
@@ -106,6 +110,14 @@ def verify_state(
 ) -> str | None:
     """The frontend origin the sign-in started from, if the state carries one."""
     return _state_claims(state, state_type=state_type, secret=secret).get("return_to")
+
+
+def state_browser_digest(state: str, *, state_type: str, secret: str) -> str:
+    """The digest a valid state carries; a state without one is refused."""
+    digest = _state_claims(state, state_type=state_type, secret=secret).get("browser")
+    if not digest:
+        raise _INVALID_STATE
+    return digest
 
 
 def verify_browser(state: str, browser_key: str | None) -> str:

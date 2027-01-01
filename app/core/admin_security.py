@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,6 +23,17 @@ ADMIN_LOGIN_METADATA_TYPE = "admin_login_metadata"
 def create_admin_login_code() -> str:
     """Return a one-time code generated from exactly 32 random bytes."""
     return secrets.token_urlsafe(32)
+
+
+def browser_digest(browser_key: str) -> str:
+    """What the admin app sends to start a sign-in: SHA-256 of the key it keeps in a cookie."""
+    return hashlib.sha256(browser_key.encode()).hexdigest()
+
+
+def login_code_hash(code: str, digest: str) -> str:
+    """What is stored for a login code. Only the browser holding the key behind
+    `digest` can name the stored row again."""
+    return hashlib.sha256(f"{code}.{digest}".encode()).hexdigest()
 
 
 def create_admin_session_token(*, admin_user_id: UUID, session_id: UUID) -> tuple[str, datetime]:

@@ -218,3 +218,26 @@ async def test_the_audit_trail_filters_by_request_id(panel, db_session):
     await db_session.flush()
     page = (await panel("GET", "/audit?request_id=req-1")).json()
     assert [row["id"] for row in page["items"]] == [str(wanted.id)]
+
+
+def test_every_panel_write_has_the_write_rate_limit():
+    writes = [r for r in router.routes if r.methods - {"GET", "HEAD"}]
+    unlimited = [
+        r.path
+        for r in writes
+        if require_admin_write not in [d.call for d in r.dependant.dependencies]
+    ]
+    # Reveal is a read that happens to be a POST.
+    assert unlimited == [f"{BASE}/users/{{user_id}}/reveal"]
+
+
+async def test_taking_an_incident_is_audited_as_its_own_action(panel, db_session, monkeypatch):
+    async def taken(service: str, responder: str) -> None:
+        return None
+
+    monkeypatch.setattr(health, "set_responder", taken)
+    answered = await panel("POST", "/health/incidents/inroad-agents/responder", json=CASE)
+
+    assert answered.status_code == 200
+    actions = list(await db_session.scalars(select(AdminAuditEvent.action)))
+    assert actions == ["health.responder"]

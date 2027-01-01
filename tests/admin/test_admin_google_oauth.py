@@ -5,11 +5,22 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.core.admin_security import browser_digest
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db.session import get_db
 from app.routers.admin import auth
 from app.services import google_oauth
+
+_DIGEST = browser_digest("k" * 43)
+
+
+def _state() -> str:
+    return google_oauth.create_state(
+        state_type="admin_oauth_state",
+        secret=settings.admin_jwt_secret,
+        browser_digest=_DIGEST,
+    )
 
 
 @pytest.fixture
@@ -39,14 +50,17 @@ async def test_admin_start_redirects_with_admin_state_and_callback(oauth_app):
     async with AsyncClient(
         transport=ASGITransport(app=oauth_app), base_url="http://test"
     ) as client:
-        response = await client.get("/admin/auth/google/start")
+        response = await client.get("/admin/auth/google/start", params={"browser": _DIGEST})
     assert response.status_code == 307
     location = urlsplit(response.headers["location"])
     assert location.netloc == "accounts.google.com"
     params = parse_qs(location.query)
     assert params["redirect_uri"] == [settings.admin_google_redirect_uri]
-    google_oauth.verify_state(
-        params["state"][0], state_type="admin_oauth_state", secret=settings.admin_jwt_secret
+    assert (
+        google_oauth.state_browser_digest(
+            params["state"][0], state_type="admin_oauth_state", secret=settings.admin_jwt_secret
+        )
+        == _DIGEST
     )
     with pytest.raises(AppError):
         google_oauth.verify_state(params["state"][0])
@@ -60,9 +74,7 @@ async def test_admin_callback_uses_admin_redirect_for_exchange(oauth_app, monkey
     issue = AsyncMock(return_value="one-time-handoff-code")
     monkeypatch.setattr(google_oauth, "exchange_code", exchange)
     monkeypatch.setattr(auth.admin_auth, "issue_login_code", issue)
-    state = google_oauth.create_state(
-        state_type="admin_oauth_state", secret=settings.admin_jwt_secret
-    )
+    state = _state()
     async with AsyncClient(
         transport=ASGITransport(app=oauth_app), base_url="http://test"
     ) as client:
@@ -75,6 +87,7 @@ async def test_admin_callback_uses_admin_redirect_for_exchange(oauth_app, monkey
     )
     exchange.assert_awaited_once_with("code", redirect_uri=settings.admin_google_redirect_uri)
     assert issue.await_args.kwargs["email"] == "staff@example.com"
+    assert issue.await_args.kwargs["digest"] == _DIGEST
 
 
 @pytest.mark.asyncio
@@ -93,3 +106,43 @@ async def test_admin_callback_refuses_normal_user_state(oauth_app, monkeypatch):
         "error": ["invalid_oauth_state"]
     }
     exchange.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser", [None, "", "abc", "Z" * 64, "a" * 65])
+async def test_admin_start_needs_a_well_formed_digest(oauth_app, browser):
+    async with AsyncClient(
+        transport=ASGITransport(app=oauth_app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/admin/auth/google/start", params={} if browser is None else {"browser": browser}
+        )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_admin_callback_refuses_a_state_without_a_browser(oauth_app, monkeypatch):
+    exchange = AsyncMock()
+    monkeypatch.setattr(google_oauth, "exchange_code", exchange)
+    state = google_oauth.create_state(
+        state_type="admin_oauth_state", secret=settings.admin_jwt_secret
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=oauth_app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/admin/auth/google/callback", params={"code": "code", "state": state}
+        )
+    assert "error=invalid_oauth_state" in response.headers["location"]
+    exchange.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser_key", [None, "short"])
+async def test_admin_exchange_needs_the_browser_key(oauth_app, browser_key):
+    body = {"code": "c" * 43} | ({} if browser_key is None else {"browser_key": browser_key})
+    async with AsyncClient(
+        transport=ASGITransport(app=oauth_app), base_url="http://test"
+    ) as client:
+        response = await client.post("/admin/auth/exchange", json=body)
+    assert response.status_code == 422

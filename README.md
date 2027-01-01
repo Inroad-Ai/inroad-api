@@ -181,6 +181,10 @@ With it on, the app refuses to start while one of the required ones (all but the
 owner with `uv run python -m scripts.create_admin_owner --email you@example.com --name "Your Name"`;
 owners add other staff in the panel.
 
+Staff sign-in is tied to one browser. The admin app keeps a random key in a short-lived
+cookie and starts at `/admin/auth/google/start?browser=<SHA-256 of the key>`; the one-time
+login code works only when `/admin/auth/exchange` gets that key back as `browser_key`.
+
 **Provider keys** (each feature fails without its key; the rest of the app
 does not)
 

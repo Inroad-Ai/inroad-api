@@ -17,6 +17,7 @@ class AdminAuditAction(StrEnum):
     OUTREACH_PAUSE = "outreach.pause"
     OUTREACH_RESUME = "outreach.resume"
     HEALTH_VIEW = "health.view"
+    HEALTH_RESPONDER = "health.responder"
     STATS_VIEW = "stats.view"
     AI_USAGE_VIEW = "ai_usage.view"
     USERS_EXPORT_REDEEM = "users.export_redeem"

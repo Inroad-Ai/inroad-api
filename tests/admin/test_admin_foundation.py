@@ -49,6 +49,10 @@ def test_permissions_are_centralized_and_ordered():
     assert AdminPermission.ADMINS_MANAGE in permissions_for("owner")
 
 
+_BROWSER = "k" * 43
+_DIGEST = admin_security.browser_digest(_BROWSER)
+
+
 @pytest.mark.parametrize("role", ("viewer", "support", "operator", "owner"))
 def test_every_permission_has_a_deterministic_role_decision(role: str):
     granted = set(permissions_for(role))
@@ -68,19 +72,21 @@ async def test_login_code_is_single_use_and_session_is_revocable(db_session, mon
     )
     await db_session.commit()
 
-    code = await admin_auth.issue_login_code(db_session, email="OWNER@example.com")
+    code = await admin_auth.issue_login_code(db_session, email="OWNER@example.com", digest=_DIGEST)
     token, _, admin = await admin_auth.exchange_login_code(
-        db_session, code=code, user_agent="pytest"
+        db_session, code=code, browser_key=_BROWSER, user_agent="pytest"
     )
     claims = admin_security.decode_admin_session_token(token)
 
     assert claims["sub"] == str(owner.id)
     assert admin.id == owner.id
     with pytest.raises(AppError, match="invalid or expired"):
-        await admin_auth.exchange_login_code(db_session, code=code, user_agent="pytest")
+        await admin_auth.exchange_login_code(
+            db_session, code=code, browser_key=_BROWSER, user_agent="pytest"
+        )
 
 
 @pytest.mark.asyncio
 async def test_unknown_google_email_is_refused_and_audited(db_session):
     with pytest.raises(AppError, match="not an approved"):
-        await admin_auth.issue_login_code(db_session, email="unknown@example.com")
+        await admin_auth.issue_login_code(db_session, email="unknown@example.com", digest=_DIGEST)

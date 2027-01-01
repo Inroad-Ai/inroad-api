@@ -19,6 +19,9 @@ from app.models.admin_login_code import AdminLoginCode
 from app.models.admin_user import AdminUser
 from app.services.admin import auth as admin_auth
 
+_BROWSER = "k" * 43
+_DIGEST = admin_security.browser_digest(_BROWSER)
+
 
 def _request() -> Request:
     return Request({"type": "http", "method": "GET", "path": "/admin/me", "headers": []})
@@ -30,8 +33,10 @@ async def test_revoked_and_disabled_admin_sessions_are_refused(db_session, monke
     owner = await admin_auth.admin_users.create_owner(
         db_session, email="owner@example.com", name="Owner Example"
     )
-    code = await admin_auth.issue_login_code(db_session, email=owner.email)
-    token, _, _ = await admin_auth.exchange_login_code(db_session, code=code, user_agent="pytest")
+    code = await admin_auth.issue_login_code(db_session, email=owner.email, digest=_DIGEST)
+    token, _, _ = await admin_auth.exchange_login_code(
+        db_session, code=code, browser_key=_BROWSER, user_agent="pytest"
+    )
     actor = await require_admin(_request(), authorization=f"Bearer {token}", db=db_session)
     assert actor.user.id == owner.id
 
@@ -39,9 +44,9 @@ async def test_revoked_and_disabled_admin_sessions_are_refused(db_session, monke
     with pytest.raises(AppError, match="invalid or expired"):
         await require_admin(_request(), authorization=f"Bearer {token}", db=db_session)
 
-    code = await admin_auth.issue_login_code(db_session, email=owner.email)
+    code = await admin_auth.issue_login_code(db_session, email=owner.email, digest=_DIGEST)
     active_token, _, _ = await admin_auth.exchange_login_code(
-        db_session, code=code, user_agent="pytest"
+        db_session, code=code, browser_key=_BROWSER, user_agent="pytest"
     )
     owner.status = "disabled"
     await db_session.flush()
@@ -160,11 +165,11 @@ async def test_expired_login_code_is_refused_and_auth_events_store_request_ids(
         db_session, email="owner@example.com", name="Owner Example"
     )
     code = await admin_auth.issue_login_code(
-        db_session, email=owner.email, request_id="request-login-code"
+        db_session, email=owner.email, digest=_DIGEST, request_id="request-login-code"
     )
     await db_session.execute(
         update(AdminLoginCode)
-        .where(AdminLoginCode.code_hash == admin_auth.hash_opaque_token(code))
+        .where(AdminLoginCode.code_hash == admin_security.login_code_hash(code, _DIGEST))
         .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
     )
 
@@ -172,6 +177,7 @@ async def test_expired_login_code_is_refused_and_auth_events_store_request_ids(
         await admin_auth.exchange_login_code(
             db_session,
             code=code,
+            browser_key=_BROWSER,
             user_agent="browser-test",
             request_id="request-exchange",
         )
@@ -189,7 +195,10 @@ async def test_expired_login_code_is_refused_and_auth_events_store_request_ids(
 async def test_unknown_google_email_refusal_is_persisted_with_request_id(db_session):
     with pytest.raises(AppError, match="not an approved"):
         await admin_auth.issue_login_code(
-            db_session, email="unknown@example.com", request_id="request-refused-login"
+            db_session,
+            email="unknown@example.com",
+            digest=_DIGEST,
+            request_id="request-refused-login",
         )
 
     event = await db_session.scalar(
@@ -209,7 +218,7 @@ async def test_login_code_can_be_consumed_by_only_one_concurrent_transaction(tes
     engine = create_async_engine(test_database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     owner_id = uuid4()
-    code_hash = admin_auth.hash_opaque_token("concurrent-code")
+    code_hash = admin_security.login_code_hash("concurrent-code", _DIGEST)
     try:
         async with sessions.begin() as session:
             session.add(
@@ -249,3 +258,29 @@ async def test_login_code_can_be_consumed_by_only_one_concurrent_transaction(tes
             )
             await session.execute(delete(AdminUser).where(AdminUser.id == owner_id))
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_login_code_works_once_and_only_for_the_browser_that_started(
+    db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "admin_jwt_secret", "a" * 48)
+    owner = await admin_auth.admin_users.create_owner(
+        db_session, email="owner@example.com", name="Owner Example"
+    )
+    await db_session.commit()
+    code = await admin_auth.issue_login_code(db_session, email=owner.email, digest=_DIGEST)
+
+    async def exchange(browser_key: str):
+        return await admin_auth.exchange_login_code(
+            db_session, code=code, browser_key=browser_key, user_agent="pytest"
+        )
+
+    with pytest.raises(AppError, match="invalid or expired"):
+        await exchange("z" * 43)
+    await db_session.refresh(owner)
+    # The refusal did not spend the code: the right browser still gets in, once.
+    _, _, admin = await exchange(_BROWSER)
+    assert admin.id == owner.id
+    with pytest.raises(AppError, match="invalid or expired"):
+        await exchange(_BROWSER)

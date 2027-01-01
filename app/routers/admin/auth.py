@@ -24,13 +24,20 @@ def _callback_url(**params: str) -> str:
 
 
 @router.get("/google/start")
-async def google_start() -> RedirectResponse:
+async def google_start(
+    browser: str = Query(pattern=r"^[0-9a-f]{64}$"),
+) -> RedirectResponse:
+    """`browser` is the SHA-256 of a key the admin app keeps in a cookie. The
+    login code at the end of the sign-in works only with that key, so a link
+    cannot sign one person's browser in to another's account."""
     if not google_oauth.is_configured():
         raise AppError(
             "google_oauth_unavailable", "Google sign-in isn't configured", status_code=503
         )
     state = google_oauth.create_state(
-        state_type="admin_oauth_state", secret=settings.admin_jwt_secret
+        state_type="admin_oauth_state",
+        secret=settings.admin_jwt_secret,
+        browser_digest=browser,
     )
     return RedirectResponse(
         google_oauth.authorize_url(state, redirect_uri=settings.admin_google_redirect_uri)
@@ -48,14 +55,17 @@ async def google_callback(
     if error or not code or not state:
         return RedirectResponse(_callback_url(error=error or "cancelled"))
     try:
-        google_oauth.verify_state(
+        digest = google_oauth.state_browser_digest(
             state, state_type="admin_oauth_state", secret=settings.admin_jwt_secret
         )
         identity = await google_oauth.exchange_code(
             code, redirect_uri=settings.admin_google_redirect_uri
         )
         login_code = await admin_auth.issue_login_code(
-            db, email=identity.email, request_id=getattr(request.state, "request_id", None)
+            db,
+            email=identity.email,
+            digest=digest,
+            request_id=getattr(request.state, "request_id", None),
         )
     except AppError as exc:
         return RedirectResponse(_callback_url(error=exc.code))
@@ -89,6 +99,7 @@ async def exchange(
     token, expires_at, _ = await admin_auth.exchange_login_code(
         db,
         code=body.code,
+        browser_key=body.browser_key,
         user_agent=user_agent,
         request_id=getattr(request.state, "request_id", None),
     )

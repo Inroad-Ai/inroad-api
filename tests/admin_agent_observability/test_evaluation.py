@@ -213,7 +213,11 @@ async def test_what_went_wrong_is_said_in_our_own_words(call, peer, db_session, 
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
     assert response.json()["error"]["message"] == message
-    assert KEY not in response.text and await _events(db_session) == []
+    assert KEY not in response.text
+    (event,) = await _events(db_session)
+    assert (event.action, event.outcome) == (AdminAuditAction.EVALS_RUN.value, "failed")
+    assert (event.details["error"], event.details["judges"][0]["typed_key"]) == (code, True)
+    assert KEY not in str(event.details)
 
 
 @pytest.mark.asyncio

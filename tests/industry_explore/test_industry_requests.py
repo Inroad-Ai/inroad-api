@@ -338,3 +338,34 @@ async def test_a_published_industry_that_cannot_be_read_now_is_left_to_the_copy_
     monkeypatch.setattr(settings, "explore_copy_enabled", False)
     off = await service.state(db_session, "climate-tech", Published(state="published"))
     assert off.state == "building" and copies == ["copy", "copy"]
+
+
+async def test_what_a_build_has_found_so_far_is_passed_on(db_session, copies):
+    class Finding(Sourcing):
+        async def industry_status(self, slug):
+            status = await super().industry_status(slug)
+            return SourcingIndustryStatus.model_validate(
+                {
+                    **status.model_dump(),
+                    "progress": {"step": "sort"},
+                    "preview": {
+                        "companies": [
+                            {"domain": "volt.example.com", "name": "Volt", "checked": True},
+                            {"domain": "fizz.example.com", "name": "Fizz"},
+                        ],
+                        "something_new": "is ignored",
+                    },
+                }
+            )
+
+    me = await make_user(db_session, "industry-preview@example.com")
+    sourcing = Finding()
+    await service.ask(db_session, user_id=me, words="logistics", client=sourcing)
+    out = await service.state(db_session, "logistics", sourcing)
+    assert out.preview is not None
+    assert [(c.name, c.checked) for c in out.preview.companies] == [("Volt", True), ("Fizz", False)]
+    assert out.preview.people == []
+
+    # Nothing is half shown once it is published: the real pages take over.
+    sourcing.state = "published"
+    assert (await service.state(db_session, "logistics", sourcing)).preview is None

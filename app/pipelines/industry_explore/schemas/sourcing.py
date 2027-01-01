@@ -236,6 +236,40 @@ class IndustryProgress(_Read):
     news: int | None = None
 
 
+class PreviewCompany(_Read):
+    domain: str
+    name: str
+    one_line: str | None = None
+    sub_industry: str | None = None
+    # False while its site is read and sorted: it may still be left out.
+    checked: bool = False
+
+
+class PreviewPart(_Read):
+    slug: str
+    name: str
+    companies: int
+
+
+class PreviewProblem(_Read):
+    slug: str
+    title: str
+    summary: str
+    company_count: int
+
+
+class IndustryPreview(_Read):
+    """A few of each kind a first build has found so far. Shown while it runs
+    and never stored: the published package replaces it."""
+
+    companies: list[PreviewCompany] = Field(default_factory=list)
+    parts: list[PreviewPart] = Field(default_factory=list)
+    events: list[PublishedEvent] = Field(default_factory=list)
+    people: list[PublishedPerson] = Field(default_factory=list)
+    problems: list[PreviewProblem] = Field(default_factory=list)
+    communities: list[PublishedCommunity] = Field(default_factory=list)
+
+
 class SourcingIndustryStatus(_Read):
     slug: str
     name: str | None = None
@@ -243,3 +277,4 @@ class SourcingIndustryStatus(_Read):
     version: int | None = None
     companies: int | None = None
     progress: IndustryProgress | None = None
+    preview: IndustryPreview | None = None

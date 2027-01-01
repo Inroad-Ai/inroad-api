@@ -12,11 +12,12 @@ httpx's ASGI transport hits real asyncpg cross-task issues.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from app.core.errors import AppError
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, hash_opaque_token
 from app.db import users as users_db
 from app.services import auth as auth_service
 from tests.helpers import TEST_PASSWORD, make_user, token_from_email
@@ -344,15 +345,40 @@ async def test_google_sign_in_is_idempotent(db_session):
 
 
 async def test_google_sign_in_confirms_a_pending_account(db_session, sent_emails):
+    """Whoever typed the password never proved they own the inbox, so Google
+    confirming the address must not make that password usable."""
     await auth_service.signup(db_session, email="pending2@example.com", password=TEST_PASSWORD)
 
-    await auth_service.sign_in_with_google(
+    tokens = await auth_service.sign_in_with_google(
         db_session, google_sub="sub-pending", email="pending2@example.com"
     )
 
-    assert await auth_service.login(
-        db_session, email="pending2@example.com", password=TEST_PASSWORD
+    with pytest.raises(AppError) as exc_info:
+        await auth_service.login(db_session, email="pending2@example.com", password=TEST_PASSWORD)
+    assert exc_info.value.code == "invalid_credentials"
+    user = await users_db.get_user_by_email(db_session, email="pending2@example.com")
+    assert user.email_verified_at is not None
+    assert user.hashed_password is None
+    # The session Google just handed out still works.
+    assert await auth_service.refresh(db_session, refresh_token=tokens.refresh_token)
+
+
+async def test_google_sign_in_ends_older_sessions_of_an_unconfirmed_account(db_session):
+    user = await users_db.create_user(db_session, email="stale@example.com")
+    await users_db.create_refresh_token(
+        db_session,
+        user_id=user.id,
+        token_hash=hash_opaque_token("planted"),
+        expires_at=datetime.now(UTC) + timedelta(days=1),
     )
+
+    await auth_service.sign_in_with_google(
+        db_session, google_sub="sub-stale", email="stale@example.com"
+    )
+
+    with pytest.raises(AppError) as exc_info:
+        await auth_service.refresh(db_session, refresh_token="planted")
+    assert exc_info.value.code == "invalid_refresh_token"
 
 
 # --- refresh, logout, current user ---

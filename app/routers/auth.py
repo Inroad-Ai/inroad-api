@@ -3,6 +3,7 @@ reset, Google sign-in, and session refresh."""
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
@@ -43,7 +44,7 @@ from app.schemas.auth import (
     TokenPair,
     VerifyEmailRequest,
 )
-from app.services import account_deletion, data_export, google_oauth
+from app.services import account_deletion, data_export, google_oauth, oauth_once
 from app.services import auth as auth_service
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -116,6 +117,10 @@ async def reset_password(
     return await auth_service.reset_password(db, token=body.token, password=body.password)
 
 
+_GOOGLE_COOKIE = "inroad_google_oauth"
+_GOOGLE_COOKIE_PATH = "/api/auth/google"
+
+
 @router.get("/google/start")
 async def google_start(
     request: Request, return_to: str | None = Query(default=None, max_length=300)
@@ -127,11 +132,25 @@ async def google_start(
     # The page that sent the browser here decides where the session returns to,
     # so several frontends can share this API. The Referer is the fallback.
     frontend = google_oauth.frontend_for(return_to, request.headers.get("referer"))
-    return RedirectResponse(google_oauth.authorize_url(google_oauth.create_state(frontend)))
+    browser_key = secrets.token_urlsafe(32)
+    state = google_oauth.create_state(frontend, browser_key)
+    response = RedirectResponse(google_oauth.authorize_url(state))
+    response.set_cookie(
+        _GOOGLE_COOKIE,
+        browser_key,
+        max_age=600,
+        path=_GOOGLE_COOKIE_PATH,
+        httponly=True,
+        secure=settings.google_redirect_uri.startswith("https://"),
+        # Lax still sends it on Google's top-level redirect back.
+        samesite="lax",
+    )
+    return response
 
 
 @router.get("/google/callback")
 async def google_callback(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
@@ -143,22 +162,26 @@ async def google_callback(
     frontend = google_oauth.state_return_to(state) or settings.app_url
     frontend_callback = f"{frontend.rstrip('/')}/auth/callback"
 
+    def _back(**params: str) -> RedirectResponse:
+        response = RedirectResponse(f"{frontend_callback}#{urlencode(params)}")
+        response.delete_cookie(_GOOGLE_COOKIE, path=_GOOGLE_COOKIE_PATH)
+        return response
+
     if error or not code or not state:
-        return RedirectResponse(f"{frontend_callback}#{urlencode({'error': error or 'cancelled'})}")
+        return _back(error=error or "cancelled")
 
     try:
-        google_oauth.verify_state(state)
+        attempt = google_oauth.verify_browser(state, request.cookies.get(_GOOGLE_COOKIE))
+        if not await oauth_once.claim(attempt):
+            return _back(error="invalid_oauth_state")
         identity = await google_oauth.exchange_code(code)
         tokens = await auth_service.sign_in_with_google(
             db, google_sub=identity.sub, email=identity.email, name=identity.name
         )
     except AppError as exc:
-        return RedirectResponse(f"{frontend_callback}#{urlencode({'error': exc.code})}")
+        return _back(error=exc.code)
 
-    fragment = urlencode(
-        {"access_token": tokens.access_token, "refresh_token": tokens.refresh_token}
-    )
-    return RedirectResponse(f"{frontend_callback}#{fragment}")
+    return _back(access_token=tokens.access_token, refresh_token=tokens.refresh_token)
 
 
 @router.get("/me", response_model=CurrentUser)

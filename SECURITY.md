@@ -1,6 +1,6 @@
 # Security Policy
 
-This policy covers every repo in the `IntroLee-Ai` org: `introlee-api`,
+This policy covers every repo in the `Introlee` org: `introlee-api`,
 `introlee-web`, `introlee-sourcing`, `introlee-intelligence`, `introlee-agents`, `introlee-docs` and
 `introlee-admin`. The other repos point here instead of keeping their own copy.
 
@@ -8,7 +8,7 @@ This policy covers every repo in the `IntroLee-Ai` org: `introlee-api`,
 
 Report it privately through GitHub: open the affected repo's **Security** tab
 and click **Report a vulnerability** (for this repo,
-<https://github.com/IntroLee-Ai/introlee-api/security/advisories/new>). Only the
+<https://github.com/Introlee/introlee-api/security/advisories/new>). Only the
 maintainers can see the report. Don't open a public issue, pull request or
 discussion for it.
 

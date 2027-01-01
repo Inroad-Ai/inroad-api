@@ -227,7 +227,11 @@ async def sign_in_with_google(
     """Links to an existing account by email rather than creating a second
     one: someone who signed up with a password and later clicks "continue
     with Google" means the same person, and Google has already verified the
-    address."""
+    address.
+
+    That only holds once the address was confirmed. Before that, anyone could
+    have registered it, so the password and sessions on the account are
+    discarded rather than handed to the Google user's account."""
     normalized = _normalize_email(email)
 
     user = await users_db.get_user_by_google_sub(db, google_sub=google_sub)
@@ -241,6 +245,10 @@ async def sign_in_with_google(
             )
 
     if user.email_verified_at is None:
+        # Cleared before the address is marked confirmed: a failure in between
+        # must not leave a confirmed account with the old password.
+        await users_db.set_password(db, user_id=user.id, hashed_password=None)
+        await users_db.revoke_all_refresh_tokens(db, user_id=user.id)
         await users_db.mark_email_verified(db, user_id=user.id)
 
     tokens = await _issue_tokens(db, user_id=user.id)

@@ -76,7 +76,7 @@ async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> None:
     await db.commit()
 
 
-async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str) -> None:
+async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str | None) -> None:
     await db.execute(update(User).where(User.id == user_id).values(hashed_password=hashed_password))
     await db.commit()
 

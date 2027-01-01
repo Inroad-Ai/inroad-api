@@ -22,6 +22,7 @@ from app.schemas.connection import (
     ConnectionProvider,
     ConnectionUpsert,
     MailboxOut,
+    OAuthCompleteIn,
     OAuthProvider,
     OAuthReturnTo,
     OAuthStartOut,
@@ -107,33 +108,48 @@ async def start_oauth(
 @router.get("/{provider}/oauth/callback")
 async def oauth_callback(
     provider: OAuthProvider,
-    db: AsyncSession = Depends(get_db),
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
 ) -> RedirectResponse:
-    """No Authorization header on this request - it's the provider
-    redirecting the user's browser, not a fetch - so state is what says
-    which IntroLee user this is for (see services/connectors/oauth.py)."""
+    """The provider redirecting the user's browser, so there is no login to
+    check and nothing is saved here. The code goes back to the site, which
+    finishes the connect through oauth/complete with the user's token."""
     return_to = connections_service.oauth_return_to(state, provider=provider)
     return_page = _RETURN_PAGES.get(return_to or "", _RETURN_PAGES["integrations"])
     # Back to the site the person connected from: sign-ins are per site.
     site = connections_service.oauth_frontend(state, provider=provider) or settings.app_url
-    landing_page = f"{site.rstrip('/')}{return_page}"
+    base = site.rstrip("/")
 
     # urlencode, not an f-string: `error` is whatever the provider put in
     # the callback, and an unescaped `&` in it would let a crafted callback
     # add query params of its own - `connected=gmail` among them, which the
     # landing page reads as a successful connect.
-    def _back(**params: str) -> RedirectResponse:
-        return RedirectResponse(f"{landing_page}?{urlencode(params)}")
+    def _back(page: str, **params: str) -> RedirectResponse:
+        return RedirectResponse(f"{base}{page}?{urlencode(params)}")
 
     if error or not code or not state:
-        return _back(connect_error=error or "cancelled", provider=provider)
+        return _back(return_page, connect_error=error or "cancelled", provider=provider)
 
     try:
-        await connections_service.complete_oauth(db, provider=provider, code=code, state=state)
+        connections_service.check_oauth_state(state, provider=provider)
     except AppError as exc:
-        return _back(connect_error=exc.code, provider=provider)
+        return _back(return_page, connect_error=exc.code, provider=provider)
 
-    return _back(connected=provider)
+    # Always the integrations page: it is the one that finishes a connect.
+    return _back(
+        _RETURN_PAGES["integrations"], provider=provider, connect_code=code, connect_state=state
+    )
+
+
+@router.post("/{provider}/oauth/complete", response_model=ConnectionOut)
+async def complete_oauth(
+    provider: OAuthProvider,
+    body: OAuthCompleteIn,
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ConnectionOut:
+    connection = await connections_service.complete_oauth(
+        db, provider=provider, code=body.code, state=body.state, user_id=user_id
+    )
+    return ConnectionOut.model_validate(connection)

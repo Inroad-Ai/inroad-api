@@ -23,10 +23,13 @@ from app.core import crypto
 from app.core.errors import AppError
 from app.db import connections as connections_db
 from app.models.connection import Connection
+from app.services import oauth_once
 from app.services.connectors import apollo_oauth, gmail_oauth, hunter, llm_keys, prospeo
 from app.services.connectors.oauth import (
+    INVALID_STATE,
     OAuthTokens,
     connect_state_frontend,
+    connect_state_id,
     connect_state_return_to,
     create_connect_state,
     verify_connect_state,
@@ -192,9 +195,22 @@ def oauth_frontend(state: str | None, *, provider: str) -> str | None:
     return frontend_for(connect_state_frontend(state, provider=provider))
 
 
-async def complete_oauth(db: AsyncSession, *, provider: str, code: str, state: str) -> Connection:
-    """State is what says which IntroLee user this is for: the callback is the
-    provider redirecting a browser, with no Authorization header to read."""
-    user_id = verify_connect_state(state, provider=provider)
+def check_oauth_state(state: str, *, provider: str) -> None:
+    verify_connect_state(state, provider=provider)
+
+
+async def complete_oauth(
+    db: AsyncSession, *, provider: str, code: str, state: str, user_id: UUID
+) -> Connection:
+    """The signed-in user has to be the one who started the connect. Without
+    that, a link sent to someone else would save their account on the sender's."""
+    if verify_connect_state(state, provider=provider) != user_id:
+        raise AppError(
+            "oauth_wrong_account",
+            "A different IntroLee account started this connection. Start it again from Settings.",
+            status_code=403,
+        )
+    if not await oauth_once.claim(connect_state_id(state, provider=provider)):
+        raise INVALID_STATE
     tokens = await _OAUTH_MODULES[provider].exchange_code(code)
     return await save_oauth_connection(db, user_id=user_id, provider=provider, tokens=tokens)

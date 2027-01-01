@@ -41,6 +41,13 @@ class ConnectionUpsert(BaseModel):
     api_key: str = Field(min_length=1, max_length=500)
 
 
+class OAuthCompleteIn(BaseModel):
+    """What the provider's callback handed back to the site."""
+
+    code: str = Field(min_length=1, max_length=4096)
+    state: str = Field(min_length=1, max_length=4096)
+
+
 class MailboxOut(BaseModel):
     # None when Gmail is not connected or could not say which account it is.
     email: str | None = None

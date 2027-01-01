@@ -2,17 +2,17 @@
 up with, and the signed state that survives the round trip to the provider
 and back.
 
-State is a short signed JWT rather than a server-side session: it only has
-to prove this callback answers a request this backend started, and carry
-which IntroLee user started it. A provider's callback is a plain browser GET
-with no Authorization header to read the caller from.
+State is a short signed JWT: it carries which IntroLee user started the
+connect. A provider's callback is a plain browser GET with no Authorization
+header, so it saves nothing; the site finishes the connect with the user's
+token, and that user has to be the one named here.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 
@@ -41,6 +41,7 @@ def create_connect_state(
         "type": f"{provider}_connect_state",
         "sub": str(user_id),
         "return_to": return_to,
+        "jti": uuid4().hex,
         "iat": now,
         "exp": now + _CONNECT_STATE_TTL,
     }
@@ -67,6 +68,13 @@ def verify_connect_state(state: str, *, provider: str) -> UUID:
         return UUID(claims["sub"])
     except (KeyError, ValueError) as exc:
         raise INVALID_STATE from exc
+
+
+def connect_state_id(state: str, *, provider: str) -> str:
+    link_id = _decode_connect_state(state, provider=provider).get("jti")
+    if not link_id:
+        raise INVALID_STATE
+    return link_id
 
 
 def connect_state_return_to(state: str | None, *, provider: str) -> str | None:

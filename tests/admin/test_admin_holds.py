@@ -6,19 +6,25 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import update
 
 from app.admin_panel.models import OutreachPause
+from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.security import hash_password
 from app.db import pipeline_run as pipeline_run_db
 from app.db import users as users_db
+from app.db.session import get_db
 from app.goals import runs as goal_runs
 from app.journeys.founder import reply_schedule
+from app.main import app as main_app
 from app.models.admin_user import AdminUser
 from app.models.user import User
 from app.pipelines.founder_customers.db import founder_scheduled_replies as scheduled_db
+from app.routers import companies
 from app.services import agent_runs, agent_sending, auth, outreach_scheduling, pipeline_runs
 from tests.goal_helpers import goal_id_for
 from tests.test_contacts import _owner
@@ -169,3 +175,26 @@ async def test_a_disabled_account_starts_no_new_run(db_session):
             await attempt
         assert refused.value.code == "account_disabled"
     assert await pipeline_run_db.count_in_flight(db_session, user_id=owner) == 0
+
+
+async def test_a_disabled_account_starts_no_research(db_session):
+    owner = await _owner(db_session, "noresearch@example.test")
+    await goal_id_for(db_session, owner)
+    await _disable(db_session, owner)
+    app = FastAPI(exception_handlers=main_app.exception_handlers)
+    app.include_router(companies.router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[require_user_id] = lambda: owner
+    prefix = companies.router.prefix
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for path, body in (
+            ("/research?domain=acme.com", None),
+            ("/research/stream?domain=acme.com", None),
+            ("/research-batch", {"domains": ["acme.com"]}),
+        ):
+            answer = await client.post(prefix + path, json=body)
+            assert answer.status_code == 403
+            assert answer.json()["error"]["code"] == "account_disabled"

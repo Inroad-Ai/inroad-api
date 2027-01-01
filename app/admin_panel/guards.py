@@ -5,10 +5,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_panel import db as panel_db
+from app.core.auth import require_user_id
 from app.core.errors import AppError
+from app.db.session import get_db
 
 SENDING_HELD = AppError(
     "sending_on_hold",
@@ -35,3 +38,10 @@ async def require_runs_allowed(db: AsyncSession, user_id: UUID) -> None:
     the account was disabled stays valid for a few minutes."""
     if await runs_held(db, user_id):
         raise RUNS_HELD
+
+
+async def require_research_allowed(
+    user_id: UUID = Depends(require_user_id), db: AsyncSession = Depends(get_db)
+) -> None:
+    """For the routes that start company research, which makes no run row."""
+    await require_runs_allowed(db, user_id)

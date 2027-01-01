@@ -497,13 +497,17 @@ async def test_missing_eval_run_is_a_404(db_session, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "status", "code"),
-    [(504, 504, "agent_record_unavailable"), (503, 503, "agents_unavailable")],
+    ("answer", "said", "status", "code"),
+    [
+        (504, "any", 504, "agent_record_unavailable"),
+        (503, "any", 503, "agents_unavailable"),
+        (503, "agent_record_off", 501, "agent_record_off"),
+    ],
 )
 async def test_unread_record_is_told_apart_from_agents_down(
-    db_session, monkeypatch, answer, status, code
+    db_session, monkeypatch, answer, said, status, code
 ):
-    _peer(monkeypatch, answer, {"error": {"code": "any"}}, {})
+    _peer(monkeypatch, answer, {"error": {"code": said}}, {})
     admin = await _admin(db_session)
 
     with pytest.raises(AppError) as error:

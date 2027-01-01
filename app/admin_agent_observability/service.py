@@ -99,6 +99,9 @@ async def _request(method: str, path: str, **options: Any) -> Any:
         if exc.code in _EVALUATION_ERRORS:
             status_code, message = _EVALUATION_ERRORS[exc.code]
             raise AppError(exc.code, message, status_code=status_code) from None
+        if exc.code == "agent_record_off":
+            # The agents service is up, but keeps no record in this environment.
+            raise AppError(exc.code, "Agent recording is off.", status_code=501) from None
         if exc.status_code == 404:
             raise AppError("agent_run_not_found", "Not found", status_code=404) from None
         if exc.status_code == 422:

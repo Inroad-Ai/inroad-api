@@ -7,11 +7,23 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Date,
+    case,
+    cast,
+    delete,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.company import Company
+from app.db.paging import total_from_page
+from app.models.company import IN_OTHER_CITY, Company
 from app.models.research_run import ResearchRun
 from app.schemas.company import CompanySort
 
@@ -19,7 +31,7 @@ _ISO_DATE = r"^\d{4}-\d{2}-\d{2}"
 
 # The search's own order (match_discovery.rank), kept on the page: a job in another
 # city comes after the ones the person can reach, whatever it scores.
-_IN_OTHER_CITY = case((Company.match_facts["other_city"].astext == "true", 1), else_=0)
+_IN_OTHER_CITY = IN_OTHER_CITY
 
 _SORT_TO_COLUMNS = {
     CompanySort.updated_desc: (Company.updated_at.desc(),),
@@ -95,21 +107,16 @@ async def followed_domains(
     return list(result.scalars().all())
 
 
-async def list_companies(
-    db: AsyncSession,
+def _list_filters(
     *,
     user_id: UUID,
     goal_id: UUID,
     search: str | None,
     stage: str | None,
-    sort: CompanySort,
-    page: int,
-    page_size: int,
-    workplace: str | None = None,
-    posted_since: date | None = None,
-    saved_before: datetime | None = None,
-) -> tuple[list[Company], int]:
-    """Returns (rows, total_count) for one page of the caller's companies."""
+    workplace: str | None,
+    posted_since: date | None,
+    saved_before: datetime | None,
+) -> list[ColumnElement[bool]]:
     filters = [Company.user_id == user_id, Company.goal_id == goal_id]
     if search:
         like = _like_pattern(search)
@@ -132,17 +139,79 @@ async def list_companies(
         filters.append(Company.created_at < saved_before)
     if stage:
         filters.append(Company.stage == stage)
+    return filters
 
-    total = await db.scalar(select(func.count()).select_from(Company).where(*filters))
 
+async def _page(
+    db: AsyncSession,
+    filters: list[ColumnElement[bool]],
+    *,
+    sort: CompanySort,
+    offset: int,
+    limit: int,
+) -> list[Company]:
     result = await db.execute(
         select(Company)
         .where(*filters)
         .order_by(*_SORT_TO_COLUMNS[sort], Company.domain)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .offset(offset)
+        .limit(limit)
     )
-    return list(result.scalars().all()), total or 0
+    return list(result.scalars().all())
+
+
+async def list_companies(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    search: str | None,
+    stage: str | None,
+    sort: CompanySort,
+    page: int,
+    page_size: int,
+    workplace: str | None = None,
+    posted_since: date | None = None,
+    saved_before: datetime | None = None,
+) -> tuple[list[Company], int]:
+    """Returns (rows, total_count) for one page of the caller's companies."""
+    filters = _list_filters(
+        user_id=user_id,
+        goal_id=goal_id,
+        search=search,
+        stage=stage,
+        workplace=workplace,
+        posted_since=posted_since,
+        saved_before=saved_before,
+    )
+    offset = (page - 1) * page_size
+    rows = await _page(db, filters, sort=sort, offset=offset, limit=page_size)
+    total = total_from_page(rows, offset=offset, limit=page_size)
+    if total is None:
+        total = await db.scalar(select(func.count()).select_from(Company).where(*filters))
+    return rows, total or 0
+
+
+async def first_companies(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    stage: str | None,
+    sort: CompanySort,
+    limit: int,
+) -> list[Company]:
+    """The first `limit` companies, for readers that do not need how many there are."""
+    filters = _list_filters(
+        user_id=user_id,
+        goal_id=goal_id,
+        search=None,
+        stage=stage,
+        workplace=None,
+        posted_since=None,
+        saved_before=None,
+    )
+    return await _page(db, filters, sort=sort, offset=0, limit=limit)
 
 
 async def list_matched(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[Company]:
@@ -278,14 +347,32 @@ async def update_company(
     return company
 
 
-async def list_stage_rows_for_overview(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID
-) -> list[tuple[str, datetime | None, datetime]]:
-    """Every row's stage/contacted_at/created_at in one round trip; the
-    service aggregates in memory rather than one count query per bucket."""
+async def overview_counts(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    goal_id: UUID,
+    weeks_from: date,
+    contacted_since: datetime,
+    contacted_prior: datetime,
+) -> list[tuple[str, date | None, int, int, int]]:
+    """Counted by stage and UTC week saved, in one read: (stage, week's Monday or None
+    when before `weeks_from`, companies, contacted since, contacted in the window before)."""
+    saved = func.timezone("UTC", Company.created_at)
+    week = cast(
+        case((cast(saved, Date) >= weeks_from, func.date_trunc("week", saved)), else_=None), Date
+    ).label("week")
     result = await db.execute(
-        select(Company.stage, Company.contacted_at, Company.created_at).where(
-            Company.user_id == user_id, Company.goal_id == goal_id
+        select(
+            Company.stage,
+            week,
+            func.count(),
+            func.count().filter(Company.contacted_at >= contacted_since),
+            func.count().filter(
+                Company.contacted_at >= contacted_prior, Company.contacted_at < contacted_since
+            ),
         )
+        .where(Company.user_id == user_id, Company.goal_id == goal_id)
+        .group_by(Company.stage, literal_column("week"))
     )
     return [tuple(row) for row in result.all()]

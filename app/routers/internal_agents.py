@@ -12,7 +12,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.analytics import mark_agent_request
 from app.core.errors import AppError
 from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
@@ -87,12 +86,7 @@ from app.services import (
 from app.services import outreach as outreach_service
 from app.utils.http_client import get_client, get_public_web_client
 
-router = APIRouter(
-    prefix="/internal/v1",
-    tags=["internal-agents"],
-    include_in_schema=False,
-    dependencies=[Depends(mark_agent_request)],
-)
+router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
 logger = logging.getLogger(__name__)
 

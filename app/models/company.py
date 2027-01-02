@@ -32,6 +32,13 @@ STAGE_VALUES = (
 )
 
 
+# 1 for a job in another city than the person's own. Written out, not built with bound
+# values: the query has to read exactly as companies_user_goal_fit_idx does to use it.
+IN_OTHER_CITY = text(
+    "(CASE WHEN (match_facts ->> 'other_city'::text) = 'true'::text THEN 1 ELSE 0 END)"
+)
+
+
 class Company(Base):
     __tablename__ = "companies"
 
@@ -95,6 +102,29 @@ class Company(Base):
 
     __table_args__ = (
         Index("companies_user_goal_idx", "user_id", "goal_id"),
+        # The orders the lists are read in: newest, newest in a stage, best fit.
+        Index(
+            "companies_user_goal_updated_idx",
+            "user_id",
+            "goal_id",
+            text("updated_at DESC"),
+            "domain",
+        ),
+        Index(
+            "companies_user_goal_stage_updated_idx",
+            "user_id",
+            "goal_id",
+            "stage",
+            text("updated_at DESC"),
+        ),
+        Index(
+            "companies_user_goal_fit_idx",
+            "user_id",
+            "goal_id",
+            IN_OTHER_CITY,
+            text("fit_score DESC NULLS LAST"),
+            "domain",
+        ),
         UniqueConstraint("user_id", "goal_id", "domain", name="companies_user_goal_domain_key"),
         CheckConstraint(in_list("stage", STAGE_VALUES), name="companies_stage_check"),
         CheckConstraint(

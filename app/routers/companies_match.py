@@ -85,3 +85,16 @@ async def get_match(
     db: AsyncSession = Depends(get_db),
 ) -> MatchRunResult:
     return await matching_service.get_match_run(db, user_id=user_id, run_id=run_id, goal_id=goal_id)
+
+
+@router.post("/match/{run_id}/stop", response_model=MatchRunResult)
+async def stop_match(
+    run_id: UUID,
+    goal_id: UUID = Depends(current_goal_id),
+    user_id: UUID = Depends(require_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> MatchRunResult:
+    """Ends the search and keeps the jobs it has found so far."""
+    return await matching_service.stop_match_run(
+        db, user_id=user_id, run_id=run_id, goal_id=goal_id
+    )

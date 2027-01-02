@@ -11,6 +11,7 @@ stays personal and never goes to sourcing."""
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -158,12 +159,14 @@ def _depth(asked: int, saved_count: int) -> int:
 
 
 async def discover(
-    client: SourcingClient, request: SourcingDiscoveryRequest
+    client: SourcingClient,
+    request: SourcingDiscoveryRequest,
+    on_read: Callable[[SourcingDiscoveryRun], Awaitable[None]] | None = None,
 ) -> SourcingDiscoveryRun:
     run = await client.submit_discovery(request)
     if not run.is_terminal:
         run = await client.wait_for_discovery(
-            run.id, timeout=api_settings.sourcing_discovery_timeout_seconds
+            run.id, timeout=api_settings.sourcing_discovery_timeout_seconds, on_read=on_read
         )
     if run.status.value == "failed":
         raise DiscoveryFailed(run.error.code if run.error else "unknown")
@@ -304,6 +307,7 @@ def rank(
                 score,
                 MatchCandidate(
                     domain=candidate.domain,
+                    company_name=candidate.company_name,
                     matched_role_title=posting.title,
                     matched_role_url=posting.url,
                     matched_posted_text=(
@@ -341,6 +345,7 @@ def _unverified_lead(candidate: SourcingDiscoveredCompany) -> MatchCandidate | N
         return None
     return MatchCandidate(
         domain=candidate.domain,
+        company_name=candidate.company_name,
         fit_score=REGISTER_LEAD_SCORE,
         fit_reasons=["Company site checked", "No open role verified yet"],
         verified_via="domain_check",

@@ -1,6 +1,6 @@
 # introlee-api
 
-The FastAPI backend and arq worker for IntroLee. It owns users, auth, profiles,
+The FastAPI backend and arq worker for Introlee. It owns users, auth, profiles,
 resumes, matching and ranking, saved companies, outreach drafting and sending
 (Gmail), contact enrichment and notifications. It is the only API `introlee-web`
 calls. It does not crawl or extract public company data (that is

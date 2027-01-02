@@ -26,7 +26,7 @@ _NOT_STATED = "Not stated"
 _MEANING: dict[str, str] = {
     "job_seeker": "We would look for companies and openings that fit your background.",
     "founder": "We would look for customers who could buy from you.",
-    "explore": "We would show you every industry IntroLee covers and the companies in them.",
+    "explore": "We would show you every industry Introlee covers and the companies in them.",
     "meet_people": "We would look for people worth an introduction.",
     "general": "We would look for the companies, people and facts it needs, and draft messages "
     "you approve.",

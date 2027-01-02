@@ -14,6 +14,7 @@ from app.db.session import async_session_factory
 from app.pipelines.state import ResearchCandidateInput
 from app.pipelines.step_logging import logged_step
 from app.services import companies as companies_service
+from app.services import run_stop
 from app.services.research import run_research
 from app.services.sourcing_research import (
     SYSTEMIC_FAILURES,
@@ -96,6 +97,8 @@ async def research_candidate(raw: dict[str, Any]) -> dict[str, Any]:
     async with async_session_factory() as db:
         state = ResearchCandidateInput.model_validate({**raw, "db": db})
         async with state.pool.slot() if state.pool else nullcontext():
+            if await run_stop.is_stopped(db, state.pipeline_run_id):
+                return {}  # its match stays saved; no more is read for a stopped search
             result = await _research_or_replace(state)
         return {
             key: result[key]

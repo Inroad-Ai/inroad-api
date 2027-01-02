@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import any_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,7 +80,8 @@ async def first_sends(
         select(OutreachDraft.person_id, func.min(OutreachDraft.sent_at))
         .where(
             OutreachDraft.user_id == user_id,
-            OutreachDraft.person_id.in_(person_ids),
+            # One array, not a value per person: a statement takes 32,767 values at most.
+            OutreachDraft.person_id == any_(person_ids),
             OutreachDraft.sent_at.is_not(None),
         )
         .group_by(OutreachDraft.person_id)

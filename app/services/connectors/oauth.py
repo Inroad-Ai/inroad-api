@@ -2,7 +2,7 @@
 up with, and the signed state that survives the round trip to the provider
 and back.
 
-State is a short signed JWT: it carries which IntroLee user started the
+State is a short signed JWT: it carries which Introlee user started the
 connect. A provider's callback is a plain browser GET with no Authorization
 header, so it saves nothing; the site finishes the connect with the user's
 token, and that user has to be the one named here.

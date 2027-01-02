@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
+from app.models.user import User
 
 _ACTIVE_STATUSES = ("pending", "running")
 
@@ -23,6 +24,9 @@ class _AnyGoal:
 
 ANY_GOAL = _AnyGoal()
 GoalScope = UUID | None | _AnyGoal
+
+# The error_code of a run the person ended.
+STOPPED = "stopped"
 
 
 def _in_scope(statement, goal_id: GoalScope):
@@ -290,6 +294,29 @@ async def mark_finished(
     await db.commit()
 
 
+async def mark_stopped(db: AsyncSession, *, user_id: UUID, run_id: UUID) -> bool:
+    """Ends a pending or running run as stopped by the person. False when it
+    had already ended."""
+    result = await db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run_id,
+            PipelineRun.user_id == user_id,
+            PipelineRun.status.in_(("pending", "running")),
+        )
+        .values(status="completed", error_code=STOPPED, finished_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return bool(result.rowcount)
+
+
+async def is_stopped(db: AsyncSession, *, run_id: UUID) -> bool:
+    """The job's check on its own run, which it already holds."""
+    code = await db.scalar(select(PipelineRun.error_code).where(PipelineRun.id == run_id))
+    return code == STOPPED
+
+
 async def fail_stale_runs(
     db: AsyncSession, *, kind: str, older_than: datetime, error: str, error_code: str
 ) -> int:
@@ -380,6 +407,8 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
             PipelineRun.status == "pending",
             PipelineRun.enqueued_at.is_(None),
             PipelineRun.goal_id.is_not(None),
+            # Held runs must not fill the batch and keep everyone else waiting.
+            PipelineRun.user_id.not_in(select(User.id).where(User.disabled_at.is_not(None))),
         )
         .order_by(PipelineRun.created_at.asc())
         .limit(limit)

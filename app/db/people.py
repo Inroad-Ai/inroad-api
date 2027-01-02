@@ -12,6 +12,7 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.paging import total_from_page
 from app.models.company import Company
 from app.models.person import Person as PersonModel
 from app.schemas.dossier import EmailStatus, Person
@@ -162,17 +163,20 @@ async def list_people(
     if stage:
         filters.append(PersonModel.stage == stage)
 
-    total = await db.scalar(select(func.count()).select_from(PersonModel).where(*filters))
-
+    offset = (page - 1) * page_size
     result = await db.execute(
         select(PersonModel, Company.domain)
         .join(Company, Company.id == PersonModel.company_id)
         .where(*filters)
         .order_by(PersonModel.updated_at.desc())
-        .offset((page - 1) * page_size)
+        .offset(offset)
         .limit(page_size)
     )
-    return [(row[0], row[1]) for row in result.all()], total or 0
+    rows = [(row[0], row[1]) for row in result.all()]
+    total = total_from_page(rows, offset=offset, limit=page_size)
+    if total is None:
+        total = await db.scalar(select(func.count()).select_from(PersonModel).where(*filters))
+    return rows, total or 0
 
 
 async def search_people(

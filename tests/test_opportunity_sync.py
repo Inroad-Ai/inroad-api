@@ -388,9 +388,14 @@ async def test_an_intelligence_outage_is_reported_not_raised(db_session, monkeyp
 
 
 def test_the_worker_syncs_every_ten_minutes_one_run_at_a_time():
-    (cron,) = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.sync_opportunities]
+    (cron,) = [
+        c
+        for c in WorkerSettings.cron_jobs
+        if getattr(c.coroutine, "scheduled_original", c.coroutine) is job.sync_opportunities
+    ]
     assert cron.minute == {0, 10, 20, 30, 40, 50}
-    assert (cron.unique, cron.job_id) == (True, job.JOB_ID)
+    # No fixed id: a run its worker never finished would hold it. The lease excludes overlap.
+    assert (cron.unique, cron.job_id) == (True, None)
 
 
 # --- notifications as the user sees them ----------------------------------------------

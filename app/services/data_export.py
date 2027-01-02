@@ -1,4 +1,4 @@
-"""Everything a person keeps in IntroLee, as one document they can download.
+"""Everything a person keeps in Introlee, as one document they can download.
 
 The tables are named one by one, so a new one is never handed out by accident:
 add it here when it holds something a person would expect to take with them.

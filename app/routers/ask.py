@@ -1,4 +1,4 @@
-"""/api/ask: Ask IntroLee. The user's JWT is checked here; the conversation runs
+"""/api/ask: Ask Introlee. The user's JWT is checked here; the conversation runs
 in inroad-agents and its live events (answer text, tool calls, approvals) are
 relayed as SSE. HTTP only."""
 

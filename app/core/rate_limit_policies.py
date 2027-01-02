@@ -49,7 +49,7 @@ MATCH_PER_USER = RateLimit(
     limit=settings.billing_searches_per_hour if settings.billing_enabled else 5,
     window_seconds=_HOUR,
 )
-# Ask IntroLee turns: each can spend model calls and sourcing searches.
+# Ask Introlee turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 # Reading a picture or a scan is a model call.
 ASK_FILE_PER_USER = RateLimit("ask-file:user", limit=30, window_seconds=_HOUR)

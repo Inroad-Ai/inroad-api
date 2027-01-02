@@ -1,7 +1,7 @@
 """Read my site: what is sent to inroad-sourcing's product read, what it
 answers, and what this service returns to the web app. Every suggested value
 names the page and the words it came from; an empty quote means it is
-IntroLee's own judgement."""
+Introlee's own judgement."""
 
 from __future__ import annotations
 

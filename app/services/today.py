@@ -51,17 +51,15 @@ async def queue(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> TodayQueue
         (CompanyStage.contacted, _PER_STAGE),
         (CompanyStage.researched, _REACH_OUT_READ),
     ):
-        rows, _ = await companies_db.list_companies(
+        rows = await companies_db.first_companies(
             db,
             user_id=user_id,
-            search=None,
+            goal_id=goal_id,
             stage=stage.value,
             sort=CompanySort.updated_desc
             if stage != CompanyStage.contacted
             else CompanySort.updated_asc,
-            page=1,
-            page_size=size,
-            goal_id=goal_id,
+            limit=size,
         )
         by_stage[stage] = [row for row in rows if not taught.passed_on(row.id)]
 
@@ -83,7 +81,7 @@ async def queue(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> TodayQueue
 
     companies = [candidate.company for candidate in visible]
     steps = await overview_insights.steps_by_company(
-        db, user_id=user_id, companies=companies, goal_id=goal_id
+        db, user_id=user_id, companies=companies, goal_id=goal_id, taught=taught
     )
     visible = [
         candidate

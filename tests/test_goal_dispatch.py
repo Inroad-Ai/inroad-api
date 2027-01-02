@@ -181,5 +181,7 @@ def test_one_dispatcher_runs_at_a_time():
     job = dispatcher_job.cron_job()
     assert job.unique is True and job.job_id == dispatcher_job.JOB_ID
     assert any(
-        c.coroutine is dispatcher_job.dispatch_pending_runs for c in worker.WorkerSettings.cron_jobs
+        getattr(c.coroutine, "scheduled_original", c.coroutine)
+        is dispatcher_job.dispatch_pending_runs
+        for c in worker.WorkerSettings.cron_jobs
     )

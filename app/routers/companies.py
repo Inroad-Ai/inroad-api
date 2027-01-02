@@ -10,8 +10,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel.guards import require_research_allowed
 from app.billing import credits
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
@@ -88,6 +90,9 @@ async def list_companies(
     stage: CompanyStage | None = Query(default=None),
     workplace: Workplace | None = Query(default=None),
     posted_within_days: int | None = Query(default=None, ge=1, le=365),
+    saved_before: AwareDatetime | None = Query(
+        default=None, description="Only companies already saved by then, such as before a search"
+    ),
     sort: CompanySort = Query(default=CompanySort.updated_desc),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
@@ -103,6 +108,7 @@ async def list_companies(
         goal_id=goal_id,
         workplace=workplace,
         posted_within_days=posted_within_days,
+        saved_before=saved_before,
     )
 
 
@@ -144,7 +150,10 @@ async def get_overview(
     "/research",
     response_model=CompanyOut,
     status_code=201,
-    dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))],
+    dependencies=[
+        Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
+    ],
 )
 async def research_domain(
     domain: str = Query(
@@ -189,7 +198,10 @@ async def research_domain(
 @router.post(
     "/research-batch",
     response_model=ResearchBatchOut,
-    dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))],
+    dependencies=[
+        Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
+    ],
 )
 async def research_batch(
     body: ResearchBatchIn,
@@ -237,7 +249,13 @@ async def research_status(
     return ResearchStatus(domain=normalized, **state)
 
 
-@router.post("/research/stream", dependencies=[Depends(limit_by_user(RESEARCH_PER_USER))])
+@router.post(
+    "/research/stream",
+    dependencies=[
+        Depends(limit_by_user(RESEARCH_PER_USER)),
+        Depends(require_research_allowed),
+    ],
+)
 async def stream_research_domain(
     domain: str = Query(..., min_length=3, max_length=253),
     refresh: bool = Query(default=False),

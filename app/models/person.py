@@ -146,6 +146,15 @@ class Person(Base):
 
     __table_args__ = (
         Index("people_user_goal_idx", "user_id", "goal_id"),
+        # The orders the lists are read in: newest, and newest in a stage.
+        Index("people_user_goal_updated_idx", "user_id", "goal_id", text("updated_at DESC")),
+        Index(
+            "people_user_goal_stage_updated_idx",
+            "user_id",
+            "goal_id",
+            "stage",
+            text("updated_at DESC"),
+        ),
         UniqueConstraint("company_id", "dedup_key", name="people_company_dedup_key_key"),
         CheckConstraint(_in_list("role_category", ROLE_VALUES), name="people_role_category_check"),
         CheckConstraint(_in_list("stage", STAGE_VALUES), name="people_stage_check"),

@@ -289,8 +289,11 @@ async def test_setup_finishes_when_its_first_search_cannot_be_paid_for(db_sessio
 
 
 class FakeQueue:
-    def __init__(self, job: object = "queued"):
-        self.job = job
+    def __init__(self, job: object = "queued", there: int = 0):
+        self.job, self.there = job, there
+
+    async def exists(self, *keys) -> int:
+        return self.there
 
     async def enqueue_job(self, *args, **kwargs):
         if isinstance(self.job, Exception):
@@ -314,12 +317,15 @@ async def test_research_is_paid_for_only_when_it_starts(db_session, own_session)
         actions = (await service.overview(db_session, user_id=user_id)).actions
         return next(a.free_used for a in actions if a.action == "company_research")
 
-    await start(FakeQueue(job=None), "attached.example")
+    await start(FakeQueue(there=1), "attached.example")
     assert await used() == 0
     with pytest.raises(OSError):
         await start(FakeQueue(job=OSError("queue down")), "down.example")
     assert await used() == 0
-    for domain in ("a.example", "b.example", "c.example"):
+    await start(FakeQueue(job=None), "a.example")  # the same request at once queued it first
+    await start(FakeQueue(), "a.example")
+    assert await used() == 1  # one search, paid for once
+    for domain in ("b.example", "c.example"):
         await start(FakeQueue(), domain)
     assert await used() == 3
     with pytest.raises(AppError):

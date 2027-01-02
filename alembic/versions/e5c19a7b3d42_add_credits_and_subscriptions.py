@@ -1,7 +1,7 @@
 """add credit lots, credit charges and subscriptions
 
 Revision ID: e5c19a7b3d42
-Revises: d3b8f1e64a97
+Revises: c6e2f9a41d83
 Create Date: 2027-01-01 18:00:00.000000
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e5c19a7b3d42"
-down_revision: str | Sequence[str] | None = "d3b8f1e64a97"
+down_revision: str | Sequence[str] | None = "c6e2f9a41d83"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

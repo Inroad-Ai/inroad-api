@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from arq.constants import job_key_prefix, result_key_prefix
 from arq.jobs import Job, JobStatus
 
 from app.billing import credits
@@ -84,16 +85,20 @@ async def start(
     else:
         request_id = request_id_for(domain, refresh=refresh)
     ref = job_id(user_id, goal_id, domain, request_id)
-    charged = await credits.charge_now(user_id, "company_research", ref)
     job = None
-    try:
-        job = await redis.enqueue_job(
-            JOB_NAME, str(user_id), str(goal_id), domain, request_id, refresh, _job_id=ref
-        )
-    finally:
-        # Nothing new started: it was already queued, or the queue is down.
-        if charged and job is None:
-            await credits.give_back_now(user_id, ref)
+    # The queue would refuse a job that is waiting, running or has just finished: attach to it.
+    if not await redis.exists(job_key_prefix + ref, result_key_prefix + ref):
+        charged = await credits.charge_now(user_id, "company_research", ref)
+        try:
+            # None here means the same request, sent twice at once, queued it first. This charge
+            # is the one that pays for it, so it is kept.
+            job = await redis.enqueue_job(
+                JOB_NAME, str(user_id), str(goal_id), domain, request_id, refresh, _job_id=ref
+            )
+        except Exception:
+            if charged:
+                await credits.give_back_now(user_id, ref)
+            raise
     if job is not None:
         # A fresh hash: the previous run's company_id and sourcing_run_id are not this one's.
         with contextlib.suppress(Exception):

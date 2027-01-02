@@ -3,6 +3,7 @@ behind httpx.MockTransport. A label: sourcing down means no label, not an error.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -64,3 +65,16 @@ async def test_sourcing_not_configured_means_no_label(monkeypatch):
         raise sc.SourcingNotConfigured("INROAD_SOURCING_BASE_URL is not set")
 
     assert await company_backers.for_domain("bykea.com", client_factory=not_configured) == []
+
+
+async def test_a_slow_sourcing_does_not_hold_the_page(monkeypatch):
+    monkeypatch.setattr(company_backers, "TIMEOUT_SECONDS", 0.01)
+
+    class Slow:
+        async def company_backers(self, domains):
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            return None
+
+    assert await company_backers.for_domain("bykea.com", client_factory=Slow) == []

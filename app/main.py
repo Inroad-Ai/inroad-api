@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.analytics import shutdown_analytics, startup_analytics
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.body_limit import BodyLimitMiddleware
+from app.core.compression import CompressionMiddleware
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.inbound_auth.service_auth import install_service_auth
@@ -63,6 +64,7 @@ from app.routers import (
 from app.routers import settings as settings_router
 from app.routers.admin import build_admin_router
 from app.routers.companies import RESUMABLE_HEADER
+from app.services import company_funding
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -80,6 +82,7 @@ async def lifespan(app: FastAPI):
     yield
     install_service_auth(None)
     await shutdown_analytics()
+    await company_funding.shutdown()
     await shutdown_arq_pool()
     await shutdown_http_client()
 
@@ -109,6 +112,7 @@ def create_app() -> FastAPI:
     # For the separately-hosted frontend; the bundled UI is same-origin.
     # Added first, so it sits inside CORS and the request log.
     app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
@@ -116,6 +120,9 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
         expose_headers=[RESUMABLE_HEADER],
+        # The web app is on another origin, so each new address costs an extra round trip to
+        # ask first. Browsers remember the answer this long (Chrome stops at two hours).
+        max_age=7200,
     )
     app.add_middleware(RequestLoggingMiddleware)
 

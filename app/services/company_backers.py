@@ -5,6 +5,7 @@ it when sourcing is down."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 
@@ -12,6 +13,9 @@ from app.schemas.company import BackerOut
 from app.services.sourcing_client import SourcingClient, SourcingError
 
 logger = logging.getLogger(__name__)
+
+# The client's own retries can take half a minute. The page does not wait that long for a label.
+TIMEOUT_SECONDS = 3.0
 
 
 async def for_domain(
@@ -22,8 +26,8 @@ async def for_domain(
     except SourcingError:  # sourcing not configured here: no label
         return []
     try:
-        found = await client.company_backers([domain])
-    except SourcingError as exc:
+        found = await asyncio.wait_for(client.company_backers([domain]), TIMEOUT_SECONDS)
+    except (SourcingError, TimeoutError) as exc:
         logger.info("backers.unavailable", extra={"extra_fields": {"error": type(exc).__name__}})
         return []
     finally:

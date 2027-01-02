@@ -11,6 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
 from app.db import users as users_db
 from app.goals import db as goals_db
@@ -59,9 +60,10 @@ async def run_due(db_: AsyncSession, *, now: datetime | None = None) -> int:
     if not due:
         return 0
     active = await users_db.users_signed_in_since(db_, since=now - ACTIVE_WITHIN)
+    allowed = await credits.may_work_automatically(db_, [r.user_id for r in due])
     total = 0
     for routine in due:
-        if routine.user_id not in active:
+        if routine.user_id not in active or routine.user_id not in allowed:
             continue
         # Marked first: a crash halfway must not run the night a second time.
         await db.mark_ran(db_, user_id=routine.user_id, at=now)

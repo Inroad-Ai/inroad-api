@@ -11,6 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import FOUNDER_RUN_PER_USER
@@ -320,6 +321,7 @@ async def run_due(db: AsyncSession, *, now: datetime | None = None) -> int:
     if not due:
         return 0
     active = await users_db.users_signed_in_since(db, since=now - ACTIVE_WITHIN)
+    allowed = await credits.may_work_automatically(db, [item.user_id for item in due])
     this_week = await users_db.users_signed_in_since(db, since=now - IDLE_WEEK)
     started = 0
     for item in due:
@@ -327,6 +329,8 @@ async def run_due(db: AsyncSession, *, now: datetime | None = None) -> int:
         # Moved on first: a crash halfway must not run the same search again and again.
         await settings_db.save_setting(db, **ids, values={"next_run_at": item.following})
         if item.user_id not in (this_week if item.pause_when_idle else active):
+            continue
+        if item.user_id not in allowed:
             continue
         try:
             room = await _left_today(db, item, now=now)

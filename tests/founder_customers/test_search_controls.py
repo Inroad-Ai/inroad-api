@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.errors import AppError
+from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
 from app.db import users as users_db
 from app.journeys.founder import search_controls, service
@@ -36,7 +37,7 @@ from tests.founder_customers.test_runs import (
     _use_sourcing,
     queue,  # noqa: F401
 )
-from tests.helpers import make_user
+from tests.helpers import give_credits, make_user
 
 NOW = datetime(2027, 1, 4, 8, 0, tzinfo=UTC)
 
@@ -397,3 +398,27 @@ async def test_a_limited_search_saves_only_the_best(db_session, queue, monkeypat
         db_session, user_id=user_id, pipeline_run_id=run.id
     )
     assert [c["name"] for c in stored["customers"]] == ["First"]
+
+
+async def test_with_billing_on_a_free_founder_gets_no_scheduled_search(
+    db_session, queue, monkeypatch
+):
+    user_id = await make_user(db_session, "free-due@example.com")
+    goal, run = await _start(db_session, user_id)
+    await _finish(db_session, user_id, run, "Larkspur")
+    await search_controls.save_settings(
+        db_session,
+        body=SearchSettingsIn(frequency="daily"),
+        now=NOW,
+        **ids(user_id, goal, run),
+    )
+
+    async def signed_in(db, *, since):
+        return {user_id}
+
+    monkeypatch.setattr(users_db, "users_signed_in_since", signed_in)
+    monkeypatch.setattr(settings, "billing_enabled", True)
+    assert await search_controls.run_due(db_session, now=NOW + timedelta(days=1)) == 0
+
+    await give_credits(db_session, user_id)
+    assert await search_controls.run_due(db_session, now=NOW + timedelta(days=2)) == 1

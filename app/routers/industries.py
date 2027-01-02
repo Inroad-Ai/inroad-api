@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import MATCH_PER_USER
+from app.core.rate_limit_policies import UNPAID_WORK_PER_USER
 from app.routers.tailor import _relay
 from app.services import agent_capability
 
@@ -26,7 +26,7 @@ class ExploreIn(BaseModel):
     industry: str = Field(min_length=2, max_length=80)
 
 
-@router.post("", dependencies=[Depends(limit_by_user(MATCH_PER_USER))])
+@router.post("", dependencies=[Depends(limit_by_user(UNPAID_WORK_PER_USER))])
 async def explore(body: ExploreIn, user_id: UUID = Depends(require_user_id)) -> Any:
     capability = await agent_capability.mint(user_id)
     return await _relay(

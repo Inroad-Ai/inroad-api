@@ -6,6 +6,7 @@ from app.models.admin_session import AdminSession
 from app.models.admin_user import AdminUser
 from app.models.auth_token import AuthToken
 from app.models.base import Base
+from app.models.billing import CreditCharge, CreditLot, Subscription
 from app.models.company import Company
 from app.models.connection import Connection
 from app.models.contact_ledger import ContactLedger
@@ -73,6 +74,9 @@ __all__ = [
     "Company",
     "Connection",
     "ContactLedger",
+    "CreditCharge",
+    "CreditLot",
+    "Subscription",
     "DoNotContact",
     "EnrichmentUsage",
     "FounderAlert",

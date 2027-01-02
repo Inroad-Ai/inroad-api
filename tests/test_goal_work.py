@@ -139,7 +139,12 @@ async def test_usage_counts_what_was_used_and_adds_nothing():
     first = await usage.read(user_id=user)
     again = await usage.read(user_id=user)
     jobs = first.items[0]
-    assert (jobs.key, jobs.used, jobs.limit, jobs.period) == ("job_searches", 2, 5, "hour")
+    assert (jobs.key, jobs.used, jobs.limit, jobs.period) == (
+        "job_searches",
+        2,
+        MATCH_PER_USER.limit,
+        "hour",
+    )
     assert jobs.resets_in > 0
     assert first == again
     assert {item.used for item in first.items[1:]} == {0}

@@ -1,9 +1,10 @@
 """Hands users to inroad-agents for the daily review. Agents can't start work
 for a user on its own: every internal tool needs a capability minted here.
 
-Everyone with an active goal who signed in within ACTIVE_WITHIN and did not
-turn the review off, a capped number per run, each started at a different moment
-of the window. A manual run is for one user, never everyone."""
+Everyone with an active goal who signed in within ACTIVE_WITHIN, did not turn
+the review off and, with billing on, has Pro or credits. A capped number per run,
+each started at a different moment of the window. A manual run is for one user,
+never everyone."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import settings as settings_db
@@ -44,6 +46,8 @@ async def start_daily_reviews(db: AsyncSession) -> int:
     users = [
         u for u in await goals_db.users_with_active_goals(db) if u in active and u not in turned_off
     ]
+    allowed = await credits.may_work_automatically(db, users)
+    users = [u for u in users if u in allowed]
     users = users[: settings.agents_daily_review_max_users]
     spread = settings.agents_daily_review_spread_seconds
     started = 0

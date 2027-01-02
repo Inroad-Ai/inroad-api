@@ -77,7 +77,7 @@ async def _start_first_search(
         return await start_requested_run(db, user_id=user_id, goal_id=goal_id, kind=kinds[0])
     except AppError as exc:
         # The profile and goal are saved; the dashboard can start the search.
-        if exc.code not in (QUEUE_UNAVAILABLE.code, "rate_limited"):
+        if exc.code not in (QUEUE_UNAVAILABLE.code, "rate_limited", "out_of_credits"):
             raise
         logger.warning("first search was not started for user %s", user_id)
         return None

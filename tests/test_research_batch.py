@@ -23,6 +23,9 @@ class FakeRedis:
         self.jobs: list[tuple] = []
         self.hashes: dict[str, dict[str, str]] = {}
 
+    async def exists(self, *keys):
+        return 0
+
     async def enqueue_job(self, name, *args, _job_id=None):
         self.jobs.append((name, args))
         return SimpleNamespace(job_id=_job_id)

@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    billing,
     company,
     contact_ledger,
     do_not_contact,
@@ -72,6 +73,9 @@ _OWNED: tuple[type[Any], ...] = (
     onboarding_draft.OnboardingDraft,
     llm_assignment.LLMAssignment,
     enrichment_usage.EnrichmentUsage,
+    billing.CreditLot,
+    billing.CreditCharge,
+    billing.Subscription,
     founder_product.FounderProduct,
     founder_search_setting.FounderSearchSetting,
     founder_search_setting.FounderAlert,

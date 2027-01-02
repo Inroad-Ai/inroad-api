@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, case, cast, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
@@ -89,8 +89,16 @@ async def create_pipeline_run(
     kind: str,
     params: dict[str, Any] | None = None,
     subject: str = "",
+    run_id: UUID | None = None,
 ) -> PipelineRun:
-    run = PipelineRun(user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject)
+    run = PipelineRun(
+        id=run_id or uuid4(),
+        user_id=user_id,
+        goal_id=goal_id,
+        kind=kind,
+        params=params,
+        subject=subject,
+    )
     db.add(run)
     await db.commit()
     await db.refresh(run)
@@ -106,10 +114,12 @@ async def create_handed_off_run(
     to: str,
     params: dict[str, Any] | None = None,
     subject: str = "",
+    run_id: UUID | None = None,
 ) -> PipelineRun:
     """A run already running and handed off, in one commit, so a slot check
     made under lock_user_runs still holds when it is written."""
     run = PipelineRun(
+        id=run_id or uuid4(),
         user_id=user_id,
         goal_id=goal_id,
         kind=kind,

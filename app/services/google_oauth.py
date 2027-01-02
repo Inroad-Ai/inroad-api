@@ -120,6 +120,16 @@ def state_browser_digest(state: str, *, state_type: str, secret: str) -> str:
     return digest
 
 
+def attempt_cookie(state: str | None) -> str | None:
+    """The name of the cookie that holds this attempt's key. None for a state that is not
+    valid, or carries no digest."""
+    try:
+        digest = _state_claims(state or "").get("browser")
+    except AppError:
+        return None
+    return f"inroad_google_oauth_{digest[:16]}" if digest else None
+
+
 def verify_browser(state: str, browser_key: str | None) -> str:
     """Refuses a callback in any browser but the one that started the sign-in,
     so nobody can be signed in to someone else's account by a link. Returns the

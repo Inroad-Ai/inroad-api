@@ -69,15 +69,11 @@ async def set_google_sub(db: AsyncSession, *, user_id: UUID, google_sub: str) ->
     await db.commit()
 
 
-async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> bool:
-    """True the first time. A later call keeps the first date."""
-    result = await db.execute(
-        update(User)
-        .where(User.id == user_id, User.email_verified_at.is_(None))
-        .values(email_verified_at=datetime.now(UTC))
+async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> None:
+    await db.execute(
+        update(User).where(User.id == user_id).values(email_verified_at=datetime.now(UTC))
     )
     await db.commit()
-    return result.rowcount > 0
 
 
 async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str | None) -> None:

@@ -3,6 +3,7 @@ Postgres."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -143,9 +144,16 @@ async def get_company_detail(
     # CompanyDetail(**...) silently drops it back to the default (None) - the
     # alias only matches the ORM attribute, not the dumped dict's key.
     detail = CompanyDetail.model_validate(company)
+    ratings = await match_ratings_service.for_company(
+        db, user_id=user_id, company_id=company.id, goal_id=goal_id
+    )
+    # Neither reads the database, so they go together.
+    [funded], backers = await asyncio.gather(
+        company_funding.attach([detail]), company_backers.for_domain(company.domain)
+    )
     return detail.model_copy(
         update={
-            "funding_round": (await company_funding.attach([detail]))[0].funding_round,
+            "funding_round": funded.funding_round,
             "latest_research": latest,
             "research_run_count": run_count,
             "recent_research_runs": [ResearchRunSummary.model_validate(run) for run in runs],
@@ -170,10 +178,8 @@ async def get_company_detail(
             if found.skill_match
             else None,
             "role_team": RoleTeamOut(**asdict(found.role_team)) if found.role_team else None,
-            "ratings": await match_ratings_service.for_company(
-                db, user_id=user_id, company_id=company.id, goal_id=goal_id
-            ),
-            "backed_by": await company_backers.for_domain(company.domain),
+            "ratings": ratings,
+            "backed_by": backers,
         }
     )
 

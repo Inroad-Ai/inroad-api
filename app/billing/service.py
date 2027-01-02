@@ -185,8 +185,7 @@ async def _apply_order(db: AsyncSession, *, user_id: UUID, order: dict[str, Any]
         return
     if order.get("subscription_id"):
         source, amount = "pro", settings.pro_monthly_credits
-        ends = (order.get("subscription") or {}).get("current_period_end")
-        expires_at = _time(ends) if ends else datetime.now(UTC) + timedelta(days=31)
+        expires_at = await _paid_until(db, user_id=user_id, order=order)
     else:
         # What was on offer when they bought it, not what the pack holds today.
         source, amount = "pack", int(_metadata(order).get("credits") or 0)
@@ -211,6 +210,19 @@ async def _apply_order(db: AsyncSession, *, user_id: UUID, order: dict[str, Any]
     refunded = max(lot.refunded, min(share, lot.granted))
     lot.remaining -= refunded - lot.refunded
     lot.refunded = refunded
+
+
+async def _paid_until(db: AsyncSession, *, user_id: UUID, order: dict[str, Any]) -> datetime:
+    """The end of the period a Pro order paid for. Its copy of the subscription, or ours, can
+    still show the period before, and credits must never be added already expired."""
+    now = datetime.now(UTC)
+    ends = (order.get("subscription") or {}).get("current_period_end")
+    dates = [_time(ends)] if ends else []
+    known = await billing_db.get_subscription(db, user_id=user_id)
+    if known and known.polar_id == str(order["subscription_id"]) and known.current_period_end:
+        dates.append(known.current_period_end)
+    latest = max(dates, default=now)
+    return latest if latest > now else now + timedelta(days=31)
 
 
 async def _apply_subscription(

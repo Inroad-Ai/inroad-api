@@ -411,6 +411,25 @@ async def test_pro_gets_credits_for_each_paid_period_and_no_free_uses(db_session
     assert {a.free_limit for a in found.actions} == {0}
 
 
+@pytest.mark.parametrize("told_first", [True, False])
+async def test_a_renewal_with_the_old_date_still_gives_usable_credits(db_session, told_first):
+    """Told first: Polar's message about the new period came before the payment's."""
+    user_id, now = await _user(db_session), datetime.now(UTC)
+    old = _subscription(user_id, current_period_end=(now - timedelta(seconds=30)).isoformat())
+    new = old | {"current_period_end": (now + timedelta(days=30)).isoformat()}
+    await _send(db_session, "subscription.active", old)
+    if told_first:
+        await _send(db_session, "subscription.cycled", new)
+    renewal = _order(
+        user_id, billing_reason="subscription_cycle", subscription_id="sub-1", subscription=old
+    )
+    await _send(db_session, "order.paid", renewal)
+
+    [lot] = (await service.overview(db_session, user_id=user_id)).lots
+    assert lot.remaining == settings.pro_monthly_credits
+    assert timedelta(days=29) < lot.expires_at - now < timedelta(days=32)
+
+
 async def test_a_cancelled_pro_lasts_until_polar_ends_it(db_session):
     user_id = await _user(db_session)
 

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, status
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import MATCH_PER_USER
+from app.core.rate_limit_policies import UNPAID_WORK_PER_USER
 from app.schemas.agents import ProjectIn
 from app.services import agent_capability, agents_client
 
@@ -50,7 +50,7 @@ async def _with_capability(user_id: UUID, body: dict[str, Any]) -> dict[str, Any
     return {**body, "user_id": str(user_id), "capability": capability}
 
 
-@router.post("/preview", dependencies=[Depends(limit_by_user(MATCH_PER_USER))])
+@router.post("/preview", dependencies=[Depends(limit_by_user(UNPAID_WORK_PER_USER))])
 async def preview(body: ProjectIn, user_id: UUID = Depends(require_user_id)) -> Any:
     payload = await _with_capability(user_id, body.model_dump(mode="json"))
     return await _relay("POST", "/v1/projects/preview", json=payload)
@@ -59,7 +59,7 @@ async def preview(body: ProjectIn, user_id: UUID = Depends(require_user_id)) -> 
 @router.post(
     "",
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(limit_by_user(MATCH_PER_USER))],
+    dependencies=[Depends(limit_by_user(UNPAID_WORK_PER_USER))],
 )
 async def create(body: ProjectIn, user_id: UUID = Depends(require_user_id)) -> Any:
     payload = await _with_capability(user_id, body.model_dump(mode="json"))
@@ -81,7 +81,7 @@ async def pause(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> A
     return await _relay("POST", f"/v1/projects/{project_id}/pause", json={"user_id": str(user_id)})
 
 
-@router.post("/{project_id}/resume", dependencies=[Depends(limit_by_user(MATCH_PER_USER))])
+@router.post("/{project_id}/resume", dependencies=[Depends(limit_by_user(UNPAID_WORK_PER_USER))])
 async def resume(project_id: UUID, user_id: UUID = Depends(require_user_id)) -> Any:
     payload = await _with_capability(user_id, {})
     return await _relay("POST", f"/v1/projects/{project_id}/resume", json=payload)

@@ -49,6 +49,13 @@ MATCH_PER_USER = RateLimit(
     limit=settings.billing_searches_per_hour if settings.billing_enabled else 5,
     window_seconds=_HOUR,
 )
+# Model work nobody pays credits for (briefs, industry reports, planning a project) keeps the
+# old limit. With billing off it shares one count with the searches, as it always has.
+UNPAID_WORK_PER_USER = RateLimit(
+    "unpaid-work:user" if settings.billing_enabled else "match:user",
+    limit=5,
+    window_seconds=_HOUR,
+)
 # Ask Introlee turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 # Reading a picture or a scan is a model call.

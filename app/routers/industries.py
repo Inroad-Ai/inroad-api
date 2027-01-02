@@ -1,4 +1,4 @@
-"""/api/industries: explore an industry from the data IntroLee holds, mapped by
+"""/api/industries: explore an industry from the data Introlee holds, mapped by
 inroad-agents' Industry Mapper in the background. Public data only; the
 user's JWT is checked here and only their id crosses. HTTP only."""
 

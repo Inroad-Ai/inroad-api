@@ -1,4 +1,4 @@
-"""A file attached in Ask IntroLee: read here, kept in Redis for its owner until the message
+"""A file attached in Ask Introlee: read here, kept in Redis for its owner until the message
 that carries it goes to agents. The file itself is never written anywhere."""
 
 from __future__ import annotations

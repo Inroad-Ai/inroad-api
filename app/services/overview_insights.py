@@ -28,6 +28,7 @@ from app.schemas.match_rating import RatingOut
 from app.services import company_insights
 from app.services import match_ratings as match_ratings_service
 from app.services.company_insights import CompanyInsights
+from app.services.preference_fit import Taught
 from app.services.profile import find_snapshot
 from app.utils.skills import skill_key
 
@@ -41,15 +42,13 @@ _DONE_STAGES = frozenset({CompanyStage.closed.value, CompanyStage.rejected.value
 
 
 async def overview(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> OverviewInsights:
-    rows, _total = await companies_db.list_companies(
+    rows = await companies_db.first_companies(
         db,
         user_id=user_id,
-        search=None,
+        goal_id=goal_id,
         stage=None,
         sort=CompanySort.updated_desc,
-        page=1,
-        page_size=_CONSIDERED,
-        goal_id=goal_id,
+        limit=_CONSIDERED,
     )
     taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
     companies = [c for c in rows if c.stage not in _DONE_STAGES and not taught.passed_on(c.id)]
@@ -176,11 +175,10 @@ def _rank(step: NextStep) -> tuple[int, int, bool]:
 
 
 async def steps_by_company(
-    db: AsyncSession, *, user_id: UUID, goal_id: UUID, companies: list[Company]
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, companies: list[Company], taught: Taught
 ) -> dict[UUID, NextStep]:
     """The same next step the Overview shows, for exactly these companies."""
     ids = [company.id for company in companies]
-    taught = await match_ratings_service.taught(db, user_id=user_id, goal_id=goal_id)
     raw = await research_run_db.latest_raw_by_company(
         db, user_id=user_id, company_ids=ids, goal_id=goal_id
     )

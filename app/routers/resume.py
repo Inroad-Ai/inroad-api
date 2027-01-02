@@ -4,8 +4,11 @@ PUT /api/profile like any other profile change."""
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, File, UploadFile
 
+from app.core.analytics import Event, capture
 from app.core.auth import require_user_id
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_resume_parse_llm_provider
@@ -21,15 +24,18 @@ router = APIRouter(prefix="/api/resume", tags=["resume"])
 @router.post(
     "/parse",
     response_model=ResumeParseResult,
-    dependencies=[Depends(require_user_id), Depends(limit_by_user(RESUME_PARSE_PER_USER))],
+    dependencies=[Depends(limit_by_user(RESUME_PARSE_PER_USER))],
 )
 async def parse_resume(
     file: UploadFile = File(...),
+    user_id: UUID = Depends(require_user_id),
     # Always the platform key: resume parsing is never routed to a user's own key.
     provider: BaseLLMProvider = Depends(get_resume_parse_llm_provider),
 ) -> ResumeParseResult:
-    return await resume_parse_service.parse_resume(
+    parsed = await resume_parse_service.parse_resume(
         data=await file.read(MAX_RESUME_BYTES + 1),
         content_type=file.content_type or "",
         provider=provider,
     )
+    capture(Event.resume_uploaded, user_id=user_id)
+    return parsed

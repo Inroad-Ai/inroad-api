@@ -1,5 +1,5 @@
 """A-03 service tokens: short-lived Ed25519-signed JWTs this service presents
-to other IntroLee services (inroad-sourcing first). The verifying side holds
+to other Introlee services (inroad-sourcing first). The verifying side holds
 only the public key. Independent of user authentication: a different key,
 a different algorithm, and never JWT_SECRET."""
 
@@ -120,6 +120,21 @@ class ServiceTokenSigner:
         return cls(
             issuer=settings.service_token_issuer,
             key_id=settings.service_token_key_id,
+            private_key=load_private_key(encoded),
+            lifetime=timedelta(seconds=settings.service_token_lifetime_seconds),
+        )
+
+    @classmethod
+    def from_admin_settings(cls) -> ServiceTokenSigner:
+        """Use the private admin identity, separate from the public API."""
+        if not settings.admin_service_token_key_id:
+            raise ServiceTokensNotConfigured("INROAD_ADMIN_SERVICE_TOKEN_KEY_ID is not set")
+        encoded = settings.admin_service_token_private_key.get_secret_value()
+        if not encoded:
+            raise ServiceTokensNotConfigured("INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY is not set")
+        return cls(
+            issuer="inroad-admin",
+            key_id=settings.admin_service_token_key_id,
             private_key=load_private_key(encoded),
             lifetime=timedelta(seconds=settings.service_token_lifetime_seconds),
         )

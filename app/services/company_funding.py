@@ -2,8 +2,9 @@
 index (the legacy research text is only a fallback). One read of the recent
 window serves a whole list: the index has no filter by domain, so the window
 is fetched once, indexed by domain and kept in-process for a few minutes.
-Best effort: any failure or a slow index means no funding, never a slow or
-broken list."""
+After that the last window still answers while one background read replaces it,
+so only a process's first list can wait, and only briefly. Best effort: any
+failure or a slow index means no funding, never a slow or broken list."""
 
 from __future__ import annotations
 
@@ -27,29 +28,40 @@ CACHE_TTL_SECONDS = 300.0
 # must not cost every list view the timeout.
 FAILURE_BACKOFF_SECONDS = 30.0
 FETCH_TIMEOUT_SECONDS = 3.0
+# How long a list waits when there is no window at all yet. The read goes on without it.
+FIRST_WAIT_SECONDS = 0.3
+# A window this far past its time is not shown: the index has been down too long.
+MAX_STALE_SECONDS = 3600.0
 MAX_ROUNDS_READ = 100  # the index's page size cap
 
 T = TypeVar("T", bound=CompanyOut)
 
 
 class _Window:
-    """The latest round per domain, valid until `expires`."""
+    """The latest round per domain: read again after `expires`, not shown after
+    `stale_until`. `reading` is the one read on its way, shared by every list."""
 
     def __init__(self) -> None:
         self.rounds: dict[str, FundingRoundOut] = {}
         self.expires = 0.0
-        self.lock = asyncio.Lock()
-
-    def clear(self) -> None:
-        self.rounds = {}
-        self.expires = 0.0
+        self.stale_until = 0.0
+        self.reading: asyncio.Task[None] | None = None
 
 
 _window = _Window()
 
 
 def clear_cache() -> None:
-    _window.clear()
+    global _window
+    _window = _Window()
+
+
+async def shutdown() -> None:
+    """Stops a read still on its way, so the process can end."""
+    reading = _window.reading
+    if reading is not None and not reading.done():
+        reading.cancel()
+        await asyncio.gather(reading, return_exceptions=True)
 
 
 def format_amount(amount_usd: int) -> str:
@@ -109,21 +121,33 @@ def _note(item: CompanyOut) -> FundingRoundOut | None:
 async def _recent_rounds(
     client_factory: Callable[[], SourcingClient],
 ) -> dict[str, FundingRoundOut]:
-    async with _window.lock:
-        if time.monotonic() < _window.expires:
-            return _window.rounds
-        try:
-            found = await asyncio.wait_for(_fetch(client_factory), FETCH_TIMEOUT_SECONDS)
-        except (SourcingError, TimeoutError) as exc:
-            logger.info(
-                "funding.unavailable", extra={"extra_fields": {"error": type(exc).__name__}}
-            )
-            _window.rounds = {}
-            _window.expires = time.monotonic() + FAILURE_BACKOFF_SECONDS
-            return {}
-        _window.rounds = found
-        _window.expires = time.monotonic() + CACHE_TTL_SECONDS
-        return found
+    now = time.monotonic()
+    if now >= _window.expires and (_window.reading is None or _window.reading.done()):
+        _window.reading = asyncio.create_task(_read_again(client_factory))
+    if now < _window.stale_until or _window.reading is None:
+        return _window.rounds
+    # Nothing to show yet. wait() never cancels the read, which the next list may use.
+    await asyncio.wait({_window.reading}, timeout=FIRST_WAIT_SECONDS)
+    return _window.rounds if time.monotonic() < _window.stale_until else {}
+
+
+async def _read_again(client_factory: Callable[[], SourcingClient]) -> None:
+    """Replaces the window. A failure keeps the last one and backs off."""
+    window = _window
+    try:
+        found = await asyncio.wait_for(_fetch(client_factory), FETCH_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - nobody awaits this: say so and carry on
+        known = isinstance(exc, SourcingError | TimeoutError)
+        logger.log(
+            logging.INFO if known else logging.WARNING,
+            "funding.unavailable",
+            extra={"extra_fields": {"error": type(exc).__name__}},
+        )
+        window.expires = time.monotonic() + FAILURE_BACKOFF_SECONDS
+        return
+    window.rounds = found
+    window.expires = time.monotonic() + CACHE_TTL_SECONDS
+    window.stale_until = window.expires + MAX_STALE_SECONDS
 
 
 async def _fetch(client_factory: Callable[[], SourcingClient]) -> dict[str, FundingRoundOut]:

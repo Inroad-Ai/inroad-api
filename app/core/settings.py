@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# The only OpenAI models IntroLee runs, on the platform key or a user's own.
+# The only OpenAI models Introlee runs, on the platform key or a user's own.
 # gpt-4o and gpt-4.1 shut down in the API on 14 January 2027.
 OPENAI_MODELS = frozenset({"gpt-6-luna"})
 
@@ -200,8 +200,8 @@ class Settings(BaseSettings):
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
-    # inroad-agents: the super agent and Ask IntroLee. Off means goal runs use the
-    # journeys' fixed pipelines and Ask IntroLee answers 503.
+    # inroad-agents: the super agent and Ask Introlee. Off means goal runs use the
+    # journeys' fixed pipelines and Ask Introlee answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
     # Explore: copy the industries inroad-sourcing publishes
     # (app/pipelines/industry_explore/jobs/copy_industries.py). Off by default.
@@ -270,6 +270,29 @@ class Settings(BaseSettings):
         default=120, ge=60, le=900, validation_alias="INROAD_SERVICE_TOKEN_LIFETIME_SECONDS"
     )
     jwt_secret: str = ""
+
+    # The public API never exposes the admin router. A second deployment of
+    # this same image opts in explicitly and uses an independent session
+    # secret. Keeping this false by default makes an accidental public admin
+    # surface impossible through ordinary configuration drift.
+    admin_enabled: bool = Field(default=False, validation_alias="INROAD_ADMIN_ENABLED")
+    admin_jwt_secret: str = Field(default="", validation_alias="INROAD_ADMIN_JWT_SECRET")
+    admin_app_url: str = Field(default="", validation_alias="INROAD_ADMIN_APP_URL")
+    admin_google_redirect_uri: str = Field(
+        default="", validation_alias="INROAD_ADMIN_GOOGLE_REDIRECT_URI"
+    )
+    # Used only by the admin deployment's service-to-service calls.
+    # Keeping it separate now prevents the public API's signing identity from
+    # ever gaining admin scopes later.
+    admin_service_token_key_id: str = Field(
+        default="", validation_alias="INROAD_ADMIN_SERVICE_TOKEN_KEY_ID"
+    )
+    admin_service_token_private_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY"
+    )
+    # The database role the app runs as, when it is not the one that owns the
+    # tables. The admin migration takes away its right to change audit rows.
+    admin_db_role: str = Field(default="", validation_alias="INROAD_ADMIN_DB_ROLE")
     fernet_key: str = ""
     env: str = "development"
 
@@ -285,6 +308,13 @@ class Settings(BaseSettings):
     # count when deployed, or every user shares the proxy's address.
     trusted_proxy_hops: int = Field(
         default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
+    )
+
+    # Product analytics (core/analytics.py). Off, or on without a key, sends nothing.
+    posthog_enabled: bool = Field(default=False, validation_alias="INROAD_POSTHOG_ENABLED")
+    posthog_project_key: str = Field(default="", validation_alias="INROAD_POSTHOG_PROJECT_KEY")
+    posthog_host: str = Field(
+        default="https://us.i.posthog.com", validation_alias="INROAD_POSTHOG_HOST"
     )
 
     # Provider lookups (Apollo, Hunter) one user may spend per calendar month
@@ -370,6 +400,48 @@ class Settings(BaseSettings):
     # Grok, made by xAI. Not Groq above, which is another company.
     xai_api_key: str = ""
     xai_model: str = "grok-4.20-non-reasoning"
+
+    @model_validator(mode="after")
+    def validate_admin_settings(self) -> Settings:
+        """Fail closed only for the dedicated admin deployment.
+
+        The public deployment intentionally has no admin secret at all. Once
+        an operator enables the router, partial configuration must be a boot
+        failure rather than an accidentally weakened sign-in flow.
+        """
+        if not self.admin_enabled:
+            return self
+        required = {
+            "INROAD_ADMIN_JWT_SECRET": self.admin_jwt_secret,
+            "INROAD_ADMIN_APP_URL": self.admin_app_url,
+            "INROAD_ADMIN_GOOGLE_REDIRECT_URI": self.admin_google_redirect_uri,
+            "INROAD_ADMIN_SERVICE_TOKEN_KEY_ID": self.admin_service_token_key_id,
+            "INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY": (
+                self.admin_service_token_private_key.get_secret_value()
+            ),
+        }
+        missing = ", ".join(name for name, value in required.items() if not value)
+        if missing:
+            raise ValueError(f"admin deployment is missing: {missing}")
+        if not self.google_client_id or not self.google_client_secret:
+            raise ValueError("admin deployment requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+        if len(self.admin_jwt_secret) < 32:
+            raise ValueError("INROAD_ADMIN_JWT_SECRET must be at least 32 characters")
+        if self.admin_jwt_secret == self.jwt_secret:
+            raise ValueError("INROAD_ADMIN_JWT_SECRET must differ from JWT_SECRET")
+        if (
+            self.admin_service_token_private_key.get_secret_value()
+            == self.service_token_private_key.get_secret_value()
+        ):
+            raise ValueError(
+                "INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY must differ from "
+                "INROAD_SERVICE_TOKEN_PRIVATE_KEY"
+            )
+        if self.admin_service_token_key_id == self.service_token_key_id:
+            raise ValueError(
+                "INROAD_ADMIN_SERVICE_TOKEN_KEY_ID must differ from INROAD_SERVICE_TOKEN_KEY_ID"
+            )
+        return self
 
     @model_validator(mode="after")
     def _openai_model_is_supported(self) -> Settings:

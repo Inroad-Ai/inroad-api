@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.security import verify_password
 from app.core.settings import settings
@@ -56,4 +57,5 @@ async def delete_account(
             raise _NOT_NOW from exc
 
     await users_db.delete_user(db, user_id=user_id)
+    capture(Event.account_deleted, user_id=None)
     logger.info("account deleted", extra={"extra_fields": {"user_id": str(user_id)}})

@@ -174,7 +174,7 @@ def start_oauth(
 ) -> str:
     """The authorize URL to send the browser at, not a redirect: the caller
     is a fetch from an authenticated page, and only an already-signed-in
-    IntroLee user can start a connect."""
+    Introlee user can start a connect."""
     module = _OAUTH_MODULES[provider]
     if not module.is_configured():
         raise AppError(
@@ -207,7 +207,7 @@ async def complete_oauth(
     if verify_connect_state(state, provider=provider) != user_id:
         raise AppError(
             "oauth_wrong_account",
-            "A different IntroLee account started this connection. Start it again from Settings.",
+            "A different Introlee account started this connection. Start it again from Settings.",
             status_code=403,
         )
     if not await oauth_once.claim(connect_state_id(state, provider=provider)):

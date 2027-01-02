@@ -1,4 +1,4 @@
-"""The tools behind Ask IntroLee's "who should I reach out to at X, and how?":
+"""The tools behind Ask Introlee's "who should I reach out to at X, and how?":
 research one company for any of the person's goals, follow that research,
 read what it found (with sources) and who to contact, and keep a message
 the person approved as a draft in Review. Nothing here sends anything."""

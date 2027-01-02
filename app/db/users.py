@@ -69,11 +69,15 @@ async def set_google_sub(db: AsyncSession, *, user_id: UUID, google_sub: str) ->
     await db.commit()
 
 
-async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> None:
-    await db.execute(
-        update(User).where(User.id == user_id).values(email_verified_at=datetime.now(UTC))
+async def mark_email_verified(db: AsyncSession, *, user_id: UUID) -> bool:
+    """True the first time. A later call keeps the first date."""
+    result = await db.execute(
+        update(User)
+        .where(User.id == user_id, User.email_verified_at.is_(None))
+        .values(email_verified_at=datetime.now(UTC))
     )
     await db.commit()
+    return result.rowcount > 0
 
 
 async def set_password(db: AsyncSession, *, user_id: UUID, hashed_password: str | None) -> None:
@@ -118,8 +122,12 @@ async def revoke_refresh_token(db: AsyncSession, *, token_hash: str) -> None:
 
 async def users_signed_in_since(db: AsyncSession, *, since: datetime) -> set[UUID]:
     """Everyone issued a session since `since`, which a sign-in or a token
-    refresh does: for system jobs deciding who is still using IntroLee."""
+    refresh does: for system jobs deciding who is still using Introlee. A
+    disabled account is never one of them."""
     rows = await db.scalars(
-        select(RefreshToken.user_id).where(RefreshToken.created_at >= since).distinct()
+        select(RefreshToken.user_id)
+        .join(User, User.id == RefreshToken.user_id)
+        .where(RefreshToken.created_at >= since, User.disabled_at.is_(None))
+        .distinct()
     )
     return set(rows)

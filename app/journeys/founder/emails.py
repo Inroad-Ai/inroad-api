@@ -176,7 +176,7 @@ async def _report(db: AsyncSession, who: emails_db.Recipient, *, day: str) -> in
     week = report.weeks[-1]
     await _send(
         who.email,
-        "Your week on IntroLee",
+        "Your week on Introlee",
         [
             "Since Monday:",
             f"  Companies found: {week.found}",

@@ -3,6 +3,7 @@ funding index behind httpx.MockTransport, read once for the whole list."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,6 +13,7 @@ import httpx
 import pytest
 
 from app.schemas.company import CompanyOut
+from app.schemas.sourcing import SourcingFundingRounds
 from app.services import company_funding as cf
 from app.services import sourcing_client as sc
 
@@ -201,3 +203,81 @@ async def test_an_empty_list_asks_nobody():
 
     assert await cf.attach([], client_factory=factory) == []
     assert requests == []
+
+
+class Held:
+    """An index whose answer waits until it is let go."""
+
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self.go = asyncio.Event()
+        self.calls = 0
+        self._items = items
+
+    def __call__(self) -> Held:
+        return self
+
+    async def list_funding_rounds(self, **_: Any) -> SourcingFundingRounds:
+        self.calls += 1
+        await self.go.wait()
+        return SourcingFundingRounds.model_validate({"items": self._items, "next_cursor": None})
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def test_an_old_window_answers_at_once_while_one_read_replaces_it():
+    factory, _ = factory_for([round_("acme.com", 30, stage="Seed")])
+    await cf.attach([company("acme.com")], client_factory=factory)
+    cf._window.expires = 0.0
+    held = Held([round_("acme.com", 2)])
+
+    lists = [await cf.attach([company("acme.com")], client_factory=held) for _ in range(5)]  # type: ignore[arg-type]
+    assert {r.funding_round.label for [r] in lists if r.funding_round} == {"Seed, $12M"}
+
+    held.go.set()
+    await cf._window.reading  # type: ignore[misc]
+    [after] = await cf.attach([company("acme.com")], client_factory=held)  # type: ignore[arg-type]
+    assert after.funding_round is not None and after.funding_round.label == "Series A, $12M"
+    assert held.calls == 1
+
+
+async def test_the_first_lists_share_one_read_and_do_not_wait_for_a_slow_one(monkeypatch):
+    monkeypatch.setattr(cf, "FIRST_WAIT_SECONDS", 0.01)
+    held = Held([round_("acme.com", 2)])
+
+    lists = await asyncio.gather(
+        *(cf.attach([company("acme.com")], client_factory=held) for _ in range(5))  # type: ignore[arg-type]
+    )
+    assert [r.funding_round for [r] in lists] == [None] * 5
+
+    held.go.set()  # the read was not given up on: the next list has it
+    await cf._window.reading  # type: ignore[misc]
+    [after] = await cf.attach([company("acme.com")], client_factory=held)  # type: ignore[arg-type]
+    assert after.funding_round is not None
+    assert held.calls == 1
+
+
+async def test_a_failed_read_keeps_the_last_window_until_it_is_too_old():
+    factory, _ = factory_for([round_("acme.com", 5)])
+    await cf.attach([company("acme.com")], client_factory=factory)
+    down, _ = factory_for(status=503)
+    cf._window.expires = 0.0
+
+    await cf.attach([company("acme.com")], client_factory=down)
+    await cf._window.reading  # type: ignore[misc]
+    [kept] = await cf.attach([company("acme.com")], client_factory=down)
+    assert kept.funding_round is not None
+
+    cf._window.stale_until = 0.0
+    [gone] = await cf.attach([company("acme.com")], client_factory=down)
+    assert gone.funding_round is None
+
+
+async def test_shutdown_stops_a_read_on_its_way(monkeypatch):
+    monkeypatch.setattr(cf, "FIRST_WAIT_SECONDS", 0.01)
+    held = Held([])
+    await cf.attach([company("acme.com")], client_factory=held)  # type: ignore[arg-type]
+
+    await cf.shutdown()
+
+    assert cf._window.reading is not None and cf._window.reading.cancelled()

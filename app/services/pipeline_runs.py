@@ -3,6 +3,7 @@ for the same subject, otherwise record a new one and queue its job."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -10,11 +11,14 @@ from uuid import UUID
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.pipeline_run import PipelineRun
+
+logger = logging.getLogger(__name__)
 
 QUEUE_UNAVAILABLE = AppError(
     "queue_unavailable",
@@ -53,12 +57,14 @@ async def start_run(
     if active is not None:
         return active
 
+    await admin_guards.require_runs_allowed(db, user_id)
     run = await pipeline_run_db.create_pipeline_run(
         db, user_id=user_id, goal_id=None, kind=kind, params=params
     )
     try:
         await get_arq_pool().enqueue_job(job_name, str(run.id), *job_args)
     except (RedisError, OSError) as exc:
+        logger.exception("queue unavailable, %s run failed", kind)
         # Otherwise the run sits pending with no job behind it.
         await pipeline_run_db.mark_finished(
             db,

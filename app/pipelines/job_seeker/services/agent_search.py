@@ -78,7 +78,7 @@ async def _kept(run_id: UUID) -> _Kept | None:
 
 async def open_run(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> PipelineRun:
     """A match run agents works on itself, for a search it was asked to start
-    (Ask IntroLee, the daily review): the same run the web reads, already
+    (Ask Introlee, the daily review): the same run the web reads, already
     handed off. The run agents already has is returned again."""
     goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
     if goal.journey != "job_seeker":

@@ -12,8 +12,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 MAX_PIXELS = 50_000_000
 MAX_SIDE = 2000
 _FORMATS = ("PNG", "JPEG")
-# PDFium is not safe to use from two threads at once.
-_pdfium = Lock()
+# PDFium is not safe to use from two threads at once: everything that uses it takes this.
+pdfium_lock = Lock()
 
 
 class UnreadableImage(Exception):
@@ -45,7 +45,7 @@ def smaller(data: bytes) -> bytes:
 
 def pdf_pages(data: bytes, limit: int) -> tuple[list[bytes], int]:
     """(the first pages as pictures, how many pages the file has)."""
-    with _pdfium:
+    with pdfium_lock:
         try:
             pdf = pypdfium2.PdfDocument(data)
         except pypdfium2.PdfiumError as exc:
@@ -65,7 +65,7 @@ def pdf_pages(data: bytes, limit: int) -> tuple[list[bytes], int]:
 
 
 def pdf_page_count(data: bytes) -> int:
-    with _pdfium:
+    with pdfium_lock:
         try:
             pdf = pypdfium2.PdfDocument(data)
         except pypdfium2.PdfiumError as exc:

@@ -11,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.core import query_stats
 from app.core.config import settings
 
 
@@ -48,6 +49,7 @@ access_logger = logging.getLogger("app.access")
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         started = time.perf_counter()
+        stats = query_stats.start()
         response = await call_next(request)
         duration_ms = (time.perf_counter() - started) * 1000
 
@@ -56,6 +58,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             "path": request.url.path,
             "status_code": response.status_code,
             "duration_ms": round(duration_ms, 2),
+            "db_queries": stats.queries,
+            "db_ms": round(stats.ms, 2),
         }
         # Set by an auth dependency; omitted entirely rather than logged null.
         user_id = getattr(request.state, "user_id", None)

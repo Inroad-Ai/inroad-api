@@ -21,7 +21,7 @@ from app.services import outreach as outreach_service
 
 logger = logging.getLogger(__name__)
 
-# The same rule the daily review uses: nobody who stopped using IntroLee keeps
+# The same rule the daily review uses: nobody who stopped using Introlee keeps
 # getting drafts written for them.
 ACTIVE_WITHIN = timedelta(days=14)
 

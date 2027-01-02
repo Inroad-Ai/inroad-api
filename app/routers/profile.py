@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.auth import require_user_id
 from app.db.session import get_db
 from app.schemas.profile import ProfileOut, ProfileUpsert
@@ -40,4 +41,6 @@ async def put_profile(
     if first_save:
         await matching_service.start_first_match(db, user_id=user_id)
         await onboarding_drafts.discard(db, user_id=user_id)
+    else:
+        capture(Event.profile_updated, user_id=user_id)
     return ProfileOut.from_profile(profile)

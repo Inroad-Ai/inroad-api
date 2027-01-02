@@ -88,7 +88,7 @@ def _detail(
         "slug": slug,
         "name": name,
         "blurb": "Companies cutting emissions.",
-        "summary": "Written by IntroLee.",
+        "summary": "Written by Introlee.",
         "sub_industries": [{"slug": "energy-storage", "name": "Energy storage"}],
         "counts": {
             "companies": 3,
@@ -420,7 +420,11 @@ async def test_the_copy_job_is_off_by_default_and_scheduled(monkeypatch):
     assert Settings.model_fields["explore_copy_enabled"].default is False
     monkeypatch.setattr(settings, "explore_copy_enabled", False)
     assert await copy_job.copy_industries({}) == {"enabled": False}
-    assert [c for c in WorkerSettings.cron_jobs if c.coroutine is copy_job.copy_industries]
+    assert [
+        c
+        for c in WorkerSettings.cron_jobs
+        if getattr(c.coroutine, "scheduled_original", c.coroutine) is copy_job.copy_industries
+    ]
 
 
 # --- the question box -------------------------------------------------------

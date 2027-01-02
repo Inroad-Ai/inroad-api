@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import MATCH_PER_USER, MEET_PEOPLE_RUN_PER_USER
@@ -57,6 +58,7 @@ async def start_goal_run(
     )
     if active is not None:
         return active
+    await admin_guards.require_runs_allowed(db, user_id)
     try:
         run = await pipeline_run_db.create_pipeline_run(
             db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
@@ -73,6 +75,7 @@ async def start_goal_run(
     try:
         await dispatch.try_dispatch(db, run)
     except (RedisError, OSError) as exc:
+        logger.exception("queue unavailable, %s run failed", kind)
         await pipeline_run_db.mark_finished(
             db,
             run_id=run.id,

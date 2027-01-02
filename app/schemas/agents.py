@@ -1,5 +1,5 @@
 """Request and response shapes for /internal/v1 (inroad-agents' tools) and
-/api/ask (Ask IntroLee)."""
+/api/ask (Ask Introlee)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from app.admin_agent_observability.identity import UserIdentity
 from app.schemas.profile import (
     RegionOption,
     ShiftOption,
@@ -285,6 +286,8 @@ class UserContext(BaseModel):
     readiness: ReadinessBrief | None = None
     # The nightly routine drafts first messages; agents' daily review then leaves them to it.
     nightly_drafts: bool = False
+    # Kept apart from `profile`, which never holds a name or contact details.
+    user: UserIdentity | None = None
 
 
 class LLMChoiceOut(BaseModel):

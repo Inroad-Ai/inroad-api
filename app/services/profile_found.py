@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
 from app.core.settings import settings
@@ -472,6 +473,8 @@ async def decide(
             add_skills=[i.entry.get("name") or "" for i in entries if i.kind == "skill"],
         )
         profile = await profile_edits.apply(db, user_id=user_id, columns=columns, lists=changes)
+        if chosen:
+            capture(Event.profile_updated, user_id=user_id)
         if dismiss:
             refused = list(dict.fromkeys([*row.dismissed, *dismiss]))[-_MAX_DISMISSED:]
             row = await lookups_db.save(db, user_id=user_id, values={"dismissed": refused})

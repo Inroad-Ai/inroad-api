@@ -1,14 +1,14 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/introlee-logo-dark.png">
-    <img alt="IntroLee" src=".github/assets/introlee-logo-light.png" height="56">
+    <img alt="Introlee" src=".github/assets/introlee-logo-light.png" height="56">
   </picture>
 </p>
 
 <h3 align="center">introlee-api</h3>
 
 <p align="center">
-  The FastAPI backend for IntroLee: accounts, profiles, matching, company research and outreach.
+  The FastAPI backend for Introlee: accounts, profiles, matching, company research and outreach.
 </p>
 
 <p align="center">
@@ -26,11 +26,11 @@
 </p>
 
 
-The FastAPI backend for IntroLee, plus its arq background worker. It owns users,
+The FastAPI backend for Introlee, plus its arq background worker. It owns users,
 auth, profiles and resumes, matching and ranking, saved companies, people,
 outreach, and is the only API the web frontend calls.
 
-IntroLee is for people job hunting who have decided the job board is a dead end:
+Introlee is for people job hunting who have decided the job board is a dead end:
 build a profile once, and the platform finds companies that fit, researches
 each one properly, and drafts outreach that sounds like a real person did the
 homework.
@@ -86,7 +86,7 @@ in [introlee-docs](https://github.com/Introlee/introlee-docs).
   for Hunter, OpenAI, Groq, ModelScope, Gemini, Grok (xAI) and Claude, encrypted at rest with
   Fernet (`/api/connections`). A user key can be assigned per purpose in
   `/api/settings/llm`; the model is picked from `/api/settings/llm/models`,
-  which lists only models IntroLee runs (for OpenAI, `gpt-6-luna`).
+  which lists only models Introlee runs (for OpenAI, `gpt-6-luna`).
 - **Notifications**: the opportunity feed synced from intelligence every 10
   minutes by a worker cron job (`/api/notifications`).
 - **Health**: `GET /health`. Interactive API docs at `/docs`, schema at
@@ -158,6 +158,9 @@ Generate a Fernet key with
 | `INROAD_SERVICE_TOKEN_KEY_ID`, `INROAD_SERVICE_TOKEN_PRIVATE_KEY` | empty | Ed25519 signing key. Unset means no service calls. |
 | `INROAD_INTELLIGENCE_BASE_URL` | empty | Empty makes the opportunity sync a no-op. |
 | `INROAD_ARQ_QUEUE_NAME` | `arq:queue` | Must differ from sourcing's queue on a shared Redis. |
+| `INROAD_POSTHOG_ENABLED` | `false` | Product analytics. Off, or on without a project key, sends nothing. |
+| `INROAD_POSTHOG_PROJECT_KEY` | empty | PostHog project key. |
+| `INROAD_POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog Cloud US. |
 
 Create the keypair with `uv run python scripts/generate_service_keypair.py`.
 It prints the private key for this repo's `.env` and the public key entry for
@@ -166,6 +169,24 @@ It prints the private key for this repo's `.env` and the public key entry for
 Without introlee-sourcing running and both settings above filled in, company
 research and matching are unavailable. Auth, profile, saved companies and
 people still work.
+
+**Admin panel** (off by default; for a second, private deployment of this code)
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INROAD_ADMIN_ENABLED` | `false` | Adds the `/admin` routes. Keep it off on the public API. |
+| `INROAD_ADMIN_JWT_SECRET` | empty | Signs staff sessions. At least 32 characters, not `JWT_SECRET`. |
+| `INROAD_ADMIN_APP_URL`, `INROAD_ADMIN_GOOGLE_REDIRECT_URI` | empty | Where introlee-admin runs, and the staff sign-in callback (`/admin/auth/google/callback`). |
+| `INROAD_ADMIN_SERVICE_TOKEN_KEY_ID`, `INROAD_ADMIN_SERVICE_TOKEN_PRIVATE_KEY` | empty | A separate Ed25519 key for reading the other services as `inroad-admin`. |
+| `INROAD_ADMIN_DB_ROLE` | empty | Used by the migration: this database role may not change or delete audit rows. |
+
+With it on, the app refuses to start while one of the required ones (all but the last) is empty. Create the first
+owner with `uv run python -m scripts.create_admin_owner --email you@example.com --name "Your Name"`;
+owners add other staff in the panel.
+
+Staff sign-in is tied to one browser. The admin app keeps a random key in a short-lived
+cookie and starts at `/admin/auth/google/start?browser=<SHA-256 of the key>`; the one-time
+login code works only when `/admin/auth/exchange` gets that key back as `browser_key`.
 
 **Provider keys** (each feature fails without its key; the rest of the app
 does not)
@@ -283,9 +304,9 @@ not in a public issue.
 
 ## License
 
-IntroLee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for IntroLee. Two years after each release, that release becomes available under Apache-2.0.
+Introlee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Introlee. Two years after each release, that release becomes available under Apache-2.0.
 
-The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
+The Introlee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ---
 
@@ -299,7 +320,7 @@ The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](T
 </p>
 
 <p align="center">
-  <strong>IntroLee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
+  <strong>Introlee is part of <a href="https://www.devweekends.com/dwosi">DWOSI</a>, the Dev Weekends Open Source Initiative.</strong><br>
   DWOSI is an initiative of <a href="https://devweekends.com/">Dev Weekends</a>. Free and open to every contributor.
 </p>
 

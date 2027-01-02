@@ -160,15 +160,13 @@ async def _found_people(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> li
 
 
 async def _companies(db: AsyncSession, *, user_id: UUID, goal_id: UUID) -> list[ResultItem]:
-    rows, _ = await companies_db.list_companies(
+    rows = await companies_db.first_companies(
         db,
         user_id=user_id,
-        search=None,
+        goal_id=goal_id,
         stage=None,
         sort=CompanySort.updated_desc,
-        page=1,
-        page_size=_LIMIT,
-        goal_id=goal_id,
+        limit=_LIMIT,
     )
     return [
         ResultItem(

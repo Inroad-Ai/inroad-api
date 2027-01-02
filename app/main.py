@@ -14,8 +14,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.analytics import shutdown_analytics, startup_analytics
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.body_limit import BodyLimitMiddleware
+from app.core.compression import CompressionMiddleware
 from app.core.config import settings
 from app.core.errors import AppError, error_body
 from app.core.inbound_auth.service_auth import install_service_auth
@@ -60,7 +62,9 @@ from app.routers import (
     today,
 )
 from app.routers import settings as settings_router
+from app.routers.admin import build_admin_router
 from app.routers.companies import RESUMABLE_HEADER
+from app.services import company_funding
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
 configure_logging()
@@ -73,9 +77,12 @@ STATIC_DIR = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     await startup_http_client()
     await startup_arq_pool()
+    startup_analytics()
     install_service_auth(build_binding(api_settings.agents_trusted_issuers))
     yield
     install_service_auth(None)
+    await shutdown_analytics()
+    await company_funding.shutdown()
     await shutdown_arq_pool()
     await shutdown_http_client()
 
@@ -96,7 +103,7 @@ def validation_message(errors: list[Any]) -> str:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="IntroLee API",
+        title="Introlee API",
         description="Concurrent, timeout-safe company research. One domain in, one dossier out.",
         version="1.0.0",
         lifespan=lifespan,
@@ -105,6 +112,7 @@ def create_app() -> FastAPI:
     # For the separately-hosted frontend; the bundled UI is same-origin.
     # Added first, so it sits inside CORS and the request log.
     app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(CompressionMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
@@ -112,6 +120,9 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["*"],
         expose_headers=[RESUMABLE_HEADER],
+        # The web app is on another origin, so each new address costs an extra round trip to
+        # ask first. Browsers remember the answer this long (Chrome stops at two hours).
+        max_age=7200,
     )
     app.add_middleware(RequestLoggingMiddleware)
 
@@ -152,6 +163,9 @@ def create_app() -> FastAPI:
     app.include_router(tailor.router)
     app.include_router(founder_brief.router)
     app.include_router(industries.router)
+    # Admin routes exist only in the admin deployment (INROAD_ADMIN_ENABLED=true).
+    if api_settings.admin_enabled:
+        app.include_router(build_admin_router())
     app.include_router(saved.router)
     app.include_router(journey_recommendation.router)
     app.include_router(internal_agents.router)

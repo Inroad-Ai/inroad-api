@@ -9,6 +9,7 @@ of this flow.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs
 
 import httpx
 import jwt
@@ -123,6 +124,18 @@ async def test_exchange_code_returns_the_identity(monkeypatch, signing_key):
     identity = await google_oauth.exchange_code("the-code")
 
     assert identity.sub == "google-sub-1"
+    assert identity.email == "user@example.com"
+
+
+async def test_exchange_code_uses_explicit_redirect_uri(monkeypatch, signing_key):
+    redirect = "https://admin-api.example.com/admin/auth/google/callback"
+
+    def handler(request):
+        assert parse_qs(request.content.decode())["redirect_uri"] == [redirect]
+        return _token_response(_id_token(signing_key))(request)
+
+    _patch_token_endpoint(monkeypatch, handler)
+    identity = await google_oauth.exchange_code("the-code", redirect_uri=redirect)
     assert identity.email == "user@example.com"
 
 

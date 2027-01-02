@@ -4,28 +4,31 @@ job queued hours earlier still being there."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from arq import cron
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arq_pool import get_arq_pool
 from app.db.session import async_session_factory
+from app.jobs.locks import job_lock
 from app.services import outreach_scheduling
 
 logger = logging.getLogger(__name__)
 
 JOB_ID = "api-send-scheduled"
+SEND_TIMEOUT = 300
 
 
 async def fan_out(db: AsyncSession) -> int:
     queued = 0
     for user_id in await outreach_scheduling.users_due(db):
-        # One job id per user: their sends never run side by side.
+        # Fresh ids recover from crashed arq jobs; the worker lease excludes overlap.
         await get_arq_pool().enqueue_job(
-            "send_user_due_job", str(user_id), _job_id=f"send-due:{user_id}"
+            "send_user_due_job", str(user_id), _job_id=f"send-due:{user_id}:{uuid4().hex}"
         )
         queued += 1
     return queued
@@ -37,13 +40,18 @@ async def send_scheduled(ctx: dict[str, Any]) -> int:
 
 
 async def send_user_due_job(ctx: dict[str, Any], user_id: str) -> bool:
-    async with async_session_factory() as db:
-        try:
-            return await outreach_scheduling.send_due(db, user_id=UUID(user_id))
-        except Exception:  # noqa: BLE001 - the claim stays, and is reported as unconfirmed
-            logger.warning("scheduled send failed", exc_info=True)
-            await db.rollback()
+    async with job_lock(
+        ctx["redis"], f"scheduled-send:send_user_due_job:{user_id}", SEND_TIMEOUT
+    ) as acquired:
+        if not acquired:
             return False
+        async with asyncio.timeout(SEND_TIMEOUT), async_session_factory() as db:
+            try:
+                return await outreach_scheduling.send_due(db, user_id=UUID(user_id))
+            except Exception:  # noqa: BLE001 - the claim stays, and is reported as unconfirmed
+                logger.warning("scheduled send failed", exc_info=True)
+                await db.rollback()
+                return False
 
 
 def cron_job() -> Any:

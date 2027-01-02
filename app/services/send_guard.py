@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import send_guard as guard_db
@@ -165,8 +166,9 @@ async def check_and_record(
     allow_risky: bool = False,
     now: datetime | None = None,
 ) -> UUID:
-    """Every journey's send path calls this before anything leaves. Refuses a
-    blocked address first, then an untrusted address, too many links or too
+    """Every journey's send path calls this before anything leaves. Refuses an
+    account on hold (disabled, or paused by staff), then a blocked address,
+    then an untrusted address, too many links or too
     many follow-ups, then an address already emailed from another goal
     inside the contact window, a run of bounces, a send too soon after the
     last, then a full day. On success the send is on the ledger,
@@ -174,6 +176,8 @@ async def check_and_record(
     the ledger id for `release`."""
     address, domain = _split(email)
     await guard_db.lock_user_sends(db, user_id=user_id)
+    if await admin_guards.sending_held(db, user_id):
+        raise admin_guards.SENDING_HELD
     await _check_blocked(db, user_id=user_id, address=address, domain=domain)
     check_message(
         email_status=email_status, body=body, sequence_index=sequence_index, allow_risky=allow_risky

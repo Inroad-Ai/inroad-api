@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.pipeline_run import PipelineRun
 from app.models.pipeline_step import PipelineStep
+from app.models.user import User
 
 _ACTIVE_STATUSES = ("pending", "running")
 
@@ -396,6 +397,8 @@ async def list_waiting_runs(db: AsyncSession, *, limit: int) -> list[PipelineRun
             PipelineRun.status == "pending",
             PipelineRun.enqueued_at.is_(None),
             PipelineRun.goal_id.is_not(None),
+            # Held runs must not fill the batch and keep everyone else waiting.
+            PipelineRun.user_id.not_in(select(User.id).where(User.disabled_at.is_not(None))),
         )
         .order_by(PipelineRun.created_at.asc())
         .limit(limit)

@@ -107,6 +107,11 @@ async def test_a_search_agents_never_touched_is_failed_quickly(db_session, monke
 
 
 def test_the_worker_runs_the_sweep_every_minute():
-    (cron,) = [c for c in WorkerSettings.cron_jobs if c.coroutine is job.expire_stale_runs]
+    (cron,) = [
+        c
+        for c in WorkerSettings.cron_jobs
+        if getattr(c.coroutine, "scheduled_original", c.coroutine) is job.expire_stale_runs
+    ]
     assert cron.minute == set(range(60))
-    assert (cron.unique, cron.job_id) == (True, job.JOB_ID)
+    # No fixed id: a run its worker never finished would hold it. The lease excludes overlap.
+    assert (cron.unique, cron.job_id) == (True, None)

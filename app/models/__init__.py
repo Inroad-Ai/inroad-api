@@ -1,3 +1,9 @@
+# A plain import: admin_panel.models itself imports app.models.base.
+import app.admin_panel.models  # noqa: F401
+from app.models.admin_audit_event import AdminAuditEvent
+from app.models.admin_login_code import AdminLoginCode
+from app.models.admin_session import AdminSession
+from app.models.admin_user import AdminUser
 from app.models.auth_token import AuthToken
 from app.models.base import Base
 from app.models.company import Company
@@ -56,6 +62,10 @@ from app.pipelines.industry_explore.models.industry_request import IndustryReque
 from app.pipelines.meet_people.models.meet_people import MeetPeopleResult, PersonSource
 
 __all__ = [
+    "AdminAuditEvent",
+    "AdminLoginCode",
+    "AdminSession",
+    "AdminUser",
     "IndustryRequest",
     "AuthToken",
     "Base",

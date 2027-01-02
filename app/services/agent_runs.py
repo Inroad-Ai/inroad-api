@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.errors import AppError
 from app.core.rate_limit import RateLimit, enforce
 from app.core.settings import settings
@@ -36,6 +37,7 @@ async def open_handed_off(
     subject: str = "",
 ) -> PipelineRun:
     await pipeline_run_db.lock_user_runs(db, user_id=user_id)
+    await admin_guards.require_runs_allowed(db, user_id)
     if await pipeline_run_db.count_in_flight(db, user_id=user_id) >= (
         settings.max_concurrent_runs_per_user
     ):

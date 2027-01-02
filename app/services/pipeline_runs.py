@@ -3,6 +3,7 @@ for the same subject, otherwise record a new one and queue its job."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -16,6 +17,8 @@ from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs.timeouts import STALE_RUN_AFTER
 from app.models.pipeline_run import PipelineRun
+
+logger = logging.getLogger(__name__)
 
 QUEUE_UNAVAILABLE = AppError(
     "queue_unavailable",
@@ -61,6 +64,7 @@ async def start_run(
     try:
         await get_arq_pool().enqueue_job(job_name, str(run.id), *job_args)
     except (RedisError, OSError) as exc:
+        logger.exception("queue unavailable, %s run failed", kind)
         # Otherwise the run sits pending with no job behind it.
         await pipeline_run_db.mark_finished(
             db,

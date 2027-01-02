@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
@@ -268,3 +269,25 @@ async def test_a_new_job_search_goal_spends_the_find_matches_allowance(
 
     assert await runs.start_first_search(db_session, user_id=user, goal=goal) is None
     assert charged and pool.enqueued == []
+
+
+async def test_a_queue_that_is_down_fails_the_run_and_logs_why(
+    db_session, pool, monkeypatch, caplog
+):
+    user = await make_user(db_session, "queue-down@example.com")
+    goal = await _goal(db_session, user, "Backend")
+
+    async def down(name, *args):
+        raise RedisConnectionError("connection refused")
+
+    monkeypatch.setattr(pool, "enqueue_job", down)
+    with pytest.raises(AppError) as refused:
+        await runs.start_goal_run(db_session, user_id=user, goal_id=goal.id, kind="company_match")
+
+    assert refused.value.code == "queue_unavailable"
+    assert "queue unavailable, company_match run failed" in caplog.text
+    assert "connection refused" in caplog.text
+    latest = await runs.get_latest_goal_run(
+        db_session, user_id=user, goal_id=goal.id, kind="company_match"
+    )
+    assert (latest.status, latest.error_code) == ("failed", "queue_unavailable")

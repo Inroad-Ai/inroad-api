@@ -17,6 +17,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from alembic.config import Config
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from alembic import command
@@ -52,6 +53,8 @@ def optional_features_off(monkeypatch):
     monkeypatch.setattr(pg_settings, "job_seeker_readiness_enabled", False)
     monkeypatch.setattr(pg_settings, "job_seeker_evidence_enabled", False)
     monkeypatch.setattr(pg_settings, "profile_name_search_enabled", False)
+    monkeypatch.setattr(pg_settings, "billing_enabled", False)
+    monkeypatch.setattr(pg_settings, "polar_access_token", SecretStr(""))
 
 
 class MemoryCounterStore:

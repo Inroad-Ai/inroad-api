@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import service as billing
 from app.core.errors import AppError
 from app.core.security import verify_password
 from app.core.settings import settings
@@ -48,6 +49,12 @@ async def delete_account(
         password and verify_password(password, user.hashed_password)
     ):
         raise _WRONG_PASSWORD
+
+    try:
+        # Before anything is deleted: nobody may keep paying for an account that is gone.
+        await billing.end_subscription(db, user_id=user_id)
+    except AppError as exc:
+        raise _NOT_NOW from exc
 
     if settings.agents_enabled:
         try:

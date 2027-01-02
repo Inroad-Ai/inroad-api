@@ -32,6 +32,9 @@ DELETE_ACCOUNT_PER_USER = RateLimit("delete-account:user", limit=5, window_secon
 # Reads everything someone has, so it is not something to repeat quickly.
 DATA_EXPORT_PER_USER = RateLimit("data-export:user", limit=5, window_seconds=_HOUR)
 
+# Opening a checkout or the billing page: one call to Polar each.
+CHECKOUT_PER_USER = RateLimit("checkout:user", limit=20, window_seconds=_HOUR)
+
 # Paid work, keyed by user. Sized well above what one person does by hand in
 # the app, so only scripted use hits them.
 # Research and match also draw on sourcing's shared hourly quota (30 research
@@ -40,7 +43,12 @@ DATA_EXPORT_PER_USER = RateLimit("data-export:user", limit=5, window_seconds=_HO
 # are at most 10 discovery runs, a tenth (a scan that finds nothing searches a
 # second time with related roles).
 RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
-MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
+# With billing on, free uses and credits are the real cap: nobody who just paid should wait.
+MATCH_PER_USER = RateLimit(
+    "match:user",
+    limit=settings.billing_searches_per_hour if settings.billing_enabled else 5,
+    window_seconds=_HOUR,
+)
 # Ask IntroLee turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 # Reading a picture or a scan is a model call.

@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.db import users as users_db
+from app.models.billing import CreditLot
 
 TEST_PASSWORD = "correcthorsebattery"
 
@@ -30,3 +32,18 @@ def token_from_email(body: str) -> str:
     match = re.search(r"[?&]token=([^\s&]+)", body)
     assert match, f"no token link in email body: {body!r}"
     return match.group(1)
+
+
+async def give_credits(db, user_id, credits: int = 350) -> None:
+    """A pack, as if it had just been bought."""
+    db.add(
+        CreditLot(
+            user_id=user_id,
+            source="pack",
+            order_id=f"pack-{user_id}",
+            granted=credits,
+            remaining=credits,
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+    await db.flush()

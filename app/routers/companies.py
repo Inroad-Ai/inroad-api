@@ -12,8 +12,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
+from app.core.errors import AppError
 from app.core.llm.base import BaseLLMProvider
 from app.core.llm.provider import get_llm_provider
 from app.core.rate_limit import limit_by_user
@@ -165,21 +167,22 @@ async def research_domain(
     normalized = normalize_domain(domain)
     if not is_valid_domain(normalized):
         raise HTTPException(status_code=422, detail=f"Not a usable domain: {domain!r}")
-    if settings.research_backend == "sourcing":
-        dossier = await research_via_sourcing(normalized, refresh=refresh)
-    else:
-        dossier = await run_research(
-            normalized,
-            use_cache=not refresh,
-            user_id=user_id,
-            provider=provider,
-            enrichment_credentials=await enrichment_service.resolve_credentials(
-                db, user_id=user_id
-            ),
+    async with credits.paid(user_id, "company_research"):
+        if settings.research_backend == "sourcing":
+            dossier = await research_via_sourcing(normalized, refresh=refresh)
+        else:
+            dossier = await run_research(
+                normalized,
+                use_cache=not refresh,
+                user_id=user_id,
+                provider=provider,
+                enrichment_credentials=await enrichment_service.resolve_credentials(
+                    db, user_id=user_id
+                ),
+            )
+        company = await companies_service.save_research_result(
+            db, user_id=user_id, dossier=dossier, goal_id=goal_id
         )
-    company = await companies_service.save_research_result(
-        db, user_id=user_id, dossier=dossier, goal_id=goal_id
-    )
     return CompanyOut.model_validate(company)
 
 
@@ -262,7 +265,10 @@ async def stream_research_domain(
 
         async def work() -> None:
             try:
-                async with async_session_factory() as db:
+                async with (
+                    credits.paid(user_id, "company_research"),
+                    async_session_factory() as db,
+                ):
                     if settings.research_backend == "sourcing":
                         # Sourcing's people are shared public data; the
                         # caller's own Apollo/Hunter lookup runs on save.
@@ -285,6 +291,8 @@ async def stream_research_domain(
                         db, user_id=user_id, dossier=dossier, goal_id=goal_id
                     )
                 queue.put_nowait({"type": "complete", "company_id": str(company.id)})
+            except AppError as exc:
+                queue.put_nowait(_refusal(exc))
             except Exception:  # noqa: BLE001 - send a terminal event after a streaming response starts
                 logger.exception("streamed research failed for %s", normalized)
                 queue.put_nowait({"type": "error", "message": "Research could not complete."})
@@ -314,6 +322,10 @@ async def stream_research_domain(
     )
 
 
+def _refusal(exc: AppError) -> dict[str, str]:
+    return {"type": "error", "message": exc.message, "code": exc.code}
+
+
 async def _job_events(
     domain: str, *, user_id: UUID, goal_id: UUID, refresh: bool
 ) -> AsyncIterator[str]:
@@ -325,6 +337,8 @@ async def _job_events(
         )
         async for event in research_jobs.follow(redis, ticket):
             yield ": keep-alive\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
+    except AppError as exc:
+        yield f"data: {json.dumps(_refusal(exc))}\n\n"
     except Exception:  # noqa: BLE001 - the response has started; end it with a terminal event
         logger.exception("research job stream failed for %s", domain)
         failed = {"type": "error", "message": "Research could not complete."}

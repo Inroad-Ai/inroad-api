@@ -4,10 +4,11 @@ person starts: the slots a user may hold at once, and the journey's quota."""
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
 from app.core.rate_limit import RateLimit, enforce
 from app.core.settings import settings
@@ -41,6 +42,8 @@ async def open_handed_off(
     ):
         raise RUNS_AT_LIMIT
     await enforce(quota, str(user_id))
+    run_id = uuid4()
+    await credits.charge_run(db, user_id=user_id, kind=kind, run_id=run_id)
     return await pipeline_run_db.create_handed_off_run(
         db,
         user_id=user_id,
@@ -49,4 +52,5 @@ async def open_handed_off(
         to=AGENTS,
         params=params,
         subject=subject,
+        run_id=run_id,
     )

@@ -10,6 +10,7 @@ from typing import Any
 
 from arq import cron
 
+from app.billing import credits
 from app.db import pipeline_run as pipeline_run_db
 from app.db.session import async_session_factory
 from app.jobs.timeouts import AGENTS_PICKUP_LIMIT, AGENTS_SEARCH_KINDS, STALE_RUN_AFTER
@@ -42,6 +43,8 @@ async def expire_stale_runs(ctx: dict[str, Any]) -> dict[str, int]:
             error=UNSEEN_MESSAGE,
             error_code=UNSEEN_CODE,
         )
+    async with async_session_factory() as db:
+        expired["charges_returned"] = await credits.return_failed(db)
     async with async_session_factory() as db:
         expired["onboarding_drafts"] = await onboarding_drafts.purge_expired(db)
         expired["name_matches"] = await profile_name_search.purge_unanswered(db)

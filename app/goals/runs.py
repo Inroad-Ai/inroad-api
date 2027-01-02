@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from redis.exceptions import RedisError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import MATCH_PER_USER, MEET_PEOPLE_RUN_PER_USER
@@ -57,9 +58,18 @@ async def start_goal_run(
     )
     if active is not None:
         return active
+    run_id = uuid4()
     try:
+        # Saved by the same commit as the run: neither exists without the other.
+        await credits.charge_run(db, user_id=user_id, kind=kind, run_id=run_id)
         run = await pipeline_run_db.create_pipeline_run(
-            db, user_id=user_id, goal_id=goal_id, kind=kind, params=params, subject=subject
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            kind=kind,
+            params=params,
+            subject=subject,
+            run_id=run_id,
         )
     except IntegrityError:
         # A concurrent start won the unique index: hand back its run.

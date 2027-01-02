@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.billing import routes as billing_routes
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
@@ -147,6 +148,7 @@ def create_app() -> FastAPI:
     app.include_router(do_not_contact.router)
     app.include_router(sender_domain.router)
     app.include_router(goals_routes.router)
+    app.include_router(billing_routes.router)
     app.include_router(ask.router)
     app.include_router(projects.router)
     app.include_router(tailor.router)

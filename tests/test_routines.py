@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import update
 
+from app.core.settings import settings
 from app.db import users as users_db
 from app.models.person import Person
 from app.pipelines.meet_people.db import meet_people as meet_db
@@ -18,6 +19,7 @@ from app.schemas.settings import RoutineUpdate
 from app.services import outreach as outreach_service
 from app.services import settings as settings_service
 from tests.goal_helpers import goal_id_for
+from tests.helpers import give_credits
 from tests.meet_people.test_outreach import _meet_person
 from tests.test_agent_sending import _contact
 from tests.test_contacts import _owner
@@ -164,3 +166,14 @@ async def test_a_meet_person_not_ready_to_be_written_to_is_left(db_session, chan
     await db_session.execute(update(Person).where(Person.id == person.id).values(**changes))
 
     assert await meet_db.draft_candidates(db_session, **ask) == []
+
+
+async def test_with_billing_on_free_people_get_no_drafts(db_session, started, monkeypatch):
+    monkeypatch.setattr(settings, "billing_enabled", True)
+    owner = await _owner(db_session, "free@night.test")
+    await _contact(db_session, owner, "free.com")
+    await _opt_in(db_session, owner, monkeypatch=monkeypatch)
+    assert await service.run_due(db_session, now=NIGHT) == 0
+
+    await give_credits(db_session, owner)
+    assert await service.run_due(db_session, now=NIGHT) == 1

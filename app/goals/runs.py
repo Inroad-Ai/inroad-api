@@ -75,6 +75,7 @@ async def start_goal_run(
     try:
         await dispatch.try_dispatch(db, run)
     except (RedisError, OSError) as exc:
+        logger.exception("queue unavailable, %s run failed", kind)
         await pipeline_run_db.mark_finished(
             db,
             run_id=run.id,

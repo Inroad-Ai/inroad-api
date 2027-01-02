@@ -1,5 +1,5 @@
 """The Google side of "continue with Google": authorize URL, code exchange,
-and id_token verification. Turning the result into an IntroLee session is
+and id_token verification. Turning the result into an Introlee session is
 services/auth.py's job.
 
 Authorization code flow on the backend, not an implicit/browser flow: the
@@ -160,7 +160,7 @@ def authorize_url(state: str, *, redirect_uri: str | None = None) -> str:
         "response_type": "code",
         "scope": "openid email profile",
         "state": state,
-        # No refresh token is requested: this is a sign-in, and IntroLee issues
+        # No refresh token is requested: this is a sign-in, and Introlee issues
         # its own session afterward. Sending outreach mail is a separate,
         # explicitly-granted Gmail connection.
         "access_type": "online",
@@ -219,7 +219,7 @@ def _identity_from_id_token(id_token: str) -> GoogleIdentity:
         raise _OAUTH_FAILED
 
     # Google can return an unverified address on some Workspace setups.
-    # Trusting one would let a Google account claim an IntroLee account it
+    # Trusting one would let a Google account claim an Introlee account it
     # doesn't own, since sign-in links by email.
     if not claims.get("email_verified"):
         raise AppError(

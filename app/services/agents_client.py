@@ -17,13 +17,13 @@ from app.core.settings import settings
 AUDIENCE = "inroad-agents"
 
 AGENTS_UNAVAILABLE = AppError(
-    "agents_unavailable", "Ask IntroLee is not available right now.", status_code=503
+    "agents_unavailable", "Ask Introlee is not available right now.", status_code=503
 )
 
 
 def reachable() -> bool:
     """An address is set. Onboarding intake needs only this, so its own flag can be on
-    while goal runs and Ask IntroLee stay off."""
+    while goal runs and Ask Introlee stay off."""
     return bool(settings.agents_base_url)
 
 

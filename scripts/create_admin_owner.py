@@ -28,7 +28,7 @@ async def create_owner(email: str, name: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Create IntroLee's first admin owner")
+    parser = argparse.ArgumentParser(description="Create Introlee's first admin owner")
     parser.add_argument("--email", required=True)
     parser.add_argument("--name", required=True)
     args = parser.parse_args()

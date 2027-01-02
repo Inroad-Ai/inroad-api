@@ -27,7 +27,7 @@ _PROVIDERS = {
     "gemini": "Google",
     "qwen": "Qwen",
 }
-_KINDS = {"ask_judge": "Ask IntroLee chats"}
+_KINDS = {"ask_judge": "Ask Introlee chats"}
 _LONGEST = 500
 
 
@@ -125,7 +125,7 @@ def make(details: list[AgentEvalRunDetail], *, made_at: datetime) -> bytes:
                 "Urdu. Open the run in the admin console to read them."
             )
 
-    return pdf.build(draw, footer=f"IntroLee evaluation report, {_date(made_at)}")
+    return pdf.build(draw, footer=f"Introlee evaluation report, {_date(made_at)}")
 
 
 def _opening(
@@ -136,13 +136,13 @@ def _opening(
     doc.paragraph(f"Made on {_time(made_at)}", color=MUTED, after=8)
     if judged:
         doc.paragraph(
-            "Each model below read finished Ask IntroLee chats and checked every answer with the "
-            "same six questions. A turn fails when IntroLee did not answer, made something up or "
+            "Each model below read finished Ask Introlee chats and checked every answer with the "
+            "same six questions. A turn fails when Introlee did not answer, made something up or "
             "acted without approval, or when its score out of 100 is too low. The person's name, "
             "and all emails and phone numbers, were removed before a model read anything."
         )
     else:
-        doc.paragraph("Test results for IntroLee's agents: what was tried and what passed.")
+        doc.paragraph("Test results for Introlee's agents: what was tried and what passed.")
     doc.heading("Results by model")
     columns = [
         Column("Model", 119),

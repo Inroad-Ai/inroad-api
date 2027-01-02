@@ -22,7 +22,7 @@ from app.services import agent_capability, agents_client
 
 logger = logging.getLogger(__name__)
 
-# Nobody who stopped using IntroLee keeps getting drafts written and searches run.
+# Nobody who stopped using Introlee keeps getting drafts written and searches run.
 ACTIVE_WITHIN = timedelta(days=14)
 
 

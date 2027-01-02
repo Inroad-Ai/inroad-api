@@ -1,4 +1,4 @@
-"""What IntroLee knows about the user, and on what ground."""
+"""What Introlee knows about the user, and on what ground."""
 
 from __future__ import annotations
 

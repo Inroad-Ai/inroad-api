@@ -298,7 +298,7 @@ async def test_ask_changes_only_what_it_was_told(db_session):
             website_url="ada.example",
             add_skills=["python", "Go"],
             add_projects=[ProjectEntry(name="notes", description="New words")],
-            add_experience=[WorkHistoryEntry(company="IntroLee", title="Founder")],
+            add_experience=[WorkHistoryEntry(company="Introlee", title="Founder")],
         ),
     )
 
@@ -306,7 +306,7 @@ async def test_ask_changes_only_what_it_was_told(db_session):
     assert saved.headline == "Founder" and saved.portfolio_url == "https://ada.example"
     assert saved.phone == "+1 555 0100" and saved.skills == ["Python", "Go"]
     assert [(p.name, p.description) for p in saved.projects] == [("notes", "New words")]
-    assert [j.company for j in saved.work_history] == ["IntroLee", "Engines"]
+    assert [j.company for j in saved.work_history] == ["Introlee", "Engines"]
     # What agents get back names what is filled, never the link or the number.
     assert brief.headline == "Founder" and {"website", "phone", "projects"} <= set(brief.filled)
     sent = brief.model_dump_json()
@@ -345,7 +345,7 @@ async def test_ask_cannot_save_something_that_is_not_a_web_address(address):
 
 
 async def test_a_form_save_without_the_new_fields_keeps_them(db_session):
-    user_id = await _user(db_session, headline="Founder", company="IntroLee")
+    user_id = await _user(db_session, headline="Founder", company="Introlee")
 
     await profile_service.save_profile(
         db_session,
@@ -354,7 +354,7 @@ async def test_a_form_save_without_the_new_fields_keeps_them(db_session):
     )
 
     profile = await profile_service.get_profile(db_session, user_id=user_id)
-    assert profile.headline == "Founder" and profile.company == "IntroLee"
+    assert profile.headline == "Founder" and profile.company == "Introlee"
 
 
 def test_a_picture_from_anywhere_else_is_refused():

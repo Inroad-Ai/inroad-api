@@ -371,7 +371,7 @@ def test_an_eval_without_a_judge_and_an_empty_one_are_reported_too() -> None:
     case |= {"passed": False, "reason": "fell back to the playbook"}
     pages, _ = _made(_detail(None, [case]), _detail(None, []))
     text = " ".join(pages)
-    assert "Test results for IntroLee's agents" in text and "The six questions" not in text
+    assert "Test results for Introlee's agents" in text and "The six questions" not in text
     assert "Failed new founder Fell back to the playbook" in text
     assert "This run saved no cases." in text
 

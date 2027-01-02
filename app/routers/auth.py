@@ -117,7 +117,6 @@ async def reset_password(
     return await auth_service.reset_password(db, token=body.token, password=body.password)
 
 
-_GOOGLE_COOKIE = "inroad_google_oauth"
 _GOOGLE_COOKIE_PATH = "/api/auth/google"
 
 
@@ -136,7 +135,8 @@ async def google_start(
     state = google_oauth.create_state(frontend, browser_key)
     response = RedirectResponse(google_oauth.authorize_url(state))
     response.set_cookie(
-        _GOOGLE_COOKIE,
+        # One cookie per attempt: a second click or tab must not replace the first one's key.
+        google_oauth.attempt_cookie(state),
         browser_key,
         max_age=600,
         path=_GOOGLE_COOKIE_PATH,
@@ -161,17 +161,19 @@ async def google_callback(
     access logs and Referer headers on the way through."""
     frontend = google_oauth.state_return_to(state) or settings.app_url
     frontend_callback = f"{frontend.rstrip('/')}/auth/callback"
+    cookie = google_oauth.attempt_cookie(state)
 
     def _back(**params: str) -> RedirectResponse:
         response = RedirectResponse(f"{frontend_callback}#{urlencode(params)}")
-        response.delete_cookie(_GOOGLE_COOKIE, path=_GOOGLE_COOKIE_PATH)
+        if cookie:
+            response.delete_cookie(cookie, path=_GOOGLE_COOKIE_PATH)
         return response
 
     if error or not code or not state:
         return _back(error=error or "cancelled")
 
     try:
-        attempt = google_oauth.verify_browser(state, request.cookies.get(_GOOGLE_COOKIE))
+        attempt = google_oauth.verify_browser(state, request.cookies.get(cookie or ""))
         if not await oauth_once.claim(attempt):
             return _back(error="invalid_oauth_state")
         identity = await google_oauth.exchange_code(code)

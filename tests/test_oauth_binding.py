@@ -197,13 +197,37 @@ def test_another_browser_cannot_finish_a_sign_in(signed_in):
 def test_a_sign_in_link_works_once(signed_in):
     browser = _browser()
     state = _start(browser)
-    key = browser.cookies.get("inroad_google_oauth")
+    [(name, key)] = browser.cookies.items()
     _finish(browser, state)
+    assert not browser.cookies
 
-    browser.cookies.set("inroad_google_oauth", key, path="/api/auth/google")
+    browser.cookies.set(name, key, path="/api/auth/google")
 
     assert _finish(browser, state) == {"error": ["invalid_oauth_state"]}
     assert len(signed_in) == 1
+
+
+@pytest.mark.parametrize("finish_first", [0, 1])
+def test_sign_ins_started_twice_in_one_browser_can_both_finish(signed_in, finish_first):
+    """A double click, or the sign-in page open in two tabs."""
+    browser = _browser()
+    states = [_start(browser), _start(browser)]
+
+    for state in (states[finish_first], states[1 - finish_first]):
+        assert _finish(browser, state)["access_token"] == ["access"]
+    assert len(signed_in) == 2
+
+
+def test_one_attempts_key_does_not_finish_another(signed_in):
+    browser, other = _browser(), _browser()
+    state = _start(browser)
+    _start(other)
+    [(name, _)], [(_, other_key)] = browser.cookies.items(), other.cookies.items()
+    thief = _browser()
+    thief.cookies.set(name, other_key, path="/api/auth/google")
+
+    assert _finish(thief, state) == {"error": ["invalid_oauth_state"]}
+    assert signed_in == []
 
 
 def test_the_sign_in_cookie_is_short_lived_and_hidden_from_scripts(monkeypatch):

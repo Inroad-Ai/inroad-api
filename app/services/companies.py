@@ -387,8 +387,6 @@ async def discard_unresearched_match(
 async def get_overview_stats(
     db: AsyncSession, *, user_id: UUID, goal_id: UUID, contacted_window_days: int
 ) -> OverviewStats:
-    rows = await companies_db.list_stage_rows_for_overview(db, user_id=user_id, goal_id=goal_id)
-
     by_stage: dict[str, int] = {stage.value: 0 for stage in CompanyStage}
     contacted_within_window = 0
     contacted_within_prior_window = 0
@@ -403,24 +401,26 @@ async def get_overview_stats(
         for offset in range(WEEKLY_TREND_WEEKS - 1, -1, -1)
     ]
     weekly_counts: dict[date, int] = {week: 0 for week in week_starts}
-    earliest_week = week_starts[0]
 
-    for stage, contacted_at, created_at in rows:
+    total = 0
+    for stage, week, count, contacted, contacted_prior in await companies_db.overview_counts(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        weeks_from=week_starts[0],
+        contacted_since=window_cutoff,
+        contacted_prior=prior_cutoff,
+    ):
+        total += count
         if stage in by_stage:
-            by_stage[stage] += 1
-
-        if contacted_at is not None:
-            if contacted_at >= window_cutoff:
-                contacted_within_window += 1
-            elif contacted_at >= prior_cutoff:
-                contacted_within_prior_window += 1
-
-        week = _week_start(created_at)
-        if week >= earliest_week:
-            weekly_counts[week] += 1
+            by_stage[stage] += count
+        contacted_within_window += contacted
+        contacted_within_prior_window += contacted_prior
+        if week in weekly_counts:
+            weekly_counts[week] += count
 
     return OverviewStats(
-        total_companies=len(rows),
+        total_companies=total,
         by_stage=by_stage,
         contacted_window_days=contacted_window_days,
         contacted_within_window=contacted_within_window,

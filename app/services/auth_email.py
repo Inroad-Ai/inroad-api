@@ -16,9 +16,9 @@ def _link(path: str, token: str) -> str:
 async def send_verification_email(*, to: str, token: str) -> None:
     await email_service.send_email(
         to=to,
-        subject="Confirm your IntroLee email",
+        subject="Confirm your Introlee email",
         body=(
-            "Confirm your email address to finish setting up your IntroLee account:\n\n"
+            "Confirm your email address to finish setting up your Introlee account:\n\n"
             f"{_link('/verify-email', token)}\n\n"
             "The link works for 24 hours. If you didn't sign up, ignore this email.\n"
         ),
@@ -28,9 +28,9 @@ async def send_verification_email(*, to: str, token: str) -> None:
 async def send_password_reset_email(*, to: str, token: str) -> None:
     await email_service.send_email(
         to=to,
-        subject="Reset your IntroLee password",
+        subject="Reset your Introlee password",
         body=(
-            "Someone asked to reset the password on your IntroLee account. "
+            "Someone asked to reset the password on your Introlee account. "
             "Set a new one here:\n\n"
             f"{_link('/reset-password', token)}\n\n"
             "The link works for 1 hour and can only be used once. "

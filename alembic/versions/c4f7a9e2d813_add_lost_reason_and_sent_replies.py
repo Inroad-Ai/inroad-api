@@ -1,4 +1,4 @@
-"""add why a customer said no, and the answers sent from IntroLee
+"""add why a customer said no, and the answers sent from Introlee
 
 Revision ID: c4f7a9e2d813
 Revises: 9a1f4c7e2b58

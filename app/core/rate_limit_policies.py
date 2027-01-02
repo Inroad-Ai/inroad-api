@@ -41,7 +41,7 @@ DATA_EXPORT_PER_USER = RateLimit("data-export:user", limit=5, window_seconds=_HO
 # second time with related roles).
 RESEARCH_PER_USER = RateLimit("research:user", limit=10, window_seconds=_HOUR)
 MATCH_PER_USER = RateLimit("match:user", limit=5, window_seconds=_HOUR)
-# Ask IntroLee turns: each can spend model calls and sourcing searches.
+# Ask Introlee turns: each can spend model calls and sourcing searches.
 ASK_PER_USER = RateLimit("ask:user", limit=60, window_seconds=_HOUR)
 # Reading a picture or a scan is a model call.
 ASK_FILE_PER_USER = RateLimit("ask-file:user", limit=30, window_seconds=_HOUR)

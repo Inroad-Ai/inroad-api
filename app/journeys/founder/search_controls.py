@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 INTERVALS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 DEFAULT_HOUR = 8
 WEEKDAYS = [0, 1, 2, 3, 4]
-# Nobody who stopped using IntroLee keeps having searches paid for.
+# Nobody who stopped using Introlee keeps having searches paid for.
 ACTIVE_WITHIN = timedelta(days=14)
 IDLE_WEEK = timedelta(days=7)
 MONDAY = 0

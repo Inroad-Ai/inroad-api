@@ -1,7 +1,7 @@
 """move openai assignments to gpt-6-luna
 
 gpt-4o and gpt-4.1 shut down in the OpenAI API on 14 January 2027. Saved
-user choices move to gpt-6-luna, the only OpenAI model IntroLee now runs.
+user choices move to gpt-6-luna, the only OpenAI model Introlee now runs.
 
 Revision ID: a3d81c5e9f27
 Revises: d7b3f09a4c18

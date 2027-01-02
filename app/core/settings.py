@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# The only OpenAI models IntroLee runs, on the platform key or a user's own.
+# The only OpenAI models Introlee runs, on the platform key or a user's own.
 # gpt-4o and gpt-4.1 shut down in the API on 14 January 2027.
 OPENAI_MODELS = frozenset({"gpt-6-luna"})
 
@@ -200,8 +200,8 @@ class Settings(BaseSettings):
     # inroad-intelligence (opportunity alerts). Empty leaves the sync job a
     # no-op; it signs with the same A-03 key as sourcing calls.
     intelligence_base_url: str = Field(default="", validation_alias="INROAD_INTELLIGENCE_BASE_URL")
-    # inroad-agents: the super agent and Ask IntroLee. Off means goal runs use the
-    # journeys' fixed pipelines and Ask IntroLee answers 503.
+    # inroad-agents: the super agent and Ask Introlee. Off means goal runs use the
+    # journeys' fixed pipelines and Ask Introlee answers 503.
     agents_base_url: str = Field(default="", validation_alias="INROAD_AGENTS_BASE_URL")
     # Explore: copy the industries inroad-sourcing publishes
     # (app/pipelines/industry_explore/jobs/copy_industries.py). Off by default.

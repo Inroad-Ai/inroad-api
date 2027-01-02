@@ -121,7 +121,7 @@ async def test_the_report_goes_on_friday_only_when_asked_for(db_session, queue, 
     assert await emails.send_morning(db_session, now=FRIDAY + timedelta(hours=1)) == 0
 
     [mail] = outbox
-    assert mail["subject"] == "Your week on IntroLee"
+    assert mail["subject"] == "Your week on Introlee"
     assert "Companies found: 0" in mail["body"]
 
 

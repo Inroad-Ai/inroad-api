@@ -11,7 +11,7 @@ from app.models.base import Base
 
 
 class FounderSentReply(Base):
-    """An answer the founder sent from IntroLee. The unique text hash is what
+    """An answer the founder sent from Introlee. The unique text hash is what
     stops the same answer from going to the same person twice."""
 
     __tablename__ = "founder_sent_replies"

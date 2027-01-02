@@ -1,4 +1,4 @@
-"""The Gmail calls IntroLee makes against a user's own mailbox: write a draft,
+"""The Gmail calls Introlee makes against a user's own mailbox: write a draft,
 or send. Distinct from services/email.py, which sends transactional auth
 mail from one dedicated account - this acts as whoever connected their
 mailbox.

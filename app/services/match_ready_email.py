@@ -24,7 +24,7 @@ MAX_LISTED = 3
 def build_body(domains: list[str], link: str) -> str:
     listed = "\n".join(f"  - {domain}" for domain in domains[:MAX_LISTED])
     return (
-        "Your first companies are ready on IntroLee. Each one fits your profile and "
+        "Your first companies are ready on Introlee. Each one fits your profile and "
         "comes with its research: the company, who to contact and recent news.\n\n"
         f"{listed}\n\n"
         f"See them and reach out: {link}\n"

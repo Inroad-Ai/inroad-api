@@ -157,6 +157,32 @@ async def test_from_settings_signs_with_the_configured_key(configured):
     assert decode(token)["sub"] == "inroad-api"
 
 
+async def test_from_admin_settings_uses_the_separate_admin_identity(monkeypatch):
+    monkeypatch.setattr(settings, "admin_service_token_key_id", "admin-test-key")
+    monkeypatch.setattr(settings, "admin_service_token_private_key", SecretStr(SEED_B64))
+    token = await st.ServiceTokenSigner.from_admin_settings()(
+        audience="inroad-sourcing", scope="admin:read"
+    )
+    assert jwt.get_unverified_header(token)["kid"] == "admin-test-key"
+    claims = decode(token)
+    assert claims["iss"] == claims["sub"] == "inroad-admin"
+    assert claims["scope"] == "admin:read"
+
+
+@pytest.mark.parametrize("missing", ["key_id", "private_key"])
+async def test_from_admin_settings_refuses_incomplete_configuration(monkeypatch, missing):
+    monkeypatch.setattr(
+        settings, "admin_service_token_key_id", "" if missing == "key_id" else "admin-test-key"
+    )
+    monkeypatch.setattr(
+        settings,
+        "admin_service_token_private_key",
+        SecretStr("" if missing == "private_key" else SEED_B64),
+    )
+    with pytest.raises(st.ServiceTokensNotConfigured):
+        st.ServiceTokenSigner.from_admin_settings()
+
+
 async def test_the_signer_never_shows_its_key(configured):
     configured()
     issue = st.ServiceTokenSigner.from_settings()

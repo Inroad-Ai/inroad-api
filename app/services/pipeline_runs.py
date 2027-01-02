@@ -10,6 +10,7 @@ from uuid import UUID
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.arq_pool import get_arq_pool
 from app.core.errors import AppError
 from app.db import pipeline_run as pipeline_run_db
@@ -53,6 +54,7 @@ async def start_run(
     if active is not None:
         return active
 
+    await admin_guards.require_runs_allowed(db, user_id)
     run = await pipeline_run_db.create_pipeline_run(
         db, user_id=user_id, goal_id=None, kind=kind, params=params
     )

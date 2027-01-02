@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_agent_observability.identity import user_identity
 from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.settings import settings
@@ -113,6 +114,7 @@ async def context(db: AsyncSession, *, user_id: UUID) -> UserContext:
             if any(g.journey == _RESEARCHED_JOURNEY for g in goals)
             else None
         ),
+        user=await user_identity(db, user_id=user_id),
     )
 
 

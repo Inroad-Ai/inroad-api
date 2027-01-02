@@ -5,6 +5,7 @@ import logging
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.arq_pool import get_arq_pool
 from app.core.settings import settings
 from app.db import pipeline_run as pipeline_run_db
@@ -29,6 +30,8 @@ async def try_dispatch(db: AsyncSession, run: PipelineRun) -> bool:
             return False
         goal = await goals_db.get_goal(db, user_id=run.user_id, goal_id=run.goal_id)
         if goal is None or goal.status != "active":
+            return False
+        if await admin_guards.runs_held(db, run.user_id):
             return False
         job_name = job_for(goal.journey, run.kind)
         await get_arq_pool().enqueue_job(job_name, str(run.id), str(run.user_id), str(goal.id))

@@ -61,6 +61,7 @@ from app.routers import (
     today,
 )
 from app.routers import settings as settings_router
+from app.routers.admin import build_admin_router
 from app.routers.companies import RESUMABLE_HEADER
 from app.utils.http_client import shutdown_http_client, startup_http_client
 
@@ -155,6 +156,9 @@ def create_app() -> FastAPI:
     app.include_router(tailor.router)
     app.include_router(founder_brief.router)
     app.include_router(industries.router)
+    # Admin routes exist only in the admin deployment (INROAD_ADMIN_ENABLED=true).
+    if api_settings.admin_enabled:
+        app.include_router(build_admin_router())
     app.include_router(saved.router)
     app.include_router(journey_recommendation.router)
     app.include_router(internal_agents.router)

@@ -9,8 +9,10 @@ from typing import Any
 from arq import func
 from arq.connections import RedisSettings
 
+from app.admin_panel import job_runs as admin_job_runs
 from app.core.arq_pool import shutdown_arq_pool, startup_arq_pool
 from app.core.settings import settings
+from app.jobs import scheduled
 from app.jobs.agents_daily_review import cron_job as agents_daily_review_cron
 from app.jobs.check_replies import check_user_replies_job
 from app.jobs.check_replies import cron_job as check_replies_cron
@@ -30,8 +32,8 @@ from app.jobs.research_agent_matches import research_agent_matches
 from app.jobs.run_routines import cron_job as run_routines_cron
 from app.jobs.send_founder_replies import cron_job as send_founder_replies_cron
 from app.jobs.send_founder_replies import send_founder_reply_job
+from app.jobs.send_scheduled import SEND_TIMEOUT, send_user_due_job
 from app.jobs.send_scheduled import cron_job as send_scheduled_cron
-from app.jobs.send_scheduled import send_user_due_job
 from app.jobs.sync_opportunities import cron_job as sync_opportunities_cron
 from app.jobs.sync_opportunities import sync_opportunities
 from app.jobs.sync_ratings import sync_ratings
@@ -51,6 +53,9 @@ from app.services.research_jobs import complete_company_research
 async def _on_startup(ctx: dict[str, Any]) -> None:
     # Jobs and crons that queue work (the pending-runs dispatcher above all) use the shared pool.
     await startup_arq_pool()
+    ctx["scheduled_service"] = "inroad-api"
+    ctx["scheduled_queue"] = settings.arq_queue_name
+    await scheduled.startup(ctx, WorkerSettings.schedule_catalog)
 
 
 async def _on_shutdown(ctx: dict[str, Any]) -> None:
@@ -74,8 +79,8 @@ class WorkerSettings:
         func(research_agent_matches, timeout=RESEARCH_AGENT_MATCHES_TIMEOUT_SECONDS),
         # Never retried: an email that may have gone out must not go twice. No kept
         # result: the same job id must be free for the next minute.
-        func(send_user_due_job, max_tries=1, keep_result=0),
-        func(send_founder_reply_job, max_tries=1, keep_result=0),
+        func(send_user_due_job, timeout=SEND_TIMEOUT, max_tries=1, keep_result=0),
+        func(send_founder_reply_job, timeout=SEND_TIMEOUT, max_tries=1, keep_result=0),
         func(check_user_replies_job, timeout=300),
         copy_industries,
         *worker_functions(),
@@ -97,5 +102,72 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name
     job_timeout = JOB_TIMEOUT_SECONDS
+    health_check_interval = 60
     on_startup = _on_startup
     on_shutdown = _on_shutdown
+    # One job_runs row per job try, for the admin panel.
+    on_job_start = admin_job_runs.on_job_start
+    after_job_end = admin_job_runs.after_job_end
+
+
+WorkerSettings.schedule_catalog = scheduled.configure(
+    WorkerSettings.cron_jobs,
+    service="inroad-api",
+    queue=settings.arq_queue_name,
+    settings=settings,
+    default_timeout=JOB_TIMEOUT_SECONDS,
+    flags={
+        "agents_daily_review": "agents_daily_review_enabled",
+        "copy_industries": "explore_copy_enabled",
+        "founder_emails": "founder_email_enabled",
+    },
+    descriptions={
+        "sync_opportunities": (
+            "Sync opportunities",
+            "Copy opportunity matches for people who opted in.",
+        ),
+        "expire_stale_runs": (
+            "Recover unfinished runs",
+            "Stop expired runs and remove expired onboarding records.",
+        ),
+        "dispatch_pending_runs": (
+            "Start waiting runs",
+            "Start goal runs when a person has a free work slot.",
+        ),
+        "agents_daily_review": (
+            "Daily agent review",
+            "Ask agents to review each eligible person's active work.",
+        ),
+        "check_replies": (
+            "Check email replies",
+            "Queue mailbox checks for replies to sent messages.",
+        ),
+        "send_scheduled": (
+            "Send scheduled outreach",
+            "Queue approved outreach messages whose send time has arrived.",
+        ),
+        "send_founder_replies": (
+            "Send scheduled founder replies",
+            "Queue founder replies whose send time has arrived.",
+        ),
+        "run_routines": (
+            "Start nightly routines",
+            "Start opted-in routines at each person's chosen hour.",
+        ),
+        "founder_scheduled_searches": (
+            "Start founder searches",
+            "Start founder customer searches at their saved daily or weekly time.",
+        ),
+        "founder_emails": (
+            "Send founder summaries",
+            "Send enabled founder morning summaries once per local day.",
+        ),
+        "copy_industries": (
+            "Copy published industries",
+            "Copy newly published industry information from sourcing.",
+        ),
+    },
+)
+
+for _scheduled_entry in WorkerSettings.schedule_catalog:
+    _scheduled_entry.tracking = "job_runs"

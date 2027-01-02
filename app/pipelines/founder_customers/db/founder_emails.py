@@ -35,6 +35,7 @@ async def recipients(db: AsyncSession, *, user_id: UUID | None = None) -> list[R
             Goal.journey == "founder",
             Goal.status == "active",
             User.email_verified_at.is_not(None),
+            User.disabled_at.is_(None),
         )
         .order_by(Goal.user_id, Goal.id)
     )

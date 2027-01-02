@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin_panel import guards as admin_guards
 from app.core.errors import AppError
 from app.db import outreach as outreach_db
 from app.goals import db as goals_db
@@ -141,6 +142,8 @@ async def send_due(db: AsyncSession, *, user_id: UUID, now: datetime | None = No
     """Sends the user's longest waiting due email, at most one: the gap between
     sends would refuse a second. True when it went out."""
     now = now or datetime.now(UTC)
+    if await admin_guards.sending_held(db, user_id):
+        return False
     await outreach_db.fail_stale_claims(
         db, user_id=user_id, claimed_before=now - CLAIM_GIVE_UP, reason=UNCONFIRMED
     )
@@ -205,6 +208,8 @@ async def send_due(db: AsyncSession, *, user_id: UUID, now: datetime | None = No
             await finish(send_at=now + CAP_RETRY, error=DAILY_LIMIT)
         elif exc.code == "gmail_unreachable":
             await finish(error=UNCONFIRMED)
+        elif exc.code == admin_guards.SENDING_HELD.code:
+            await finish(send_at=planned)
         else:
             await finish(error=exc.message)
         return False

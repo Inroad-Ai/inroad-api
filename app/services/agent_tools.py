@@ -12,7 +12,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin_agent_observability.identity import user_identity
-from app.core.analytics import Event, capture
 from app.core.errors import AppError
 from app.core.settings import settings
 from app.db import llm_assignments as llm_assignments_db
@@ -223,7 +222,6 @@ async def update_profile_details(
         await readiness_service.save_answers(
             db, user_id=user_id, answers=QuestionAnswers.model_validate(answers)
         )
-    capture(Event.profile_updated, user_id=user_id)
     profile = await profile_service.get_profile(db, user_id=user_id)
     return _profile_brief(profile_service.snapshot(profile), profile)
 
@@ -326,7 +324,6 @@ async def _save_profile_fields(
     profile = await profiles_db.update_profile_fields(db, user_id=user_id, values=values)
     if profile is None:
         raise AppError("profile_required", "Finish your profile first.", status_code=409)
-    capture(Event.profile_updated, user_id=user_id)
     return profile
 
 

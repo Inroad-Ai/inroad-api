@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.analytics import mark_agent_request
+from app.billing import credits
 from app.core.errors import AppError
 from app.core.inbound_auth.dependencies import agents_caller
 from app.core.inbound_auth.service_auth import ServiceScope
@@ -20,6 +20,7 @@ from app.core.llm.base import BaseLLMProvider
 from app.core.rate_limit import enforce
 from app.core.rate_limit_policies import PROFILE_LINK_PER_USER
 from app.db.session import get_db
+from app.goals import service as goals_service
 from app.goals.schemas import GoalCreate
 from app.journeys.meet_people.schemas import MeetPeopleIntent
 from app.pipelines.founder_customers.services import agent_stages
@@ -87,12 +88,7 @@ from app.services import (
 from app.services import outreach as outreach_service
 from app.utils.http_client import get_client, get_public_web_client
 
-router = APIRouter(
-    prefix="/internal/v1",
-    tags=["internal-agents"],
-    include_in_schema=False,
-    dependencies=[Depends(mark_agent_request)],
-)
+router = APIRouter(prefix="/internal/v1", tags=["internal-agents"], include_in_schema=False)
 
 logger = logging.getLogger(__name__)
 
@@ -359,6 +355,31 @@ async def company_status(
 ) -> CompanyStatusList:
     items = await agent_tools.company_status(db, user_id=user_id, goal_id=goal_id, domains=domain)
     return CompanyStatusList(items=items)
+
+
+@router.post(
+    "/users/{user_id}/goals/{goal_id}/plans/{plan_id}/charge",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=_write,
+)
+async def charge_plan(
+    user_id: UUID, goal_id: UUID, plan_id: UUID, db: AsyncSession = Depends(get_db)
+) -> Response:
+    """Pays for a search agents runs without opening a run here. 402 when it cannot."""
+    goal = await goals_service.get_goal(db, user_id=user_id, goal_id=goal_id)
+    await credits.charge_plan(db, user_id=user_id, journey=goal.journey, plan_id=plan_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/users/{user_id}/goals/{goal_id}/plans/{plan_id}/charge",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=_write,
+)
+async def give_back_plan(user_id: UUID, goal_id: UUID, plan_id: UUID) -> Response:
+    """The search failed or stopped: gives back what it took."""
+    await credits.give_back_plan(user_id, plan_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

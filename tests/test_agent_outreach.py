@@ -4,6 +4,8 @@ holds it back, scheduled by the person's sending mode."""
 
 from __future__ import annotations
 
+from app.billing import service as billing_service
+from app.core.settings import settings
 from app.db import outreach as outreach_db
 from app.db import pipeline_run as pipeline_run_db
 from app.jobs import draft_outreach as draft_job
@@ -344,3 +346,42 @@ async def test_submit_returns_the_text_that_was_saved_opt_out_included(client, d
         if d.channel == "email"
     ]
     assert body["email_body"] == email.body
+
+
+async def test_a_message_written_from_a_chat_is_paid_for_and_one_with_a_run_is_not_twice(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "billing_enabled", True)
+    monkeypatch.setattr(settings, "free_drafts", 1)
+    monkeypatch.setattr(settings, "credits_draft", 1)
+    user, goal, person = await _person(db_session, "paid@agents.test")
+    route, cap = _route(user, goal, person), await cap_for(user)
+
+    async def used() -> int:
+        actions = (await billing_service.overview(db_session, user_id=user)).actions
+        return next(a.free_used for a in actions if a.action == "draft")
+
+    # Reading the brief checks for credits and takes none; a refused message takes none either.
+    assert (await client.get(f"{route}/brief", headers=cap)).status_code == 200
+    bad = _answer(message=ANSWER.message.replace("twice", "for 40 clients"))
+    assert (await client.post(f"{route}/submit", json=bad, headers=cap)).status_code == 422
+    assert await used() == 0
+
+    assert (await client.post(f"{route}/submit", json=_answer(), headers=cap)).status_code == 200
+    assert await used() == 1
+    refused = await client.get(f"{route}/brief", headers=cap)
+    assert refused.status_code == 402
+    assert refused.json()["error"]["code"] == "out_of_credits"
+
+    # The run was paid for when it started.
+    await pipeline_run_db.create_pipeline_run(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        kind="outreach_draft",
+        params={},
+        subject=f"{person.id}:0",
+    )
+    assert (await client.get(f"{route}/brief", headers=cap)).status_code == 200
+    assert (await client.post(f"{route}/submit", json=_answer(), headers=cap)).status_code == 200
+    assert await used() == 1

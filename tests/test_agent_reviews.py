@@ -11,7 +11,7 @@ from app.goals import db as goals_db
 from app.services import agent_capability, agent_reviews, agents_client
 from app.services import settings as settings_service
 from tests.goal_helpers import goal_for
-from tests.helpers import make_user
+from tests.helpers import give_credits, make_user
 from tests.test_internal_agents import _Caps
 
 
@@ -125,3 +125,17 @@ async def test_capabilities_outlive_an_agents_run_and_its_start_delay(db_session
     # inroad-agents lets one plan run for 25 minutes.
     assert lifetimes == [1200 + agent_capability.AGENT_RUN_TTL_SECONDS]
     assert agent_capability.AGENT_RUN_TTL_SECONDS > 25 * 60
+
+
+async def test_with_billing_on_free_people_get_no_review(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "agents_daily_review_enabled", True)
+    monkeypatch.setattr(settings, "billing_enabled", True)
+    calls = _record(monkeypatch)
+    user = await make_user(db_session, "free@review.test")
+    await goal_for(db_session, user)
+    await _opt_in(db_session, user)
+    assert await agent_reviews.start_daily_reviews(db_session) == 0
+
+    await give_credits(db_session, user)
+    assert await agent_reviews.start_daily_reviews(db_session) == 1
+    assert [call[0] for call in calls] == [user]

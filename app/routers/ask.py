@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Header, Path, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from app.billing import credits
 from app.core.arq_pool import get_arq_pool
 from app.core.auth import require_user_id
 from app.core.errors import AppError
@@ -46,8 +47,9 @@ async def attach_file(
 ) -> AskFileOut:
     if not agents_client.available():
         raise agents_client.AGENTS_UNAVAILABLE
-    data = await file.read(ask_files.MAX_BYTES + 1)
-    return await ask_files.read(redis, user_id=user_id, data=data, filename=file.filename)
+    async with credits.paid(user_id, "ask_file"):
+        data = await file.read(ask_files.MAX_BYTES + 1)
+        return await ask_files.read(redis, user_id=user_id, data=data, filename=file.filename)
 
 
 @router.get("/threads")

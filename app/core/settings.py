@@ -310,18 +310,82 @@ class Settings(BaseSettings):
         default=0, ge=0, le=5, validation_alias="INROAD_TRUSTED_PROXY_HOPS"
     )
 
-    # Product analytics (core/analytics.py). Off, or on without a key, sends nothing.
-    posthog_enabled: bool = Field(default=False, validation_alias="INROAD_POSTHOG_ENABLED")
-    posthog_project_key: str = Field(default="", validation_alias="INROAD_POSTHOG_PROJECT_KEY")
-    posthog_host: str = Field(
-        default="https://us.i.posthog.com", validation_alias="INROAD_POSTHOG_HOST"
-    )
-
     # Provider lookups (Apollo, Hunter) one user may spend per calendar month
     # on their own keys; each provider call counts one. 0 blocks them all.
     enrichment_monthly_cap: int = Field(
         default=100, ge=0, validation_alias="INROAD_ENRICHMENT_MONTHLY_CAP"
     )
+
+    # Billing (app/billing). Off: nothing is charged, no plan is shown and every feature
+    # is open, which is how a self-hosted copy runs. Every number below can change without
+    # a deploy of new code; credits already bought keep their amount and expiry.
+    billing_enabled: bool = Field(default=False, validation_alias="INROAD_BILLING_ENABLED")
+    polar_server: Literal["sandbox", "production"] = Field(
+        default="sandbox", validation_alias="POLAR_SERVER"
+    )
+    polar_access_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="POLAR_ACCESS_TOKEN"
+    )
+    polar_webhook_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias="POLAR_WEBHOOK_SECRET"
+    )
+    polar_product_pro: str = Field(default="", validation_alias="POLAR_PRODUCT_PRO")
+    polar_product_pack_small: str = Field(default="", validation_alias="POLAR_PRODUCT_PACK_SMALL")
+    polar_product_pack_large: str = Field(default="", validation_alias="POLAR_PRODUCT_PACK_LARGE")
+
+    # What a person without Pro may start each calendar month before credits are needed.
+    free_drafts: int = Field(default=5, ge=0, validation_alias="INROAD_FREE_DRAFTS")
+    free_company_research: int = Field(
+        default=3, ge=0, validation_alias="INROAD_FREE_COMPANY_RESEARCH"
+    )
+    free_job_searches: int = Field(default=3, ge=0, validation_alias="INROAD_FREE_JOB_SEARCHES")
+    free_customer_searches: int = Field(
+        default=3, ge=0, validation_alias="INROAD_FREE_CUSTOMER_SEARCHES"
+    )
+    free_people_searches: int = Field(
+        default=3, ge=0, validation_alias="INROAD_FREE_PEOPLE_SEARCHES"
+    )
+    # Files and pictures attached in Ask. Resume and product files are never charged.
+    free_ask_files: int = Field(default=0, ge=0, validation_alias="INROAD_FREE_ASK_FILES")
+    # Searches one person may start an hour while billing is on. They share one search quota.
+    billing_searches_per_hour: int = Field(
+        default=20, ge=1, le=1000, validation_alias="INROAD_BILLING_SEARCHES_PER_HOUR"
+    )
+    # Work that starts by itself (daily review, daily drafting, scheduled searches) runs only
+    # for people with Pro or credits left, so it never uses up someone's free runs unseen.
+    automatic_work_needs_plan: bool = Field(
+        default=True, validation_alias="INROAD_AUTOMATIC_WORK_NEEDS_PLAN"
+    )
+    # Only Pro may attach them. A pack's credits do not unlock it.
+    ask_files_need_pro: bool = Field(default=True, validation_alias="INROAD_ASK_FILES_NEED_PRO")
+    # What each action costs in credits. 0 makes it free.
+    credits_draft: int = Field(default=1, ge=0, validation_alias="INROAD_CREDITS_DRAFT")
+    credits_company_research: int = Field(
+        default=5, ge=0, validation_alias="INROAD_CREDITS_COMPANY_RESEARCH"
+    )
+    credits_job_search: int = Field(default=10, ge=0, validation_alias="INROAD_CREDITS_JOB_SEARCH")
+    credits_customer_search: int = Field(
+        default=20, ge=0, validation_alias="INROAD_CREDITS_CUSTOMER_SEARCH"
+    )
+    credits_people_search: int = Field(
+        default=20, ge=0, validation_alias="INROAD_CREDITS_PEOPLE_SEARCH"
+    )
+    credits_ask_file: int = Field(default=2, ge=0, validation_alias="INROAD_CREDITS_ASK_FILE")
+    # Prices in US cents, sent to Polar with each checkout, so this is the only place they live.
+    # Someone already on Pro keeps the price they signed up at.
+    pro_price_cents: int = Field(default=1900, ge=50, validation_alias="INROAD_PRO_PRICE_CENTS")
+    pro_monthly_credits: int = Field(default=800, ge=1, validation_alias="INROAD_PRO_CREDITS")
+    pack_small_price_cents: int = Field(
+        default=1000, ge=50, validation_alias="INROAD_PACK_SMALL_PRICE_CENTS"
+    )
+    pack_small_credits: int = Field(default=350, ge=1, validation_alias="INROAD_PACK_SMALL_CREDITS")
+    pack_large_price_cents: int = Field(
+        default=2500, ge=50, validation_alias="INROAD_PACK_LARGE_PRICE_CENTS"
+    )
+    pack_large_credits: int = Field(
+        default=1000, ge=1, validation_alias="INROAD_PACK_LARGE_CREDITS"
+    )
+    pack_valid_days: int = Field(default=30, ge=1, validation_alias="INROAD_PACK_VALID_DAYS")
 
     # Where the frontend runs. Verification and reset links point here, and
     # the Google callback bounces back through it.

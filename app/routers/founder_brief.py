@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_user_id
 from app.core.errors import AppError
 from app.core.rate_limit import limit_by_user
-from app.core.rate_limit_policies import MATCH_PER_USER
+from app.core.rate_limit_policies import UNPAID_WORK_PER_USER
 from app.db.session import get_db
 from app.journeys.job_seeker.scope import selected_goal_id
 from app.routers.tailor import _relay
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/founder-brief", tags=["founder-brief"])
 _NO_BRIEF = AppError("founder_brief_not_found", "No market brief yet.", status_code=404)
 
 
-@router.post("", dependencies=[Depends(limit_by_user(MATCH_PER_USER))])
+@router.post("", dependencies=[Depends(limit_by_user(UNPAID_WORK_PER_USER))])
 async def start_brief(
     product_id: UUID | None = Query(default=None),
     goal_id: UUID = Depends(selected_goal_id),

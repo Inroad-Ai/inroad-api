@@ -16,8 +16,10 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from arq.constants import job_key_prefix, result_key_prefix
 from arq.jobs import Job, JobStatus
 
+from app.billing import credits
 from app.core.settings import settings
 from app.db.session import async_session_factory
 from app.services import companies as companies_service
@@ -82,15 +84,21 @@ async def start(
         request_id = active
     else:
         request_id = request_id_for(domain, refresh=refresh)
-    job = await redis.enqueue_job(
-        JOB_NAME,
-        str(user_id),
-        str(goal_id),
-        domain,
-        request_id,
-        refresh,
-        _job_id=job_id(user_id, goal_id, domain, request_id),
-    )
+    ref = job_id(user_id, goal_id, domain, request_id)
+    job = None
+    # The queue would refuse a job that is waiting, running or has just finished: attach to it.
+    if not await redis.exists(job_key_prefix + ref, result_key_prefix + ref):
+        charged = await credits.charge_now(user_id, "company_research", ref)
+        try:
+            # None here means the same request, sent twice at once, queued it first. This charge
+            # is the one that pays for it, so it is kept.
+            job = await redis.enqueue_job(
+                JOB_NAME, str(user_id), str(goal_id), domain, request_id, refresh, _job_id=ref
+            )
+        except Exception:
+            if charged:
+                await credits.give_back_now(user_id, ref)
+            raise
     if job is not None:
         # A fresh hash: the previous run's company_id and sourcing_run_id are not this one's.
         with contextlib.suppress(Exception):
@@ -232,12 +240,14 @@ async def complete_company_research(
         return str(company.id)
     except Exception:  # noqa: BLE001 - recorded as a terminal event, not retried blindly
         logger.exception("research job failed for %s", domain)
+        await credits.give_back_now(owner, job_id(owner, goal, domain, request_id))
         await _set_state(redis, owner, goal, domain, status="failed")
         log.emit(_FAILED)
         return None
     except asyncio.CancelledError:
         # arq's job timeout or a worker shutdown: the stream still gets an end.
         logger.warning("research job cancelled for %s", domain)
+        await credits.give_back_now(owner, job_id(owner, goal, domain, request_id))
         await _set_state(redis, owner, goal, domain, status="failed")
         log.emit(_FAILED)
         raise

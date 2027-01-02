@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.billing import credits
 from app.core.errors import AppError
+from app.db import pipeline_run as pipeline_run_db
 from app.outreach_auto import service as auto_send
 from app.outreach_learning import service as learning
 from app.outreach_writer import checker
@@ -36,6 +38,21 @@ _SIGN_OFF = re.compile(
 )
 
 
+async def _unpaid(
+    db: AsyncSession, *, user_id: UUID, goal_id: UUID, person_id: UUID, sequence_index: int
+) -> bool:
+    """A message written from a chat or a review has no run. One written for a run a person
+    started was paid for when that run started."""
+    running = await pipeline_run_db.find_active_run(
+        db,
+        user_id=user_id,
+        goal_id=goal_id,
+        kind="outreach_draft",
+        subject=f"{person_id}:{sequence_index}",
+    )
+    return running is None
+
+
 def _rejected(reason: str) -> AppError:
     return AppError("draft_rejected", reason, status_code=422)
 
@@ -49,6 +66,10 @@ async def brief(
     sequence_index: int,
     angle: str = "",
 ) -> OutreachBrief:
+    if await _unpaid(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id, sequence_index=sequence_index
+    ):
+        await credits.check(db, user_id=user_id, action="draft")
     writing = await outreach_service.writing_context(
         db,
         user_id=user_id,
@@ -147,6 +168,11 @@ async def submit(
         drafted = render(answer, person_name=writing.person.name, sender_name=writing.sender_name)
     if reason is not None:
         raise _rejected(reason)
+    if await _unpaid(
+        db, user_id=user_id, goal_id=goal_id, person_id=person_id, sequence_index=sequence_index
+    ):
+        # Saved by the same commit as the message.
+        await credits.charge(db, user_id=user_id, action="draft", ref=f"draft:{uuid4()}")
     saved = await outreach_service.save_message(
         db,
         user_id=user_id,

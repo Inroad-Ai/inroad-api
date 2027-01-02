@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from arq.constants import job_key_prefix
 
 from app.core.settings import settings
 from app.routers import companies
@@ -33,6 +34,9 @@ class FakeRedis:
             return None  # arq: a job with this id is queued, running or has a result
         self.jobs[_job_id] = (name, args)
         return SimpleNamespace(job_id=_job_id)
+
+    async def exists(self, *keys):
+        return sum(key.removeprefix(job_key_prefix) in self.jobs for key in keys)
 
     async def rpush(self, key, value):
         self.lists.setdefault(key, []).append(value)

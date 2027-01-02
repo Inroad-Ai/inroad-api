@@ -23,6 +23,9 @@ class _Redis:
         self.lists: dict[str, list[str]] = {}
         self.jobs: list[tuple] = []
 
+    async def exists(self, *keys):
+        return 0
+
     async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> object:
         self.jobs.append((name, *args))
         return object()
